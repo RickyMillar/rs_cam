@@ -1317,6 +1317,32 @@ fn lift_lead_points(
     lift_arc_points(probe, arc_pts)
 }
 
+/// P48 (SAFETY): the points of a lead from `seed` with every chord held
+/// over the probe surface (`entry_descent::hold_chords_over_probe`, the
+/// owner of the lifted profile of an entry, P40).
+///
+/// `lift_lead_points` and `lift_arc_points` read the floor at the lead
+/// samples only. The chord between two samples was straight. The lead-in
+/// has two chords of about one lead radius each (from the plunge end to
+/// the first arc point, and from the last arc point to the first cut), and
+/// such a chord went through a peak of the model between its ends.
+/// Measured on the front relief of the Wanaka job (Scallop, tapered ball
+/// R1, lead radius 2): 0.71 mm under the model on 17 mm2; 0.0 mm2 with the
+/// leads off.
+///
+/// The lift keeps the XY of the lead: it raises a point and puts points
+/// on a chord. With no probe, and with no chord under the surface, the
+/// points come back as they are. The lead door has no core zone
+/// (`CoreZone`), so no descent rule runs after the lift.
+fn hold_lead_chords(surface: Option<&EntrySurfaceProbe<'_>>, seed: P3, points: Vec<P3>) -> Vec<P3> {
+    match surface {
+        None => points,
+        Some(probe) => {
+            entry_descent::hold_chords_over_probe(seed, points, probe, ChordLift::SURFACE_OP, None)
+        }
+    }
+}
+
 /// Lift arc samples to the probe floor; `false` on lost contact.
 fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
     for q in arc_pts {
@@ -1599,6 +1625,23 @@ pub fn apply_lead_in_out(
                         };
 
                     if lead_ok {
+                        // P48: each chord of the lead holds the leave over
+                        // the probe surface, from the plunge end on.
+                        let arc_pts = hold_lead_chords(surface, plunge_target, arc_pts);
+                        // P48: the chord from the lead to the first cut
+                        // point is a chord of the lead too. Its end is the
+                        // point of the generator and does not move; only
+                        // the points that the lift puts on the chord ship.
+                        let closing: Vec<P3> = match (arc_pts.last(), moves.get(i + 1)) {
+                            (Some(&from), Some(next))
+                                if matches!(next.move_type, MoveType::Linear { .. }) =>
+                            {
+                                let mut held = hold_lead_chords(surface, from, vec![next.target]);
+                                held.pop();
+                                held
+                            }
+                            _ => Vec::new(),
+                        };
                         let entry_start = result.moves.len();
                         // Move 0 (G-ISOCLIPRAPID): LIFT before traversing.
                         // Where the tool is still down in the cut, going
@@ -1633,6 +1676,17 @@ pub fn apply_lead_in_out(
                             crate::toolpath::MoveIntent::EntryPlunge,
                         );
                         for q in arc_pts {
+                            result.feed_to_with_intent(
+                                q,
+                                li_feed,
+                                crate::toolpath::MoveIntent::LeadIn,
+                            );
+                        }
+                        // P48: the lifted points of the chord into the first
+                        // cut are lead moves. A cut label on them puts
+                        // points that the generator did not make into the
+                        // cut population (`scallop_intra_pass_relink_am7`).
+                        for q in closing {
                             result.feed_to_with_intent(
                                 q,
                                 li_feed,
@@ -1719,11 +1773,27 @@ pub fn apply_lead_in_out(
                             None => true,
                             Some(probe) => lift_arc_points(probe, &mut lo_pts),
                         };
+                    // P48: each chord of the lead-out holds the leave over
+                    // the probe surface.
+                    let lo_pts = if lead_out_ok {
+                        hold_lead_chords(surface, cut_end, lo_pts)
+                    } else {
+                        lo_pts
+                    };
+                    // P48: the retract rewrite below lifts the tool from the
+                    // arc end to the Z of the closing rapid. An arc end at
+                    // or above that Z makes the rapid a descent onto the
+                    // model, so such a pass keeps its retract.
+                    let lead_out_ok = lead_out_ok
+                        && lo_pts
+                            .last()
+                            .is_some_and(|end| end.z < moves[i + 1].target.z);
                     if !lead_out_ok {
-                        // Probe lost surface contact along the lead-out, or
-                        // a sample left the air side (P6.0c): keep the
-                        // generator's original retract (fall through to the
-                        // plain copy below).
+                        // Probe lost surface contact along the lead-out, a
+                        // sample left the air side (P6.0c), or the arc ends
+                        // above the retract (P48): keep the generator's
+                        // original retract (fall through to the plain copy
+                        // below).
                         let new_idx = result.moves.len();
                         result.moves.push(moves[i].clone());
                         old_to_new.push(Some(new_idx..new_idx + 1));

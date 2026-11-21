@@ -112,6 +112,19 @@
 //!   `adaptive3d/ramp_geodesic` (6 fields). The cells moved with the rest
 //!   rough work of P39 and stood red through P41 to P46, which moved no
 //!   other cell. The 46 known rows did not move and are not blessed.
+//! - P48 (2026-11-22, lead, the lead chord hold): field-only bless of the
+//!   fields that moved on `horizontal_finish/fresh`, `pencil/fresh`,
+//!   `pencil/rest_depth`, `radial_finish/regions`, `ramp_finish/bottom_up`,
+//!   `ramp_finish/fresh`, `ramp_finish/regions`, `spiral_finish/outside_in`,
+//!   `spiral_finish/regions`, `steep_shallow/fresh`, `steep_shallow/rest`
+//!   and `steep_shallow/rest_hookup`, plus `gcode_hash`, `linear_count`,
+//!   `move_count`, `spans_hash` of `scallop/iso_field_rest` and
+//!   `arc_count`, `gcode_hash`, `rapid_count`, `span_count` of
+//!   `steep_shallow/rest_regions` (the other fields of those two arms are
+//!   known rows and are not blessed). Each chord of a lead over a surface
+//!   probe now holds the leave (`dressup::hold_lead_chords`); a straight
+//!   lead chord cut 0.71 mm into the front relief of the Wanaka job. The
+//!   46 known rows did not move.
 //!
 //! `RS_CAM_OPGOLDEN_DUMP_GCODE=<dir>` writes the program of each arm into
 //! `<dir>/<op>__<arm>.nc`. Use it to show that a change of `gcode_hash`

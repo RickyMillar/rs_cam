@@ -11,6 +11,7 @@ it: `apply_tabs`, in `ProfilePass::emit_level` of `compute/execute/clearing_2d.r
 
 - `mod.rs` — the configuration and the facade. `entry_descent.rs` — the ramp and helix emitters. `entry_audit.rs` — a fed move's burial audit.
   `lead_side.rs` — the side of a lead arc (P6.0c, SAFETY): away from the `RingMaterial` the op states per closed pass (`Produced::closed_passes`); an arc off the air side keeps the plunge; no side and no probe: no lead.
+  P48 (SAFETY): every lead point and chord over a probe holds the leave (`hold_lead_chords` calls `entry_descent::hold_chords_over_probe`, the P40 kernel); `--lib a_lead_arc_over_a_surface_holds_the_leave_p48`.
 - `link.rs` — link against retract. `arcfit.rs` — lines to arcs, within the
   tolerance in 3D (G-TIERBURIAL). `feedopt.rs`, `feed_modulation.rs`,
   `air_cut.rs`, `tsp.rs`. `tabs.rs` — tab placement on straight sides (P5), the lift from the bridge width (P5b) and `apply_tabs`; P4.6: `plan_profile_tabs` is THE placement (`ProfilePass::prepare` and the `tab_layout` query; it reads `ops::profile`; P35: it returns the `RadialLeaveRefusal` of a loop that `stock_to_leave_radial` collapses, and the tabs sit on the moved ring; P35 D: a split loop gives one contour per ring, the first ring is the ring of the region (hand tabs, the drawn outline), a later ring has no region and takes automatic tabs by its own sides) and `resolve_hand_tabs` the one hand-tab resolver. `condition.rs` — segment merge (roughing; off where

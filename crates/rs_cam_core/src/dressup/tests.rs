@@ -3345,3 +3345,130 @@ fn an_entry_chord_over_a_model_wall_holds_the_leave_p40() {
         "an entry chord cuts the wall top (the bar is {MODEL_GOUGE_Z_TOL_MM} mm): {red:?}"
     );
 }
+
+/// P48 (SAFETY): every fed chord of a lead over a surface probe holds the
+/// model plus the stock to leave.
+///
+/// The fixture is a floor at Z 0 with a narrow ridge 0.8 mm high along Y at
+/// X -1.2. A ball R1 cuts along +X from (0, 0), with a lead of radius 2 on
+/// the left. The lead-in goes from its plunge end at (-2, 2) to its first
+/// arc point (near (0, 1.6)), then round to (-2, 0), then to the first cut
+/// point. Two of its chords are about 2 mm long and cross the ridge. The
+/// lead samples stand on the floor on the two sides of the ridge, so the
+/// sample lift (`lift_lead_points`) does not see it. Without the chord
+/// hold (`hold_lead_chords`) each chord goes through the ridge at the
+/// floor Z: about 0.8 mm under the surface of the probe.
+///
+/// The judge reads every fed chord of the result at steps of 0.02 mm
+/// against the drop-cutter height of the probe cutter. The bar is the
+/// chord tolerance of the door (`ChordLift::SURFACE_OP`); the lift holds
+/// half of it.
+#[test]
+fn a_lead_arc_over_a_surface_holds_the_leave_p48() {
+    use crate::tool::BallEndmill;
+    const RIDGE_X: f64 = -1.2;
+    const RIDGE_Z: f64 = 0.8;
+    const HALF: f64 = 0.3;
+    let vertices = vec![
+        P3::new(-20.0, -20.0, 0.0),
+        P3::new(30.0, -20.0, 0.0),
+        P3::new(30.0, 20.0, 0.0),
+        P3::new(-20.0, 20.0, 0.0),
+        P3::new(RIDGE_X - HALF, -10.0, 0.0),
+        P3::new(RIDGE_X + HALF, -10.0, 0.0),
+        P3::new(RIDGE_X + HALF, 10.0, 0.0),
+        P3::new(RIDGE_X - HALF, 10.0, 0.0),
+        P3::new(RIDGE_X, -10.0, RIDGE_Z),
+        P3::new(RIDGE_X, 10.0, RIDGE_Z),
+    ];
+    let triangles = vec![
+        [0, 1, 2],
+        [0, 2, 3],
+        [5, 6, 9],
+        [5, 9, 8],
+        [4, 8, 9],
+        [4, 9, 7],
+    ];
+    let mesh = crate::mesh::TriangleMesh::from_raw(vertices, triangles);
+    let index = crate::mesh::SpatialIndex::build(&mesh, 8.0);
+    let tool = BallEndmill::new(2.0, 20.0);
+    let probe = EntrySurfaceProbe {
+        mesh: &mesh,
+        index: &index,
+        cutter: &tool,
+        stock_to_leave: 0.0,
+        off_mesh: OffMeshEntry::PlungeFallback,
+        rest_stock: None,
+    };
+    let floor = |x: f64, y: f64| probe.floor_z(x, y).expect("the fixture covers the point");
+    // The cut is on the floor, clear of the ridge.
+    assert!(floor(0.0, 0.0).abs() < 1e-9 && floor(10.0, 0.0).abs() < 1e-9);
+    let mut tp = Toolpath::new();
+    tp.rapid_to(P3::new(0.0, 0.0, 10.0));
+    tp.feed_to(P3::new(0.0, 0.0, 0.0), 500.0);
+    tp.feed_to(P3::new(10.0, 0.0, 0.0), 1000.0);
+    tp.feed_to(P3::new(20.0, 0.0, 0.0), 1000.0);
+    tp.rapid_to(P3::new(20.0, 0.0, 10.0));
+    let source = tp.clone();
+    let led = without_provenance(apply_lead_in_out(
+        AnnotatedToolpath::new(tp),
+        2.0,
+        None,
+        None,
+        Some(&probe),
+        Some(10.0),
+        crate::dressup::LeadScope::EveryPass,
+    ))
+    .toolpath;
+
+    let lead_in = led
+        .moves
+        .iter()
+        .filter(|m| m.intent == MoveIntent::LeadIn && m.move_type != MoveType::Rapid)
+        .count();
+    let lead_out = led
+        .moves
+        .iter()
+        .filter(|m| m.intent == MoveIntent::LeadOut)
+        .count();
+    assert!(
+        lead_in > 8,
+        "the lead-in ships its 8 arc points and the points of the lift; got {lead_in}"
+    );
+    assert_eq!(lead_out, 8, "the lead-out is over the flat floor");
+    // The points of the generator do not move.
+    for m in &source.moves[2..4] {
+        assert!(
+            led.moves.iter().any(|l| l.target == m.target),
+            "the cut point {:?} is not in the result",
+            m.target
+        );
+    }
+    let mut worst = 0.0_f64;
+    let mut over_ridge = 0_usize;
+    for pair in led.moves.windows(2) {
+        if !matches!(pair[1].move_type, MoveType::Linear { .. }) {
+            continue;
+        }
+        let (a, b) = (pair[0].target, pair[1].target);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let n = crate::util::steps::steps(dx.hypot(dy), 0.02)
+            .unwrap_or(0)
+            .max(1);
+        for k in 0..=n {
+            let t = k as f64 / n as f64;
+            let (x, y) = (a.x + dx * t, a.y + dy * t);
+            let rest = floor(x, y);
+            if rest > 0.5 {
+                over_ridge += 1;
+            }
+            worst = worst.max(rest - (a.z + (b.z - a.z) * t));
+        }
+    }
+    assert!(over_ridge > 0, "no fed chord goes over the ridge");
+    assert!(
+        worst <= ChordLift::SURFACE_OP.tolerance_mm,
+        "a lead chord is {worst:.3} mm under the surface of the probe (the bar is {} mm)",
+        ChordLift::SURFACE_OP.tolerance_mm
+    );
+}

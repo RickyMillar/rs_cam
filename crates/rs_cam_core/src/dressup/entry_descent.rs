@@ -8,7 +8,7 @@ use crate::compute::tool_config::NonCentreCuttingRefusal;
 use crate::geo::P3;
 use crate::toolpath::{Move, MoveType, Toolpath};
 
-use super::{EntrySafety, EntrySurfaceProbe, OffMeshEntry, is_plunge};
+use super::{ChordLift, EntrySafety, EntrySurfaceProbe, OffMeshEntry, is_plunge};
 
 /// The polyline one entry-lap window is planned along: the plunge's own
 /// target, then the cutting moves that continue from it.
@@ -913,6 +913,20 @@ fn hold_entry_chords(seed: P3, points: Vec<P3>, safety: &EntrySafety<'_>) -> Vec
     let (Some(probe), Some(lift)) = (&safety.surface, &safety.chord_lift) else {
         return points;
     };
+    hold_chords_over_probe(seed, points, probe, *lift, safety.core)
+}
+
+/// The kernel of [`hold_entry_chords`]: the chord lift over `probe`, then
+/// the descent rule of `core`. The lead door
+/// ([`super::apply_lead_in_out`], P48) holds no [`EntrySafety`], so it
+/// calls this with its probe and [`ChordLift::SURFACE_OP`].
+pub(super) fn hold_chords_over_probe(
+    seed: P3,
+    points: Vec<P3>,
+    probe: &EntrySurfaceProbe<'_>,
+    lift: ChordLift,
+    core: Option<crate::tool::body::CoreZone>,
+) -> Vec<P3> {
     let mut path = Vec::with_capacity(points.len() + 1);
     path.push(seed);
     path.extend_from_slice(&points);
@@ -927,7 +941,7 @@ fn hold_entry_chords(seed: P3, points: Vec<P3>, safety: &EntrySafety<'_>) -> Vec
     if held == path {
         return points;
     }
-    if let Some(core) = safety.core {
+    if let Some(core) = core {
         core.clamp_descents(&mut held, &crate::tool::body::FedLead::default());
     }
     // The seed is the tool position: no move goes to it.
