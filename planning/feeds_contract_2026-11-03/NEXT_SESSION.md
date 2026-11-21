@@ -1,6 +1,34 @@
 # Next session: feeds and speeds correctness (brief, 2026-11-08, second edition)
 
-## State on 2026-11-21 (read this first)
+## State on 2026-11-22, P48 (read this first)
+
+Operator request (away all day): the front relief, more detail for a similar time or less
+time for the same detail. Record: `phases/P48_FRONT_RELIEF_TIME_AND_DETAIL_2026-11-22.md`.
+
+- Commits (local, NOT pushed; with `33e78b647`, `e18913f83`, `ec78f1596` the branch is 7
+  ahead of `origin/master` `e9ae77cb7`, plus the commit of this entry): `ba74376e1` (note,
+  instruments, `containment = "center"` on "Front scallop finish" in the proposal),
+  `bd7769144` (core: the cycle-time walk plans the junction speeds; before it a higher feed
+  gave a longer time), `556e7ab5b` (core SAFETY: each lead chord over a surface probe holds
+  the leave; the lead chords cut 0.71 mm into the relief; golden: scoped bless of 14 finish
+  arms, exactly the 46 known rows stay red).
+- Gates: `bd7769144` by the agent (machine sentries, core `--lib`, golden, FM1, mcp, cli, viz
+  `--lib`, clippy); `556e7ab5b` by the lead (29 lead and entry sentries, core `--lib` 2878 +
+  the timing red, FM1, mcp 39, cli 113, viz `--lib` 705, clippy, golden 46). Core full gate
+  NOT run.
+- Proposal on the binary of `556e7ab5b`: "3 Front" 8 685.1 s (today's finish setting 9 331 s),
+  "1 Back" 9 701.4 s; 0 collisions, 0 rapid collisions; one-pass replay class 0 on both.
+  `scratchpad/final/*.nc` and the times in earlier sections are from the old binary (stale).
+- For the operator to pick (note, table "Time against detail"): scallop height 0.075 / 0.10 /
+  0.13 and the finish feed 2 317 at 18 000 rpm (stored, a 1.587 mm vendor row) or 3 657 at
+  24 000 rpm (what Suggest picks now, the 2.0 mm row). h 0.075 at 3 657: 8 286 s with mean
+  wood 0.060 mm against today's 0.090.
+- Open: the 3D finish ops have no model gouge guard (`ModelGougeRule::Exempt`); "inside" on
+  a part-edge boundary gives no finding; the operator file has the same finish settings.
+- The Fable usage limit is reached until 2026-11-25 20:00 (Pacific/Auckland): agents with
+  `model: fable` fail; use another model or work inline.
+
+## State on 2026-11-21
 
 P44 (operator ruling 2026-11-20: a 3D Rough must cut a place that it is told to cut, or name
 the place and the reason). Record: `phases/P44_REST_ROUGH_CUTS_WHAT_IT_IS_TOLD_2026-11-20.md`,

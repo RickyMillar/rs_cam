@@ -1,0 +1,3 @@
+fed pieces 107476
+left over the relief: mean 1.210 p50 1.004 p90 2.216 p99 3.248 max 6.54; > 2 mm 14405 mm2, > 3 mm 2094 mm2; gouge min -0.000
+above the 6 mm flat limit: p90 0.972 p99 2.160; > 1 mm 9573 mm2, > 2 mm 1418 mm2
