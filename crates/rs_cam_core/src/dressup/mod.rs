@@ -1324,7 +1324,7 @@ fn lift_lead_points(
 /// `lift_lead_points` and `lift_arc_points` read the floor at the lead
 /// samples only. The chord between two samples was straight. The lead-in
 /// has two chords of about one lead radius each (from the plunge end to
-/// the first arc point, and from the last arc point to the first cut), and
+/// the first arc point, and from the last arc point to the cut start), and
 /// such a chord went through a peak of the model between its ends.
 /// Measured on the front relief of the Wanaka job (Scallop, tapered ball
 /// R1, lead radius 2): 0.71 mm under the model on 17 mm2; 0.0 mm2 with the
@@ -1628,19 +1628,25 @@ pub fn apply_lead_in_out(
                         // P48: each chord of the lead holds the leave over
                         // the probe surface, from the plunge end on.
                         let arc_pts = hold_lead_chords(surface, plunge_target, arc_pts);
-                        // P48: the chord from the lead to the first cut
-                        // point is a chord of the lead too. Its end is the
-                        // point of the generator and does not move; only
-                        // the points that the lift puts on the chord ship.
-                        let closing: Vec<P3> = match (arc_pts.last(), moves.get(i + 1)) {
-                            (Some(&from), Some(next))
-                                if matches!(next.move_type, MoveType::Linear { .. }) =>
-                            {
-                                let mut held = hold_lead_chords(surface, from, vec![next.target]);
+                        // P48: the chord from the lead to the cut start
+                        // (`plunge_end`, the point of the generator) is a
+                        // chord of the lead too. The lifted points of the
+                        // chord ship, then the cut start itself, so the
+                        // first cut move starts at a point of the
+                        // generator. A chord to the first cut point gave a
+                        // lifted point before the cut start, the arc fit
+                        // began a cut arc there, and the boundary clip
+                        // drops an arc with one end outside
+                        // (`steep_shallow/rest_regions`: the cut became a
+                        // straight plunge into the rest stock).
+                        let closing: Vec<P3> = match (surface, arc_pts.last()) {
+                            (Some(_), Some(&from)) if from != plunge_end => {
+                                let mut held = hold_lead_chords(surface, from, vec![plunge_end]);
                                 held.pop();
+                                held.push(plunge_end);
                                 held
                             }
-                            _ => Vec::new(),
+                            (None | Some(_), None | Some(_)) => Vec::new(),
                         };
                         let entry_start = result.moves.len();
                         // Move 0 (G-ISOCLIPRAPID): LIFT before traversing.

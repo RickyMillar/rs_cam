@@ -125,6 +125,14 @@
 //!   probe now holds the leave (`dressup::hold_lead_chords`); a straight
 //!   lead chord cut 0.71 mm into the front relief of the Wanaka job. The
 //!   46 known rows did not move.
+//! - P48b (2026-11-22, lead): the closing chord of a lead over a probe ends
+//!   at the generator's cut start, so the first cut starts at a generator
+//!   point. The P48 closing chord ended at the first cut point; on
+//!   `steep_shallow/rest_regions` its lifted point stood 0.27 mm outside the
+//!   region, the fitted cut arc crossed the boundary, the clip dropped the
+//!   arc and re-entered with a straight plunge into stock. Field-only bless
+//!   of the new fields of the 26 lead arms (12 scoped runs, one per field
+//!   set; no field of a known row). The 46 known rows did not move.
 //!
 //! `RS_CAM_OPGOLDEN_DUMP_GCODE=<dir>` writes the program of each arm into
 //! `<dir>/<op>__<arm>.nc`. Use it to show that a change of `gcode_hash`

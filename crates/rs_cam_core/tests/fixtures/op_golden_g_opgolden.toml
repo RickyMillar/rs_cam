@@ -380,33 +380,33 @@ gcode_hash = "ef2c7f05421eb9b8"
 
 ["horizontal_finish/fresh"]
 outcome = "ok"
-move_count = 950
+move_count = 995
 rapid_count = 201
-linear_count = 665
+linear_count = 710
 arc_count = 84
-cutting_length_mm = 1422.9
+cutting_length_mm = 1442.826
 rapid_length_mm = 1299.932
 bbox_min = [-16.175, -15.175, 0.0]
 bbox_max = [16.825, 15.825, 13.0]
-moves_hash = "f24c9d04d720cbae"
+moves_hash = "2302bd6feae19a1a"
 span_count = 318
-spans_hash = "ad2bc24637dee4f3"
-gcode_hash = "84b5be14c16ec429"
+spans_hash = "21abfa40dff69da8"
+gcode_hash = "c2325e2719538f52"
 
 ["horizontal_finish/regions"]
 outcome = "ok"
-move_count = 218
+move_count = 229
 rapid_count = 118
-linear_count = 94
+linear_count = 105
 arc_count = 6
-cutting_length_mm = 277.914
-rapid_length_mm = 415.894
+cutting_length_mm = 282.587
+rapid_length_mm = 416.019
 bbox_min = [-14.0034, -12.0034, 0.0]
 bbox_max = [6.6374, 8.9361, 13.0]
-moves_hash = "8b8b657f9ef2e7a9"
+moves_hash = "ddb2c0622a4486ed"
 span_count = 103
-spans_hash = "414a3ccea126af07"
-gcode_hash = "7253ed922017bda0"
+spans_hash = "baefcaad5cd0279f"
+gcode_hash = "ccb99a769205ed1f"
 
 ["inlay/fresh"]
 outcome = "ok"
@@ -440,63 +440,63 @@ gcode_hash = "847073b16e1a9742"
 
 ["pencil/curvature"]
 outcome = "ok"
-move_count = 159
+move_count = 160
 rapid_count = 7
 linear_count = 74
-arc_count = 78
-cutting_length_mm = 162.086
+arc_count = 79
+cutting_length_mm = 162.098
 rapid_length_mm = 47.203
 bbox_min = [-10.4933, -10.5577, 0.0698]
 bbox_max = [10.4917, 12.0764, 13.0]
-moves_hash = "a64f333e58c9964a"
-span_count = 118
-spans_hash = "0e6db03f86c1cb75"
-gcode_hash = "14ca40491f9e0ac6"
+moves_hash = "8be3e2adac82da34"
+span_count = 119
+spans_hash = "831a2e74b6df7bdc"
+gcode_hash = "8a3e2de0d309ecea"
 
 ["pencil/fresh"]
 outcome = "ok"
-move_count = 460
+move_count = 461
 rapid_count = 10
-linear_count = 302
+linear_count = 303
 arc_count = 148
-cutting_length_mm = 446.032
+cutting_length_mm = 446.899
 rapid_length_mm = 75.406
 bbox_min = [-11.5008, -11.5387, 0.0]
 bbox_max = [11.5008, 11.5387, 13.0]
-moves_hash = "a4818b8b1a9efe8a"
+moves_hash = "1fe5d6ab160c5ef5"
 span_count = 225
-spans_hash = "08b4b9694892e968"
-gcode_hash = "f3251bfaa5572a17"
+spans_hash = "7ee1ca323add0bfe"
+gcode_hash = "77ff0b0e4712f036"
 
 ["pencil/rest"]
 outcome = "ok"
-move_count = 1387
+move_count = 1381
 rapid_count = 91
-linear_count = 750
-arc_count = 546
+linear_count = 743
+arc_count = 547
 cutting_length_mm = 1421.249
 rapid_length_mm = 461.27
 bbox_min = [-13.3091, -12.4109, 0.0]
 bbox_max = [12.4805, 11.5387, 13.0]
 moves_hash = "b4fa72c97e502152"
-span_count = 701
-spans_hash = "e5c6d4848d25663d"
-gcode_hash = "f9a596b420ce70f5"
+span_count = 702
+spans_hash = "02c596ff6bdcc447"
+gcode_hash = "255771da8df5f503"
 
 ["pencil/rest_depth"]
 outcome = "ok"
-move_count = 459
+move_count = 466
 rapid_count = 24
-linear_count = 332
-arc_count = 103
-cutting_length_mm = 330.864
+linear_count = 337
+arc_count = 105
+cutting_length_mm = 331.042
 rapid_length_mm = 117.753
 bbox_min = [-11.3284, -10.5875, 0.0]
 bbox_max = [10.5875, 10.5875, 13.0]
-moves_hash = "9e5ed38199ddc877"
-span_count = 178
-spans_hash = "b4dcc136640b4ca9"
-gcode_hash = "dc240d8f7d82d258"
+moves_hash = "90d6e7de384fc303"
+span_count = 180
+spans_hash = "184ad0cee87f9082"
+gcode_hash = "1ba413258c9f6fcd"
 
 ["pencil/rest_depth".produced]
 rest_grid_cells = 5929
@@ -517,7 +517,7 @@ bbox_max = [12.9172, 14.2969, 13.0]
 moves_hash = "1d5a254ae2a8d82e"
 span_count = 1001
 spans_hash = "859de69d3e592091"
-gcode_hash = "fc98c984bc0532f7"
+gcode_hash = "fcea17f9d7aac984"
 
 ["pencil/rest_depth_rest".produced]
 rest_grid_cells = 5929
@@ -842,138 +842,138 @@ gcode_hash = "331cc0841cb86e28"
 
 ["radial_finish/fresh"]
 outcome = "ok"
-move_count = 3180
+move_count = 3220
 rapid_count = 160
-linear_count = 2940
+linear_count = 2980
 arc_count = 80
 cutting_length_mm = 2187.992
 rapid_length_mm = 644.475
 bbox_min = [-18.1262, -18.1262, 0.0]
 bbox_max = [18.1262, 18.1262, 13.0]
-moves_hash = "88e00e3af2ff96cb"
+moves_hash = "3c0288630f2a4383"
 span_count = 409
-spans_hash = "92197d92b7410c99"
-gcode_hash = "6bb187a7447c55b4"
+spans_hash = "01587e14cfeb10ee"
+gcode_hash = "3fde65ac92160664"
 
 ["radial_finish/regions"]
 outcome = "ok"
-move_count = 2038
+move_count = 2100
 rapid_count = 385
-linear_count = 1559
+linear_count = 1621
 arc_count = 94
-cutting_length_mm = 1654.782
-rapid_length_mm = 1389.206
+cutting_length_mm = 1660.478
+rapid_length_mm = 1397.605
 bbox_min = [-14.6632, -12.7809, 0.0]
 bbox_max = [6.6075, 11.1023, 13.0]
-moves_hash = "026b839cf1381ec2"
+moves_hash = "f3c4604d6ea3a373"
 span_count = 446
-spans_hash = "7293aedb39c53b9a"
-gcode_hash = "f43df97a0e120171"
+spans_hash = "ddd1db6357f5ea12"
+gcode_hash = "0cbedb2871dab571"
 
 ["ramp_finish/bottom_up"]
 outcome = "ok"
-move_count = 138
+move_count = 139
 rapid_count = 37
 linear_count = 48
-arc_count = 53
-cutting_length_mm = 593.893
+arc_count = 54
+cutting_length_mm = 593.008
 rapid_length_mm = 192.888
 bbox_min = [-11.6857, -13.9961, 0.4796]
 bbox_max = [11.9043, 11.8467, 13.0]
-moves_hash = "8b81536337358837"
-span_count = 91
-spans_hash = "efa6c620e4b3b50c"
-gcode_hash = "c241f6bcd3233573"
+moves_hash = "00272d6d59b07a7b"
+span_count = 92
+spans_hash = "1285d1ac65c0956d"
+gcode_hash = "31a51170cba2df90"
 
 ["ramp_finish/fresh"]
 outcome = "ok"
-move_count = 133
+move_count = 134
 rapid_count = 32
 linear_count = 48
-arc_count = 53
-cutting_length_mm = 608.893
+arc_count = 54
+cutting_length_mm = 608.008
 rapid_length_mm = 148.17
 bbox_min = [-11.6857, -13.9961, 0.4796]
 bbox_max = [11.9043, 11.8467, 13.0]
-moves_hash = "cd3aedc787637661"
-span_count = 91
-spans_hash = "1b8118765da66e2f"
-gcode_hash = "5c558070e2faa5d3"
+moves_hash = "fe83535a3cd78e15"
+span_count = 92
+spans_hash = "524a384604def4fc"
+gcode_hash = "8d5d74c08c6868f2"
 
 ["ramp_finish/regions"]
 outcome = "ok"
 move_count = 111
 rapid_count = 63
-linear_count = 30
-arc_count = 18
-cutting_length_mm = 285.84
-rapid_length_mm = 336.404
+linear_count = 29
+arc_count = 19
+cutting_length_mm = 285.807
+rapid_length_mm = 336.277
 bbox_min = [-11.6857, -12.1866, 0.8511]
 bbox_max = [4.6631, 11.6594, 13.0]
-moves_hash = "5ee4fd0d62657fb8"
-span_count = 70
-spans_hash = "cf17f59803fd46e0"
-gcode_hash = "cbfd6bc7bdc02fa7"
+moves_hash = "c97dcc861bf66e58"
+span_count = 71
+spans_hash = "270bbf1918c15c66"
+gcode_hash = "4028ee6e3fd191d2"
 
 ["scallop/continuous_flipped"]
 outcome = "ok"
-move_count = 537
+move_count = 538
 rapid_count = 4
-linear_count = 529
+linear_count = 530
 arc_count = 4
 cutting_length_mm = 697.548
 rapid_length_mm = 12.854
 bbox_min = [-15.0, -15.0, 0.0]
 bbox_max = [15.0, 15.0, 13.0]
-moves_hash = "c8c313e1545ee85a"
+moves_hash = "73506c38894c63bd"
 span_count = 20
-spans_hash = "1357dac7bce474f9"
-gcode_hash = "9a8dbad245bc7f88"
+spans_hash = "e6d05deefa4a9827"
+gcode_hash = "dfd6c0ce2f334bb2"
 
 ["scallop/fresh"]
 outcome = "ok"
-move_count = 956
+move_count = 957
 rapid_count = 4
-linear_count = 950
+linear_count = 951
 arc_count = 2
 cutting_length_mm = 716.511
 rapid_length_mm = 12.854
 bbox_min = [-17.0, -15.0, 0.0]
 bbox_max = [15.0, 15.0, 13.0]
-moves_hash = "0a3755e38272672c"
+moves_hash = "b28501799907dca6"
 span_count = 28
-spans_hash = "2c488d4c72995d78"
-gcode_hash = "d5cec1e7217a7805"
+spans_hash = "6c0e080a956ae847"
+gcode_hash = "89946102f25d0a27"
 
 ["scallop/iso_field"]
 outcome = "ok"
-move_count = 926
+move_count = 929
 rapid_count = 9
-linear_count = 765
+linear_count = 768
 arc_count = 152
-cutting_length_mm = 807.315
+cutting_length_mm = 808.607
 rapid_length_mm = 53.727
 bbox_min = [-17.0, -17.0, 0.0]
 bbox_max = [15.0, 15.0, 13.0]
-moves_hash = "11a1d509eb149e96"
+moves_hash = "db48e6f19714fb7a"
 span_count = 186
-spans_hash = "53784d6b955b4c24"
-gcode_hash = "f9cabea0a12d5809"
+spans_hash = "5c4edfa359254c4c"
+gcode_hash = "5ceedea070c3b1f8"
 
 ["scallop/iso_field_rest"]
 outcome = "ok"
-move_count = 790
+move_count = 799
 rapid_count = 44
-linear_count = 583
-arc_count = 163
+linear_count = 590
+arc_count = 165
 cutting_length_mm = 978.423
 rapid_length_mm = 224.998
 bbox_min = [-17.0, -17.0, 0.0]
 bbox_max = [15.0, 15.0, 13.0]
 moves_hash = "ecbe33084f16a089"
-span_count = 223
-spans_hash = "8588987e93dd18ca"
-gcode_hash = "bcfd95eb454e36c8"
+span_count = 225
+spans_hash = "4426517e42e82397"
+gcode_hash = "05a7850fd88d98a6"
 
 ["scallop/regions"]
 outcome = "ok"
@@ -987,29 +987,29 @@ bbox_min = [-14.0, -10.0, 0.0]
 bbox_max = [4.6294, 7.5129, 13.0]
 moves_hash = "b886aca7642d7ca1"
 span_count = 18
-spans_hash = "2bcefd4f57c9030a"
+spans_hash = "48279f85b24b721a"
 gcode_hash = "e434ec02cdc87a90"
 
 ["scallop/regions_rest"]
 outcome = "ok"
-move_count = 424
+move_count = 426
 rapid_count = 15
-linear_count = 407
+linear_count = 409
 arc_count = 2
-cutting_length_mm = 459.563
+cutting_length_mm = 460.147
 rapid_length_mm = 58.048
 bbox_min = [-14.0, -10.0, 0.0]
 bbox_max = [4.6294, 7.5129, 13.0]
-moves_hash = "dbd02781a8620749"
+moves_hash = "d8e79ad5c8e9966d"
 span_count = 30
-spans_hash = "b18f873a9c31a588"
-gcode_hash = "5c03f120bc3e1e2c"
+spans_hash = "042b9a4761ddf6e6"
+gcode_hash = "53b01d4a1d190483"
 
 ["scallop/rest"]
 outcome = "ok"
-move_count = 681
+move_count = 692
 rapid_count = 44
-linear_count = 622
+linear_count = 633
 arc_count = 15
 cutting_length_mm = 923.583
 rapid_length_mm = 231.628
@@ -1017,113 +1017,113 @@ bbox_min = [-17.0, -15.0, 0.0]
 bbox_max = [15.0, 15.0, 13.0]
 moves_hash = "1105b2a8f66f73cd"
 span_count = 72
-spans_hash = "4c738e3d3886f8fc"
-gcode_hash = "8f62f8ce17e5aeb6"
+spans_hash = "ed504d7d2b6cb99c"
+gcode_hash = "94ec34b508a6145a"
 
 ["spiral_finish/fresh"]
 outcome = "ok"
-move_count = 406
+move_count = 407
 rapid_count = 54
-linear_count = 215
+linear_count = 216
 arc_count = 137
 cutting_length_mm = 1453.225
 rapid_length_mm = 770.262
 bbox_min = [-18.1307, -18.1642, -2.9133]
 bbox_max = [18.1048, 18.1621, 13.0]
-moves_hash = "bfc4b586286e3afd"
+moves_hash = "6b0ab8ee9513b41f"
 span_count = 216
-spans_hash = "fcbedbfce3ad343d"
-gcode_hash = "35ebeb01dbd7d70a"
+spans_hash = "e314bebcc5e69c16"
+gcode_hash = "6739410872a28810"
 
 ["spiral_finish/outside_in"]
 outcome = "ok"
-move_count = 416
+move_count = 414
 rapid_count = 54
-linear_count = 222
+linear_count = 220
 arc_count = 140
-cutting_length_mm = 1461.313
+cutting_length_mm = 1463.064
 rapid_length_mm = 762.328
 bbox_min = [-18.1307, -18.1642, -2.9133]
 bbox_max = [18.1048, 18.1621, 13.0]
-moves_hash = "4348a4d9a6c632ce"
+moves_hash = "edb3713f1598c134"
 span_count = 220
-spans_hash = "31f34f9d8fc4ca50"
-gcode_hash = "f88e2aa19ee50798"
+spans_hash = "2fc65bfa4bb84d5b"
+gcode_hash = "a400ba8e38d0c107"
 
 ["spiral_finish/regions"]
 outcome = "ok"
-move_count = 229
-rapid_count = 100
-linear_count = 87
-arc_count = 42
-cutting_length_mm = 529.371
-rapid_length_mm = 588.83
+move_count = 240
+rapid_count = 101
+linear_count = 96
+arc_count = 43
+cutting_length_mm = 550.26
+rapid_length_mm = 584.327
 bbox_min = [-12.9732, -10.0811, 0.0]
 bbox_max = [5.4258, 10.6608, 13.0]
-moves_hash = "ea814f5dc901c93e"
-span_count = 133
-spans_hash = "bd92f81cb7b8533e"
-gcode_hash = "0c4e705248551a26"
+moves_hash = "4da5353af0c5bc7d"
+span_count = 129
+spans_hash = "d1dbf18c268553e4"
+gcode_hash = "0171274436e5b5fb"
 
 ["steep_shallow/fresh"]
 outcome = "ok"
-move_count = 1587
+move_count = 1591
 rapid_count = 159
-linear_count = 1374
-arc_count = 54
-cutting_length_mm = 2123.459
+linear_count = 1382
+arc_count = 50
+cutting_length_mm = 2121.88
 rapid_length_mm = 884.395
 bbox_min = [-18.175, -18.175, 0.0]
 bbox_max = [17.825, 17.825, 13.0]
-moves_hash = "339022f82dd23b8b"
-span_count = 225
-spans_hash = "b18cba3d316d043e"
-gcode_hash = "fbcdfeb62493984b"
+moves_hash = "1cc2a96e70a08e7f"
+span_count = 221
+spans_hash = "fb667b4b46bfd3b4"
+gcode_hash = "e7db0d8857c34d28"
 
 ["steep_shallow/rest"]
 outcome = "ok"
-move_count = 1717
+move_count = 1721
 rapid_count = 167
-linear_count = 1496
-arc_count = 54
-cutting_length_mm = 1885.444
+linear_count = 1504
+arc_count = 50
+cutting_length_mm = 1883.865
 rapid_length_mm = 1257.024
 bbox_min = [-18.175, -18.175, 0.0]
 bbox_max = [17.825, 17.825, 13.0]
-moves_hash = "035fb08dd62224cb"
-span_count = 231
-spans_hash = "1a03cc188665b9d2"
-gcode_hash = "8534d51ee7cdc05c"
+moves_hash = "9456dcb18db0175f"
+span_count = 227
+spans_hash = "1ff021e09a52b9dd"
+gcode_hash = "e74982a37c2fee09"
 
 ["steep_shallow/rest_hookup"]
 outcome = "ok"
-move_count = 1631
+move_count = 1634
 rapid_count = 106
-linear_count = 1473
-arc_count = 52
-cutting_length_mm = 1881.335
+linear_count = 1480
+arc_count = 48
+cutting_length_mm = 1879.387
 rapid_length_mm = 778.299
 bbox_min = [-18.175, -18.175, 0.0]
 bbox_max = [17.825, 17.825, 13.0]
-moves_hash = "74d06e5d27d95f4e"
-span_count = 208
-spans_hash = "97e1310eca9f6b26"
-gcode_hash = "2211f302db0defdc"
+moves_hash = "5e44fd950d0df84f"
+span_count = 204
+spans_hash = "c1c12df7ab8efe47"
+gcode_hash = "3cab10b087cc4f17"
 
 ["steep_shallow/rest_regions"]
 outcome = "ok"
 move_count = 993
 rapid_count = 205
 linear_count = 774
-arc_count = 14
+arc_count = 17
 cutting_length_mm = 902.687
 rapid_length_mm = 830.214
 bbox_min = [-14.0034, -12.5896, 0.0]
 bbox_max = [7.7362, 11.6802, 13.0]
 moves_hash = "e0ed492db4494dc7"
-span_count = 159
+span_count = 157
 spans_hash = "fcd839368f4c741b"
-gcode_hash = "f26dbc9ab1f8a499"
+gcode_hash = "4294a92e4c262697"
 
 ["trace/fresh"]
 outcome = "ok"
