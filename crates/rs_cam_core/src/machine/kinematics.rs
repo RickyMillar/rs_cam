@@ -16,6 +16,15 @@
 //! per-toolpath time estimate from the `Toolpath` IR. The integrator
 //! is deliberately conservative for v1:
 //!
+//! * The integrator is a planner with look-ahead (P48, 2026-11-22). A
+//!   backward pass and a forward pass lower the junction speeds until
+//!   every move can reach its exit speed from its entry speed inside its
+//!   own length ([`plan_junction_speeds`]). Then one trapezoid per move
+//!   gives the time. The planner looks ahead over the whole program. A
+//!   real controller has a block buffer of finite size, so it can run
+//!   slower on a path of many short moves. Before P48 the walk had no
+//!   such pass and a higher feed gave a longer time on short moves with
+//!   sharp corners.
 //! * Junction velocity uses GRBL's junction-deviation cornering model
 //!   (`v = √(accel · R)`, `R = δ·sin(θ/2)/(1−sin(θ/2))`, δ = `$11`), so
 //!   the predicted feeds and cycle time match the real GRBL planner;
@@ -64,8 +73,8 @@
 //! every built-in preset integrate byte-identically.
 //!
 //! Refinements (jerk-limited S-curve integrator, junction velocity
-//! derived from path curvature, look-ahead planner emulation) can
-//! land in follow-up findings once F-034's predictions are
+//! derived from path curvature, a finite block buffer for the planner)
+//! can land in follow-up findings once F-034's predictions are
 //! ground-truthed against real-machine measurements.
 //!
 //! The feature is **purely additive**. Presence or absence of
@@ -848,9 +857,10 @@ pub struct LinkKinematics {
 /// the machine's `max_feed_mm_min` cap, and the rapid-move feed used
 /// for `MoveType::Rapid`.
 ///
-/// The integrator walks the move list pairwise so each segment can
-/// see its junction velocity with the previous and next move. For
-/// each move the time is the standard trapezoidal-profile integral:
+/// The integrator plans the junction velocity of every move pair over
+/// the whole move list (the corner limit, then the reachability pass of
+/// [`plan_junction_speeds`]). For each move the time is the standard
+/// trapezoidal-profile integral:
 ///
 /// 1. accelerate from `v_in` toward the move's cruise ceiling at
 ///    [`MachineKinematics::effective_accel`] for that direction,
@@ -1133,10 +1143,82 @@ fn digest_moves(
     digests
 }
 
-/// EDG-07 — the one junction walk. Walks the digests pairwise, solves each
-/// move's trapezoid at [`solve_move`], and hands the caller the digest, the
-/// solution and the junction velocities in and out. The first move starts
-/// at rest and the last move ends at rest.
+/// The reachability pass of the planner (P48, 2026-11-22). `speeds` holds
+/// the limit of every junction: `speeds[i]` is the speed into move `i` and
+/// `speeds[i + 1]` the speed out of it, so a path of `n` moves has `n + 1`
+/// entries. `ramp(i)` gives the `(length, accel)` of move `i`.
+///
+/// The function lowers each junction speed until every move can reach its
+/// exit speed from its entry speed inside its own length:
+///
+/// 1. Backward: `v[i] <= sqrt(v[i + 1]^2 + 2 a L)`. A move can brake to its
+///    exit speed.
+/// 2. Forward: `v[i + 1] <= sqrt(v[i]^2 + 2 a L)`. A move can accelerate to
+///    its exit speed.
+///
+/// It only lowers a speed. A junction that is reachable keeps its exact
+/// value. These are the two passes of the GRBL planner
+/// (`planner_recalculate`).
+///
+/// Assumption: the planner looks ahead over the whole program. A real
+/// controller holds a block buffer of finite size and plans only the
+/// blocks in it. On a path of many short moves the controller can thus
+/// run slower than this function says.
+///
+/// `pub(crate)` so [`crate::machine::kinematic_utilization`] plans its
+/// junctions with the same function. Do not write a second copy.
+pub(crate) fn plan_junction_speeds(
+    mut speeds: Vec<f64>,
+    ramp: impl Fn(usize) -> (f64, f64),
+) -> Vec<f64> {
+    let n = speeds.len().saturating_sub(1);
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "i < n and `speeds.len()` is n + 1, so i + 1 is in bounds."
+    )]
+    {
+        for i in (0..n).rev() {
+            let (length, accel) = ramp(i);
+            let reach = (speeds[i + 1] * speeds[i + 1] + 2.0 * accel * length)
+                .max(0.0)
+                .sqrt();
+            if reach < speeds[i] {
+                speeds[i] = reach;
+            }
+        }
+        for i in 0..n {
+            let (length, accel) = ramp(i);
+            let reach = (speeds[i] * speeds[i] + 2.0 * accel * length)
+                .max(0.0)
+                .sqrt();
+            if reach < speeds[i + 1] {
+                speeds[i + 1] = reach;
+            }
+        }
+    }
+    speeds
+}
+
+/// EDG-07 — the one junction walk. It is a GRBL-style planner over the
+/// whole move list:
+///
+/// 1. It computes the corner limit of every junction
+///    ([`junction_velocity`]). The first move starts at rest and the last
+///    move ends at rest.
+/// 2. It lowers the junction speeds until every move can reach its exit
+///    speed inside its length ([`plan_junction_speeds`]).
+/// 3. It solves each move's trapezoid at [`solve_move`] and hands the
+///    caller the digest, the solution and the junction velocities in and
+///    out.
+///
+/// Before P48 (2026-11-22) the walk had no step 2. A short move before a
+/// sharp corner then entered at the full feed, and its time was not
+/// physical: a higher commanded feed gave a longer cycle time.
+///
+/// Assumption: the planner looks ahead over the whole program. A real
+/// controller has a block buffer of finite size, so it can run slower on a
+/// path of many short moves. The walk holds one `Vec<f64>` of junction
+/// speeds (one more than the number of moves).
 ///
 /// The junction limiter sees each block's CEILING (command ∧ per-axis
 /// rate), which is what GRBL calls the block's nominal speed — see the
@@ -1149,40 +1231,36 @@ fn walk_junctions(
     kinematics: &MachineKinematics,
     mut visit: impl FnMut(&MoveDigest, &MoveSolution, f64, f64),
 ) {
-    // Junction velocity entering move i — first move starts at rest.
-    let mut v_in = 0.0;
-    let n = digests.len();
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "i bounded by digests.len(); i+1 guarded by `i + 1 < n`."
-    )]
-    for i in 0..n {
-        let v_cmd = digests[i].v_cmd_mm_s;
-        // Junction with the next move. Last move ends at rest.
-        let v_out = if i + 1 < n {
-            junction_velocity(
-                &digests[i].dir_end,
-                &digests[i + 1].dir_start,
-                digests[i].v_ceiling_mm_s,
-                digests[i + 1].v_ceiling_mm_s,
-                digests[i].accel.min(digests[i + 1].accel),
+    if digests.is_empty() {
+        return;
+    }
+    // The corner limit of every junction. The first move starts at rest and
+    // the last move ends at rest.
+    let mut limits: Vec<f64> = Vec::with_capacity(digests.len() + 1);
+    limits.push(0.0);
+    for pair in digests.windows(2) {
+        if let [d, next] = pair {
+            limits.push(junction_velocity(
+                &d.dir_end,
+                &next.dir_start,
+                d.v_ceiling_mm_s,
+                next.v_ceiling_mm_s,
+                d.accel.min(next.accel),
                 kinematics.junction_deviation_mm,
                 kinematics.max_junction_velocity_mm_min,
-                digests[i].is_rapid || digests[i + 1].is_rapid,
-            )
-        } else {
-            0.0
-        };
-        let solution = solve_move(
-            digests[i].length,
-            &digests[i].dir,
-            v_in,
-            v_out,
-            v_cmd,
-            kinematics,
-        );
-        visit(&digests[i], &solution, v_in, v_out);
-        v_in = v_out;
+                d.is_rapid || next.is_rapid,
+            ));
+        }
+    }
+    limits.push(0.0);
+    let speeds = plan_junction_speeds(limits, |i| {
+        digests.get(i).map_or((0.0, 0.0), |d| (d.length, d.accel))
+    });
+    for (d, ends) in digests.iter().zip(speeds.windows(2)) {
+        if let [v_in, v_out] = *ends {
+            let solution = solve_move(d.length, &d.dir, v_in, v_out, d.v_cmd_mm_s, kinematics);
+            visit(d, &solution, v_in, v_out);
+        }
     }
 }
 
@@ -1335,7 +1413,7 @@ pub type PredictedFeedMap = BTreeMap<(crate::ids::ToolpathId, usize), f64>;
 /// F-035 — Compute the per-move predicted achieved feed (mm/min) for a
 /// single toolpath under the given kinematics limits.
 ///
-/// Walks the same pairwise integrator F-034's [`compute_cycle_time`]
+/// Walks the same planner F-034's [`compute_cycle_time`]
 /// uses, but instead of accumulating time, records the *peak velocity*
 /// reached on each non-degenerate move. The peak velocity is the
 /// trapezoidal/triangular profile's cruise speed — for long moves
@@ -1664,7 +1742,7 @@ pub(crate) fn move_end_tangents(
 /// integrators read. Do not reimplement it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Shared integrator helper: the corner geometry genuinely needs both directions, both commanded feeds, corner accel, δ, the optional clamp, and the rapid flag. Bundling them into a struct would only obscure the call sites in the two pairwise integrators above."
+    reason = "Shared integrator helper: the corner geometry genuinely needs both directions, both commanded feeds, corner accel, δ, the optional clamp, and the rapid flag. Bundling them into a struct would only obscure the call sites in the two junction walks (`walk_junctions` and `kinematic_utilization::analyse_toolpath`)."
 )]
 pub fn junction_velocity(
     dir_in: &[f64; 3],
@@ -2558,5 +2636,161 @@ $130=845.000\n$131=850.000\n$132=95.000\n";
             with_descend < without_descend,
             "descend_rapid_to should shorten the link: {with_descend} vs {without_descend}"
         );
+    }
+
+    /// The machine of the planner tests: the per-axis acceleration, the
+    /// per-axis rates and the junction deviation of the P48 reproduction
+    /// (2026-11-22). With them the old walk gave 17.10 s at F3000 and
+    /// 25.02 s at F8000 on the zigzag below, the times that `nc-time`
+    /// printed for the `shapeoko_pro_xxl_scylla` library profile. The
+    /// integrator reads only the per-axis acceleration; the scalar is the
+    /// fallback and no move of these tests reads it.
+    fn fast_router() -> MachineKinematics {
+        MachineKinematics {
+            acceleration_mm_s2: 1200.0,
+            acceleration_xyz_mm_s2: Some([1200.0, 1200.0, 550.0]),
+            max_rate_xyz_mm_min: Some([15_000.0, 15_000.0, 2500.0]),
+            junction_deviation_mm: 0.1,
+            ..MachineKinematics::default()
+        }
+    }
+
+    /// 3000 moves of 0.2 mm in X. Z changes by 0.1 mm for each move and the
+    /// sign flips every 10 moves: a zigzag with 26.6 degree flanks.
+    fn short_segment_zigzag(feed_mm_min: f64) -> Toolpath {
+        let mut tp = Toolpath::new();
+        tp.rapid_to(P3::new(0.0, 0.0, 10.0));
+        let mut z = 10.0;
+        for k in 1..=3000_u32 {
+            let rising = ((k - 1) / 10) % 2 == 0;
+            z += if rising { 0.1 } else { -0.1 };
+            tp.feed_to(P3::new(f64::from(k) * 0.2, 0.0, z), feed_mm_min);
+        }
+        tp
+    }
+
+    /// P48, 2026-11-22: the walk had no reachability pass. A 0.2 mm move
+    /// before a sharp corner entered at the full feed and "slowed" to the
+    /// corner speed in a length too short for that. The time of that move
+    /// was not physical and it grew with the commanded feed: 17 s at
+    /// F3000, 25 s at F8000 on this path. A planner gives a time that does
+    /// not increase when the feed increases.
+    #[test]
+    fn a_higher_feed_never_gives_a_longer_cycle_time_on_a_zigzag() {
+        let k = fast_router();
+        let feeds = [1000.0, 2317.0, 3000.0, 5000.0, 8000.0];
+        let times: Vec<f64> = feeds
+            .iter()
+            .map(|&f| compute_cycle_time(&short_segment_zigzag(f), &k, 15_000.0, 15_000.0))
+            .collect();
+        for (pair, f) in times.windows(2).zip(feeds.windows(2)) {
+            assert!(
+                pair[1] <= pair[0] * (1.0 + 1e-9),
+                "F{} takes {:.4} s, F{} takes {:.4} s; all times {times:?}",
+                f[0],
+                pair[0],
+                f[1],
+                pair[1]
+            );
+        }
+    }
+
+    /// Every move of the walk can reach its exit speed from its entry
+    /// speed inside its length (`|v_out^2 - v_in^2| <= 2 a L`), and no move
+    /// costs more than its length at its lower end speed.
+    #[test]
+    fn every_move_of_the_walk_reaches_its_exit_speed_inside_its_length() {
+        let k = fast_router();
+        let tp = short_segment_zigzag(8000.0);
+        let digests = digest_moves(&tp, &k, 15_000.0 / 60.0, 15_000.0 / 60.0);
+        let mut moves = 0_usize;
+        walk_junctions(&digests, &k, |d, solution, v_in, v_out| {
+            moves += 1;
+            let budget = 2.0 * d.accel * d.length;
+            let need = (v_out * v_out - v_in * v_in).abs();
+            assert!(
+                need <= budget * (1.0 + 1e-9),
+                "move {}: {v_in:.3} -> {v_out:.3} mm/s needs {need:.3}, 2aL is {budget:.3}",
+                d.source_index
+            );
+            let low = v_in.min(v_out);
+            if low > 0.0 {
+                assert!(
+                    solution.time_s <= d.length / low * (1.0 + 1e-9),
+                    "move {}: {:.6} s is more than its length at {low:.3} mm/s",
+                    d.source_index,
+                    solution.time_s
+                );
+            }
+        });
+        assert_eq!(moves, 3000);
+    }
+
+    /// One short move between a fast junction and a stop. The move before
+    /// it is long and straight, so the corner limit of their junction is
+    /// the full feed. The planner lowers that junction to the speed from
+    /// which 0.2 mm can stop, and the long move pays for the brake.
+    #[test]
+    fn a_short_move_before_a_stop_lowers_the_junction_before_it() {
+        let k = fast_router();
+        let mut tp = Toolpath::new();
+        tp.rapid_to(P3::new(0.0, 0.0, 0.0));
+        tp.feed_to(P3::new(100.0, 0.0, 0.0), 8000.0);
+        tp.feed_to(P3::new(100.2, 0.0, 0.0), 8000.0);
+        let digests = digest_moves(&tp, &k, 15_000.0 / 60.0, 15_000.0 / 60.0);
+        let mut ends = Vec::new();
+        walk_junctions(&digests, &k, |d, solution, v_in, v_out| {
+            ends.push((d.accel, d.length, v_in, v_out, solution.time_s));
+        });
+        assert_eq!(ends.len(), 2);
+        let (accel, length, v_in, v_out, time_s) = ends[1];
+        let stop_speed = (2.0 * accel * length).sqrt();
+        assert!(
+            (v_in - stop_speed).abs() < 1e-9,
+            "entry {v_in:.6} mm/s, 0.2 mm stops from {stop_speed:.6} mm/s"
+        );
+        assert!(v_out.abs() < 1e-12, "the program ends at rest: {v_out}");
+        assert!(
+            (ends[0].3 - v_in).abs() < 1e-12,
+            "one junction, one speed: out {} in {v_in}",
+            ends[0].3
+        );
+        // A constant brake from `stop_speed` to rest.
+        let want = stop_speed / accel;
+        assert!(
+            (time_s - want).abs() < 1e-9,
+            "brake time {time_s:.6} s, v / a is {want:.6} s"
+        );
+    }
+
+    /// One planner, two readers: the utilization instrument plans its
+    /// junctions with [`plan_junction_speeds`] too, so its achieved feed of
+    /// each move is the predicted feed of that move.
+    #[test]
+    fn the_utilization_instrument_reads_the_planned_junction_speeds() {
+        let k = fast_router();
+        let tp = short_segment_zigzag(8000.0);
+        let predicted = predicted_feeds_for_toolpath(&tp, &k, 15_000.0, 15_000.0);
+        let report = crate::machine::kinematic_utilization::analyse_toolpath(
+            &tp,
+            crate::ids::ToolpathId::from_raw(1),
+            &k,
+            15_000.0,
+            15_000.0,
+            0.0,
+        );
+        assert_eq!(report.moves.len(), 3000);
+        for m in &report.moves {
+            let want = predicted
+                .get(&m.move_index)
+                .copied()
+                .expect("the feed map has every digested move");
+            assert!(
+                (m.achieved_mm_min - want).abs() <= want * 1e-12,
+                "move {}: the instrument reads {} mm/min, the feed map {want}",
+                m.move_index,
+                m.achieved_mm_min
+            );
+        }
     }
 }

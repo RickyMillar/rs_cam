@@ -22,7 +22,9 @@ principal type is `MachineProfile` in `mod.rs`.
   head (`HeadFit::fixed`); the shoe enters only the checks, at the resolved gap (`compute::shoe`).
 - The cycle time and the predicted feed come from ONE pass: `digest_moves`
   then `walk_junctions`, over the one physics site `solve_move`. Do not add a
-  second digest loop or a second junction walk (EDG-07).
+  second digest loop or a second junction walk (EDG-07). P48: `plan_junction_speeds` is the
+  one reachability pass (backward, then forward; it only lowers a speed); `walk_junctions` and
+  `kinematic_utilization::analyse_toolpath` both call it. Without it a higher feed gave a longer time.
 - A junction reads each move's end tangent (`move_end_tangents`; an arc's own tangent, a helix's
   with its slope), never an arc's chord.
 - `MachineProfile::link_kinematics` is the one link-envelope builder. A machine edit compares it

@@ -580,7 +580,8 @@ pub fn analyse_toolpath(
         });
     }
 
-    // Stage 2 — walk the list pairwise, exactly as the integrator does.
+    // Stage 2 — plan the junction speeds and solve each move, exactly as
+    // the integrator does.
     let n = digests.len();
     let mut moves: Vec<MoveUtilization> = Vec::with_capacity(n);
     let mut fed_moves = 0_usize;
@@ -598,11 +599,13 @@ pub fn analyse_toolpath(
     let mut worst_plunge: Option<WorstPlunge> = None;
     let mut ramp_population = 0_usize;
     let mut worst_ramp: Option<WorstRamp> = None;
-    let mut v_in_mm_s = 0.0_f64;
-
-    for (i, d) in digests.iter().enumerate() {
-        let v_out_mm_s = match digests.get(i + 1) {
-            Some(next) => junction_velocity(
+    // The junction speeds, planned as the integrator plans them (P48): the
+    // corner limit of each junction, then the one reachability pass.
+    let mut limits: Vec<f64> = Vec::with_capacity(n + 1);
+    limits.push(0.0);
+    for pair in digests.windows(2) {
+        if let [d, next] = pair {
+            limits.push(junction_velocity(
                 &d.dir_end,
                 &next.dir_start,
                 d.v_ceiling_mm_s,
@@ -611,9 +614,17 @@ pub fn analyse_toolpath(
                 kinematics.junction_deviation_mm,
                 kinematics.max_junction_velocity_mm_min,
                 d.is_rapid || next.is_rapid,
-            ),
-            None => 0.0,
-        };
+            ));
+        }
+    }
+    limits.push(0.0);
+    let speeds = crate::machine::kinematics::plan_junction_speeds(limits, |i| {
+        digests.get(i).map_or((0.0, 0.0), |d| (d.length, d.accel))
+    });
+
+    for (i, d) in digests.iter().enumerate() {
+        let v_in_mm_s = speeds.get(i).copied().unwrap_or(0.0);
+        let v_out_mm_s = speeds.get(i + 1).copied().unwrap_or(0.0);
         let solved = move_kinematics(
             d.length,
             &d.dir,
@@ -715,7 +726,6 @@ pub fn analyse_toolpath(
             v_out_mm_min: v_out_mm_s * 60.0,
             is_rapid: d.is_rapid,
         });
-        v_in_mm_s = v_out_mm_s;
     }
 
     // Stage 3 — the aggregates. An empty population stays absent.
