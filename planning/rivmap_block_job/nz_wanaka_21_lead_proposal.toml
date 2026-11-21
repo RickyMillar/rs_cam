@@ -4943,7 +4943,7 @@ mode = "auto"
 
 [setups.toolpaths.boundary]
 enabled = true
-containment = "inside"
+containment = "center"
 offset = 0.0
 
 [setups.toolpaths.boundary.source.selection]

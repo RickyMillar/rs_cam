@@ -1,0 +1,6 @@
+op done ramp entries run up to 6430 mm/min, the stated ramp feed is 6447 mm/min 180
+op done Engrave day labels V60 400
+op done Front bulk rough 18 mm 23187
+op done Front 3D rough 80523
+op done Front scallop finish 527551
+fed pieces 529036 ops ['ramp entries run up to 6430 mm/min, the stated ramp feed is 6447 mm/min', 'Engrave day labels V60', 'Front bulk rough 18 mm', 'Front 3D rough', 'Front scallop finish', 'Outline profile with tabs']

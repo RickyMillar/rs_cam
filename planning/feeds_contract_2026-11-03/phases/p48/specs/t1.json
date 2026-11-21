@@ -1,0 +1,2 @@
+[{"id": 30, "name": "Front scallop R3", "tool_id": 7, "scallop_height": 0.1, "feed": null},
+ {"id": 23, "name": "Front scallop finish", "tool_id": 4, "scallop_height": 0.1, "feed": [2317.0, 240.0, 18000], "tier": 1, "ladder": [7, 4]}]

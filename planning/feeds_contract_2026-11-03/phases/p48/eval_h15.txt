@@ -1,0 +1,13 @@
+fed pieces 389103
+after op 0 'Front scallop': relief nodes 2483776
+   left over the relief: mean 0.087, p50 0.058, p90 0.202, p99 0.461, max 2.723 mm; under the relief (gouge) min -0.619
+      area left > 0.05 mm:    53841.4 mm2 ( 54.2 %)
+      area left > 0.10 mm:    31810.6 mm2 ( 32.0 %)
+      area left > 0.20 mm:    10178.8 mm2 ( 10.2 %)
+      area left > 0.50 mm:      785.6 mm2 (  0.8 %)
+      area left > 1.00 mm:       89.7 mm2 (  0.1 %)
+      area left > 2.00 mm:        1.4 mm2 (  0.0 %)
+      area left > 3.00 mm:        0.0 mm2 (  0.0 %)
+      volume left: 8.7 cm3; gouge > 0.05 mm: 25.4 mm2
+ideal R1: p50 0.000 p90 0.078 p99 0.280; area > 0.05 14.8 %, > 0.1 7.6 %, > 0.2 2.3 %, > 0.5 0.21 %
+left above the tool limit: p50 0.041 p90 0.150 p99 0.315; area > 0.1 22.9 %, > 0.2 4.6 %, > 0.5 0.24 %

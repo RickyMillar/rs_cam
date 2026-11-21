@@ -1,0 +1,12 @@
+after op 0 'Front pencil': relief nodes 2483776
+   left over the relief: mean 0.068, p50 0.043, p90 0.163, p99 0.389, max 2.743 mm; under the relief (gouge) min -1.155
+      area left > 0.05 mm:    44928.8 mm2 ( 45.2 %)
+      area left > 0.10 mm:    21421.7 mm2 ( 21.6 %)
+      area left > 0.20 mm:     6464.3 mm2 (  6.5 %)
+      area left > 0.50 mm:      468.9 mm2 (  0.5 %)
+      area left > 1.00 mm:       52.8 mm2 (  0.1 %)
+      area left > 2.00 mm:        1.6 mm2 (  0.0 %)
+      area left > 3.00 mm:        0.0 mm2 (  0.0 %)
+      volume left: 6.8 cm3; gouge > 0.05 mm: 28.3 mm2
+ideal R1: p50 0.000 p90 0.078 p99 0.280; area > 0.05 14.8 %, > 0.1 7.6 %, > 0.2 2.3 %, > 0.5 0.21 %
+left above the tool limit: p50 0.030 p90 0.105 p99 0.232; area > 0.1 11.3 %, > 0.2 1.7 %, > 0.5 0.06 %

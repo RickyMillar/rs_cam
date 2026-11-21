@@ -1,0 +1,32 @@
+[
+ {
+  "id": 31,
+  "name": "Front pencil V20",
+  "tool_id": 1,
+  "kind": "pencil",
+  "params": {
+   "bitangency_angle": 160.0,
+   "min_cut_length": 4.0,
+   "hookup_distance": 5.0,
+   "num_offset_passes": 1,
+   "offset_stepover": 0.3,
+   "sampling": 0.2,
+   "stock_to_leave": 0.0,
+   "min_valley_depth": 0.3,
+   "bisector_strength": 1.0,
+   "reference_tool_diameter": 2.0,
+   "detector": "rest_depth",
+   "valley_saliency": 0.15,
+   "curvature_smoothing": 4,
+   "rest_cell_mm": 0.2,
+   "route_width_factor": 2.0,
+   "reference_tool_id": 4,
+   "feed_rate": 2286.0,
+   "plunge_rate": 381.0,
+   "spindle_rpm": 18000
+  },
+  "extra": {
+   "containment": "center"
+  }
+ }
+]

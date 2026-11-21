@@ -1,0 +1,30 @@
+after op 2 'Front bulk rough 18 mm': relief nodes 2483776
+   left over the relief: mean 2.161, p50 1.898, p90 4.022, p99 5.042, max 11.675 mm; under the relief (gouge) min -0.000
+      area left > 0.05 mm:    98922.1 mm2 ( 99.6 %)
+      area left > 0.10 mm:    98824.1 mm2 ( 99.5 %)
+      area left > 0.20 mm:    98579.0 mm2 ( 99.2 %)
+      area left > 0.50 mm:    98050.8 mm2 ( 98.7 %)
+      area left > 1.00 mm:    80774.8 mm2 ( 81.3 %)
+      area left > 2.00 mm:    47040.2 mm2 ( 47.3 %)
+      area left > 3.00 mm:    25209.6 mm2 ( 25.4 %)
+      volume left: 214.7 cm3; gouge > 0.05 mm: 0.0 mm2
+after op 3 'Front 3D rough': relief nodes 2483776
+   left over the relief: mean 1.273, p50 1.056, p90 2.319, p99 3.461, max 10.658 mm; under the relief (gouge) min -0.000
+      area left > 0.05 mm:    98922.1 mm2 ( 99.6 %)
+      area left > 0.10 mm:    98824.0 mm2 ( 99.5 %)
+      area left > 0.20 mm:    98578.9 mm2 ( 99.2 %)
+      area left > 0.50 mm:    97017.2 mm2 ( 97.7 %)
+      area left > 1.00 mm:    52870.0 mm2 ( 53.2 %)
+      area left > 2.00 mm:    16991.6 mm2 ( 17.1 %)
+      area left > 3.00 mm:     2940.2 mm2 (  3.0 %)
+      volume left: 126.5 cm3; gouge > 0.05 mm: 0.0 mm2
+after op 4 'Front scallop finish': relief nodes 2483776
+   left over the relief: mean 0.090, p50 0.046, p90 0.183, p99 1.043, max 4.092 mm; under the relief (gouge) min -0.707
+      area left > 0.05 mm:    46978.6 mm2 ( 47.3 %)
+      area left > 0.10 mm:    23785.0 mm2 ( 23.9 %)
+      area left > 0.20 mm:     8562.7 mm2 (  8.6 %)
+      area left > 0.50 mm:     2262.9 mm2 (  2.3 %)
+      area left > 1.00 mm:     1098.4 mm2 (  1.1 %)
+      area left > 2.00 mm:      219.5 mm2 (  0.2 %)
+      area left > 3.00 mm:       16.4 mm2 (  0.0 %)
+      volume left: 8.9 cm3; gouge > 0.05 mm: 17.0 mm2
