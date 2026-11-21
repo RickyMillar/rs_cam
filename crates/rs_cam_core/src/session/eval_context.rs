@@ -148,6 +148,18 @@ impl SetupEvalContext {
         ctx
     }
 
+    /// P47: whether this setup inverts Z. Generation hands
+    /// [`Self::local_to_global`] to the op as its setup transform, and the
+    /// op reads the flip from it (`ExecutionContext::z_flipped`); this is
+    /// the same read by the one rule `SetupTransformInfo::is_z_flipped`. A
+    /// check that runs before generation reads the frame here.
+    #[must_use]
+    pub fn z_flipped(&self) -> bool {
+        self.local_to_global
+            .as_ref()
+            .is_some_and(SetupTransformInfo::is_z_flipped)
+    }
+
     /// THE height context of a toolpath in this setup. `model_bbox` is the
     /// model box in this setup's frame (`None` when the toolpath binds no
     /// mesh). P3.1: `pub(crate)`; a surface outside the crate reads

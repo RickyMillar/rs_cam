@@ -634,18 +634,18 @@ fn stale_default_adapter_carries_fix() {
     use crate::compute::validate::{StaleDefault, StaleDefaultRule};
 
     let defects = vec![StaleDefault {
-        rule_id: StaleDefaultRule::ProjectCurveNegativeDepth,
+        rule_id: StaleDefaultRule::TaperedBallPlungePreFix2,
         toolpath_id: ToolpathId::from_raw(12),
-        toolpath_name: "Rivers (back) (copy)".to_owned(),
-        title: "Project-curve depth is negative".to_owned(),
-        detail: "depth is -2.0".to_owned(),
-        new_value: 2.0,
-        current_value: -2.0,
+        toolpath_name: "Finish".to_owned(),
+        title: "Plunge rate is too fast".to_owned(),
+        detail: "plunge is 750".to_owned(),
+        new_value: Some(150.0),
+        current_value: 750.0,
     }];
     let diags = adapters::from_stale_default::diagnostics_from_stale_defaults(&defects);
     assert_eq!(diags.len(), 1);
     let d = &diags[0];
-    assert_eq!(d.id.as_str(), ids::STALE_PROJECT_CURVE_NEGATIVE_DEPTH);
+    assert_eq!(d.id.as_str(), ids::STALE_TAPERED_BALL_PLUNGE);
     assert_eq!(d.severity, Severity::Caution);
     assert_eq!(d.category, Category::Safety);
     match &d.fix {
@@ -654,12 +654,35 @@ fn stale_default_adapter_carries_fix() {
             toolpath_id,
             new_value,
         }) => {
-            assert_eq!(rule_id, "project_curve_negative_depth");
+            assert_eq!(rule_id, "tapered_ball_plunge_pre_fix2");
             assert_eq!(*toolpath_id, ToolpathId::from_raw(12));
-            assert!((new_value - 2.0).abs() < 1e-9);
+            assert!((new_value - 150.0).abs() < 1e-9);
         }
         other => panic!("expected ApplyStaleDefault fix, got {other:?}"),
     }
+}
+
+/// P47: a finding with no new value (the Project Curve tip rule) is a
+/// warning with no fix.
+#[test]
+fn stale_default_adapter_gives_no_fix_to_a_finding_with_no_new_value_p47() {
+    use crate::compute::validate::{StaleDefault, StaleDefaultRule};
+
+    let defects = vec![StaleDefault {
+        rule_id: StaleDefaultRule::ProjectCurveTipAboveSurface,
+        toolpath_id: ToolpathId::from_raw(12),
+        toolpath_name: "Rivers".to_owned(),
+        title: "Project Curve tip is above the surface".to_owned(),
+        detail: "the tip is 2 mm above".to_owned(),
+        new_value: None,
+        current_value: -2.0,
+    }];
+    let diags = adapters::from_stale_default::diagnostics_from_stale_defaults(&defects);
+    assert_eq!(diags.len(), 1);
+    let d = &diags[0];
+    assert_eq!(d.id.as_str(), ids::STALE_PROJECT_CURVE_TIP_ABOVE_SURFACE);
+    assert_eq!(d.severity, Severity::Caution);
+    assert_eq!(d.fix, None);
 }
 
 // ── feeds heuristic hints ───────────────────────────────────────────

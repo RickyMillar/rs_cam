@@ -571,7 +571,7 @@ diag_ids! {
     pub const STALE_DROP_CUTTER_MIN_Z: &str = "stale.drop_cutter_min_z" => warn(Danger::Part);
     pub const STALE_TAPERED_BALL_PLUNGE: &str = "stale.tapered_ball_plunge" => warn(Danger::Tool);
     pub const STALE_WOOD_ADAPTIVE_STEPOVER: &str = "stale.wood_adaptive_stepover" => warn(Danger::Part);
-    pub const STALE_PROJECT_CURVE_NEGATIVE_DEPTH: &str = "stale.project_curve_negative_depth" => warn(Danger::Part);
+    pub const STALE_PROJECT_CURVE_TIP_ABOVE_SURFACE: &str = "stale.project_curve_tip_above_surface" => warn(Danger::Part);
 
     // ── Op-precondition rules (F-015) ────────────────────────────────────
     //

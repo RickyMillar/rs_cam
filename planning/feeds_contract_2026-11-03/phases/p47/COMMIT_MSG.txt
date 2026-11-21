@@ -1,0 +1,77 @@
+core: P47: the Project Curve depth warning reads the sign rule of the op and has no auto-fix
+
+Operator ruling 2026-11-22 ("let's fix the warning"); lead ruling: choice (a) of
+P46 decision D-1. Note:
+planning/feeds_contract_2026-11-03/phases/P47_PROJECT_CURVE_DEPTH_FINDING_2026-11-22.md
+
+What changes
+- `compute::validate::check_project_curve_tip` calls
+  `ops::project_curve::tip_depth_into_material_mm` (the function the kernel emits
+  its Z by) with the direction of the op and the Z flip of its setup. The finding
+  fires only when the value is under 0: the tip is above the surface that it
+  rides on. The old condition read `depth < 0` alone. It was false for "from
+  below" on a setup that is not flipped, where a negative depth is the cut.
+- The text states the tip position in mm, the signed depth into the material, the
+  stored depth, the direction and the frame. The row "from below, setup not
+  flipped" states that the value is a lower bound and names both cases (a thin
+  model: the tip is in the air; a thick model: the tip is in the model).
+- The sign-flip auto-fix is deleted. On ids 11 and 28 of the Wanaka proposal it
+  put the tip 8 mm lower, 4 mm into the surface model. The finding stays a
+  warning; no job is refused.
+- `validate_one_toolpath` takes `setup: &SetupEvalContext`, the setup context
+  that generation builds. `SetupEvalContext::z_flipped` reads the flip by the one
+  rule `SetupTransformInfo::is_z_flipped`. `ProjectSession::
+  setup_context_of_toolpath` builds the context. The three callers (session, GUI
+  panel, viz test) and `validate_stale_defaults` pass the setup of the toolpath.
+- The hint of the `GeneratedEmpty` verdict does not name a sign-flip fix.
+  Comments that P29-9 9b made false are corrected (`project_curve_depth_sign.rs`,
+  `curve_engrave.rs`, `project_curve_chaining.rs`); no assertion changed.
+- Tests, each seen red with its hunk reverted alone (`p47/red.sh`,
+  `p47/red_proofs.txt`): the finding fires in each of the four frame rows where
+  the rule puts the tip in air and is silent where the rule says it cuts, through
+  `validate_stale_defaults` and `diagnose_toolpath` with a real `FaceUp::Bottom`
+  setup; a negative stored depth that cuts has no finding; the finding carries no
+  auto-fix.
+
+Measured (release CLI)
+- Motion: rivmap100, and setups "1 Back" and "3 Front" of the Wanaka proposal,
+  keep their bytes. 0 collisions.
+- Wanaka proposal by the rule: id 11 -4.0 mm and id 28 -4.0 mm (the finding
+  stays, new text, no fix); id 15 +2.417820455 mm (the finding is gone).
+
+BREAK: `StaleDefaultRule::ProjectCurveNegativeDepth` is
+`ProjectCurveTipAboveSurface`. The rule id `project_curve_negative_depth` is
+`project_curve_tip_above_surface` (CLI `summary.json` `default_findings`, MCP
+project summary). The diagnostic id `stale.project_curve_negative_depth` is
+`stale.project_curve_tip_above_surface`. `StaleDefault::new_value` is
+`Option<f64>` and reads `null` on the wire for this rule; the diagnostic has no
+`fix`. `validate_one_toolpath` has a sixth argument. A negative Project Curve
+depth that cuts by the rule gives no warning; a positive depth from below on a
+setup that is not flipped gives one. No file format changes. No motion changes.
+
+--- paths to commit
+FEATURE_CATALOG.md
+crates/rs_cam_core/src/compute/execute/curve_engrave.rs
+crates/rs_cam_core/src/compute/execute/project_curve_chaining.rs
+crates/rs_cam_core/src/compute/validate.rs
+crates/rs_cam_core/src/diagnostics/adapters/from_stale_default.rs
+crates/rs_cam_core/src/diagnostics/ids.rs
+crates/rs_cam_core/src/diagnostics/presentation.rs
+crates/rs_cam_core/src/diagnostics/tests.rs
+crates/rs_cam_core/src/session/compute/diagnostics.rs
+crates/rs_cam_core/src/session/compute/toolpath_diagnostics.rs
+crates/rs_cam_core/src/session/eval_context.rs
+crates/rs_cam_core/src/session/mod.rs
+crates/rs_cam_core/tests/project_curve_depth_sign.rs
+crates/rs_cam_viz/src/ui/properties/mod.rs
+crates/rs_cam_viz/tests/ribbon_and_mcp_diagnostic_ids_n4.rs
+planning/feeds_contract_2026-11-03/phases/P47_PROJECT_CURVE_DEPTH_FINDING_2026-11-22.md
+planning/feeds_contract_2026-11-03/phases/p47/COMMIT_MSG.txt
+planning/feeds_contract_2026-11-03/phases/p47/finding_text.txt
+planning/feeds_contract_2026-11-03/phases/p47/gates.txt
+planning/feeds_contract_2026-11-03/phases/p47/gates_p47.sh
+planning/feeds_contract_2026-11-03/phases/p47/gates_viz.txt
+planning/feeds_contract_2026-11-03/phases/p47/motion_runs.txt
+planning/feeds_contract_2026-11-03/phases/p47/red.sh
+planning/feeds_contract_2026-11-03/phases/p47/red_proofs.txt
+planning/feeds_contract_2026-11-03/phases/p47/revert.py

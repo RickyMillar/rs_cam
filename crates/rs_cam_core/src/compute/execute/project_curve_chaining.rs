@@ -900,10 +900,10 @@ fn chained_junctions_survive_the_rapid_order_dressup() {
 /// the wrong surface. The adapter refuses to chain there — it emits the
 /// unchained path rather than geometry from two frames.
 ///
-/// (The session never reaches this: on a bottom-facing setup the runner
-/// reads a flipped frame from `ExecutionContext::z_flipped`, which takes the
-/// other arm. This context has no setup transform, so the frame is not
-/// flipped.)
+/// (On a bottom-facing setup the runner reads a flipped frame from
+/// `ExecutionContext::z_flipped`, which takes the other arm. This context
+/// has no setup transform, so the frame is not flipped; a session op from
+/// below on a setup that is not flipped takes this arm too, P47.)
 #[test]
 fn standalone_from_below_refuses_to_chain() {
     let mut cfg = project_curve_config(CANDIDATE_CHAIN_MM);

@@ -1877,10 +1877,10 @@ impl ProjectSession {
                 ),
                 offender_toolpath_ids: vec![*id],
                 fix_hint: "Check that the setup orientation, the stock position and the \
-                           model overlap. For a Project Curve, a positive depth goes into \
-                           the material, and a negative depth lifts the tool into the air. \
-                           The negative-depth check flags this before generation, and its \
-                           fix flips the sign."
+                           model overlap. For a Project Curve, the sign of the depth \
+                           depends on the direction and on the setup. When the tip is \
+                           above the surface model, a warning states the tip position \
+                           before generation."
                     .to_owned(),
                 evidence: VerdictEvidence {
                     move_index: None,

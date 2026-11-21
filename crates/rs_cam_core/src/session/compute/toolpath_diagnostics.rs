@@ -189,6 +189,7 @@ impl ProjectSession {
             &self.stock.material,
             &self.machine,
             self.stock_bbox().min.z,
+            &self.setup_context_of_toolpath(tc.id),
         );
         // Build the load report from the *supplied* trace so callers
         // can plug in viz-side traces. `build_tool_load_report`

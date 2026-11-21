@@ -1,0 +1,80 @@
+tree restored
+== hunk rule reverted
+thread 'compute::validate::tests::a_negative_stored_depth_that_cuts_has_no_finding_p47' (3332055) panicked at crates/rs_cam_core/src/compute/validate.rs:872:9:
+[StaleDefault { rule_id: ProjectCurveTipAboveSurface, toolpath_id: ToolpathId(0), toolpath_name: "PC", title: "Project Curve tip is above the surface", detail: "The tip is 2.418 mm above the bottom surface of the surface model. The depth into the material is -2.418 mm or more (stored depth -2.418 mm, direction From Below, the setup is not flipped). In a setup that is not flipped the tool comes from the top. Where the model is thinner than 2.418 mm, the tip is in the air above the model. Where the model is thicker, the tip is in the model.", new_value: None, current_value: -2.417820455 }]
+thread 'compute::validate::tests::the_tip_finding_fires_in_each_frame_where_the_rule_puts_the_tip_in_air_p47' (3332057) panicked at crates/rs_cam_core/src/compute/validate.rs:799:13:
+assertion `left == right` failed: FromBelow, flipped false, depth 2: []
+  left: 0
+thread 'compute::validate::tests::the_tip_finding_carries_no_auto_fix_p47' (3332056) panicked at crates/rs_cam_core/src/compute/validate.rs:891:13:
+assertion `left == right` failed: FromBelow, flipped false, depth 2
+  left: 0
+thread 'compute::validate::tests::the_tip_finding_is_silent_in_each_frame_where_the_rule_says_the_tip_cuts_p47' (3332058) panicked at crates/rs_cam_core/src/compute/validate.rs:848:13:
+FromBelow, flipped false, depth -2: [StaleDefault { rule_id: ProjectCurveTipAboveSurface, toolpath_id: ToolpathId(0), toolpath_name: "PC", title: "Project Curve tip is above the surface", detail: "The tip is 2.000 mm above the bottom surface of the surface model. The depth into the material is -2.000 mm or more (stored depth -2.000 mm, direction From Below, the setup is not flipped). In a setup that is not flipped the tool comes from the top. Where the model is thinner than 2.000 mm, the tip is in the air above the model. Where the model is thicker, the tip is in the model.", new_value: None, 
+
+test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 2881 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p rs_cam_core --lib`
+rc 101
+tree restored
+== hunk frame reverted
+thread 'compute::validate::tests::the_tip_finding_fires_in_each_frame_where_the_rule_puts_the_tip_in_air_p47' (3339242) panicked at crates/rs_cam_core/src/compute/validate.rs:816:17:
+FromAbove, flipped true, depth -2: no "the setup is flipped" in The tip is 2.000 mm above the surface model. The depth into the material is -2.000 mm (stored depth -2.000 mm, direction From Above, the setup is not flipped). The tip does not go into the surface. The tool cuts only the material that stands higher than the tip.
+thread 'compute::validate::tests::the_tip_finding_carries_no_auto_fix_p47' (3339241) panicked at crates/rs_cam_core/src/compute/validate.rs:891:13:
+assertion `left == right` failed: FromBelow, flipped true, depth -2
+  left: 0
+thread 'compute::validate::tests::the_tip_finding_is_silent_in_each_frame_where_the_rule_says_the_tip_cuts_p47' (3339243) panicked at crates/rs_cam_core/src/compute/validate.rs:848:13:
+FromBelow, flipped true, depth 2: [StaleDefault { rule_id: ProjectCurveTipAboveSurface, toolpath_id: ToolpathId(0), toolpath_name: "PC", title: "Project Curve tip is above the surface", detail: "The tip is 2.000 mm above the bottom surface of the surface model. The depth into the material is -2.000 mm or more (stored depth 2.000 mm, direction From Below, the setup is not flipped). In a setup that is not flipped the tool comes from the top. Where the model is thinner than 2.000 mm, the tip is in the air above the model. Where the model is thicker, the tip is in the model.", new_value: None, cur
+
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 2881 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p rs_cam_core --lib`
+rc 101
+tree restored
+== hunk project_door reverted
+thread 'compute::validate::tests::the_tip_finding_fires_in_each_frame_where_the_rule_puts_the_tip_in_air_p47' (3345935) panicked at crates/rs_cam_core/src/compute/validate.rs:816:17:
+FromAbove, flipped true, depth -2: no "the setup is flipped" in The tip is 2.000 mm above the surface model. The depth into the material is -2.000 mm (stored depth -2.000 mm, direction From Above, the setup is not flipped). The tip does not go into the surface. The tool cuts only the material that stands higher than the tip.
+thread 'compute::validate::tests::the_tip_finding_carries_no_auto_fix_p47' (3345934) panicked at crates/rs_cam_core/src/compute/validate.rs:891:13:
+assertion `left == right` failed: FromBelow, flipped true, depth -2
+  left: 0
+thread 'compute::validate::tests::the_tip_finding_is_silent_in_each_frame_where_the_rule_says_the_tip_cuts_p47' (3345936) panicked at crates/rs_cam_core/src/compute/validate.rs:848:13:
+FromBelow, flipped true, depth 2: [StaleDefault { rule_id: ProjectCurveTipAboveSurface, toolpath_id: ToolpathId(0), toolpath_name: "PC", title: "Project Curve tip is above the surface", detail: "The tip is 2.000 mm above the bottom surface of the surface model. The depth into the material is -2.000 mm or more (stored depth 2.000 mm, direction From Below, the setup is not flipped). In a setup that is not flipped the tool comes from the top. Where the model is thinner than 2.000 mm, the tip is in the air above the model. Where the model is thicker, the tip is in the model.", new_value: None, cur
+
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 2881 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p rs_cam_core --lib`
+rc 101
+tree restored
+== hunk toolpath_door reverted
+thread 'compute::validate::tests::the_tip_finding_is_silent_in_each_frame_where_the_rule_says_the_tip_cuts_p47' (3351775) panicked at crates/rs_cam_core/src/compute/validate.rs:850:13:
+FromBelow, flipped true, depth 2: diagnose_toolpath carries the finding
+thread 'compute::validate::tests::the_tip_finding_fires_in_each_frame_where_the_rule_puts_the_tip_in_air_p47' (3351774) panicked at crates/rs_cam_core/src/compute/validate.rs:824:13:
+FromBelow, flipped true, depth -2: diagnose_toolpath does not carry the finding
+
+thread 'compute::validate::tests::the_tip_finding_carries_no_auto_fix_p47' (3351773) panicked at crates/rs_cam_core/src/compute/validate.rs:906:18:
+the session door carries the finding
+
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 2881 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p rs_cam_core --lib`
+rc 101
+tree restored
+== hunk no_fix reverted
+thread 'compute::validate::tests::the_tip_finding_carries_no_auto_fix_p47' (3358646) panicked at crates/rs_cam_core/src/compute/validate.rs:893:13:
+assertion `left == right` failed: FromAbove, flipped false, depth -2
+  left: Some(2.0)
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 2881 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p rs_cam_core --lib`
+rc 101
+tree restored
+== hunk adapter reverted
+thread 'diagnostics::tests::stale_default_adapter_gives_no_fix_to_a_finding_with_no_new_value_p47' (3365854) panicked at crates/rs_cam_core/src/diagnostics/tests.rs:685:5:
+assertion `left == right` failed
+  left: Some(ApplyStaleDefault { rule_id: "project_curve_tip_above_surface", toolpath_id: ToolpathId(12), new_value: 0.0 })
+thread 'compute::validate::tests::the_tip_finding_carries_no_auto_fix_p47' (3365850) panicked at crates/rs_cam_core/src/compute/validate.rs:901:13:
+assertion `left == right` failed: FromAbove, flipped false, depth -2
+  left: Some(ApplyStaleDefault { rule_id: "project_curve_tip_above_surface", toolpath_id: ToolpathId(0), new_value: 0.0 })
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 2881 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p rs_cam_core --lib`
+rc 101

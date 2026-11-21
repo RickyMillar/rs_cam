@@ -1,0 +1,47 @@
+== BEFORE (HEAD e9ae77cb7) == setup "1 Back" summary.json default_findings (setup "3 Front" gives the same list)
+{
+ "rule_id": "project_curve_negative_depth",
+ "toolpath_id": 11,
+ "toolpath_name": "River channel 6 mm, pass 7 of 7",
+ "title": "Project Curve depth is negative: it cuts air",
+ "detail": "The Project Curve depth is -4.000 mm, a negative value. A positive depth goes into the material. With the direction From Above, a negative depth lifts the tool into the air for the whole toolpath, so it cuts nothing. Set the depth to +4.000 mm for a 4.0 mm deep cut.",
+ "new_value": 4.0,
+ "current_value": -4.0
+}
+{
+ "rule_id": "project_curve_negative_depth",
+ "toolpath_id": 28,
+ "toolpath_name": "Lake outline channel 6 mm",
+ "title": "Project Curve depth is negative: it cuts air",
+ "detail": "The Project Curve depth is -4.000 mm, a negative value. A positive depth goes into the material. With the direction From Above, a negative depth lifts the tool into the air for the whole toolpath, so it cuts nothing. Set the depth to +4.000 mm for a 4.0 mm deep cut.",
+ "new_value": 4.0,
+ "current_value": -4.0
+}
+{
+ "rule_id": "project_curve_negative_depth",
+ "toolpath_id": 15,
+ "toolpath_name": "V rivers and lakes",
+ "title": "Project Curve depth is negative: it cuts air",
+ "detail": "The Project Curve depth is -2.418 mm, a negative value. A positive depth goes into the material. With the direction From Below, a negative depth lifts the tool into the air for the whole toolpath, so it cuts nothing. Set the depth to +2.418 mm for a 2.4 mm deep cut.",
+ "new_value": 2.417820455,
+ "current_value": -2.417820455
+}
+== AFTER (P47 tree) == setup "1 Back" summary.json default_findings (setup "3 Front" gives the same list)
+{
+ "rule_id": "project_curve_tip_above_surface",
+ "toolpath_id": 11,
+ "toolpath_name": "River channel 6 mm, pass 7 of 7",
+ "title": "Project Curve tip is above the surface",
+ "detail": "The tip is 4.000 mm above the surface model. The depth into the material is -4.000 mm (stored depth -4.000 mm, direction From Above, the setup is not flipped). The tip does not go into the surface. The tool cuts only the material that stands higher than the tip.",
+ "new_value": null,
+ "current_value": -4.0
+}
+{
+ "rule_id": "project_curve_tip_above_surface",
+ "toolpath_id": 28,
+ "toolpath_name": "Lake outline channel 6 mm",
+ "title": "Project Curve tip is above the surface",
+ "detail": "The tip is 4.000 mm above the surface model. The depth into the material is -4.000 mm (stored depth -4.000 mm, direction From Above, the setup is not flipped). The tip does not go into the surface. The tool cuts only the material that stands higher than the tip.",
+ "new_value": null,
+ "current_value": -4.0
+}

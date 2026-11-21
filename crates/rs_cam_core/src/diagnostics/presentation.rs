@@ -708,9 +708,9 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         "Adaptive stepover narrower than the wood target",
     ),
     (
-        ids::STALE_PROJECT_CURVE_NEGATIVE_DEPTH,
+        ids::STALE_PROJECT_CURVE_TIP_ABOVE_SURFACE,
         f("depth"),
-        "Negative depth: the toolpath cuts air",
+        "The tip is above the surface model",
     ),
     // Preconditions.
     (

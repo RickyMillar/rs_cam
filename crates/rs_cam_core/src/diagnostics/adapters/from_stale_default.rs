@@ -2,11 +2,14 @@
 //! list.
 //!
 //! Stale-default defects carry their own per-rule `id`, title,
-//! detail, current/new values, and the field change of the fix
+//! detail and current value. A rule with an auto-fix also carries the new
+//! value and the field change of the fix
 //! ([`crate::compute::validate::apply_stale_default_to_op`]). The
-//! adapter wraps each into a `Caution`-severity diagnostic with an
+//! adapter wraps each into a `Caution`-severity diagnostic. A defect with
+//! a new value gets an
 //! [`crate::diagnostics::DiagnosticFix::ApplyStaleDefault`] payload
-//! so consumers can render a one-click Fix button.
+//! so consumers can render a one-click Fix button; a defect with none
+//! (P47: the Project Curve tip rule) gets no fix.
 
 use crate::compute::validate::{StaleDefault, StaleDefaultRule};
 use crate::diagnostics::{
@@ -32,11 +35,13 @@ fn stale_default_to_diagnostic(d: &StaleDefault) -> Diagnostic {
         anchor: crate::diagnostics::presentation::anchor(id),
         message: format!("{}. {}", d.title, d.detail),
         evidence: None,
-        fix: Some(DiagnosticFix::ApplyStaleDefault {
-            rule_id: rule_id_string(d.rule_id),
-            toolpath_id: d.toolpath_id,
-            new_value: d.new_value,
-        }),
+        fix: d
+            .new_value
+            .map(|new_value| DiagnosticFix::ApplyStaleDefault {
+                rule_id: rule_id_string(d.rule_id),
+                toolpath_id: d.toolpath_id,
+                new_value,
+            }),
         supersedes: vec![],
         group: None,
         suppressed_diagnostics: vec![],
@@ -48,7 +53,7 @@ fn id_for_rule(rule: StaleDefaultRule) -> &'static str {
         StaleDefaultRule::DropCutterMinZPreB1 => ids::STALE_DROP_CUTTER_MIN_Z,
         StaleDefaultRule::TaperedBallPlungePreFix2 => ids::STALE_TAPERED_BALL_PLUNGE,
         StaleDefaultRule::WoodAdaptiveStepoverPreFix1 => ids::STALE_WOOD_ADAPTIVE_STEPOVER,
-        StaleDefaultRule::ProjectCurveNegativeDepth => ids::STALE_PROJECT_CURVE_NEGATIVE_DEPTH,
+        StaleDefaultRule::ProjectCurveTipAboveSurface => ids::STALE_PROJECT_CURVE_TIP_ABOVE_SURFACE,
     }
 }
 

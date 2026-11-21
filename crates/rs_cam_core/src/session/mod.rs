@@ -2643,6 +2643,16 @@ impl ProjectSession {
             .find(|s| s.toolpath_indices.contains(&tp_index))
     }
 
+    /// P47: the setup context of the toolpath `tp_id`, by the setup lookup
+    /// and the builder that generation uses
+    /// (`SetupEvalContext::build_for_setup`). A toolpath that no setup
+    /// holds reads the identity setup, as it does in generation.
+    /// `compute::validate::validate_one_toolpath` takes it.
+    #[must_use]
+    pub fn setup_context_of_toolpath(&self, tp_id: ToolpathId) -> SetupEvalContext {
+        SetupEvalContext::build_for_setup(self, self.find_setup_for_toolpath_id(tp_id))
+    }
+
     /// Find the setup that owns a toolpath with the given semantic ID.
     /// Companion to [`Self::find_setup_for_toolpath_index`] for call sites
     /// that only have the [`ToolpathId`], not its vec index.

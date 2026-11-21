@@ -1,0 +1,7 @@
+riv rc 0
+RIV_SAME_BYTES
+run 1 Back rc 0
+1Back SAME_BYTES
+run 3 Front rc 0
+3Front SAME_BYTES
+runs done

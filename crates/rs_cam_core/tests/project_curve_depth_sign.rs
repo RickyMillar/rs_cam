@@ -7,13 +7,15 @@
 //! sign — and so the next reader can derive the user-facing meaning from
 //! the test rather than re-deriving it from the math.
 //!
-//! Context: a user setting `depth: -2.0, direction: from_below` and
-//! expecting "2 mm deep cut" gets a 100 % air-cut path (review
-//! `planning/UX_DIALIN_REVIEW_2026-05-20.md` Phase A, TP3). The PR-1
-//! `GeneratedEmpty` verdict (`session/compute.rs::diagnostics()`) already
-//! catches the *symptom* post-generation; the `ProjectCurveNegativeDepth`
-//! validator (PR-2B, this PR) catches it *pre*-generation with an
-//! auto-fix that flips the sign.
+//! Context: the review `planning/UX_DIALIN_REVIEW_2026-05-20.md` Phase A,
+//! TP3. The `GeneratedEmpty` verdict (`session/compute.rs::diagnostics()`)
+//! names a toolpath that cuts nothing after generation. Before generation
+//! the `ProjectCurveTipAboveSurface` rule of `compute::validate` states
+//! the tip position. P47: that rule reads the sign rule of the op
+//! (`tip_depth_into_material_mm`, direction and setup flip) and has no
+//! auto-fix. The Z values below are in the frame of this standalone
+//! kernel call (no setup flip); the machine cuts from +Z, so by the sign
+//! rule `FromBelow` with depth -2 is 2 mm INTO the material from the top.
 //!
 //! This test stays at the `project_curve_toolpath_with_cancel` level (the
 //! kernel the Curve runner calls) so the
@@ -103,10 +105,8 @@ fn convention_positive_depth_from_above_cuts_below_surface() {
 
 #[test]
 fn convention_negative_depth_from_above_lifts_above_surface() {
-    // The user-error case in "FromAbove" form. depth=-2 puts the cutter 2 mm
-    // *above* the surface (in air). The ProjectCurveNegativeDepth validator
-    // exists to catch this; the geometric convention itself stays:
-    // "positive = into material, negative = away from material".
+    // depth=-2 from above puts the cutter 2 mm *above* the surface. The
+    // ProjectCurveTipAboveSurface rule states this before generation.
     let (zmin, zmax) = run(ProjectDirection::FromAbove, -2.0).expect("feed moves emitted");
     assert!(
         (zmin - 2.0).abs() < 1e-6 && (zmax - 2.0).abs() < 1e-6,
@@ -131,13 +131,14 @@ fn convention_positive_depth_from_below_cuts_above_bottom_surface() {
 
 #[test]
 fn convention_negative_depth_from_below_drops_below_bottom_surface() {
-    // The exact scenario the review's user hit: depth=-2 with from_below
-    // puts the cutter at z=-2 (in air below the bottom face), not into
-    // material. The validator should flag this *before* the sim runs.
+    // depth=-2 with from_below puts the cutter at z=-2: 2 mm below the
+    // bottom face. A machine that cuts from +Z reaches that point through
+    // the material (the sign rule gives +2 mm), so the rule of
+    // `compute::validate` is silent here (P47).
     let (zmin, zmax) = run(ProjectDirection::FromBelow, -2.0).expect("feed moves emitted");
     assert!(
         (zmin + 2.0).abs() < 1e-6 && (zmax + 2.0).abs() < 1e-6,
-        "FromBelow + depth=-2 should put cutter at z=-2 (in air below surface, 100% air-cut); \
+        "FromBelow + depth=-2 should put cutter at z=-2 (2 mm below the bottom face); \
          got z range ({zmin:.3}, {zmax:.3})"
     );
 }

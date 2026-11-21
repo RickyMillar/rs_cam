@@ -627,9 +627,10 @@ impl CurveOp for ProjectCurveOp<'_> {
         // Z-FLIPPED copy of the mesh it builds internally and flips the
         // result back, so the emitted cut Z lives in a frame the query
         // cannot answer for. A relink here would drop-cutter the un-flipped
-        // mesh and link through the workpiece. The session never reaches
-        // this (a bottom-facing setup flips the frame), but a standalone
-        // caller can, so refuse rather than emit geometry from two frames.
+        // mesh and link through the workpiece. A standalone caller reaches
+        // this, and so does a session op from below on a setup that is not
+        // flipped (P47), so refuse rather than emit geometry from two
+        // frames.
         if matches!(cfg.direction, ProjectCurveDirection::FromBelow) && !frame.z_flipped {
             tracing::info!(
                 chain_distance_mm = cfg.chain_distance_mm,

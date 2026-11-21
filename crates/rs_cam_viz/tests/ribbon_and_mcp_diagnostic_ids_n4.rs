@@ -248,6 +248,7 @@ fn ribbon_diagnostics(session: &ProjectSession, idx: usize) -> Vec<Diagnostic> {
         &session.stock_config().material,
         session.machine(),
         session.stock_config().bbox().min.z,
+        &session.setup_context_of_toolpath(tc.id),
     );
     let load_report = session.build_tool_load_report(None);
     let load_verdict = load_report

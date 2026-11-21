@@ -2,7 +2,8 @@
 //!
 //! Projects saved before a default-improvement landed carry the pre-change
 //! values forever. This module flags known-stale patterns at project-load
-//! time with per-rule auto-fix closures. See
+//! time. Three rules carry an auto-fix; the Project Curve rule carries none
+//! (P47). See
 //! `planning/F5_FRESH_DEFAULTS_POLICY.md` (decision doc) and
 //! `planning/P5_STALE_DEFAULTS_VALIDATOR_RCA.md`.
 //!
@@ -15,7 +16,9 @@
 //! - [`StaleDefaultRule::DropCutterMinZPreB1`] — B.1
 //! - [`StaleDefaultRule::TaperedBallPlungePreFix2`] — Fix 2
 //! - [`StaleDefaultRule::WoodAdaptiveStepoverPreFix1`] — Fix 1
-//! - [`StaleDefaultRule::ProjectCurveNegativeDepth`] — A1 (UX dial-in 2026-05-20)
+//! - [`StaleDefaultRule::ProjectCurveTipAboveSurface`] — A1 (UX dial-in
+//!   2026-05-20); P47 (2026-11-22): the condition is the sign rule of the
+//!   op, the rule has no auto-fix
 //!
 //! # The library is CLOSED at four rules (CMP-25, 2026-09-18)
 //!
@@ -25,9 +28,10 @@
 //! consequence is live: an EMPTY result means "none of these four rules
 //! fired", not "this project carries no stale defaults".
 //!
-//! A rule is not an engineer's to author. Each of the four names a dated
-//! default change and the auto-fix that follows from it, so a fifth needs
-//! the roadmap entry first. Read the four as a fixed list until one exists.
+//! A rule is not an engineer's to author. Three of the four name a dated
+//! default change and the auto-fix that follows from it; the fourth states
+//! where the Project Curve tip is and writes nothing. A fifth needs the
+//! roadmap entry first. Read the four as a fixed list until one exists.
 //!
 //! Reach, 2026-09-18: `validate_stale_defaults` runs on the MCP project
 //! summary (`rs_cam_viz/src/app/mcp/project.rs`) and on the CLI `project`
@@ -41,7 +45,8 @@ use crate::compute::tool_config::ToolConfig;
 use crate::feeds::ToolGeometryHint;
 use crate::ids::ToolpathId;
 use crate::material::Material;
-use crate::session::{ProjectSession, ToolpathConfig};
+use crate::ops::project_curve::{ProjectDirection, tip_depth_into_material_mm};
+use crate::session::{ProjectSession, SetupEvalContext, ToolpathConfig};
 use crate::tool::MillingCutter;
 use crate::tool_load::plunge_stress::safe_plunge_cap_mm_min;
 use serde::{Deserialize, Serialize};
@@ -62,13 +67,14 @@ pub enum StaleDefaultRule {
     /// adaptive `ae_factor` from 0.14 to 0.20 — pre-Fix-1 projects sit
     /// below.
     WoodAdaptiveStepoverPreFix1,
-    /// ProjectCurve with `depth < 0`. The geometric convention is
-    /// "positive depth = into material", so a negative value lifts the
-    /// cutter into air and produces a 100 % air-cut toolpath. Almost
-    /// always a user mistake — surface review 2026-05-20 caught one in
-    /// the Wanaka project (TP3 "Rivers (back) (copy)"). Auto-fix flips
-    /// the sign.
-    ProjectCurveNegativeDepth,
+    /// P47: a Project Curve whose tip does not go into the material by
+    /// the sign rule of the op
+    /// (`ops::project_curve::tip_depth_into_material_mm`, the rule the
+    /// kernel emits its Z by: it reads the direction and the Z flip of the
+    /// setup). The tip is above the surface that it rides on. The finding
+    /// states the tip position and the frame. It has no auto-fix: a sign
+    /// flip of the depth can put the tip into the model.
+    ProjectCurveTipAboveSurface,
 }
 
 impl StaleDefaultRule {
@@ -77,7 +83,7 @@ impl StaleDefaultRule {
             Self::DropCutterMinZPreB1 => "drop_cutter_min_z_pre_b1",
             Self::TaperedBallPlungePreFix2 => "tapered_ball_plunge_pre_fix2",
             Self::WoodAdaptiveStepoverPreFix1 => "wood_adaptive_stepover_pre_fix1",
-            Self::ProjectCurveNegativeDepth => "project_curve_negative_depth",
+            Self::ProjectCurveTipAboveSurface => "project_curve_tip_above_surface",
         }
     }
 
@@ -88,12 +94,13 @@ impl StaleDefaultRule {
             Self::WoodAdaptiveStepoverPreFix1 => {
                 "Adaptive stepover is narrower than the target for wood"
             }
-            Self::ProjectCurveNegativeDepth => "Project Curve depth is negative: it cuts air",
+            Self::ProjectCurveTipAboveSurface => "Project Curve tip is above the surface",
         }
     }
 }
 
-/// One detected stale default with its proposed fix.
+/// One detected finding of the rule library. A rule with an auto-fix
+/// states the value that the fix writes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StaleDefault {
     pub rule_id: StaleDefaultRule,
@@ -101,11 +108,13 @@ pub struct StaleDefault {
     pub toolpath_name: String,
     /// Operator-facing one-line title.
     pub title: String,
-    /// Operator-facing detail with current value + proposed new value.
+    /// Operator-facing detail with the current value and, when the rule
+    /// has an auto-fix, the proposed new value.
     pub detail: String,
-    /// Proposed new value (numeric — for UI preview and tests).
-    pub new_value: f64,
-    /// Current value before fix.
+    /// The value that the auto-fix writes. `None`: the rule has no
+    /// auto-fix (P47: `ProjectCurveTipAboveSurface`).
+    pub new_value: Option<f64>,
+    /// The stored value that the rule read.
     pub current_value: f64,
 }
 
@@ -123,6 +132,7 @@ pub fn validate_stale_defaults(session: &ProjectSession) -> Vec<StaleDefault> {
             &stock.material,
             session.machine(),
             stock_bottom_z,
+            &session.setup_context_of_toolpath(tc.id),
         ));
     }
     out
@@ -130,15 +140,20 @@ pub fn validate_stale_defaults(session: &ProjectSession) -> Vec<StaleDefault> {
 
 /// Validate a single toolpath against the rule library. Same rules as
 /// [`validate_stale_defaults`] but takes the toolpath, tool, material,
-/// and stock-bottom Z directly so callers without a `ProjectSession`
-/// (e.g. the GUI toolpath-properties panel) can run the same checks
-/// against in-flight edits.
+/// and stock-bottom Z directly so a caller (e.g. the GUI
+/// toolpath-properties panel) can run the same checks against in-flight
+/// edits.
+///
+/// P47: `setup` is the context of the setup that holds the toolpath
+/// (`ProjectSession::setup_context_of_toolpath`, the context that
+/// generation builds). The Project Curve rule reads the Z frame from it.
 pub fn validate_one_toolpath(
     tc: &ToolpathConfig,
     tool: Option<&ToolConfig>,
     material: &Material,
     machine: &crate::machine::MachineProfile,
     stock_bottom_z: f64,
+    setup: &SetupEvalContext,
 ) -> Vec<StaleDefault> {
     let mut out = Vec::new();
     if let Some(d) = check_drop_cutter_min_z(tc, stock_bottom_z) {
@@ -152,13 +167,14 @@ pub fn validate_one_toolpath(
             out.push(d);
         }
     }
-    if let Some(d) = check_project_curve_negative_depth(tc) {
+    if let Some(d) = check_project_curve_tip(tc, setup) {
         out.push(d);
     }
     out
 }
 
 /// Apply the auto-fix's field change directly to an [`OperationConfig`].
+/// A finding with no auto-fix (`new_value` is `None`) writes nothing.
 ///
 /// A caller that holds the operation as a draft uses this function. An
 /// example is the GUI toolpath-properties panel: it builds a transient
@@ -170,31 +186,32 @@ pub fn apply_stale_default_to_op(
     provenance: &mut crate::feeds::FeedsProvenance,
     defect: &StaleDefault,
 ) {
+    let Some(new_value) = defect.new_value else {
+        return;
+    };
     match defect.rule_id {
         StaleDefaultRule::DropCutterMinZPreB1 => {
             if let OperationConfig::DropCutter(cfg) = op {
-                cfg.min_z = defect.new_value;
+                cfg.min_z = new_value;
             }
         }
         StaleDefaultRule::TaperedBallPlungePreFix2 => {
-            op.as_params_mut().set_plunge_rate(defect.new_value);
+            op.as_params_mut().set_plunge_rate(new_value);
             provenance.set(
                 crate::feeds::FeedsField::PlungeRate,
                 crate::feeds::ValueProvenance::auto_correct(),
             );
         }
         StaleDefaultRule::WoodAdaptiveStepoverPreFix1 => {
-            op.as_params_mut().set_stepover(defect.new_value);
+            op.as_params_mut().set_stepover(new_value);
             provenance.set(
                 crate::feeds::FeedsField::Stepover,
                 crate::feeds::ValueProvenance::auto_correct(),
             );
         }
-        StaleDefaultRule::ProjectCurveNegativeDepth => {
-            if let OperationConfig::ProjectCurve(cfg) = op {
-                cfg.depth = Some(defect.new_value);
-            }
-        }
+        // P47: no auto-fix. A sign flip of the depth can put the tip into
+        // the model.
+        StaleDefaultRule::ProjectCurveTipAboveSurface => {}
     }
 }
 
@@ -219,7 +236,7 @@ fn check_drop_cutter_min_z(tc: &ToolpathConfig, stock_bottom_z: f64) -> Option<S
              ({:.3} mm) so that a deeper model shows up in the cut.",
             cfg.min_z, stock_bottom_z
         ),
-        new_value: stock_bottom_z,
+        new_value: Some(stock_bottom_z),
         current_value: cfg.min_z,
     })
 }
@@ -253,7 +270,7 @@ fn check_tapered_ball_plunge(tc: &ToolpathConfig, tool: &ToolConfig) -> Option<S
              {plunge:.0} mm/min is more than the {cap:.0} mm/min safe limit for its tip. \
              Older projects do not apply this limit."
         ),
-        new_value: cap,
+        new_value: Some(cap),
         current_value: plunge,
     })
 }
@@ -318,38 +335,63 @@ fn check_wood_adaptive_stepover(
              {target_pct:.0} % of the diameter, {new_value:.3} mm (the machine rigidity: {}).",
             machine.rigidity_basis().text()
         ),
-        new_value,
+        new_value: Some(new_value),
         current_value: stepover,
     })
 }
 
-fn check_project_curve_negative_depth(tc: &ToolpathConfig) -> Option<StaleDefault> {
+/// P47: the Project Curve rule. The condition is the sign rule of the op,
+/// `tip_depth_into_material_mm`, with the direction of the op and the Z
+/// flip of its setup: the same function that the kernel emits its Z by. A
+/// value under 0 says that the tip does not go into the material: the tip
+/// is above the surface that it rides on. A value of 0 or more gives no
+/// finding. The finding has no auto-fix.
+fn check_project_curve_tip(tc: &ToolpathConfig, setup: &SetupEvalContext) -> Option<StaleDefault> {
     let OperationConfig::ProjectCurve(cfg) = &tc.operation else {
         return None;
     };
-    // S11: an unset depth has no sign to correct.
+    // S11: an unset depth has no tip position.
     let depth = cfg.depth?;
-    if depth >= 0.0 {
+    let direction: ProjectDirection = cfg.direction.into();
+    let flipped = setup.z_flipped();
+    let into = tip_depth_into_material_mm(depth, direction, flipped);
+    if into >= 0.0 {
         return None;
     }
-    let new_value = -depth;
+    let above = -into;
     let direction_label = cfg.direction.label();
+    let frame = if flipped {
+        "the setup is flipped"
+    } else {
+        "the setup is not flipped"
+    };
+    let detail = match (direction, flipped) {
+        // The tip rides on the surface that faces the tool.
+        (ProjectDirection::FromAbove, _) | (ProjectDirection::FromBelow, true) => format!(
+            "The tip is {above:.3} mm above the surface model. The depth into the material \
+             is {into:.3} mm (stored depth {depth:.3} mm, direction {direction_label}, \
+             {frame}). The tip does not go into the surface. The tool cuts only the material \
+             that stands higher than the tip."
+        ),
+        // The tip rides on the bottom surface; the rule gives a lower
+        // bound only (exact on a sheet).
+        (ProjectDirection::FromBelow, false) => format!(
+            "The tip is {above:.3} mm above the bottom surface of the surface model. The \
+             depth into the material is {into:.3} mm or more (stored depth {depth:.3} mm, \
+             direction {direction_label}, {frame}). In a setup that is not flipped the tool \
+             comes from the top. Where the model is thinner than {above:.3} mm, the tip is in \
+             the air above the model. Where the model is thicker, the tip is in the model."
+        ),
+    };
     Some(StaleDefault {
-        rule_id: StaleDefaultRule::ProjectCurveNegativeDepth,
+        rule_id: StaleDefaultRule::ProjectCurveTipAboveSurface,
         toolpath_id: tc.id,
         toolpath_name: tc.name.clone(),
-        title: StaleDefaultRule::ProjectCurveNegativeDepth
+        title: StaleDefaultRule::ProjectCurveTipAboveSurface
             .title()
             .to_owned(),
-        detail: format!(
-            "The Project Curve depth is {:.3} mm, a negative value. A positive depth \
-             goes into the material. With the direction {direction_label}, a negative \
-             depth lifts the tool into the air for the whole toolpath, so it cuts \
-             nothing. Set the depth to {new_value:+.3} mm for a {new_value:.1} mm deep \
-             cut.",
-            depth,
-        ),
-        new_value,
+        detail,
+        new_value: None,
         current_value: depth,
     })
 }
@@ -515,7 +557,7 @@ mod tests {
             StaleDefaultRule::TaperedBallPlungePreFix2
         );
         // 1 mm TB cap = 150 mm/min
-        assert!((defects[0].new_value - 150.0).abs() < 1e-6);
+        assert!((defects[0].new_value.unwrap() - 150.0).abs() < 1e-6);
     }
 
     #[test]
@@ -569,7 +611,7 @@ mod tests {
         // P11c (D13 item 6): the target is the hobby grade default
         // `adaptive_woc_factor` x D (it was the typed 0.20 x D).
         let target = crate::machine::RigidityProfile::default().adaptive_woc_factor * 6.0;
-        assert!((stepover_defects[0].new_value - target).abs() < 1e-6);
+        assert!((stepover_defects[0].new_value.unwrap() - target).abs() < 1e-6);
     }
 
     #[test]
@@ -699,112 +741,177 @@ mod tests {
         assert!(rule_ids.contains(&StaleDefaultRule::WoodAdaptiveStepoverPreFix1));
     }
 
-    // ── ProjectCurve negative-depth rule ─────────────────────────────
+    // ── Project Curve tip rule (P47) ─────────────────────────────────
 
-    #[test]
-    fn rule_fires_on_wanaka_tp3_pattern_negative_depth_from_below() {
+    use crate::compute::transform::FaceUp;
+    use crate::ops::project_curve::{ProjectDirection, tip_depth_into_material_mm};
+
+    /// A session with one Project Curve (toolpath index 0) of `depth` and
+    /// `direction` in a real setup: the first setup (not flipped) or a
+    /// `FaceUp::Bottom` setup (flipped).
+    fn tip_session(depth: f64, direction: ProjectCurveDirection, flipped: bool) -> ProjectSession {
         let mut s = wood_session();
         let _ = s.add_tool(flat_em(6.0));
-        let mut cfg = ProjectCurveConfig::default();
-        cfg.depth = Some(-2.0);
-        cfg.direction = ProjectCurveDirection::FromBelow;
-        let _ = s
-            .add_toolpath(
-                0,
-                make_tp(
-                    0,
-                    "Rivers (back) (copy)",
-                    OperationConfig::ProjectCurve(cfg),
-                    0,
-                ),
-            )
-            .unwrap();
-        let defects = validate_stale_defaults(&s);
-        assert_eq!(defects.len(), 1);
-        assert_eq!(
-            defects[0].rule_id,
-            StaleDefaultRule::ProjectCurveNegativeDepth
-        );
-        assert!((defects[0].current_value - (-2.0)).abs() < 1e-9);
-        assert!((defects[0].new_value - 2.0).abs() < 1e-9);
-        // The detail must surface the direction so the user knows which
-        // sign convention applies.
-        assert!(defects[0].detail.contains("From Below"));
-    }
-
-    #[test]
-    fn rule_fires_on_negative_depth_from_above_too() {
-        // The convention is "positive = into material" for both
-        // directions; negative is always wrong.
-        let mut s = wood_session();
-        let _ = s.add_tool(flat_em(6.0));
-        let mut cfg = ProjectCurveConfig::default();
-        cfg.depth = Some(-0.5);
-        cfg.direction = ProjectCurveDirection::FromAbove;
-        let _ = s
-            .add_toolpath(0, make_tp(0, "PC", OperationConfig::ProjectCurve(cfg), 0))
-            .unwrap();
-        let defects = validate_stale_defaults(&s);
-        assert_eq!(defects.len(), 1);
-        assert!((defects[0].new_value - 0.5).abs() < 1e-9);
-    }
-
-    #[test]
-    fn rule_silent_on_positive_depth() {
-        let mut s = wood_session();
-        let _ = s.add_tool(flat_em(6.0));
-        let mut cfg = ProjectCurveConfig::default();
-        cfg.depth = Some(2.0);
-        let _ = s
-            .add_toolpath(
-                0,
-                make_tp(0, "Good PC", OperationConfig::ProjectCurve(cfg), 0),
-            )
-            .unwrap();
-        let defects = validate_stale_defaults(&s);
-        assert!(
-            defects.is_empty(),
-            "positive depth is the documented happy-path"
-        );
-    }
-
-    #[test]
-    fn rule_silent_on_zero_depth() {
-        // Zero-depth is a legitimate "trace at surface" use case (e.g.
-        // visual-only line, drag-knife style). Don't flag it.
-        let mut s = wood_session();
-        let _ = s.add_tool(flat_em(6.0));
-        let mut cfg = ProjectCurveConfig::default();
-        cfg.depth = Some(0.0);
-        let _ = s
-            .add_toolpath(
-                0,
-                make_tp(0, "Trace PC", OperationConfig::ProjectCurve(cfg), 0),
-            )
-            .unwrap();
-        let defects = validate_stale_defaults(&s);
-        assert!(defects.is_empty(), "depth=0 surface trace is allowed");
-    }
-
-    #[test]
-    fn auto_fix_flips_negative_depth_sign() {
-        let mut s = wood_session();
-        let _ = s.add_tool(flat_em(6.0));
-        let mut cfg = ProjectCurveConfig::default();
-        cfg.depth = Some(-3.5);
-        let _ = s
-            .add_toolpath(0, make_tp(0, "PC", OperationConfig::ProjectCurve(cfg), 0))
-            .unwrap();
-        let defects = validate_stale_defaults(&s);
-        assert_eq!(defects.len(), 1);
-        apply_fix(&mut s, &defects[0]);
-        let OperationConfig::ProjectCurve(after) = &s.toolpath_configs()[0].operation else {
-            panic!("operation type changed during auto-fix");
+        let setup = if flipped {
+            let _ = s.add_setup("Flipped".to_owned(), FaceUp::Bottom);
+            s.list_setups().len() - 1
+        } else {
+            0
         };
-        assert!((after.depth.expect("S11: the fixture sets it") - 3.5).abs() < 1e-9);
-        // Re-running the validator should now be clean.
-        let after_defects = validate_stale_defaults(&s);
-        assert!(after_defects.is_empty(), "auto-fix should clear the rule");
+        let mut cfg = ProjectCurveConfig::default();
+        cfg.depth = Some(depth);
+        cfg.direction = direction;
+        let _ = s
+            .add_toolpath(
+                setup,
+                make_tp(0, "PC", OperationConfig::ProjectCurve(cfg), 0),
+            )
+            .unwrap();
+        s
+    }
+
+    /// One row per frame of the sign rule: the direction, the setup flip,
+    /// and the stored depth that puts the tip 2 mm above the surface.
+    const TIP_IN_AIR_ROWS: [(ProjectCurveDirection, bool, f64); 4] = [
+        (ProjectCurveDirection::FromAbove, false, -2.0),
+        (ProjectCurveDirection::FromAbove, true, -2.0),
+        (ProjectCurveDirection::FromBelow, true, -2.0),
+        (ProjectCurveDirection::FromBelow, false, 2.0),
+    ];
+
+    fn tip_diagnostic_id() -> &'static str {
+        crate::diagnostics::ids::STALE_PROJECT_CURVE_TIP_ABOVE_SURFACE
+    }
+
+    #[test]
+    fn the_tip_finding_fires_in_each_frame_where_the_rule_puts_the_tip_in_air_p47() {
+        for (direction, flipped, depth) in TIP_IN_AIR_ROWS {
+            let row = format!("{direction:?}, flipped {flipped}, depth {depth}");
+            // The premise: the sign rule of the op puts the tip 2 mm out.
+            let rule: ProjectDirection = direction.into();
+            assert_eq!(
+                tip_depth_into_material_mm(depth, rule, flipped),
+                -2.0,
+                "{row}"
+            );
+            let s = tip_session(depth, direction, flipped);
+            let defects = validate_stale_defaults(&s);
+            assert_eq!(defects.len(), 1, "{row}: {defects:?}");
+            let d = &defects[0];
+            assert_eq!(d.rule_id, StaleDefaultRule::ProjectCurveTipAboveSurface);
+            assert_eq!(d.current_value, depth, "{row}");
+            // The text states the tip position, the signed depth into the
+            // material, the direction and the frame.
+            let frame = if flipped {
+                "the setup is flipped"
+            } else {
+                "the setup is not flipped"
+            };
+            for part in [
+                "The tip is 2.000 mm above",
+                "is -2.000 mm",
+                direction.label(),
+                frame,
+            ] {
+                assert!(
+                    d.detail.contains(part),
+                    "{row}: no {part:?} in {}",
+                    d.detail
+                );
+            }
+            // The session door for one toolpath reads the same frame.
+            let diagnostics = s.diagnose_toolpath(0).unwrap();
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|x| x.id.as_str() == tip_diagnostic_id()),
+                "{row}: diagnose_toolpath does not carry the finding"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tip_finding_is_silent_in_each_frame_where_the_rule_says_the_tip_cuts_p47() {
+        // The same rows with the depth of the other sign: 2 mm into the
+        // material. The last row is a NEGATIVE stored depth that cuts.
+        for (direction, flipped, air_depth) in TIP_IN_AIR_ROWS {
+            let depth = -air_depth;
+            let row = format!("{direction:?}, flipped {flipped}, depth {depth}");
+            let rule: ProjectDirection = direction.into();
+            assert_eq!(
+                tip_depth_into_material_mm(depth, rule, flipped),
+                2.0,
+                "{row}"
+            );
+            let s = tip_session(depth, direction, flipped);
+            let defects = validate_stale_defaults(&s);
+            assert!(defects.is_empty(), "{row}: {defects:?}");
+            let diagnostics = s.diagnose_toolpath(0).unwrap();
+            assert!(
+                diagnostics
+                    .iter()
+                    .all(|x| x.id.as_str() != tip_diagnostic_id()),
+                "{row}: diagnose_toolpath carries the finding"
+            );
+        }
+    }
+
+    #[test]
+    fn a_negative_stored_depth_that_cuts_has_no_finding_p47() {
+        // The Wanaka proposal, id 15 "V rivers and lakes": from below on a
+        // setup that is not flipped, stored depth -2.417820455 mm. The
+        // sign rule gives +2.417820455 mm into the material
+        // (`ops::project_curve` test `the_tip_depth_rule_has_one_row_per_frame`).
+        let depth = -2.417_820_455;
+        assert_eq!(
+            tip_depth_into_material_mm(depth, ProjectDirection::FromBelow, false),
+            2.417_820_455
+        );
+        let s = tip_session(depth, ProjectCurveDirection::FromBelow, false);
+        let defects = validate_stale_defaults(&s);
+        assert!(defects.is_empty(), "{defects:?}");
+    }
+
+    #[test]
+    fn the_tip_finding_is_silent_on_zero_depth_in_each_frame_p47() {
+        // Depth 0 puts the tip on the surface: a trace of the surface.
+        for (direction, flipped, _) in TIP_IN_AIR_ROWS {
+            let s = tip_session(0.0, direction, flipped);
+            let defects = validate_stale_defaults(&s);
+            assert!(defects.is_empty(), "{direction:?}, flipped {flipped}");
+        }
+    }
+
+    #[test]
+    fn the_tip_finding_carries_no_auto_fix_p47() {
+        for (direction, flipped, depth) in TIP_IN_AIR_ROWS {
+            let row = format!("{direction:?}, flipped {flipped}, depth {depth}");
+            let mut s = tip_session(depth, direction, flipped);
+            let defects = validate_stale_defaults(&s);
+            assert_eq!(defects.len(), 1, "{row}");
+            // The finding states no new value.
+            assert_eq!(defects[0].new_value, None, "{row}");
+            // The diagnostic carries no fix, from the adapter and from the
+            // session door.
+            let adapted =
+                crate::diagnostics::adapters::from_stale_default::diagnostics_from_stale_defaults(
+                    &defects,
+                );
+            assert_eq!(adapted.len(), 1);
+            assert_eq!(adapted[0].fix, None, "{row}");
+            let diagnostics = s.diagnose_toolpath(0).unwrap();
+            let found = diagnostics
+                .iter()
+                .find(|x| x.id.as_str() == tip_diagnostic_id())
+                .expect("the session door carries the finding");
+            assert_eq!(found.fix, None, "{row}");
+            // The fix door writes nothing for it.
+            apply_fix(&mut s, &defects[0]);
+            let OperationConfig::ProjectCurve(after) = &s.toolpath_configs()[0].operation else {
+                panic!("the operation type changed");
+            };
+            assert_eq!(after.depth, Some(depth), "{row}");
+        }
     }
 
     #[test]

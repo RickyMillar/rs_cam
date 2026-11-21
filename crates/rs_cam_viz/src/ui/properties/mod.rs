@@ -848,6 +848,7 @@ pub(crate) fn toolpath_panel_inputs(
                 &session.stock_config().material,
                 session.machine(),
                 stock_bottom_z,
+                &session.setup_context_of_toolpath(tc.id),
             )
         })
         .unwrap_or_default();
