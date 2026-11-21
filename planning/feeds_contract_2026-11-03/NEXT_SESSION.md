@@ -43,6 +43,11 @@ commit `82cf231c7`. No product code is changed by that commit.
   P44b log and on this commit, so P45 and P46 did not move it).
 - Front replay (`p43/deepc.py`, `P43_SHIFT="18.5,8.5"`, from a flat block, final proposal run):
   "Front 3D rough" bar 6.032 and "Front bulk rough 18 mm" bar 4.666: 0 pieces over the bar.
+- Operator rulings 2026-11-22, after the push (`e9ae77cb7`): (1) the slit V-bit corner:
+  ACCEPT the 0.35 mm rub (2 moves at the low-X end; no drawing change); (2) the wood left on
+  the front is assumed fine (not measured, by the operator's choice); (3) fix the Project Curve
+  warning (phase P47, in work: the condition reads the op's sign rule, no auto-fix); (4) a GUI
+  run on a build from HEAD is wanted (in work).
 - NOT done before the push: no GUI or MCP run on a build from HEAD (the new finding text is
   not seen on screen); `LEAD_PROPOSAL_2026-11-15.md` is stale (id 41 off, lake relief band
   off, the new times); the wood left on the front is not measured.
