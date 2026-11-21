@@ -48,6 +48,22 @@ commit `82cf231c7`. No product code is changed by that commit.
   the front is assumed fine (not measured, by the operator's choice); (3) fix the Project Curve
   warning (phase P47, in work: the condition reads the op's sign rule, no auto-fix); (4) a GUI
   run on a build from HEAD is wanted (in work).
+- LANDED `e18913f83` (P47, NOT pushed; note `phases/P47_PROJECT_CURVE_DEPTH_FINDING_2026-11-22.md`):
+  the Project Curve warning calls the sign rule of the op
+  (`ops::project_curve::tip_depth_into_material_mm`) with the setup context, fires only when
+  the tip does not go into the surface, states the tip position, and has no auto-fix. BREAK:
+  the ids are `project_curve_tip_above_surface` / `stale.project_curve_tip_above_surface`.
+  Wanaka: gone on id 15 (+2.418 mm); ids 11 and 28 keep it with a true text (tip 4.000 mm
+  above the surface model: they cut only the wood that stands higher). Motion: the same
+  bytes on both setups and rivmap100. Gates by the agent logs: no new red.
+  Open from P47: the row "from below, not flipped, positive depth" brings the tool through
+  the model from the top (the warning says so; no job has the row; no motion changed); the
+  rule sits in the stale-default library though it is not a stale default; the GUI face of
+  the warning is not seen on screen.
+- GUI run on the build of `e9ae77cb7` (2026-11-22): Generate All 20 of 20, simulation
+  19 140.5 s, 0 collisions; screenshots in scratch `final/gui_*.png` (not kept). Seen: the
+  `geom.rough_left_stock` text is one long paragraph and the toolpath panel hides it behind
+  "Showing 3 of 4 · Show all" (GUI clean-up list).
 - NOT done before the push: no GUI or MCP run on a build from HEAD (the new finding text is
   not seen on screen); `LEAD_PROPOSAL_2026-11-15.md` is stale (id 41 off, lake relief band
   off, the new times); the wood left on the front is not measured.
