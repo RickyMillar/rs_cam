@@ -196,7 +196,7 @@ Operator rulings this evening:
   Both job files have it.
 - The machine states `max_cutting_feed_mm_min = 4000.0` (the job files and the machine library
   `~/.config/rs_cam/machines/shapeoko_pro_xxl_scylla.toml`, backup `.bak_2026-11-22_p48`). The
-  operator found no maker data for a belt drive on 48 V drivers. The owner reports in hardwood stay
+  lead found no maker data for a belt drive on 48 V drivers (web search, owner forum reports only). The owner reports in hardwood stay
   at or below about 2500 mm/min for roughs and 4000 mm/min for a 3D finish. Test cuts are open.
 - Suggest then lowers the rpm to keep the vendor chip at the cap (rationale `rpm_lowered_for_feed_ceiling`).
   Suggest is applied to every op of both files except the two drills (1000 mm/min, 18000 rpm, kept)
@@ -215,8 +215,26 @@ The operator file is NOT the source: its back setup has 30 holder or shank colli
 "Lake pocket 2 mm, 11 lakes" (measured on the file before the feed apply too). The proposal back
 (lake relief band, lake outline channel, cavity rest pocket, V-bit flute limit) has 0.
 
-Warnings in the files, all present before this change: the two face passes and the clamp pads
-touch no modelled stock (they skim the real board); "Pin drill" has 30 mm of wood over its 25 mm
+Warnings in the files: the warning set of each run equals the set of the earlier proposal runs
+(`back_new.log`, `full_Nn075f.log`), so no warning is new. They include: the two face passes and
+the clamp pads touch no modelled stock (not measured on the real board); "Pin drill" has 30 mm of wood over its 25 mm
 flute; "Day strip slit V60" 6.05 mm over its 5.5 mm flute; the force-budget envelope (advisory)
 on the roughs; `geom.rough_left_stock` on the roughs. A single-setup export lists the ops of the
 other setups as `export.op_left_out` in its header: those lines are expected.
+
+Checks on the shipped files (lead, after the export):
+
+- `summary.json` of each run: `collision_count` 0, `collision_checks_failed` 0,
+  `rapid_collision_count` 0, `awaiting_prior_stock` [], export `refused` null,
+  `machine_safety_findings` 0, `machine_safety_errors` 0, `feeds_cautions` [].
+- `3_Front.nc` replayed by `p48/front.py` against `relief_sheet_s1.stl`: gouge > 0.05 mm 0.0 mm2
+  (deepest -0.040 mm); after the finish mean wood 0.060 mm, p99 0.371 mm, 0.4 % over 0.5 mm.
+- `1_Back.nc` replayed by `p37/gapmap.py` against `back_target_s1.stl`, compared with the earlier
+  proposal file `back_new.nc`: the cuts under that target after the bulk rough, the rest rough and the
+  cavity pocket are 9.7 / 73.4 / 78.2 mm2 against 9.4 / 73.1 / 78.3 mm2 (deepest the same,
+  -2.573 / -3.596 mm). Those areas are the features of the other models of the op (hollow, lakes,
+  pockets), not of the back target.
+- The proposal save dropped `selection = toolpath_model` (the default) from ids 40, 41, 25, 27;
+  the cavity pocket (id 40) path covers the same box at the same floor.
+- The 18 mm roughs keep the vendor chip (about 0.18 mm/tooth) at the lower rpm. The cap lowers
+  the speed, not the force: the advisory force-budget rows stay (peak depth 4.17 mm against 2.35 mm).

@@ -2,6 +2,20 @@
 
 ## State on 2026-11-22, P48 (read this first)
 
+### Evening update 2026-11-22 (read this first)
+
+- Operator picked the front finish: centre, scallop 0.075, 3657 mm/min at 24000 rpm. Both job
+  files have it (the operator file with the operator's say).
+- Operator set a cutting cap: `max_cutting_feed_mm_min = 4000.0` in both job files and in the
+  machine library (backup `.bak_2026-11-22_p48`). Suggest lowers the rpm to keep the chip; Suggest
+  is applied to every op of both files except the drills (1000 mm/min kept) and the finish.
+  Test cuts on the 48 V drivers are open (operator).
+- Cut files from the PROPOSAL file in `~/Downloads/wanaka21_2026-11-22_feedcap4000/`:
+  `1_Back.nc` 10110 s, `1b_Clamp_pads.nc` 25 s, `3_Front.nc` 9013 s; 0 collisions, 0 rapid
+  collisions, no new warning, front replay gouge 0.0 mm2. The operator file back has 30 holder
+  collisions on the 11-lake pocket (old; the proposal back has 0). Detail: the P48 note, last two
+  sections. The earlier decision bullets below (finish height and feed) are closed.
+
 Operator request (away all day): the front relief, more detail for a similar time or less
 time for the same detail. Record: `phases/P48_FRONT_RELIEF_TIME_AND_DETAIL_2026-11-22.md`.
 
