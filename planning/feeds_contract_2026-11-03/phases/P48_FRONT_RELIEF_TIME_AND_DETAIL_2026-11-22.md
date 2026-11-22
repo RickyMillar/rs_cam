@@ -13,6 +13,7 @@ table of options for the operator. The operator file is not changed (sha256
 | `ba74376e1` | this note (first form), the instruments, `containment = "center"` on "Front scallop finish" |
 | `bd7769144` | core: the cycle-time walk plans the junction speeds (Finding 4) |
 | `556e7ab5b` | core (SAFETY): each chord of a lead over a surface probe holds the leave (Finding 3) |
+| `1d168f71c` | core: the lead closing chord ends at the generator's cut start (Finding 3, second part) |
 
 ## Instruments (folder `p48/`)
 
@@ -95,8 +96,20 @@ With more ring starts (`intra_pass_hookup_mm = 0`): 50.7 mm2, -0.90 mm. No
 warning named it: every 3D finish op is `ModelGougeRule::Exempt`.
 
 The fix sends every lead chord through the P40 kernel. Real job, leads on, after
-the fix: 0.0 mm2, deepest -0.034 mm (the chord tolerance), the same detail. Open:
-the 3D finish ops still have no model gouge guard.
+the fix: 0.0 mm2, deepest -0.034 mm (the chord tolerance), the same detail.
+
+Second part (`1d168f71c`): the review compared golden G-code dumps with and
+without the chord hold. All changes were lead geometry except one site on
+`steep_shallow/rest_regions`: the closing chord into the first cut put a lifted
+point 0.27 mm outside the region, arc fit started the cut arc there, and the
+boundary clip dropped the whole arc and re-entered with a 3.6 mm straight
+plunge into stock (a 1.6 mm side bite at F500; 2.3 mm of cut lost). The chord
+now ends at the generator's cut start; the site starts with its rest ramp. The
+test `a_lead_arc_over_a_surface_holds_the_leave_p48` goes red with the hold
+removed (checked). Real job after the second part: gouge 0.0 mm2, deepest
+-0.036 mm. Open: the 3D finish ops still have no model gouge guard; the clip
+drops an arc that crosses the boundary instead of splitting it
+(`geometry/boundary.rs` `clip_walk`).
 
 ## Finding 4 (fixed in `bd7769144`): a higher feed gave a longer cycle time
 
@@ -108,7 +121,17 @@ degree zigzag of 0.2 mm moves took 17 s at F3000 and 25 s at F8000; the front
 finish 87 min at F2317 and 106 min at F5000. After the fix the zigzag gives 40,
 18, 15, 14, 14 s at F1000 to F8000. The fix also moved link decisions: "Front 3D
 rough" went from 57 805 to 67 001 moves (it leaves the same wood: > 2 mm on
-16 948 against 16 992 mm2). Both setups: 0 collisions, 0 rapid collisions,
+16 948 against 16 992 mm2), and on the new clock its old motion takes 1 825 s,
+its new motion 2 017 s (+192 s). Cause (agent A/B, evidence in
+`scratchpad/inv/`): `adaptive3d/level_contour.rs` `merge_short_gaps` asks
+`retract_saves_time` whether to feed through a gap between two runs of a wall
+or region contour. The corrected clock prices short jagged gaps lower, so 294
+gaps flipped to feed. A merged run is measured with its air gap included, so
+short standing pieces that Min Region Cut Length (15 mm) would drop now ship
+through air links (shipped runs 332 to 450, shipped length 13.1 to 19.8 m). The
+rule prices a retract, but the real alternative is often no cut. The old clock
+already let 62 runs become 332 this way. Fix options change how the dial
+measures a run (P44): an operator ruling. Not changed. Both setups: 0 collisions, 0 rapid collisions,
 one-pass replay class 0 (bars 4.666 and 6.032) on old and new G-code. "1 Back"
 9 701.4 s (was 9 768.8 s).
 
@@ -119,7 +142,7 @@ Detail from the replay on the cache (`s3`), center containment, R1 tapered ball.
 | Finish | Finish time | Front total | Mean left | Left > 0.1 mm | Left > 0.5 mm |
 |---|---|---|---|---|---|
 | today: inside, h 0.10, 2 317 mm/min | 5 746 s | 9 331 s | 0.090 | 23.9 % | 2.28 % |
-| **proposal: center, h 0.10, 2 317** | **5 100 s** | **8 685 s** | **0.069** | **21.8 %** | **0.52 %** |
+| **proposal: center, h 0.10, 2 317** | **5 100 s** | **8 685 s (8 705.7 s on `1d168f71c`)** | **0.069** | **21.8 %** | **0.52 %** |
 | center, h 0.075, 2 317 | 5 651 s | 9 236 s | 0.060 | 18.1 % | 0.42 % |
 | center, h 0.13, 2 317 | 4 799 s | 8 384 s | 0.080 | 28.7 % | 0.64 % |
 | center, h 0.10, 3 657 at 24 000 rpm | 4 274 s | 7 859 s | 0.069 | 21.8 % | 0.52 % |
@@ -134,7 +157,11 @@ the row `spetool-tapered-hardwood-parallel-2000-2f` (a 2.0 mm tool, as the R1
 is). The stored 2 317 at 18 000 comes from `amana-tapered-hardwood-parallel-
 1587-2f-zrn-v8` (a 1.587 mm tool). At 3 657 the finish rows: chip 0.0762 against
 0.0762, deflection 0.019 against 0.2 mm, power 0.089 against 1.5 kW, no move held.
-Not applied: the operator picks the feed and the scallop height.
+Not applied: the operator picks the feed and the scallop height. Limits of the
+feed option: its gain exists only in the integrator corrected today, which
+assumes look-ahead over the whole program (a controller has a finite block
+buffer); no wall clock on the machine backs it; the chip row reads "within"
+against the same vendor row that gives the feed.
 
 - More detail for less time than today: h 0.075 at 3 657 (8 286 s, mean 0.060).
 - The same detail as the proposal, faster: h 0.10 at 3 657 (7 859 s).
@@ -151,6 +178,8 @@ Not applied: the operator picks the feed and the scallop height.
 
 ## Open
 
+- Operator ruling: how Min Region Cut Length measures a merged run (Finding 4,
+  the +192 s on "Front 3D rough").
 - The 3D finish ops have no model gouge guard (`ModelGougeRule::Exempt`). The
   Allowance rule (leave = `stock_to_leave`, tolerance = the op tolerance) is the
   candidate; the blast radius on the golden fixtures is not measured.

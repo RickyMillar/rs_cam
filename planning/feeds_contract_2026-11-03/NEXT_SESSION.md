@@ -11,12 +11,20 @@ time for the same detail. Record: `phases/P48_FRONT_RELIEF_TIME_AND_DETAIL_2026-
   `bd7769144` (core: the cycle-time walk plans the junction speeds; before it a higher feed
   gave a longer time), `556e7ab5b` (core SAFETY: each lead chord over a surface probe holds
   the leave; the lead chords cut 0.71 mm into the relief; golden: scoped bless of 14 finish
+  arms, exactly the 46 known rows stay red), `38427839d` (note), `1d168f71c` (core: the lead
+  closing chord ends at the generator's cut start; a P48 lifted point outside a region made
+  the clip drop a cut arc and plunge into stock on one golden arm; scoped bless of 26 lead
   arms, exactly the 46 known rows stay red).
 - Gates: `bd7769144` by the agent (machine sentries, core `--lib`, golden, FM1, mcp, cli, viz
   `--lib`, clippy); `556e7ab5b` by the lead (29 lead and entry sentries, core `--lib` 2878 +
   the timing red, FM1, mcp 39, cli 113, viz `--lib` 705, clippy, golden 46). Core full gate
   NOT run.
-- Proposal on the binary of `556e7ab5b`: "3 Front" 8 685.1 s (today's finish setting 9 331 s),
+- `target/release/rs_cam_cli` and `rs_cam_gui` are builds of `1d168f71c`.
+- Operator ruling needed: after `bd7769144`, `merge_short_gaps` (adaptive3d/level_contour.rs)
+  feeds through more air gaps, so short pieces pass Min Region Cut Length through air links;
+  "Front 3D rough" +192 s on its own clock (1 825 to 2 017 s), the same wood left. A fix
+  changes how the dial measures a merged run (P44).
+- Proposal on `1d168f71c`: "3 Front" 8 705.7 s; on `556e7ab5b`: 8 685.1 s (today's finish setting 9 331 s),
   "1 Back" 9 701.4 s; 0 collisions, 0 rapid collisions; one-pass replay class 0 on both.
   `scratchpad/final/*.nc` and the times in earlier sections are from the old binary (stale).
 - For the operator to pick (note, table "Time against detail"): scallop height 0.075 / 0.10 /
