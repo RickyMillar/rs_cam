@@ -229,45 +229,6 @@ basis = "bare number before K3 (2026-11)"
 stated = "yes"
 
 [[tools]]
-id = 3
-name = "1/4 in flat end mill, 2 flute (the front rough)"
-type = "end_mill"
-diameter = 6.35
-helix_deg = 30.0
-corner_radius_mm = 0.0
-corner_radius = 0.0
-included_angle = 0.0
-shaft_diameter = 6.35
-tool_number = 4
-tool_material = "carbide"
-cut_direction = "up_cut"
-vendor = ""
-product_id = ""
-
-[tools.cutting_length]
-estimated = 25.0
-basis = "bare number before K3 (2026-11)"
-
-[tools.taper_half_angle]
-estimated = 0.0
-basis = "bare number before K3 (2026-11)"
-
-[tools.shank_diameter]
-estimated = 6.35
-basis = "bare number before K3 (2026-11)"
-
-[tools.stickout]
-estimated = 25.0
-basis = "bare number before K3 (2026-11)"
-
-[tools.flute_count]
-estimated = 2
-basis = "bare number before K3 (2026-11)"
-
-[tools.centre_cutting]
-stated = "yes"
-
-[[tools]]
 id = 4
 name = "R1 x 6 x 20 mm 2F tapered ball (taper from the size: measure)"
 type = "tapered_ball_nose"
@@ -386,77 +347,11 @@ stated = "no"
 centre_core_diameter_mm = 8.0
 blade_protrusion_mm = 1.0
 
-[[tools]]
-id = 7
-name = "6 mm ball (R3), 6 mm shank (measure flute and stick-out)"
-type = "ball_nose"
-diameter = 6.0
-helix_deg = 30.0
-corner_radius_mm = 0.0
-corner_radius = 0.0
-included_angle = 0.0
-shaft_diameter = 6.0
-tool_number = 43
-tool_material = "carbide"
-cut_direction = "up_cut"
-vendor = ""
-product_id = ""
-
-[tools.cutting_length]
-estimated = 15.0
-basis = "bare number before K3 (2026-11)"
-
-[tools.taper_half_angle]
-estimated = 0.0
-basis = "bare number before K3 (2026-11)"
-
-[tools.shank_diameter]
-estimated = 6.0
-basis = "bare number before K3 (2026-11)"
-
-[tools.stickout]
-estimated = 30.0
-basis = "bare number before K3 (2026-11)"
-
-[tools.flute_count]
-estimated = 2
-basis = "bare number before K3 (2026-11)"
-
-[tools.centre_cutting]
-stated = "yes"
-
 [[models]]
 id = 0
 path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/back_target_s1.stl"
 name = "back_target_s1.stl"
 kind = "stl"
-
-[models.units]
-kind = "millimeters"
-
-[[models]]
-id = 1
-path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/hollow_s1.stl"
-name = "hollow_s1.stl"
-kind = "stl"
-
-[models.units]
-kind = "millimeters"
-
-[[models]]
-id = 2
-path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/lakes_s1.stl"
-name = "lakes_s1.stl"
-kind = "stl"
-
-[models.units]
-kind = "millimeters"
-
-[[models]]
-id = 3
-path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/lakes_closed.dxf"
-name = "lakes_closed.dxf"
-kind = "dxf"
 
 [models.units]
 kind = "millimeters"
@@ -573,6 +468,15 @@ kind = "millimeters"
 id = 16
 path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/lake_pocket_1.dxf"
 name = "lake_pocket_1.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 17
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/through_d25.00.dxf"
+name = "through_d25.00.dxf"
 kind = "dxf"
 
 [models.units]
@@ -1941,79 +1845,6 @@ value_out = 3464.0
 basis = 17
 
 [[setups.toolpaths]]
-id = 41
-name = "Slit slot rest pocket 6 mm"
-enabled = false
-tool_id = 0
-model_id = 11
-boundary_inherit = true
-stock_source = "from_remaining_stock"
-coolant = "off"
-
-[setups.toolpaths.operation]
-kind = "pocket"
-
-[setups.toolpaths.operation.params]
-stepover = 1.5
-depth_per_pass = 2.25
-feed_rate = 3165.0
-plunge_rate = 1347.0
-climb = true
-pattern = "contour"
-angle = 0.0
-finishing_passes = 0
-spindle_rpm = 10610
-region_ordering = "global"
-open_paths = "skip"
-
-[setups.toolpaths.operation.params.floor]
-from = "z"
-z = 4.83
-
-[setups.toolpaths.dressups]
-entry_style = "ramp"
-ramp_angle = 3.0
-helix_pitch = 1.0
-entry_clearance_mm = 0.5
-dogbone = false
-dogbone_angle = 90.0
-lead_in_out = false
-lead_radius = 2.0
-link_moves = true
-link_feed_rate = 500.0
-arc_fitting = false
-arc_tolerance = 0.05
-segment_merge = true
-segment_merge_tolerance = 0.05
-feed_optimization = false
-feed_ramp_rate = 200.0
-optimize_rapid_order = true
-
-[setups.toolpaths.heights.clearance_z]
-mode = "auto"
-
-[setups.toolpaths.heights.retract_z]
-mode = "auto"
-
-[setups.toolpaths.heights.feed_z]
-mode = "auto"
-
-[setups.toolpaths.heights.top_z]
-mode = "auto"
-
-[setups.toolpaths.heights.bottom_z]
-mode = "auto"
-
-[setups.toolpaths.boundary]
-enabled = false
-source = "stock"
-containment = "center"
-offset = 0.0
-
-[setups.toolpaths.debug_options]
-enabled = false
-
-[[setups.toolpaths]]
 id = 3
 name = "Pin drill, flip pins"
 enabled = true
@@ -2969,158 +2800,6 @@ value_in = 3999.8537175686397
 factor = 0.999786562802312
 value_out = 3999.0
 basis = 15
-
-[[setups.toolpaths]]
-id = 25
-name = "Lake relief band 6 mm, 11 lakes to Z 13.5"
-enabled = false
-tool_id = 0
-model_id = 15
-boundary_inherit = true
-stock_source = "fresh"
-coolant = "off"
-
-[setups.toolpaths.operation]
-kind = "profile"
-
-[setups.toolpaths.operation.params]
-side = "on"
-depth_per_pass = 2.1
-feed_rate = 3165.0
-plunge_rate = 1347.0
-ramp_feed_rate = 3165.0
-climb = true
-tab_count = 0
-tab_width = 6.0
-tab_height = 2.0
-finishing_passes = 0
-compensation = "in_computer"
-spindle_rpm = 10610
-region_ordering = "by_area"
-stock_to_leave_radial = -1.0
-
-[setups.toolpaths.operation.params.floor]
-from = "z"
-z = 13.5
-
-[setups.toolpaths.dressups]
-entry_style = "ramp"
-helix_pitch = 1.0
-entry_clearance_mm = 0.5
-dogbone = false
-dogbone_angle = 90.0
-lead_in_out = false
-lead_radius = 2.0
-link_moves = true
-link_feed_rate = 500.0
-arc_fitting = true
-arc_tolerance = 0.05
-segment_merge = true
-segment_merge_tolerance = 0.3
-feed_optimization = false
-feed_ramp_rate = 200.0
-optimize_rapid_order = true
-
-[setups.toolpaths.heights.clearance_z]
-mode = "auto"
-
-[setups.toolpaths.heights.retract_z]
-mode = "auto"
-
-[setups.toolpaths.heights.feed_z]
-mode = "auto"
-
-[setups.toolpaths.heights.top_z]
-mode = "manual"
-value = 25.5
-
-[setups.toolpaths.heights.bottom_z]
-mode = "auto"
-
-[setups.toolpaths.boundary]
-enabled = false
-source = "stock"
-containment = "center"
-offset = 0.0
-
-[setups.toolpaths.debug_options]
-enabled = false
-
-[[setups.toolpaths]]
-id = 27
-name = "Lake relief band 6 mm, 1 lake to Z 11.4"
-enabled = false
-tool_id = 0
-model_id = 16
-boundary_inherit = true
-stock_source = "fresh"
-coolant = "off"
-
-[setups.toolpaths.operation]
-kind = "profile"
-
-[setups.toolpaths.operation.params]
-side = "on"
-depth_per_pass = 2.1
-feed_rate = 3165.0
-plunge_rate = 1347.0
-ramp_feed_rate = 3165.0
-climb = true
-tab_count = 0
-tab_width = 6.0
-tab_height = 2.0
-finishing_passes = 0
-compensation = "in_computer"
-spindle_rpm = 10610
-region_ordering = "by_area"
-stock_to_leave_radial = -1.0
-
-[setups.toolpaths.operation.params.floor]
-from = "z"
-z = 11.4
-
-[setups.toolpaths.dressups]
-entry_style = "ramp"
-helix_pitch = 1.0
-entry_clearance_mm = 0.5
-dogbone = false
-dogbone_angle = 90.0
-lead_in_out = false
-lead_radius = 2.0
-link_moves = true
-link_feed_rate = 500.0
-arc_fitting = true
-arc_tolerance = 0.05
-segment_merge = true
-segment_merge_tolerance = 0.3
-feed_optimization = false
-feed_ramp_rate = 200.0
-optimize_rapid_order = true
-
-[setups.toolpaths.heights.clearance_z]
-mode = "auto"
-
-[setups.toolpaths.heights.retract_z]
-mode = "auto"
-
-[setups.toolpaths.heights.feed_z]
-mode = "auto"
-
-[setups.toolpaths.heights.top_z]
-mode = "manual"
-value = 25.5
-
-[setups.toolpaths.heights.bottom_z]
-mode = "auto"
-
-[setups.toolpaths.boundary]
-enabled = false
-source = "stock"
-containment = "center"
-offset = 0.0
-
-[setups.toolpaths.debug_options]
-enabled = false
 
 [[setups.toolpaths]]
 id = 12
@@ -4508,6 +4187,289 @@ step = "result_power"
 quantity = "power"
 value_out = 0.03762435947088806
 basis = 14
+
+[[setups.toolpaths]]
+id = 42
+name = "Bore dial holes 6 mm, through"
+enabled = true
+tool_id = 0
+model_id = 17
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "bore"
+
+[setups.toolpaths.operation.params]
+pitch = 1.0
+climb = true
+finish_allowance = 0.0
+feed_rate = 3999.0
+plunge_rate = 1999.0
+spindle_rpm = 15748
+
+[setups.toolpaths.operation.params.floor]
+from = "stock_bottom"
+depth = 2.0
+
+[[setups.toolpaths.operation.params.selection.rules]]
+source = "toolpath_model"
+
+[setups.toolpaths.operation.params.selection.rules.filter.kinds]
+only = ["circle"]
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = true
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.3
+feed_optimization = true
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 4.5
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[setups.toolpaths.feeds_provenance.feed_rate]
+source = "vendor_lut"
+reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[setups.toolpaths.feeds_provenance.plunge_rate]
+source = "published_rule"
+reference = "g10_plunge_flat"
+
+[setups.toolpaths.feeds_provenance.spindle_rpm]
+source = "vendor_lut"
+reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[setups.toolpaths.feeds_provenance.ramp_feed_rate]
+source = "published_rule"
+reference = "g10_plunge_flat"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "operator"
+law = "stated"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "rule"
+name = "material.base_cutting_speed_m_min.solid_wood"
+value = 200.0
+source = "unsourced"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "SFM at engaged diameter"
+from = [
+    1,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "printed"
+row = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "tool_fact"
+fact = "tool.flute_count"
+fact_kind = "estimated"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "chip x RPM x Z"
+from = [
+    3,
+    3,
+    4,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "radial chip thinning (Garr)"
+from = [
+    5,
+    0,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.cutting_feed_ceiling_mm_min"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.power_at_rpm"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    3,
+    7,
+    8,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "chip x RPM x Z"
+from = [
+    3,
+    9,
+    4,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "radial chip thinning (Garr)"
+from = [
+    10,
+    0,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    11,
+    8,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "claim"
+
+[setups.toolpaths.feeds_provenance.steps.nodes.claim]
+kind = "plunge_g10"
+row = "amana-flat-hardwood-pocket-6000-2f-spektra"
+rule = "g10_plunge_flat"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "G10 fraction x feed"
+from = [
+    13,
+    12,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "two-term power model"
+from = [
+    12,
+    0,
+    0,
+    9,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "round down to 1 mm/min (T-9)"
+from = [12]
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step3_engagement"
+quantity = "depth"
+value_out = 1.0
+basis = 0
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step3_engagement"
+quantity = "width"
+value_out = 6.0
+basis = 0
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step1_rpm"
+quantity = "rpm"
+value_out = 10610.32953945969
+basis = 2
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step2_chip_load"
+quantity = "chip"
+value_out = 0.127
+basis = 3
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step2_vendor_rpm"
+quantity = "rpm"
+value_in = 10610.32953945969
+factor = 1.6964600329384882
+value_out = 18000.0
+basis = 3
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step5_feed"
+quantity = "feed"
+value_out = 4572.0
+basis = 6
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step7_feed_ceiling"
+quantity = "rpm"
+value_in = 18000.0
+factor = 0.8748888888888889
+value_out = 15748.0
+basis = 9
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step7_feed_ceiling"
+quantity = "feed"
+value_in = 4572.0
+factor = 0.8748888888888889
+value_out = 3999.992
+basis = 12
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step8_plunge"
+quantity = "plunge"
+value_out = 1999.0
+basis = 14
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "result_power"
+quantity = "power"
+value_out = 0.046139605498047576
+basis = 15
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "apply_round_down"
+quantity = "feed"
+value_in = 3999.992
+factor = 0.999751999503999
+value_out = 3999.0
+basis = 16
 
 [[setups]]
 id = 3
