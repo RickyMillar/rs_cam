@@ -2802,6 +2802,289 @@ value_out = 3999.0
 basis = 15
 
 [[setups.toolpaths]]
+id = 42
+name = "Bore dial holes 6 mm, through"
+enabled = true
+tool_id = 0
+model_id = 17
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "bore"
+
+[setups.toolpaths.operation.params]
+pitch = 1.0
+climb = true
+finish_allowance = 0.0
+feed_rate = 3999.0
+plunge_rate = 1999.0
+spindle_rpm = 15748
+
+[setups.toolpaths.operation.params.floor]
+from = "stock_bottom"
+depth = 2.0
+
+[[setups.toolpaths.operation.params.selection.rules]]
+source = "toolpath_model"
+
+[setups.toolpaths.operation.params.selection.rules.filter.kinds]
+only = ["circle"]
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = true
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.3
+feed_optimization = true
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 4.5
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[setups.toolpaths.feeds_provenance.feed_rate]
+source = "vendor_lut"
+reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[setups.toolpaths.feeds_provenance.plunge_rate]
+source = "published_rule"
+reference = "g10_plunge_flat"
+
+[setups.toolpaths.feeds_provenance.spindle_rpm]
+source = "vendor_lut"
+reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[setups.toolpaths.feeds_provenance.ramp_feed_rate]
+source = "published_rule"
+reference = "g10_plunge_flat"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "operator"
+law = "stated"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "rule"
+name = "material.base_cutting_speed_m_min.solid_wood"
+value = 200.0
+source = "unsourced"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "SFM at engaged diameter"
+from = [
+    1,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "printed"
+row = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "tool_fact"
+fact = "tool.flute_count"
+fact_kind = "estimated"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "chip x RPM x Z"
+from = [
+    3,
+    3,
+    4,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "radial chip thinning (Garr)"
+from = [
+    5,
+    0,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.cutting_feed_ceiling_mm_min"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.power_at_rpm"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    3,
+    7,
+    8,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "chip x RPM x Z"
+from = [
+    3,
+    9,
+    4,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "radial chip thinning (Garr)"
+from = [
+    10,
+    0,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    11,
+    8,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "claim"
+
+[setups.toolpaths.feeds_provenance.steps.nodes.claim]
+kind = "plunge_g10"
+row = "amana-flat-hardwood-pocket-6000-2f-spektra"
+rule = "g10_plunge_flat"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "G10 fraction x feed"
+from = [
+    13,
+    12,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "two-term power model"
+from = [
+    12,
+    0,
+    0,
+    9,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "round down to 1 mm/min (T-9)"
+from = [12]
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step3_engagement"
+quantity = "depth"
+value_out = 1.0
+basis = 0
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step3_engagement"
+quantity = "width"
+value_out = 6.0
+basis = 0
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step1_rpm"
+quantity = "rpm"
+value_out = 10610.32953945969
+basis = 2
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step2_chip_load"
+quantity = "chip"
+value_out = 0.127
+basis = 3
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step2_vendor_rpm"
+quantity = "rpm"
+value_in = 10610.32953945969
+factor = 1.6964600329384882
+value_out = 18000.0
+basis = 3
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step5_feed"
+quantity = "feed"
+value_out = 4572.0
+basis = 6
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step7_feed_ceiling"
+quantity = "rpm"
+value_in = 18000.0
+factor = 0.8748888888888889
+value_out = 15748.0
+basis = 9
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step7_feed_ceiling"
+quantity = "feed"
+value_in = 4572.0
+factor = 0.8748888888888889
+value_out = 3999.992
+basis = 12
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step8_plunge"
+quantity = "plunge"
+value_out = 1999.0
+basis = 14
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "result_power"
+quantity = "power"
+value_out = 0.046139605498047576
+basis = 15
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "apply_round_down"
+quantity = "feed"
+value_in = 3999.992
+factor = 0.999751999503999
+value_out = 3999.0
+basis = 16
+
+[[setups.toolpaths]]
 id = 12
 name = "Lake pocket 2 mm, 11 lakes to Z 5.88"
 enabled = true
@@ -4187,289 +4470,6 @@ step = "result_power"
 quantity = "power"
 value_out = 0.03762435947088806
 basis = 14
-
-[[setups.toolpaths]]
-id = 42
-name = "Bore dial holes 6 mm, through"
-enabled = true
-tool_id = 0
-model_id = 17
-boundary_inherit = true
-stock_source = "fresh"
-coolant = "off"
-
-[setups.toolpaths.operation]
-kind = "bore"
-
-[setups.toolpaths.operation.params]
-pitch = 1.0
-climb = true
-finish_allowance = 0.0
-feed_rate = 3999.0
-plunge_rate = 1999.0
-spindle_rpm = 15748
-
-[setups.toolpaths.operation.params.floor]
-from = "stock_bottom"
-depth = 2.0
-
-[[setups.toolpaths.operation.params.selection.rules]]
-source = "toolpath_model"
-
-[setups.toolpaths.operation.params.selection.rules.filter.kinds]
-only = ["circle"]
-
-[setups.toolpaths.dressups]
-entry_style = "none"
-helix_pitch = 1.0
-entry_clearance_mm = 0.5
-dogbone = false
-dogbone_angle = 90.0
-lead_in_out = false
-lead_radius = 2.0
-link_moves = false
-link_feed_rate = 500.0
-arc_fitting = true
-arc_tolerance = 0.05
-segment_merge = true
-segment_merge_tolerance = 0.3
-feed_optimization = true
-feed_ramp_rate = 200.0
-optimize_rapid_order = true
-
-[setups.toolpaths.heights.clearance_z]
-mode = "auto"
-
-[setups.toolpaths.heights.retract_z]
-mode = "auto"
-
-[setups.toolpaths.heights.feed_z]
-mode = "auto"
-
-[setups.toolpaths.heights.top_z]
-mode = "manual"
-value = 4.5
-
-[setups.toolpaths.heights.bottom_z]
-mode = "auto"
-
-[setups.toolpaths.boundary]
-enabled = false
-source = "stock"
-containment = "center"
-offset = 0.0
-
-[setups.toolpaths.debug_options]
-enabled = false
-
-[setups.toolpaths.feeds_provenance.feed_rate]
-source = "vendor_lut"
-reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
-
-[setups.toolpaths.feeds_provenance.plunge_rate]
-source = "published_rule"
-reference = "g10_plunge_flat"
-
-[setups.toolpaths.feeds_provenance.spindle_rpm]
-source = "vendor_lut"
-reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
-
-[setups.toolpaths.feeds_provenance.ramp_feed_rate]
-source = "published_rule"
-reference = "g10_plunge_flat"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "operator"
-law = "stated"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "rule"
-name = "material.base_cutting_speed_m_min.solid_wood"
-value = 200.0
-source = "unsourced"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "SFM at engaged diameter"
-from = [
-    1,
-    0,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "printed"
-row = "amana-flat-hardwood-pocket-6000-2f-spektra"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "tool_fact"
-fact = "tool.flute_count"
-fact_kind = "estimated"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "chip x RPM x Z"
-from = [
-    3,
-    3,
-    4,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "radial chip thinning (Garr)"
-from = [
-    5,
-    0,
-    0,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "machine"
-field = "machine.cutting_feed_ceiling_mm_min"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "machine"
-field = "machine.power_at_rpm"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "Q1 cap arm: lower rpm, same chip"
-from = [
-    3,
-    7,
-    8,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "chip x RPM x Z"
-from = [
-    3,
-    9,
-    4,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "radial chip thinning (Garr)"
-from = [
-    10,
-    0,
-    0,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "Q1 cap arm: lower rpm, same chip"
-from = [
-    11,
-    8,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "claim"
-
-[setups.toolpaths.feeds_provenance.steps.nodes.claim]
-kind = "plunge_g10"
-row = "amana-flat-hardwood-pocket-6000-2f-spektra"
-rule = "g10_plunge_flat"
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "G10 fraction x feed"
-from = [
-    13,
-    12,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "two-term power model"
-from = [
-    12,
-    0,
-    0,
-    9,
-]
-
-[[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "derived"
-law = "round down to 1 mm/min (T-9)"
-from = [12]
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step3_engagement"
-quantity = "depth"
-value_out = 1.0
-basis = 0
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step3_engagement"
-quantity = "width"
-value_out = 6.0
-basis = 0
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step1_rpm"
-quantity = "rpm"
-value_out = 10610.32953945969
-basis = 2
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step2_chip_load"
-quantity = "chip"
-value_out = 0.127
-basis = 3
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step2_vendor_rpm"
-quantity = "rpm"
-value_in = 10610.32953945969
-factor = 1.6964600329384882
-value_out = 18000.0
-basis = 3
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step5_feed"
-quantity = "feed"
-value_out = 4572.0
-basis = 6
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step7_feed_ceiling"
-quantity = "rpm"
-value_in = 18000.0
-factor = 0.8748888888888889
-value_out = 15748.0
-basis = 9
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step7_feed_ceiling"
-quantity = "feed"
-value_in = 4572.0
-factor = 0.8748888888888889
-value_out = 3999.992
-basis = 12
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step8_plunge"
-quantity = "plunge"
-value_out = 1999.0
-basis = 14
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "result_power"
-quantity = "power"
-value_out = 0.046139605498047576
-basis = 15
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "apply_round_down"
-quantity = "feed"
-value_in = 3999.992
-factor = 0.999751999503999
-value_out = 3999.0
-basis = 16
 
 [[setups]]
 id = 3
