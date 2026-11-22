@@ -187,3 +187,36 @@ against the same vendor row that gives the feed.
   the edge band uncut and gives no finding.
 - The operator file has the same finish settings (inside, leads on).
 - The operator picks the scallop height and the feed (table above).
+
+## Update 2026-11-22 evening: the feed cap of 4000 mm/min and the cut files
+
+Operator rulings this evening:
+
+- The front finish is centre containment, scallop 0.075, 3657 mm/min at 24000 rpm (the 8286 s row).
+  Both job files have it.
+- The machine states `max_cutting_feed_mm_min = 4000.0` (the job files and the machine library
+  `~/.config/rs_cam/machines/shapeoko_pro_xxl_scylla.toml`, backup `.bak_2026-11-22_p48`). The
+  operator found no maker data for a belt drive on 48 V drivers. The owner reports in hardwood stay
+  at or below about 2500 mm/min for roughs and 4000 mm/min for a 3D finish. Test cuts are open.
+- Suggest then lowers the rpm to keep the vendor chip at the cap (rationale `rpm_lowered_for_feed_ceiling`).
+  Suggest is applied to every op of both files except the two drills (1000 mm/min, 18000 rpm, kept)
+  and the finish (it agrees).
+
+Cut files (release CLI of `1d168f71c`, `project --setup <name> --emit-gcode`, the core export
+door, cap only, 0.2 mm), from the PROPOSAL file, in `~/Downloads/wanaka21_2026-11-22_feedcap4000/`:
+
+| File | Collisions | Largest feed | Time (nc-time) |
+|---|---|---|---|
+| `1_Back.nc` | 0 | 3999 | 10110 s |
+| `1b_Clamp_pads.nc` | 0 | 3999 | 25 s |
+| `3_Front.nc` | 0 | 3999 | 9013 s |
+
+The operator file is NOT the source: its back setup has 30 holder or shank collisions on
+"Lake pocket 2 mm, 11 lakes" (measured on the file before the feed apply too). The proposal back
+(lake relief band, lake outline channel, cavity rest pocket, V-bit flute limit) has 0.
+
+Warnings in the files, all present before this change: the two face passes and the clamp pads
+touch no modelled stock (they skim the real board); "Pin drill" has 30 mm of wood over its 25 mm
+flute; "Day strip slit V60" 6.05 mm over its 5.5 mm flute; the force-budget envelope (advisory)
+on the roughs; `geom.rough_left_stock` on the roughs. A single-setup export lists the ops of the
+other setups as `export.op_left_out` in its header: those lines are expected.
