@@ -117,7 +117,7 @@ included_angle = 0.0
 shaft_diameter = 6.0
 tool_number = 1
 tool_material = "carbide"
-cut_direction = "up_cut"
+cut_direction = "down_cut"
 vendor = ""
 product_id = ""
 
@@ -188,13 +188,13 @@ stated = "yes"
 
 [[tools]]
 id = 2
-name = "1/4 in 60 deg V-bit (the day strip slit), 30 mm stick-out (set and measure)"
+name = "15 mm 45 deg V-bit, 5 mm straight above the V (the day strip slit, the day labels), 28 mm stick-out (measured 2026-11-23)"
 type = "v_bit"
-diameter = 6.35
+diameter = 15.0
 helix_deg = 30.0
 corner_radius_mm = 0.0
 corner_radius = 0.0
-included_angle = 60.0
+included_angle = 45.0
 shaft_diameter = 6.35
 tool_number = 3
 tool_material = "carbide"
@@ -203,23 +203,19 @@ vendor = ""
 product_id = ""
 
 [tools.cutting_length]
-estimated = 5.499261314
-basis = "bare number before K3 (2026-11)"
+stated = 23.0
 
 [tools.v_tip_diameter]
 stated = 0.0
 
 [tools.taper_half_angle]
-estimated = 30.0
-basis = "bare number before K3 (2026-11)"
+stated = 22.5
 
 [tools.shank_diameter]
-estimated = 6.35
-basis = "bare number before K3 (2026-11)"
+stated = 6.35
 
 [tools.stickout]
-estimated = 30.0
-basis = "bare number before K3 (2026-11)"
+stated = 28.0
 
 [tools.flute_count]
 estimated = 2
@@ -296,8 +292,7 @@ estimated = 3.175
 basis = "bare number before K3 (2026-11)"
 
 [tools.stickout]
-estimated = 20.0
-basis = "bare number before K3 (2026-11)"
+stated = 20.0
 
 [tools.flute_count]
 estimated = 1
@@ -477,6 +472,15 @@ kind = "millimeters"
 id = 17
 path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/through_d25.00.dxf"
 name = "through_d25.00.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 18
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/slit_clearance_w18_z11.dxf"
+name = "slit_clearance_w18_z11.dxf"
 kind = "dxf"
 
 [models.units]
@@ -1530,7 +1534,7 @@ basis = 15
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "result_power"
 quantity = "power"
-value_out = 0.08087345890773778
+value_out = 0.04299772231928058
 basis = 16
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
@@ -3085,6 +3089,303 @@ value_out = 3999.0
 basis = 16
 
 [[setups.toolpaths]]
+id = 43
+name = "Slit clearance pocket 6 mm, 18 mm wide to Z 11 (room for the 45 deg V)"
+enabled = true
+tool_id = 0
+model_id = 18
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "pocket"
+
+[setups.toolpaths.operation.params]
+stepover = 1.5
+depth_per_pass = 2.25
+feed_rate = 3999.0
+plunge_rate = 1732.0
+ramp_feed_rate = 3464.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 0
+spindle_rpm = 13638
+region_ordering = "global"
+open_paths = "skip"
+
+[setups.toolpaths.operation.params.floor]
+from = "z"
+z = 11.0
+
+[setups.toolpaths.dressups]
+entry_style = "ramp"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = true
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[setups.toolpaths.feeds_provenance.feed_rate]
+source = "vendor_lut"
+reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[setups.toolpaths.feeds_provenance.plunge_rate]
+source = "published_rule"
+reference = "g10_plunge_flat"
+
+[setups.toolpaths.feeds_provenance.spindle_rpm]
+source = "vendor_lut"
+reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[setups.toolpaths.feeds_provenance.ramp_feed_rate]
+source = "vendor_lut"
+reference = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "operator"
+law = "stated"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "rule"
+name = "material.base_cutting_speed_m_min.solid_wood"
+value = 200.0
+source = "unsourced"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "SFM at engaged diameter"
+from = [
+    1,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "printed"
+row = "amana-flat-hardwood-pocket-6000-2f-spektra"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "tool_fact"
+fact = "tool.flute_count"
+fact_kind = "estimated"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "chip x RPM x Z"
+from = [
+    3,
+    3,
+    4,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "radial chip thinning (Garr)"
+from = [
+    5,
+    0,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.cutting_feed_ceiling_mm_min"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.power_at_rpm"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    3,
+    7,
+    8,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "chip x RPM x Z"
+from = [
+    3,
+    9,
+    4,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "radial chip thinning (Garr)"
+from = [
+    10,
+    0,
+    0,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    11,
+    8,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "claim"
+
+[setups.toolpaths.feeds_provenance.steps.nodes.claim]
+kind = "plunge_g10"
+row = "amana-flat-hardwood-pocket-6000-2f-spektra"
+rule = "g10_plunge_flat"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "G10 fraction x feed"
+from = [
+    13,
+    12,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "two-term power model"
+from = [
+    12,
+    0,
+    0,
+    9,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "round down to 1 mm/min (T-9)"
+from = [12]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "claim"
+
+[setups.toolpaths.feeds_provenance.steps.nodes.claim]
+kind = "drill_g6"
+row = "amana-flat-hardwood-pocket-6000-2f-spektra"
+rule = "g6_ramp"
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step3_engagement"
+quantity = "depth"
+value_out = 2.25
+basis = 0
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step3_engagement"
+quantity = "width"
+value_out = 1.5
+basis = 0
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step1_rpm"
+quantity = "rpm"
+value_out = 10610.32953945969
+basis = 2
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step2_chip_load"
+quantity = "chip"
+value_out = 0.127
+basis = 3
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step2_vendor_rpm"
+quantity = "rpm"
+value_in = 10610.32953945969
+factor = 1.6964600329384882
+value_out = 18000.0
+basis = 3
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step5_feed"
+quantity = "feed"
+value_out = 5279.290861469938
+basis = 6
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step7_feed_ceiling"
+quantity = "rpm"
+value_in = 18000.0
+factor = 0.7576666666666667
+value_out = 13638.0
+basis = 9
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step7_feed_ceiling"
+quantity = "feed"
+value_in = 5279.290861469938
+factor = 0.7576666666666666
+value_out = 3999.9427093737227
+basis = 12
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step8_plunge"
+quantity = "plunge"
+value_out = 1732.0
+basis = 14
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "result_power"
+quantity = "power"
+value_out = 0.09696017352763586
+basis = 15
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "apply_round_down"
+quantity = "feed"
+value_in = 3999.9427093737227
+factor = 0.9997643192809953
+value_out = 3999.0
+basis = 16
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "apply_ramp_feed"
+quantity = "ramp"
+value_out = 3464.0
+basis = 17
+
+[[setups.toolpaths]]
 id = 12
 name = "Lake pocket 2 mm, 11 lakes to Z 5.88"
 enabled = true
@@ -4219,7 +4520,7 @@ basis = 17
 
 [[setups.toolpaths]]
 id = 16
-name = "Day strip slit V60"
+name = "Day strip slit V45"
 enabled = true
 tool_id = 2
 model_id = 12
@@ -4233,10 +4534,10 @@ kind = "trace"
 [setups.toolpaths.operation.params]
 depth = 5.49
 depth_per_pass = 2.6
-feed_rate = 3048.0
-plunge_rate = 1016.0
+feed_rate = 3999.0
+plunge_rate = 1802.0
 compensation = "none"
-spindle_rpm = 24000
+spindle_rpm = 15748
 region_ordering = "by_area"
 
 [setups.toolpaths.dressups]
@@ -4285,22 +4586,22 @@ enabled = false
 
 [setups.toolpaths.feeds_provenance.feed_rate]
 source = "vendor_lut"
-reference = "amana-vgroove-hardwood-trace-60deg-2f"
+reference = "amana-vgroove-hardwood-trace-45deg-1f"
 
 [setups.toolpaths.feeds_provenance.plunge_rate]
-source = "published_rule"
-reference = "g10_plunge_vbit60"
+source = "repo_rule"
+reference = "material_plunge_base"
 
 [setups.toolpaths.feeds_provenance.spindle_rpm]
 source = "vendor_lut"
-reference = "amana-vgroove-hardwood-trace-60deg-2f"
+reference = "amana-vgroove-hardwood-trace-45deg-1f"
 
 [setups.toolpaths.feeds_provenance.depth_per_pass]
 source = "manual"
 
 [setups.toolpaths.feeds_provenance.ramp_feed_rate]
-source = "published_rule"
-reference = "g10_plunge_vbit60"
+source = "repo_rule"
+reference = "material_plunge_base"
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "operator"
@@ -4325,8 +4626,25 @@ from = [
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.rpm_range"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "machine RPM range"
+from = [
+    3,
+    4,
+]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "printed"
-row = "amana-vgroove-hardwood-trace-60deg-2f"
+row = "amana-vgroove-hardwood-trace-45deg-1f"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "band midpoint"
+from = [6]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "tool_fact"
@@ -4337,73 +4655,86 @@ fact_kind = "estimated"
 kind = "derived"
 law = "chip x RPM x Z"
 from = [
-    4,
-    4,
-    5,
+    7,
+    6,
+    8,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "finish pass: no chip thinning (Garr finish row)"
 from = [
-    6,
+    9,
     1,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "machine"
-field = "machine.rpm_range"
+field = "machine.cutting_feed_ceiling_mm_min"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.power_at_rpm"
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
-law = "constant chip to the first limit"
+law = "Q1 cap arm: lower rpm, same chip"
 from = [
-    4,
-    8,
+    6,
+    11,
+    12,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "chip x RPM x Z"
 from = [
-    4,
-    9,
-    5,
+    7,
+    13,
+    8,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "finish pass: no chip thinning (Garr finish row)"
 from = [
-    10,
+    14,
     1,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "claim"
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    15,
+    12,
+]
 
-[setups.toolpaths.feeds_provenance.steps.nodes.claim]
-kind = "plunge_g10"
-row = "amana-vgroove-hardwood-trace-60deg-2f"
-rule = "g10_plunge_vbit60"
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "rule"
+name = "material.plunge_rate_base.solid_wood"
+value = 1000.0
+source = "unsourced"
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
-law = "G10 fraction x feed"
-from = [
-    12,
-    11,
-]
+law = "material plunge base"
+from = [17]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "two-term power model"
 from = [
-    11,
+    16,
     1,
     1,
-    9,
+    13,
 ]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "round down to 1 mm/min (T-9)"
+from = [16]
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "envelope_pick"
@@ -4420,56 +4751,64 @@ basis = 1
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step1_rpm"
 quantity = "rpm"
-value_out = 21204.95751622277
-basis = 3
+value_out = 24000.0
+basis = 5
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step2_chip_load"
 quantity = "chip"
-value_out = 0.0635
-basis = 4
+value_out = 0.127
+basis = 7
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step2_vendor_rpm"
 quantity = "rpm"
-value_in = 21204.95751622277
-factor = 0.848858102461614
+value_in = 24000.0
+factor = 0.75
 value_out = 18000.0
-basis = 4
+basis = 6
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step5_feed"
 quantity = "feed"
-value_out = 2286.0
-basis = 7
+value_out = 4572.0
+basis = 10
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step5c_constant_chip"
+step = "step7_feed_ceiling"
 quantity = "rpm"
 value_in = 18000.0
-factor = 1.3333333333333333
-value_out = 24000.0
-basis = 9
+factor = 0.8748888888888889
+value_out = 15748.0
+basis = 13
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step5c_constant_chip"
+step = "step7_feed_ceiling"
 quantity = "feed"
-value_in = 2286.0
-factor = 1.3333333333333333
-value_out = 3048.0
-basis = 11
+value_in = 4572.0
+factor = 0.8748888888888889
+value_out = 3999.992
+basis = 16
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step8_plunge"
 quantity = "plunge"
-value_out = 1016.0
-basis = 13
+value_out = 1802.0
+basis = 18
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "result_power"
 quantity = "power"
-value_out = 0.03762435947088806
-basis = 14
+value_out = 0.02240656801013754
+basis = 19
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "apply_round_down"
+quantity = "feed"
+value_in = 3999.992
+factor = 0.999751999503999
+value_out = 3999.0
+basis = 20
 
 [[setups]]
 id = 3
@@ -5234,7 +5573,7 @@ basis = 21
 
 [[setups.toolpaths]]
 id = 19
-name = "Engrave day labels V60"
+name = "Engrave day labels V45"
 enabled = true
 tool_id = 2
 model_id = 13
@@ -5248,10 +5587,10 @@ kind = "trace"
 [setups.toolpaths.operation.params]
 depth = 0.6
 depth_per_pass = 0.6
-feed_rate = 3048.0
-plunge_rate = 1016.0
+feed_rate = 3999.0
+plunge_rate = 1802.0
 compensation = "none"
-spindle_rpm = 24000
+spindle_rpm = 15748
 region_ordering = "by_area"
 
 [setups.toolpaths.dressups]
@@ -5300,23 +5639,23 @@ enabled = false
 
 [setups.toolpaths.feeds_provenance.feed_rate]
 source = "vendor_lut"
-reference = "amana-vgroove-hardwood-trace-60deg-2f"
+reference = "amana-vgroove-hardwood-trace-45deg-1f"
 
 [setups.toolpaths.feeds_provenance.plunge_rate]
-source = "published_rule"
-reference = "g10_plunge_vbit60"
+source = "repo_rule"
+reference = "material_plunge_base"
 
 [setups.toolpaths.feeds_provenance.spindle_rpm]
 source = "vendor_lut"
-reference = "amana-vgroove-hardwood-trace-60deg-2f"
+reference = "amana-vgroove-hardwood-trace-45deg-1f"
 
 [setups.toolpaths.feeds_provenance.depth_per_pass]
 source = "manual"
 reference = "picked"
 
 [setups.toolpaths.feeds_provenance.ramp_feed_rate]
-source = "published_rule"
-reference = "g10_plunge_vbit60"
+source = "repo_rule"
+reference = "material_plunge_base"
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "operator"
@@ -5354,7 +5693,12 @@ from = [
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "printed"
-row = "amana-vgroove-hardwood-trace-60deg-2f"
+row = "amana-vgroove-hardwood-trace-45deg-1f"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "band midpoint"
+from = [6]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "tool_fact"
@@ -5365,69 +5709,86 @@ fact_kind = "estimated"
 kind = "derived"
 law = "chip x RPM x Z"
 from = [
-    6,
-    6,
     7,
+    6,
+    8,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "finish pass: no chip thinning (Garr finish row)"
 from = [
-    8,
+    9,
     1,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.cutting_feed_ceiling_mm_min"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "machine"
+field = "machine.power_at_rpm"
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
-law = "constant chip to the first limit"
+law = "Q1 cap arm: lower rpm, same chip"
 from = [
     6,
-    4,
+    11,
+    12,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "chip x RPM x Z"
 from = [
-    6,
-    10,
     7,
+    13,
+    8,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "finish pass: no chip thinning (Garr finish row)"
 from = [
-    11,
+    14,
     1,
 ]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
-kind = "claim"
+kind = "derived"
+law = "Q1 cap arm: lower rpm, same chip"
+from = [
+    15,
+    12,
+]
 
-[setups.toolpaths.feeds_provenance.steps.nodes.claim]
-kind = "plunge_g10"
-row = "amana-vgroove-hardwood-trace-60deg-2f"
-rule = "g10_plunge_vbit60"
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "rule"
+name = "material.plunge_rate_base.solid_wood"
+value = 1000.0
+source = "unsourced"
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
-law = "G10 fraction x feed"
-from = [
-    13,
-    12,
-]
+law = "material plunge base"
+from = [17]
 
 [[setups.toolpaths.feeds_provenance.steps.nodes]]
 kind = "derived"
 law = "two-term power model"
 from = [
-    12,
+    16,
     1,
     1,
-    10,
+    13,
 ]
+
+[[setups.toolpaths.feeds_provenance.steps.nodes]]
+kind = "derived"
+law = "round down to 1 mm/min (T-9)"
+from = [16]
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "envelope_pick"
@@ -5450,8 +5811,8 @@ basis = 5
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step2_chip_load"
 quantity = "chip"
-value_out = 0.0635
-basis = 6
+value_out = 0.127
+basis = 7
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step2_vendor_rpm"
@@ -5464,36 +5825,44 @@ basis = 6
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step5_feed"
 quantity = "feed"
-value_out = 2286.0
-basis = 9
-
-[[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step5c_constant_chip"
-quantity = "rpm"
-value_in = 18000.0
-factor = 1.3333333333333333
-value_out = 24000.0
+value_out = 4572.0
 basis = 10
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
-step = "step5c_constant_chip"
+step = "step7_feed_ceiling"
+quantity = "rpm"
+value_in = 18000.0
+factor = 0.8748888888888889
+value_out = 15748.0
+basis = 13
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "step7_feed_ceiling"
 quantity = "feed"
-value_in = 2286.0
-factor = 1.3333333333333333
-value_out = 3048.0
-basis = 12
+value_in = 4572.0
+factor = 0.8748888888888889
+value_out = 3999.992
+basis = 16
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "step8_plunge"
 quantity = "plunge"
-value_out = 1016.0
-basis = 14
+value_out = 1802.0
+basis = 18
 
 [[setups.toolpaths.feeds_provenance.steps.records]]
 step = "result_power"
 quantity = "power"
-value_out = 0.0020036641138342754
-basis = 15
+value_out = 0.0011932491839718215
+basis = 19
+
+[[setups.toolpaths.feeds_provenance.steps.records]]
+step = "apply_round_down"
+quantity = "feed"
+value_in = 3999.992
+factor = 0.999751999503999
+value_out = 3999.0
+basis = 20
 
 [[setups.toolpaths]]
 id = 20
