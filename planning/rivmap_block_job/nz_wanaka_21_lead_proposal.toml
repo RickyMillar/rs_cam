@@ -4894,16 +4894,16 @@ coolant = "off"
 kind = "scallop"
 
 [setups.toolpaths.operation.params]
-scallop_height = 0.09999999999999998
+scallop_height = 0.075
 tolerance = 0.05
 direction = "outside_in"
 continuous = false
 slope_from = 0.0
 slope_to = 90.0
-feed_rate = 2317.0
+feed_rate = 3657.0
 plunge_rate = 240.0
 stock_to_leave = 0.0
-spindle_rpm = 18000
+spindle_rpm = 24000
 intra_pass_hookup_mm = 3.0
 iso_field = true
 
