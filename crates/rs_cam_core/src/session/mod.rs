@@ -42,6 +42,11 @@ mod pins;
 pub mod project_file;
 mod reach;
 mod rest_fresh;
+mod run_book;
+pub use run_book::{
+    RunBookCheckpoints, RunBookWritten, WriteRunBookArgs, WriteRunBookHandle,
+    execute_write_run_book,
+};
 mod rest_stock;
 mod result_provenance;
 mod rule_offers;

@@ -403,8 +403,9 @@ pub fn toolpath_cycle_time(
 /// G5: how many times the program starts the spindle: once at the start,
 /// then at each tool change, each change of S, and each setup pause.
 ///
-/// The count reads the enabled toolpaths in setup order (index order when
-/// the project has one setup), the order the export writes them.
+/// The count reads the enabled toolpaths in setup order, each setup in its
+/// `toolpath_indices` order: the order the export writes them
+/// (`gcode::program_order`).
 pub fn spindle_starts(session: &super::ProjectSession) -> usize {
     let spindle_default = session.post_config().spindle_speed;
     let mut starts = 0usize;

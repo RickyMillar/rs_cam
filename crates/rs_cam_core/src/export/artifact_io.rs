@@ -1,4 +1,5 @@
-//! One home for the JSON artifact dumps that core writes to disk.
+//! One home for the files that core writes to disk: the JSON artifact
+//! dumps and the run book beside a cut file ([`write_run_book_files`]).
 //!
 //! Three writers had grown the same body: create the directory, stamp a file
 //! name, write pretty JSON. Only the cut-trace writer carried the collision
@@ -100,6 +101,72 @@ pub(crate) fn write_pretty_json<W: std::io::Write>(
 ) -> std::io::Result<()> {
     serde_json::to_writer_pretty(&mut writer, value)?;
     writer.flush()
+}
+
+/// The paths that [`write_run_book_files`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunBookPaths {
+    /// `<stem>.runbook.html` beside the cut file.
+    pub page: PathBuf,
+    /// The folder of the split files (`<stem>_by_tool/`), when there are any.
+    pub split_dir: Option<PathBuf>,
+    /// One path per split file.
+    pub split_files: Vec<PathBuf>,
+}
+
+/// The run book page path of the cut file `program`: `<stem>.runbook.html`
+/// in the same folder.
+#[must_use]
+pub fn run_book_page_path(program: &Path) -> PathBuf {
+    let stem = program
+        .file_stem()
+        .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
+    program.with_file_name(format!("{stem}.runbook.html"))
+}
+
+/// Write a run book beside the cut file `program`: the page, and each
+/// `(name, text)` split file into `<stem>_by_tool/`. The run book feature
+/// (`export::runbook`) and every surface that exports write through here.
+///
+/// # Errors
+/// The first I/O error.
+pub fn write_run_book_files(
+    program: &Path,
+    html: &str,
+    split_files: &[(&str, &str)],
+) -> std::io::Result<RunBookPaths> {
+    let page = run_book_page_path(program);
+    if let Some(dir) = page.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&page, html)?;
+    let mut out = RunBookPaths {
+        page,
+        split_dir: None,
+        split_files: Vec::new(),
+    };
+    if split_files.is_empty() {
+        return Ok(out);
+    }
+    let stem = program
+        .file_stem()
+        .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
+    let dir = program.with_file_name(format!("{stem}_by_tool"));
+    std::fs::create_dir_all(&dir)?;
+    for (name, text) in split_files {
+        // A split name is built from sanitized parts; keep only its file
+        // name, so it cannot leave the folder.
+        let file = Path::new(name)
+            .file_name()
+            .map_or_else(|| PathBuf::from("part.nc"), PathBuf::from);
+        let path = dir.join(file);
+        std::fs::write(&path, text)?;
+        out.split_files.push(path);
+    }
+    out.split_dir = Some(dir);
+    Ok(out)
 }
 
 #[cfg(test)]

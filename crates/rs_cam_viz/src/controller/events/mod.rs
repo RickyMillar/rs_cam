@@ -5,6 +5,7 @@ mod model_pick_index;
 pub(crate) mod pins;
 mod planner;
 mod preferences;
+mod run_book;
 pub(crate) mod simulation;
 mod toolpath;
 mod undo;

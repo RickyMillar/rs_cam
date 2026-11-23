@@ -304,6 +304,10 @@ pub(crate) enum GuiJobTarget {
     /// The ray-pick BVH of a mesh model (SEL-2): the answer is in the pick
     /// table; `LoadedModel::ray_pick` reads it. No draw changes.
     ModelPickIndex { model_id: rs_cam_core::ids::ModelId },
+    /// The run book beside the cut file `program` (`write_run_book`). It
+    /// takes no progress row: an export can start one while another GUI
+    /// job runs, and a notice says when it lands.
+    RunBook { program: std::path::PathBuf },
 }
 
 impl AppController<ThreadedComputeBackend> {

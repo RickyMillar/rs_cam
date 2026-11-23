@@ -462,6 +462,9 @@ impl RsCamApp {
                 return;
             }
             written += 1;
+            if layout == FolderLayout::PerSetup {
+                self.write_run_book_beside(&path, &gcode.0);
+            }
         }
         self.remember_dir(Some(dir));
         let message = match layout {

@@ -1374,21 +1374,25 @@ impl<B: ComputeBackend> AppController<B> {
         self.next_job_request_id = self.next_job_request_id.saturating_add(1);
         let kind = match &target {
             crate::controller::GuiJobTarget::MultitoolPreview => {
-                crate::state::JobRunKind::MultitoolPreview
+                Some(crate::state::JobRunKind::MultitoolPreview)
             }
             crate::controller::GuiJobTarget::ModelFaces { .. } => {
-                crate::state::JobRunKind::ModelFaces
+                Some(crate::state::JobRunKind::ModelFaces)
             }
             crate::controller::GuiJobTarget::ModelPickIndex { .. } => {
-                crate::state::JobRunKind::ModelPickIndex
+                Some(crate::state::JobRunKind::ModelPickIndex)
             }
+            // The run book takes no progress row (`GuiJobTarget::RunBook`).
+            crate::controller::GuiJobTarget::RunBook { .. } => None,
         };
-        self.state.job_run = Some(crate::state::JobRun {
-            kind,
-            job_id: id,
-            started_at: std::time::Instant::now(),
-            cancel_requested: false,
-        });
+        if let Some(kind) = kind {
+            self.state.job_run = Some(crate::state::JobRun {
+                kind,
+                job_id: id,
+                started_at: std::time::Instant::now(),
+                cancel_requested: false,
+            });
+        }
         self.gui_jobs.insert(
             id,
             crate::controller::PendingGuiJob {
@@ -1454,7 +1458,11 @@ impl<B: ComputeBackend> AppController<B> {
     ) {
         use rs_cam_core::session::JobAnswer;
 
-        self.state.job_run = None;
+        // A run book took no progress row, so its answer clears none: the
+        // row may belong to another GUI job that still runs.
+        if !matches!(target, crate::controller::GuiJobTarget::RunBook { .. }) {
+            self.state.job_run = None;
+        }
         match target {
             crate::controller::GuiJobTarget::MultitoolPreview => {
                 let result = match answer {
@@ -1488,6 +1496,17 @@ impl<B: ComputeBackend> AppController<B> {
                     Err(error) => Err(error.to_string()),
                 };
                 self.handle_model_pick_index_result(*model_id, result);
+            }
+            crate::controller::GuiJobTarget::RunBook { program } => {
+                let result = match answer {
+                    Ok(JobAnswer::WriteRunBook(written)) => Ok(*written),
+                    Ok(other) => Err(format!(
+                        "the run book job was answered by the {} row",
+                        other.id().wire_name()
+                    )),
+                    Err(error) => Err(error.to_string()),
+                };
+                self.handle_run_book_result(program, result);
             }
         }
     }

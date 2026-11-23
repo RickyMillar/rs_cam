@@ -654,7 +654,17 @@ impl SimCheckpointMesh {
     /// mesh is the full-resolution mesh, bit for bit.
     #[must_use]
     pub fn build_mesh(&self) -> StockMesh {
-        let mut local_mesh = dexel_stock_to_mesh_strided(&self.mesh_stock, self.display_stride);
+        self.build_mesh_at_stride(self.display_stride)
+    }
+
+    /// [`Self::build_mesh`] on every `stride`-th row and column of the
+    /// Z-grid. The run book (`export::runbook`) picks the stride that fits
+    /// its image width, so a mesh for a small image costs a small part of
+    /// the full mesh. A stride of 0 reads as 1.
+    #[must_use]
+    pub fn build_mesh_at_stride(&self, stride: u32) -> StockMesh {
+        let stride = stride.max(1);
+        let mut local_mesh = dexel_stock_to_mesh_strided(&self.mesh_stock, stride);
         // §6.E append analytic walls for the holes the display grid cannot
         // resolve, clipped to this stock. The walls are in local-frame
         // coordinates; the transform below re-frames them with the stock.
@@ -664,7 +674,7 @@ impl SimCheckpointMesh {
             crate::stock::dexel_mesh::append_drill_cylinders(
                 &mut local_mesh,
                 &self.mesh_stock,
-                self.display_stride,
+                stride,
                 &refs,
             );
         }

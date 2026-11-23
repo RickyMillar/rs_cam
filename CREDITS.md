@@ -214,6 +214,11 @@ The repo text or code explicitly references these algorithm families or techniqu
   (`refs/remotes/basis/feature-web-server`,
   `crates/rs_cam_server/src/face_region.rs`, `region`,
   `HEIGHT_TOLERANCE_MM`), as is the stepped test mesh
+- the run book (`export::runbook`): the civil-from-days date algorithm of
+  Howard Hinnant's `date` library (public domain) for the export date, the
+  ear-clipping triangulation of the `geo` crate (`TriangulateEarcut`, an
+  existing dependency) for the clamp prism caps, and base64 per RFC 4648
+  for the image data URIs
 
 Key repo references:
 

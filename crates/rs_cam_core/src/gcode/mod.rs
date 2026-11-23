@@ -656,50 +656,131 @@ impl<'a> ExportPhases<'a> {
 /// [`GcodeSetupPhase`] per setup, in `setup.toolpath_indices` order (the
 /// machining order). A toolpath in no setup goes into a last group named
 /// "Unassigned", after its own pause. Otherwise the result is one list in
-/// toolpath index order, which is the order the single-file doors always
-/// used, so a one-setup program keeps its bytes.
+/// the order of that setup, then the toolpaths of no setup. Both arms read
+/// [`program_order`]. (Until 2026-11-23 the one-setup list was in toolpath
+/// index order, so a reordered one-setup program ignored the reorder.)
 pub fn arrange_phases_by_setup<'a>(
     session: &'a ProjectSession,
     mut take_phase: impl FnMut(usize) -> Option<GcodePhase<'a>>,
 ) -> ExportPhases<'a> {
     let count = session.toolpath_configs().len();
     let mut taken: Vec<Option<GcodePhase<'a>>> = (0..count).map(&mut take_phase).collect();
+    let order = program_order(session, |idx| taken.get(idx).is_some_and(Option::is_some));
+    let mut take = |idx: usize| taken.get_mut(idx).and_then(Option::take);
+    match order {
+        ProgramOrder::OneSetup(indices) => {
+            ExportPhases::OneSetup(indices.into_iter().filter_map(&mut take).collect())
+        }
+        ProgramOrder::Setups(groups) => ExportPhases::Setups(
+            groups
+                .into_iter()
+                .map(|group| GcodeSetupPhase {
+                    setup_label: group.label,
+                    phases: group.toolpaths.into_iter().filter_map(&mut take).collect(),
+                    pause_message: group.pause_message,
+                })
+                .collect(),
+        ),
+    }
+}
+
+/// One setup of a [`ProgramOrder`]: its label, its pause message and its
+/// emitted toolpath indices in program order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramGroup<'a> {
+    /// The setup, or `None` for the toolpaths of no setup ("Unassigned").
+    pub setup: Option<crate::ids::SetupId>,
+    /// The setup name, or "Unassigned".
+    pub label: &'a str,
+    /// The M0 pause text the setup states, if any.
+    pub pause_message: Option<&'a str>,
+    /// The emitted toolpath indices, in program order.
+    pub toolpaths: Vec<usize>,
+}
+
+/// THE order of the toolpaths in one program (G3). The program builder
+/// ([`arrange_phases_by_setup`]) and the run book
+/// (`export::runbook`) read this one rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgramOrder<'a> {
+    /// At most one setup holds an emitted toolpath: the order of that
+    /// setup, then the toolpaths of no setup; no pause.
+    OneSetup(Vec<usize>),
+    /// Two or more setups hold one: one group per setup in setup order,
+    /// then the toolpaths of no setup. The program pauses between groups.
+    Setups(Vec<ProgramGroup<'a>>),
+}
+
+impl ProgramOrder<'_> {
+    /// Every emitted toolpath index, in program order.
+    #[must_use]
+    pub fn indices(&self) -> Vec<usize> {
+        match self {
+            Self::OneSetup(indices) => indices.clone(),
+            Self::Setups(groups) => groups
+                .iter()
+                .flat_map(|g| g.toolpaths.iter().copied())
+                .collect(),
+        }
+    }
+}
+
+/// The program order of the toolpaths for which `emits(idx)` is true.
+pub fn program_order<'a>(
+    session: &'a ProjectSession,
+    emits: impl Fn(usize) -> bool,
+) -> ProgramOrder<'a> {
+    let count = session.toolpath_configs().len();
     let setups_with_phases = session
         .list_setups()
         .iter()
-        .filter(|s| {
-            s.toolpath_indices()
-                .iter()
-                .any(|i| taken.get(*i).is_some_and(Option::is_some))
-        })
+        .filter(|s| s.toolpath_indices().iter().any(|i| emits(*i)))
         .count();
-    if setups_with_phases <= 1 {
-        return ExportPhases::OneSetup(taken.into_iter().flatten().collect());
-    }
-    let mut groups: Vec<GcodeSetupPhase<'a>> = Vec::new();
+    let mut placed = vec![false; count];
+    let mut groups: Vec<ProgramGroup<'a>> = Vec::new();
     for setup in session.list_setups() {
-        let phases: Vec<GcodePhase<'a>> = setup
+        let toolpaths: Vec<usize> = setup
             .toolpath_indices()
             .iter()
-            .filter_map(|i| taken.get_mut(*i).and_then(Option::take))
+            .copied()
+            .filter(|i| {
+                let fresh = emits(*i) && placed.get(*i).is_some_and(|p| !*p);
+                if let Some(slot) = placed.get_mut(*i)
+                    && fresh
+                {
+                    *slot = true;
+                }
+                fresh
+            })
             .collect();
-        if !phases.is_empty() {
-            groups.push(GcodeSetupPhase {
-                setup_label: &setup.name,
-                phases,
+        if !toolpaths.is_empty() {
+            groups.push(ProgramGroup {
+                setup: Some(setup.id),
+                label: &setup.name,
                 pause_message: setup.pause_message.as_deref(),
+                toolpaths,
             });
         }
     }
-    let orphans: Vec<GcodePhase<'a>> = taken.into_iter().flatten().collect();
+    let orphans: Vec<usize> = (0..count)
+        .filter(|i| emits(*i) && placed.get(*i).is_some_and(|p| !*p))
+        .collect();
+    if setups_with_phases <= 1 {
+        // One program with no pause: the setup's own order (a reorder
+        // changes only `toolpath_indices`), then the toolpaths of no setup.
+        let mut indices: Vec<usize> = groups.into_iter().flat_map(|g| g.toolpaths).collect();
+        indices.extend(orphans);
+        return ProgramOrder::OneSetup(indices);
+    }
     if !orphans.is_empty() {
-        groups.push(GcodeSetupPhase {
-            setup_label: "Unassigned",
-            phases: orphans,
+        groups.push(ProgramGroup {
+            setup: None,
+            label: "Unassigned",
             pause_message: None,
+            toolpaths: orphans,
         });
     }
-    ExportPhases::Setups(groups)
+    ProgramOrder::Setups(groups)
 }
 
 /// **The exceeded criteria that warn on a g-code export.** S4

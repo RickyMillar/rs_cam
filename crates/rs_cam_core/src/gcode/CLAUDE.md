@@ -16,9 +16,9 @@ Z-first, and in a setup with an obstacle the toolpath starts at the plane (`a_sn
 
 ## Invariants
 
-- The datum decides Z zero. `StockTop` maps to Z equal to zero. A flipped
-  setup zeroes to the presented top. Export consumes the datum in the setup;
-  do not re-derive it here.
+- `program_order` is THE order of a program: setup order, then each setup's `toolpath_indices` (a reorder
+  moves only those); `arrange_phases_by_setup` and the run book (`export::runbook`) read it.
+- The datum decides Z zero: `StockTop` is Z0, a flipped setup zeroes to the presented top; export consumes the setup datum.
 - A post-processor is data, not code. Add a `PostDefinition` row, not a
   branch in the emitter. F090/F034: `tool_change` is required and an unknown post key refuses.
 - `PostFormat::from_token` reads only the `to_token` spellings; an unknown `[job.post] format` refuses (no GRBL fallback).

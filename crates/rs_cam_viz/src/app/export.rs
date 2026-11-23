@@ -265,6 +265,45 @@ impl RsCamApp {
                 format!("Exported G-code to {}", path.display()),
                 crate::controller::Severity::Info,
             );
+            self.write_run_book_beside(path, gcode);
+        }
+    }
+
+    /// Start the run book beside the cut file `path` that holds `gcode`.
+    ///
+    /// The save dialog runs off the frame, so the project can change
+    /// between the export and the pick. This re-runs the export door on the
+    /// current state and starts the run book job only when that program is
+    /// the text on disk: the single file of every setup, else the file of
+    /// one setup. Else a notice says why there is no run book. The job
+    /// renders and writes on the Job lane (`AppController::submit_run_book`).
+    pub(super) fn write_run_book_beside(&mut self, path: &Path, gcode: &str) {
+        use crate::io::export::{
+            RunBookScope, export_gcode_from_session_reporting, export_per_setup_files,
+            exported_of_setup_file,
+        };
+        let found = {
+            let state = self.controller.state();
+            let (session, gui, sim) = (state.session(), &state.gui, &state.simulation);
+            let single = export_gcode_from_session_reporting(session, gui, sim)
+                .ok()
+                .filter(|exported| exported.gcode == gcode)
+                .map(|exported| (exported, RunBookScope::All));
+            single.or_else(|| {
+                export_per_setup_files(session, gui, sim)
+                    .ok()?
+                    .iter()
+                    .find(|f| f.gcode == gcode)
+                    .map(|f| (exported_of_setup_file(f), RunBookScope::Setup(f.setup_id)))
+            })
+        };
+        match found {
+            Some((exported, scope)) => self.controller.submit_run_book(&exported, scope, path),
+            None => self.controller.push_notification(
+                "Run book not written: the project changed during the save. Export again."
+                    .to_owned(),
+                crate::controller::Severity::Warning,
+            ),
         }
     }
 

@@ -820,3 +820,110 @@ pub fn export_setup_gcode_from_session_reporting(
     }
     export_through_core(session, gui, sim, ExportPhases::OneSetup(phases), &emitted)
 }
+
+/// Which toolpaths a run book covers: the scope of the export it goes with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunBookScope {
+    /// The single-file export of every setup.
+    All,
+    /// The file of one setup.
+    Setup(rs_cam_core::ids::SetupId),
+}
+
+/// The arguments of the `write_run_book` job of one export: the toolpaths
+/// this scope emits, the view's cut trace and the view's checkpoints (the
+/// session copy of a GUI run keeps none), and the cut file. The GUI and the
+/// MCP export build them here and start the job on the Job lane
+/// (`AppController::submit_run_book`).
+pub fn run_book_args(
+    session: &ProjectSession,
+    gui: &GuiState,
+    sim: &SimulationState,
+    exported: &ExportedGcode,
+    scope: RunBookScope,
+    program: &std::path::Path,
+) -> rs_cam_core::session::WriteRunBookArgs {
+    let indices: Vec<usize> = match scope {
+        RunBookScope::All => (0..session.toolpath_configs().len()).collect(),
+        RunBookScope::Setup(id) => session
+            .list_setups()
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.toolpath_indices().to_vec())
+            .unwrap_or_default(),
+    };
+    let emitted: Vec<usize> = emitted_toolpaths(session, gui, indices.into_iter())
+        .toolpaths
+        .iter()
+        .map(|e| e.index)
+        .collect();
+    let (boundary_ids, checkpoints) = sim.results.as_ref().map_or_else(
+        || (Vec::new(), Vec::new()),
+        |r| {
+            (
+                r.boundaries.iter().map(|b| b.id).collect(),
+                r.checkpoints
+                    .iter()
+                    .map(|c| std::sync::Arc::clone(&c.core))
+                    .collect(),
+            )
+        },
+    );
+    rs_cam_core::session::WriteRunBookArgs {
+        exported: Box::new(exported.clone()),
+        emitted,
+        sim_trace: sim.cut_trace_arc().cloned(),
+        boundary_ids,
+        checkpoints: rs_cam_core::session::RunBookCheckpoints(checkpoints),
+        program: program.to_path_buf(),
+        date: rs_cam_core::export::runbook::today_utc(),
+    }
+}
+
+/// The run book of one export, built and written on this thread from the
+/// same [`run_book_args`] the job takes. The app starts the job instead
+/// (the render runs off the frame loop); a test with no worker calls this.
+///
+/// # Errors
+/// The first I/O error of the write.
+pub fn write_run_book(
+    session: &ProjectSession,
+    gui: &GuiState,
+    sim: &SimulationState,
+    exported: &ExportedGcode,
+    scope: RunBookScope,
+    program: &std::path::Path,
+) -> std::io::Result<rs_cam_core::export::artifact_io::RunBookPaths> {
+    use rs_cam_core::export::runbook;
+    let args = run_book_args(session, gui, sim, exported, scope, program);
+    let program_file = program.file_name().map_or_else(
+        || "program.nc".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let book = runbook::build(
+        session,
+        &runbook::RunBookRequest {
+            exported,
+            emitted: &args.emitted,
+            sim_trace: args.sim_trace.as_deref(),
+            boundary_ids: &args.boundary_ids,
+            checkpoints: &args.checkpoints.0,
+            program_file: &program_file,
+            date: args.date.clone(),
+            options: runbook::RunBookOptions::default(),
+        },
+    );
+    book.write_beside(program)
+}
+
+/// The [`ExportedGcode`] of one per-setup file, for its run book.
+pub fn exported_of_setup_file(file: &SetupFile) -> ExportedGcode {
+    ExportedGcode {
+        gcode: file.gcode.clone(),
+        machine_safety: file.machine_safety.clone(),
+        load_outcome: file.load_outcome.clone(),
+        warnings: file.warnings.clone(),
+        feeds_cautions: file.feeds_cautions.clone(),
+        emitted_feeds: file.emitted_feeds.clone(),
+    }
+}

@@ -5,10 +5,13 @@
 //! The G-code emitter itself is `gcode`. The validator sits here, beside the
 //! other output surfaces, rather than inside the emitter folder.
 
-// Shared JSON-artifact naming and writing; `trace` and `stock` read it.
-pub(crate) mod artifact_io;
+// Shared file naming and writing: the JSON artifacts (`trace` and `stock`
+// read it) and the run book files.
+pub mod artifact_io;
 pub mod fingerprint;
 pub mod gcode_validator;
 pub mod material_colour;
+pub(crate) mod raster;
 pub mod ribbon;
+pub mod runbook;
 pub mod viz;

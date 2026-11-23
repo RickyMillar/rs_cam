@@ -97,6 +97,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::cycle_time::{self, CycleTime};
 use super::pick_index::{BuildModelPickIndexHandle, ModelPickIndexBuilt};
+use super::run_book::{RunBookWritten, WriteRunBookArgs, WriteRunBookHandle};
 use super::selection_status::{BuildModelFacesHandle, ModelFacesBuilt, ModelItem, SelectionReport};
 use super::tab_layout::TabLayoutAnswer;
 use super::{
@@ -936,6 +937,17 @@ macro_rules! for_each_command {
                  gui: Reach::Reached,
                  mcp: Reach::Skip("MCP picks by key; it casts no screen ray"),
                  cli: Reach::Skip("the batch CLI casts no ray"),
+             }),
+            (Job, WriteRunBook, "write_run_book", WriteRunBookArgs,
+             RunBookWritten,
+             Surfaces {
+                 gui: Reach::Reached,
+                 mcp: Reach::Skip(
+                     "export_gcode starts it after the program write; no wire tool of its own",
+                 ),
+                 cli: Reach::Skip(
+                     "the CLI builds the run book in line (`export::runbook::build`)",
+                 ),
              }),
         }
     };
@@ -2739,6 +2751,8 @@ pub enum JobHandle {
     BuildModelFaces(Box<BuildModelFacesHandle>),
     /// What the `build_model_pick_index` job captured.
     BuildModelPickIndex(Box<BuildModelPickIndexHandle>),
+    /// What the `write_run_book` job captured.
+    WriteRunBook(Box<WriteRunBookHandle>),
 }
 
 impl JobHandle {
@@ -2750,6 +2764,7 @@ impl JobHandle {
             JobHandle::PreviewTierMap(_) => CommandId::PreviewTierMap,
             JobHandle::BuildModelFaces(_) => CommandId::BuildModelFaces,
             JobHandle::BuildModelPickIndex(_) => CommandId::BuildModelPickIndex,
+            JobHandle::WriteRunBook(_) => CommandId::WriteRunBook,
         }
     }
 }
@@ -3334,9 +3349,10 @@ impl ProjectSession {
     /// boundary walks a full-grid tier map. A `start` that resolved that
     /// map under a flag of its own would make Cancel a lie for the whole
     /// of it.
-    /// Four of the five rows leave the caller's session alone.
+    /// Five of the six rows leave the caller's session alone.
     /// `recommend_clearing_strategy`, `preview_tier_map`,
-    /// `build_model_faces` and `build_model_pick_index` are READS:
+    /// `build_model_faces`, `build_model_pick_index` and `write_run_book`
+    /// are READS:
     /// they mutate nothing, so their step (i) drops no result and moves
     /// no revision, and they carry no step (iii). `&mut self` is the
     /// door's signature, not a claim that every row writes the caller's
@@ -3362,6 +3378,10 @@ impl ProjectSession {
             Job::BuildModelPickIndex(args) => {
                 let handle = self.capture_build_model_pick_index(args.model_id)?;
                 Ok(JobHandle::BuildModelPickIndex(Box::new(handle)))
+            }
+            Job::WriteRunBook(args) => {
+                let handle = self.capture_write_run_book(&args)?;
+                Ok(JobHandle::WriteRunBook(Box::new(handle)))
             }
         }
     }

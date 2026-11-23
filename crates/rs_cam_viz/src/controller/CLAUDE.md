@@ -24,9 +24,9 @@
 - A toolpath edit clears the viewport simulation. A stale mesh beside a new toolpath is a wrong picture.
 - A GUI `Job` (the tier-map preview; the STL faces: `process_model_faces`, one submit per cold model; the pick BVH:
   `process_model_pick_index`, every mesh model, a failed one never again) sets `AppState::job_run`; only `deliver_gui_job` clears it.
+  The run book (`events/run_book.rs`, `submit_run_book`, the `write_run_book` row) takes no row and clears none (`run_book_runs_on_the_job_lane_runbook`).
 - Generate is a PLAN over the dependency edges; core owns its order. Do not make it one pass or re-derive the walk.
-- The plan advances by DIRECT CALL from `drain_compute_results`. A step that pushed an `AppEvent` would
-  wait for a painted frame, which a parked compositor never gives (the 137 s stall).
+- The plan advances by DIRECT CALL from `drain_compute_results`; an `AppEvent` step waits for a painted frame, which a parked compositor never gives (the 137 s stall).
 - One plan at a time: `process_auto_regen` returns early while one runs, an edit cancels it, and a
   blocked submit never toasts (the row reads WAIT). W2c: an AUTOMATIC submit (the sweep, a plan step that is not `plan.target`) skips a disabled or not-ready op through `automatic_submit_skip` (core `skips_automatic_generate`): no toast, no refusal, the plan counts `not_ready`. The explicit target refuses.
 - F072: the session holds the only post config. Every reader takes `session.post_config()`; every

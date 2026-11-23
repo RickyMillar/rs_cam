@@ -938,7 +938,15 @@ impl super::RsCamApp {
                 let mut warnings: Vec<rs_cam_core::gcode::ExportWarning> = Vec::new();
                 // P30-1: the feed records of every file.
                 let mut emitted_feeds: Vec<rs_cam_core::session::NamedEmittedFeeds> = Vec::new();
+                // The run book of each file, written beside it.
+                let mut run_books: Vec<(
+                    rs_cam_core::gcode::ExportedGcode,
+                    rs_cam_core::ids::SetupId,
+                    std::path::PathBuf,
+                )> = Vec::new();
                 for (i, file) in files.into_iter().enumerate() {
+                    let file_exported = crate::io::export::exported_of_setup_file(&file);
+                    let setup_id = file.setup_id;
                     machine_safety.extend(file.machine_safety);
                     feeds_cautions.extend(file.feeds_cautions);
                     emitted_feeds.extend(file.emitted_feeds);
@@ -958,18 +966,29 @@ impl super::RsCamApp {
                         return text(format!("Export failed writing {}: {e}", out_path.display()));
                     }
                     written.push(out_path.display().to_string());
+                    run_books.push((file_exported, setup_id, out_path.clone()));
                 }
-                return text(crate::io::export::export_reply_text_parts(
+                let reply = crate::io::export::export_reply_text_parts(
                     format!(
-                        "Exported {total} per-setup G-code files:\n{}",
-                        written.join("\n")
+                        "Exported {total} per-setup G-code files:\n{}\n{}",
+                        written.join("\n"),
+                        run_book_line(run_books.iter().map(|(_, _, p)| p.as_path()))
                     ),
                     &machine_safety,
                     &load_outcome,
                     &warnings,
                     &feeds_cautions,
                     &emitted_feeds,
-                ));
+                );
+                // The run books render on the Job lane, after the reply.
+                for (exported, setup_id, path) in &run_books {
+                    self.controller.submit_run_book(
+                        exported,
+                        crate::io::export::RunBookScope::Setup(*setup_id),
+                        path,
+                    );
+                }
+                return text(reply);
             }
         }
 
@@ -987,10 +1006,20 @@ impl super::RsCamApp {
             Err(e) => return text(format!("Export failed: {e}")),
         };
         match std::fs::write(Path::new(path), &exported.gcode) {
-            Ok(()) => text(crate::io::export::export_reply_text(
-                format!("G-code exported to {path}"),
-                &exported,
-            )),
+            Ok(()) => {
+                let book = run_book_line(std::iter::once(Path::new(path)));
+                let reply = text(crate::io::export::export_reply_text(
+                    format!("G-code exported to {path}\n{book}"),
+                    &exported,
+                ));
+                // The run book renders on the Job lane, after the reply.
+                self.controller.submit_run_book(
+                    &exported,
+                    crate::io::export::RunBookScope::All,
+                    Path::new(path),
+                );
+                reply
+            }
             Err(e) => text(format!("Export failed: {e}")),
         }
     }
@@ -1089,3 +1118,20 @@ fn workspace_of(p: rs_cam_mcp::server::WorkspaceParam) -> Workspace {
     reason = "test code: a panic is how a test reports a failure"
 )]
 mod tests;
+
+/// The reply line of the run books an export starts: each page path. The
+/// job renders and writes after the reply; a notice
+/// (`get_notifications`) says where each one landed, or why not.
+fn run_book_line<'a>(programs: impl Iterator<Item = &'a Path>) -> String {
+    let pages: Vec<String> = programs
+        .map(|p| {
+            rs_cam_core::export::artifact_io::run_book_page_path(p)
+                .display()
+                .to_string()
+        })
+        .collect();
+    format!(
+        "Run book (written after this reply; get_notifications says when it lands): {}",
+        pages.join(", ")
+    )
+}

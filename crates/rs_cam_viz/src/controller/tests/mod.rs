@@ -30,6 +30,7 @@ mod rapid_collision_verdict_g_rapidframe;
 mod rest_cascade_parity_g_restres;
 mod rest_dependency;
 mod rest_sim_reads_core_results_g_reststale;
+mod run_book_runs_on_the_job_lane_runbook;
 mod selection;
 mod session_keeps_only_what_it_reads_w2e;
 mod setup_only_plan_g_setuponly;

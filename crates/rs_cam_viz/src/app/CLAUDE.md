@@ -30,9 +30,9 @@ The egui application, its per-frame work and the GUI-side MCP requests. The serv
 - K6 (ruling Q6): export refuses no finding and takes no override. It leaves out an enabled op with no
   current result and names it (`export.op_left_out`), and names each warning in the reply and the
   G-code header. An MCP export reports the machine-safety findings and the warnings beside the path it
-  wrote: take `io::export`'s reporting door; do not re-run the validator.
-- Use `generation_status` and `cancel_generation` for a long job. Do not queue a second generation.
-- An MCP screenshot is visual evidence, not a core test. Capture after the frame applied the view.
+  wrote: take `io::export`'s reporting door; do not re-run the validator. Each written file gets
+  its run book beside it (`io::export::write_run_book`; the GUI writes it only if a re-export at the pick matches).
+- Use `generation_status` and `cancel_generation` for a long job; do not queue a second one. An MCP screenshot is visual evidence, not a core test: capture after the frame applied the view.
 - Read `mcp/CLAUDE.md` before you change the pump, the `mcp-server` thread or the winit host exit.
 
 ## Sentries
