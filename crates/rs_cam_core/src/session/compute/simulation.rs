@@ -297,6 +297,13 @@ impl ProjectSession {
             opts.use_predicted_feed_in_gates,
         );
 
+        // Memory finding 2026-11-23: release the old result before the heavy
+        // run, so the run never holds two results. No step of this run reads
+        // the old result: the request reads `self.results`, the S5 memo
+        // keeps its own snapshot, and the modulation pass reads the new
+        // trace. A refusal above keeps the old result; a failure below
+        // leaves none.
+        let free = self.release_simulation();
         let mut result = run_simulation_memoized(&request, cancel, |_| {}, memo)?;
 
         // F-036b — adaptive feed modulation post-pass.
@@ -348,7 +355,7 @@ impl ProjectSession {
         // the published runtimes do not.
         let _modulated = self.modulate_simulation_trace(&mut result.cut_trace, opts);
 
-        self.store_simulation(result);
+        self.store_simulation(free, result);
         #[expect(clippy::unwrap_used, reason = "we just assigned Some")]
         Ok(self.simulation.as_ref().unwrap())
     }

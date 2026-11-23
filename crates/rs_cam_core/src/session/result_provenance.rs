@@ -300,6 +300,14 @@ impl FeedStage {
     }
 }
 
+/// The proof that the session released its old simulation result.
+///
+/// Only [`ProjectSession::release_simulation`] makes one: the field is
+/// private to this module. [`ProjectSession::store_simulation`] takes one.
+/// The token is not `Clone`, so one release allows one store.
+#[must_use = "store_simulation takes this token; get it before the heavy run"]
+pub(crate) struct FreeSimulationSlot(());
+
 impl ProjectSession {
     /// How many simulations the session has stored, when it holds one now.
     ///
@@ -315,8 +323,35 @@ impl ProjectSession {
         self.simulation_runs + 1
     }
 
+    /// Release the stored simulation before a new run of the same project
+    /// state. The one door that gives a [`FreeSimulationSlot`].
+    ///
+    /// Memory finding (2026-11-23, `planning/memory_2026-11-23/REPORT.md`):
+    /// the core run kept the old result until the store, so each run held
+    /// two results at its peak. The GUI view released its copy earlier
+    /// (finding M1). This door gives the core run the same order.
+    ///
+    /// This is NOT an edit. The epoch does not move, so a GUI run in flight
+    /// stays current at `AdoptSimulation`. [`Self::drop_simulation`] stays
+    /// the one clear that an edit makes.
+    ///
+    /// A run that fails after the release leaves no simulation. No reader
+    /// takes a missing simulation for a current one.
+    pub(crate) fn release_simulation(&mut self) -> FreeSimulationSlot {
+        self.simulation = None;
+        FreeSimulationSlot(())
+    }
+
     /// Store a simulation. The one door that numbers the run.
-    pub(crate) fn store_simulation(&mut self, result: super::SimulationResult) {
+    ///
+    /// The store takes the [`FreeSimulationSlot`] of
+    /// [`Self::release_simulation`], so the compiler refuses a store that
+    /// did not release the old result first.
+    pub(crate) fn store_simulation(
+        &mut self,
+        _free: FreeSimulationSlot,
+        result: super::SimulationResult,
+    ) {
         self.simulation_runs += 1;
         self.simulation = Some(result);
     }

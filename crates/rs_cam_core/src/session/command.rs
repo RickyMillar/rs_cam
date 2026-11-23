@@ -2883,7 +2883,12 @@ impl ProjectSession {
                         };
                         modulated = session.modulate_simulation_trace(&mut result.cut_trace, &opts);
                     }
-                    session.store_simulation(*result);
+                    // M1: the GUI view released its copy before the run. The
+                    // session copy stays during the run, because rest
+                    // generation reads its prior stocks. It goes here, after
+                    // the modulation pass.
+                    let free = session.release_simulation();
+                    session.store_simulation(free, *result);
                 });
                 effects.modulated = modulated;
                 Ok(effects)
