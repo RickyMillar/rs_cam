@@ -446,6 +446,9 @@ const fn advisory_floor_clause(why: AdvisoryLowSide) -> &'static str {
             "the vendor row is extrapolated to this diameter or hardness"
         }
         AdvisoryLowSide::NoWidthWindow => "the vendor row prints no width (ae) window",
+        AdvisoryLowSide::NoLowerBoundSource => {
+            "the vendor plunge chip is a printed value, and no source states it as a lower bound"
+        }
     }
 }
 

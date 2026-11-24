@@ -1287,6 +1287,9 @@ pub enum ValueCheck {
     /// P29-8e (c): the vertical rate of a cut against the one vertical-rate
     /// limit ([`VerticalRatePlanned`]).
     VerticalRate,
+    /// Check 2b (2026-11-24): the axial chip of a cut against the G6 axial
+    /// chip, a floor ([`PlungeChipPlanned`]).
+    PlungeChip,
 }
 
 impl ValueCheck {
@@ -1298,6 +1301,7 @@ impl ValueCheck {
             Self::ChipMin => ChipMinPlanned::LIMIT,
             Self::RubbingFloor => RubbingFloorPlanned::LIMIT,
             Self::VerticalRate => VerticalRatePlanned::LIMIT,
+            Self::PlungeChip => PlungeChipPlanned::LIMIT,
         }
     }
 
@@ -1311,7 +1315,11 @@ impl ValueCheck {
     #[must_use]
     pub const fn reads_the_cut_depth(self) -> bool {
         match self {
-            Self::ChipMax | Self::ChipMin | Self::RubbingFloor | Self::VerticalRate => false,
+            Self::ChipMax
+            | Self::ChipMin
+            | Self::RubbingFloor
+            | Self::VerticalRate
+            | Self::PlungeChip => false,
         }
     }
 
@@ -1319,7 +1327,7 @@ impl ValueCheck {
     #[must_use]
     pub const fn unit(self) -> &'static str {
         match self {
-            Self::ChipMax | Self::ChipMin | Self::RubbingFloor => "mm",
+            Self::ChipMax | Self::ChipMin | Self::RubbingFloor | Self::PlungeChip => "mm",
             Self::VerticalRate => "mm/min",
         }
     }
@@ -1457,6 +1465,128 @@ impl PlannedLimit for VerticalRatePlanned {
     }
 }
 
+/// Check 2b (2026-11-24, `planning/research_2026-11-24/DRILL_BURN.md`,
+/// "Proposed metric" item 1): the answer of the axial-chip check for one
+/// cut.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlungeChipReading {
+    /// The cut has no vertical feed into stock.
+    NoVerticalFeed,
+    /// The cut has a vertical feed and the plan holds no number for it (no
+    /// stated feed or speed).
+    NoNumber,
+    /// No G6 claim covers the tool: no vendor plunge chip exists.
+    NoClaim,
+    /// The axial chip and the G6 axial chip, both in mm per tooth.
+    Value {
+        /// The axial chip `v_z / (rpm x Z)` (mm).
+        chip_mm: f64,
+        /// The G6 axial chip (`AxialChipBound::axial_chip_mm`, mm).
+        bound_mm: f64,
+    },
+}
+
+/// Check 2b (2026-11-24): the axial chip of each cut that feeds down into
+/// stock (a plunge, a ramp or helix descent, a peck, a drill feed) against
+/// the G6 axial chip of the tool. The Amana Spektra plunge chart prints
+/// "Ramp Down = Feed Rate IPM / # of flutes"
+/// (`data/vendor_lut/sources/amana_spektra_spiral_plunge_v24.txt`), so the
+/// vendor plunge chip is the side chip / Z: the G6 claim
+/// (`feeds::vertical::AxialChipBound`). The vertical feed is the one that
+/// [`VerticalRatePlanned`] judges, and `v_z / (rpm x Z)` against the G6
+/// chip is the same ratio as the vertical feed against the G6 arm of the
+/// vertical-rate limit (`AxialChipBound::at_rpm`).
+///
+/// The check is a floor: a chip below the vendor chip rubs and makes heat
+/// (DRILL_BURN.md S2). No source prints a lower bound, so the row is a
+/// reference (`AdvisoryLowSide::NoLowerBoundSource`): it never gates an
+/// export. It sits beside exemption P28-20 (no radial chip on a drill
+/// cycle) and does not lift it: this chip is axial.
+pub struct PlungeChipPlanned;
+
+/// Check 2b: the vendor plunge chip of one op: the G6 axial chip and its
+/// flute count Z. Two doors give the same claim (`extrapolation::drill`):
+///
+/// - a milling op: the G6 arm of the vertical-rate limit
+///   (`VerticalRateLimit::axial`, from `RampBasis::Sourced`);
+/// - a drill cycle: its ramp basis is `NoChip(DrillCycle)`, and its matched
+///   row is the drill claim itself (`DrillBasis::Transferred`), whose
+///   printed chip is the side chip x 1/Z (`LookupResult::drill_basis`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlungeChipBound {
+    chip_mm: f64,
+    flutes: u32,
+}
+
+impl PlungeChipBound {
+    /// The bound of the calculator result `r`, or `None` when no G6 claim
+    /// covers the tool.
+    #[must_use]
+    pub fn of_result(r: &crate::feeds::FeedsResult) -> Option<Self> {
+        if let Some(axial) = r.plunge.vertical_limit().axial() {
+            return Some(Self {
+                chip_mm: axial.axial_chip_mm(),
+                flutes: axial.flutes(),
+            });
+        }
+        let row = r.matched_lut_row.as_ref()?;
+        let claim = row.drill_basis.claim()?;
+        let chip_mm = row
+            .printed_chipload()
+            .point_mm()
+            .filter(|c| c.is_finite() && *c > 0.0)?;
+        Some(Self {
+            chip_mm,
+            flutes: claim.flutes,
+        })
+    }
+
+    /// The G6 axial chip per tooth (mm).
+    #[must_use]
+    pub const fn chip_mm(&self) -> f64 {
+        self.chip_mm
+    }
+}
+
+/// What the axial-chip check reads beside the cut: the vertical feeds of
+/// [`VerticalRatePlanned`] and the vendor plunge chip.
+#[derive(Clone, Copy)]
+pub struct PlungeChipEnv<'e> {
+    /// The vertical feeds, the stated speed and the vertical-rate limit.
+    pub vertical: VerticalEnv<'e>,
+    /// The vendor plunge chip, or `None` with no G6 claim.
+    pub bound: Option<PlungeChipBound>,
+}
+
+// No sample gate judges this limit after the simulation
+// (`tool_load::groups::gate_of` gives none).
+// EXEMPT(S-NoSampleGate)
+impl PlannedLimit for PlungeChipPlanned {
+    const LIMIT: LimitId = LimitId::PlungeChip;
+    type Env<'e> = PlungeChipEnv<'e>;
+    type Answer = PlungeChipReading;
+    fn judge(cut: &PlannedCut, env: &PlungeChipEnv<'_>) -> PlungeChipReading {
+        match VerticalRatePlanned::judge(cut, &env.vertical) {
+            VerticalReading::NoVerticalFeed => PlungeChipReading::NoVerticalFeed,
+            VerticalReading::NoNumber => PlungeChipReading::NoNumber,
+            VerticalReading::Value { value_mm_min, .. } => {
+                let (Some(bound), Ok(rpm)) = (env.bound, env.vertical.rpm) else {
+                    return PlungeChipReading::NoClaim;
+                };
+                let per_rev = rpm * f64::from(bound.flutes);
+                if per_rev > 0.0 {
+                    PlungeChipReading::Value {
+                        chip_mm: value_mm_min / per_rev,
+                        bound_mm: bound.chip_mm,
+                    }
+                } else {
+                    PlungeChipReading::NoClaim
+                }
+            }
+        }
+    }
+}
+
 /// The role of a limit on the envelope plane (P29-7 7c). The envelope reads
 /// every limit through one loop over `LimitId::ALL` and this role: a depth
 /// ceiling draws its edge, names its binding cut and writes one check per
@@ -1529,6 +1659,8 @@ pub const fn planned_limit_of(limit: LimitId) -> PlaneRole {
         LimitId::RubbingFloor => PlaneRole::ValueCheck(ValueCheck::RubbingFloor),
         // P29-8e (c): the vertical rate of each cut.
         LimitId::PlungeRate => PlaneRole::ValueCheck(ValueCheck::VerticalRate),
+        // Check 2b (2026-11-24): the axial chip of each cut.
+        LimitId::PlungeChip => PlaneRole::ValueCheck(ValueCheck::PlungeChip),
         LimitId::FluteGuard | LimitId::CuttingLength | LimitId::VendorAxial => {
             PlaneRole::NotACutLimit(PlanReason::DepthOnly)
         }

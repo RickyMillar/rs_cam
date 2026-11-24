@@ -969,14 +969,20 @@ pub fn flute_contact_row(
     let worst = hits
         .iter()
         .max_by(|a, b| a.material_over_tip_mm.total_cmp(&b.material_over_tip_mm))?;
+    // Check 1 (2026-11-24): the row states the depth past the flute, the
+    // wood over the tip minus the flute length, and the fix. A drill hole
+    // gives one record per hole, so its worst record is the deepest hole.
     Some(format!(
         "flute {:.2} mm: {} move(s) have wood over the tip above the flute, measured by the \
-         simulation (worst: move {} at {}, {:.2} mm of wood over the tip)",
+         simulation (worst: move {} at {}, {:.2} mm of wood over the tip, {:.2} mm past the \
+         flute); below the flute top the chips have no path out and the shank rubs. Fix: use \
+         a tool with a longer flute, or cut in shallower steps",
         worst.flute_length_mm,
         hits.len(),
         worst.move_index,
         frame.text(worst.position),
         worst.material_over_tip_mm,
+        worst.material_over_tip_mm - worst.flute_length_mm,
     ))
 }
 

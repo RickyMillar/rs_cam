@@ -7,10 +7,10 @@
 //! constant has a source. The holder walk of the simulation misses this
 //! case (the shank is not wider than the cutter, and the strike needs a
 //! penetration), so the pre-simulation row is the one that catches it. A
-//! stickout of 31 mm gives no row. The row reads the stock box, so it can
-//! over-read where an earlier op removed the material: it is a Tool warning
-//! (no confirm click) and a Caution (lead decision). Ruling Q6: generation
-//! and export always give output.
+//! stickout of 31 mm gives no row. Check 1 (2026-11-24): a drill op reads
+//! each hole, not the stock box, so the row cannot over-read: it is a Tool
+//! warning (no confirm click) and Severe. Ruling Q6: generation and export
+//! always give output.
 //!
 //! Red: make `ReachHolder` give no row (its predicate `false`). The op 3
 //! case then has no warning.
@@ -34,7 +34,8 @@ fn the_holder_face_at_the_stock_top_warns() {
     assert!(
         text.contains("stickout 30 mm, estimated")
             && text.contains("cuts 30 mm below the top")
-            && text.contains("by the stock box"),
+            && text.contains("measured per hole")
+            && text.contains("holder clearance 0 mm"),
         "the row names the stickout, how it is known, the depth and the measure: {text}"
     );
     let exported = export(&session);
@@ -47,9 +48,9 @@ fn the_holder_face_at_the_stock_top_warns() {
         "the export and the header name the warning: {:?}",
         exported.warnings
     );
-    // Lead decision: a stock-box reading is a Tool warning (no confirm
-    // click) and a Caution in the diagnostics; the simulation measures
-    // what touched.
+    // Lead decision: the row is a Tool warning (no confirm click). Check 1
+    // (2026-11-24): a drill op measures each hole, so the row cannot
+    // over-read and it is Severe in the diagnostics.
     assert!(
         exported
             .warnings
@@ -63,7 +64,7 @@ fn the_holder_face_at_the_stock_top_warns() {
         .iter()
         .find(|d| d.id.0 == ids::TOOL_REACH_TO_HOLDER)
         .expect("the ReachHolder diagnostic");
-    assert_eq!(row.severity, Severity::Caution, "not Critical");
+    assert_eq!(row.severity, Severity::Severe, "measured per hole");
 }
 
 #[test]

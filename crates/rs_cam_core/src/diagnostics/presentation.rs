@@ -654,7 +654,7 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
     (
         ids::TOOL_REACH_TO_HOLDER,
         TOOL,
-        "Holder may reach the stock, by the stock box",
+        "Holder may reach the stock",
     ),
     (
         ids::TOOL_FLUTE_OVERREACH,

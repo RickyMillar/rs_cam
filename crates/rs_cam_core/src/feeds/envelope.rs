@@ -4003,6 +4003,9 @@ impl SafeEnvelope {
             ValueCheck::VerticalRate => {
                 return (BoundSide::Ceiling, None, self.vertical_rows(p, sp));
             }
+            ValueCheck::PlungeChip => {
+                return (BoundSide::Floor, None, self.plunge_chip_rows(p, sp));
+            }
         };
         let kind = Some(kind);
         let r = &sp.r;
@@ -4064,7 +4067,7 @@ impl SafeEnvelope {
                 judge_declared_cuts::<RubbingFloorPlanned>(cuts, column, &env(floor))
             }
             // Answered before the chip band (no band needed).
-            ValueCheck::VerticalRate => return (side, None, Vec::new()),
+            ValueCheck::VerticalRate | ValueCheck::PlungeChip => return (side, None, Vec::new()),
         };
         let rows = cells
             .iter()
@@ -4133,6 +4136,67 @@ impl SafeEnvelope {
                     PlannedCell::Judged(VerticalReading::NoNumber) => {
                         row(None, Err(NoNumberReason::NotModelled))
                     }
+                    PlannedCell::NotJudged(_) | PlannedCell::NotACutLimit(_) => {
+                        row(None, Err(NoNumberReason::NotJudgedHere))
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Check 2b (2026-11-24): one row per declared cut: its axial chip
+    /// against the G6 axial chip (`feeds::planned::PlungeChipPlanned`), a
+    /// floor. Every row with a number carries
+    /// `AdvisoryLowSide::NoLowerBoundSource`: the floor is a reference and
+    /// never gates an export. A cut with no vertical feed is
+    /// `NotApplicable(NoVerticalFeed)`; a tool with no G6 claim has no
+    /// number.
+    fn plunge_chip_rows(&self, p: CutPoint, sp: &PointSpeeds) -> Vec<CutRow> {
+        use crate::feeds::planned::{
+            PlannedCell, PlungeChipBound, PlungeChipEnv, PlungeChipPlanned, PlungeChipReading,
+            VerticalEnv,
+        };
+        let cuts = &self.inputs.cuts;
+        let column = BodyColumn {
+            ae_mm: p.ae_mm,
+            chip_mm: sp.fz,
+            stored: sp.stored,
+        };
+        let env = PlungeChipEnv {
+            vertical: VerticalEnv {
+                limit: sp.r.plunge.vertical_limit(),
+                rpm: cuts.entry_rpm(),
+                feeds: self.inputs.vertical,
+            },
+            bound: PlungeChipBound::of_result(&sp.r),
+        };
+        // The basis of the bound: the G6 arm of the vertical-rate limit, or
+        // the basis of the drill claim row (the result's chip basis).
+        let basis = env
+            .vertical
+            .limit
+            .basis_of(crate::feeds::vertical::VerticalBinding::AxialChip)
+            .or_else(|| Some(sp.r.bases.chip.clone()));
+        judge_declared_cuts::<PlungeChipPlanned>(cuts, column, &env)
+            .iter()
+            .map(|e| {
+                let row = |value, bound| {
+                    CutRow::of_cell(e.kind, e.presence, e.depth, value, &e.value, bound)
+                };
+                match e.value {
+                    PlannedCell::Judged(PlungeChipReading::Value { chip_mm, bound_mm }) => {
+                        row(Some(chip_mm), Ok(Some(bound_mm)))
+                            .with_basis(basis.clone())
+                            .with_advisory_floor(Some(
+                                crate::tool_load::verdict::AdvisoryLowSide::NoLowerBoundSource,
+                            ))
+                    }
+                    PlannedCell::Judged(PlungeChipReading::NoVerticalFeed) => {
+                        row(None, Ok(None)).not_applicable(crate::limits::Geometry::NoVerticalFeed)
+                    }
+                    PlannedCell::Judged(
+                        PlungeChipReading::NoNumber | PlungeChipReading::NoClaim,
+                    ) => row(None, Err(NoNumberReason::NotModelled)),
                     PlannedCell::NotJudged(_) | PlannedCell::NotACutLimit(_) => {
                         row(None, Err(NoNumberReason::NotJudgedHere))
                     }

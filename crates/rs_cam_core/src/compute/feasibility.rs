@@ -237,6 +237,24 @@ pub struct RuleResult {
     measured: f64,
     limit: Option<f64>,
     text: String,
+    measure: RuleMeasure,
+}
+
+/// How a row measured its value (check 1, 2026-11-24). The diagnostics
+/// adapter reads it for the severity: a reach row by the stock box can
+/// over-read, a reach row per drill hole cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleMeasure {
+    /// The deepest fed move under the stock box top (or a Drill depth
+    /// base). An earlier op can have removed the material, so the value
+    /// can over-read.
+    StockBox,
+    /// Each drill hole of the op, from the top of the material that stands
+    /// over the hole (the remaining stock, or the stock top on fresh
+    /// stock) to the hole bottom.
+    PerHole,
+    /// A rule that is not a reach rule: the moves or the tool record.
+    MovesOrTool,
 }
 
 impl RuleResult {
@@ -278,6 +296,42 @@ impl RuleResult {
     pub fn id(&self) -> &'static str {
         self.rule.stages().id
     }
+
+    /// How the row measured its value.
+    #[must_use]
+    pub fn measure(&self) -> RuleMeasure {
+        self.measure
+    }
+}
+
+/// Check 1 (2026-11-24): the reach numbers of one drill hole. Geometry
+/// only; no constant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrillHoleReach {
+    /// The wood depth that the hole cuts (mm): the top of the material the
+    /// hole starts in minus the hole bottom.
+    pub depth_mm: f64,
+    /// The flute length (mm), `ToolBody::flute_length_mm`.
+    pub flute_mm: f64,
+    /// The stick-out (mm): the height of the holder face over the tip,
+    /// `ToolBody::holder_face_mm`.
+    pub stickout_mm: f64,
+}
+
+impl DrillHoleReach {
+    /// The depth of the hole past the flute top (mm): depth - flute. Above
+    /// 0 the row warns.
+    #[must_use]
+    pub fn past_flute_mm(&self) -> f64 {
+        self.depth_mm - self.flute_mm
+    }
+
+    /// The holder clearance (mm): stick-out - depth. At 0 or below the row
+    /// warns.
+    #[must_use]
+    pub fn holder_clearance_mm(&self) -> f64 {
+        self.stickout_mm - self.depth_mm
+    }
 }
 
 /// The rule outcomes of one toolpath. CONTRACT K5. An empty report is a
@@ -310,6 +364,11 @@ pub(crate) struct FeasibilityInputs<'a> {
     /// The XY and the depth base of each hole of a Drill
     /// (`execute::drill_depth_bases`); empty for every other op.
     pub depth_bases: &'a [([f64; 2], f64)],
+    /// The wood depth of each hole of a drill op (Drill, Pin Drill), from
+    /// the one builder `execute::build_drill_op_with_wood_depths`: the top
+    /// of the wood over the hole minus the hole bottom. Empty for every
+    /// other op. With holes, the reach rules measure each hole (check 1).
+    pub drill_hole_depths: &'a [f64],
     /// The entry contract of the registry row (K4). A `StraightPlunge` op
     /// keeps its plunges; the CentreCut rule judges each one.
     pub entry_contract: crate::compute::catalog::EntryContract,
@@ -437,6 +496,7 @@ impl FeasibilityInputs<'_> {
                 mm(deepest.max_plunge_depth_mm),
                 mm(deepest.depth_mm)
             ),
+            measure: RuleMeasure::MovesOrTool,
         })
     }
 
@@ -512,10 +572,14 @@ impl FeasibilityInputs<'_> {
             measured: first.fit_mm,
             limit: Some(first.core_floor_mm),
             text: format!("centre cutting no, {kind}: {}", parts.join("; ")),
+            measure: RuleMeasure::MovesOrTool,
         })
     }
 
     fn reach(&self, rule: PhysicalRule) -> Option<RuleResult> {
+        if !self.drill_hole_depths.is_empty() {
+            return self.reach_per_hole(rule);
+        }
         let deepest = self.deepest_contact_mm()?;
         let (fact, (limit, kind), passes) = match rule {
             PhysicalRule::ReachFlute => {
@@ -543,6 +607,109 @@ impl FeasibilityInputs<'_> {
                 fact_text(fact, limit, kind),
                 mm(deepest)
             ),
+            measure: RuleMeasure::StockBox,
+        })
+    }
+
+    /// Check 1 (2026-11-24, `planning/research_2026-11-24/DRILL_BURN.md`,
+    /// "Proposed metric" items 2 and 3): the reach rules of a drill op,
+    /// measured on each hole. The wood depth of a hole runs from the top of
+    /// the material that stands over the hole (the remaining stock, or the
+    /// stock top on fresh stock, also where the Top Z is pinned below it)
+    /// to the hole bottom (`FeasibilityInputs::drill_hole_depths`). So an
+    /// earlier op that removed material does not make the row over-read,
+    /// and a pinned Top Z does not make it under-read.
+    ///
+    /// - Depth past the flute = wood depth - flute length. Above 0: the
+    ///   chips have no path out below the flute top and the shank turns in
+    ///   the hole.
+    /// - Holder clearance = stick-out - wood depth. At 0 or below: the
+    ///   holder face (the collet nut) reaches the stock at the hole bottom.
+    ///   Equality warns, as in the stock-box rule: no clearance constant
+    ///   has a source.
+    ///
+    /// Both are geometry; no constant is read. The row names the worst hole
+    /// and the count of holes that fail.
+    fn reach_per_hole(&self, rule: PhysicalRule) -> Option<RuleResult> {
+        let flute = self.body.flute_length_mm();
+        let stickout = self.body.holder_face_mm();
+        let flute_kind = self.tool.cutting_length_fact().kind();
+        let stickout_kind = self.tool.stickout_fact().kind();
+        let depths: Vec<f64> = self
+            .drill_hole_depths
+            .iter()
+            .copied()
+            .filter(|depth| *depth > 0.0)
+            .collect();
+        let deepest = depths.iter().copied().max_by(f64::total_cmp)?;
+        let (fact, limit, kind, failing) = match rule {
+            PhysicalRule::ReachFlute => (
+                RuleFact::CuttingLength,
+                flute,
+                flute_kind,
+                depths.iter().filter(|d| **d > flute).count(),
+            ),
+            PhysicalRule::ReachHolder => (
+                RuleFact::Stickout,
+                stickout,
+                stickout_kind,
+                depths.iter().filter(|d| **d >= stickout).count(),
+            ),
+            PhysicalRule::CentreCut | PhysicalRule::HelixCore | PhysicalRule::VTipFlat => {
+                return None;
+            }
+        };
+        if failing == 0 {
+            return None;
+        }
+        let reach = DrillHoleReach {
+            depth_mm: deepest,
+            flute_mm: flute,
+            stickout_mm: stickout,
+        };
+        let (finding, fix) = match rule {
+            PhysicalRule::ReachFlute => (
+                format!(
+                    "the deepest hole is {} mm past the flute: below the flute top the chips \
+                     have no path out and the shank turns in the hole (burn risk)",
+                    mm(reach.past_flute_mm())
+                ),
+                format!(
+                    "use a tool with a flute longer than {} mm, or make the hole shallower",
+                    mm(deepest)
+                ),
+            ),
+            PhysicalRule::ReachHolder
+            | PhysicalRule::CentreCut
+            | PhysicalRule::HelixCore
+            | PhysicalRule::VTipFlat => (
+                format!(
+                    "holder clearance {} mm (stick-out minus hole depth): the collet nut \
+                     reaches the stock at the hole bottom",
+                    mm(reach.holder_clearance_mm())
+                ),
+                format!(
+                    "set a stick-out longer than {} mm, or make the hole shallower",
+                    mm(deepest)
+                ),
+            ),
+        };
+        Some(RuleResult {
+            rule,
+            fact: kind,
+            measured: deepest,
+            limit: Some(limit),
+            text: format!(
+                "{}: cuts {} mm below the top (measured per hole: {failing} of {} hole(s); hole \
+                 {} mm deep, {}, {}); {finding}. Fix: {fix}",
+                fact_text(fact, limit, kind),
+                mm(deepest),
+                depths.len(),
+                mm(deepest),
+                fact_text(RuleFact::CuttingLength, flute, flute_kind),
+                fact_text(RuleFact::Stickout, stickout, stickout_kind),
+            ),
+            measure: RuleMeasure::PerHole,
         })
     }
 
@@ -571,6 +738,7 @@ impl FeasibilityInputs<'_> {
                     self.tool.cutting_length_fact().kind()
                 )
             ),
+            measure: RuleMeasure::MovesOrTool,
         })
     }
 }
@@ -638,6 +806,7 @@ mod tests {
             body: def.body(),
             stock_bbox: &stock_bbox,
             depth_bases: &[],
+            drill_hole_depths: &[],
             entry_contract: crate::compute::catalog::EntryContract::DescentIsCut,
             entry_plunge: None,
             helix_fallbacks,

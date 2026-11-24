@@ -253,10 +253,11 @@ fn check_row(name: &str, row: &CheckRow) {
         );
     }
     // Claim 11 (P29-10 PB): the advisory floor holds only on a chip-minimum
-    // row with a reading, and such a row never has the gating tone.
+    // row (check 2b, 2026-11-24: or a plunge-chip row) with a reading, and
+    // such a row never has the gating tone.
     if advisory_floor(row).is_some() {
         assert!(
-            c.limit == LimitId::ChipMin && c.value.is_some(),
+            matches!(c.limit, LimitId::ChipMin | LimitId::PlungeChip) && c.value.is_some(),
             "{name}: {}: an advisory floor off a chip-minimum reading",
             row.face()
         );

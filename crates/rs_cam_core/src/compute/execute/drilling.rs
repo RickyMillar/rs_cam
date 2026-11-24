@@ -65,6 +65,41 @@ pub fn build_drill_op_for_config(
     initial_stock: Option<&crate::dexel_stock::TriDexelStock>,
     material: crate::material::Material,
 ) -> Option<crate::ops::drill_op::DrillOp> {
+    build_drill_op_with_wood_depths(
+        op,
+        selection,
+        alignment_pins,
+        tool_def,
+        tool_cfg,
+        stock_bbox,
+        heights,
+        initial_stock,
+        material,
+    )
+    .map(|(drill_op, _depths)| drill_op)
+}
+
+/// [`build_drill_op_for_config`] with the wood depth of each hole, in hole
+/// order (check 1, 2026-11-24): the top of the wood that stands over the
+/// hole minus the hole bottom. It is the hole depth `top_z - bottom_z`
+/// except where the Top Z is pinned below the wood (P36 A1): the tool then
+/// goes down through the wood above the cut start too. The reach rules
+/// (`compute::feasibility`) read it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one generator input this view must mirror"
+)]
+pub fn build_drill_op_with_wood_depths(
+    op: &OperationConfig,
+    selection: &ResolvedSelection<SetupFrame>,
+    alignment_pins: &[crate::compute::alignment_pins::AlignmentPin],
+    tool_def: &ToolDefinition,
+    tool_cfg: &ToolConfig,
+    stock_bbox: &BoundingBox3,
+    heights: &ResolvedHeights,
+    initial_stock: Option<&crate::dexel_stock::TriDexelStock>,
+    material: crate::material::Material,
+) -> Option<(crate::ops::drill_op::DrillOp, Vec<f64>)> {
     use crate::ops::drill_op::{DrillHole, DrillOp, HoleSource, ToolProfile};
 
     let tool_diameter_mm = tool_def.radius() * 2.0;
@@ -92,7 +127,7 @@ pub fn build_drill_op_for_config(
                 &crate::compute::floor::HoleFloorInputs::new(heights, stock_bbox.min.z),
             )
             .ok()?;
-            let holes = drill_hole_columns(
+            let (holes, depths): (Vec<DrillHole>, Vec<f64>) = drill_hole_columns(
                 cfg,
                 &selected_holes(&fitted, &spans),
                 DrillTops {
@@ -101,18 +136,27 @@ pub fn build_drill_op_for_config(
                 },
                 column_stock(op, initial_stock),
                 tool_def.radius(),
-            );
-            Some(DrillOp {
-                holes,
-                hole_source: HoleSource::ModelDerived,
-                tool_profile: ToolProfile::Flat,
-                tool_diameter_mm,
-                cycle: cfg.cycle.to_core(cfg).ok()?,
-                feed_rate_mm_min: cfg.feed_rate?,
-                spindle_rpm: cfg.spindle_rpm.unwrap_or(0),
-                flute_count,
-                material,
+            )
+            .into_iter()
+            .map(|(hole, standing_top)| {
+                let depth = standing_top.max(hole.top_z) - hole.bottom_z;
+                (hole, depth)
             })
+            .unzip();
+            Some((
+                DrillOp {
+                    holes,
+                    hole_source: HoleSource::ModelDerived,
+                    tool_profile: ToolProfile::Flat,
+                    tool_diameter_mm,
+                    cycle: cfg.cycle.to_core(cfg).ok()?,
+                    feed_rate_mm_min: cfg.feed_rate?,
+                    spindle_rpm: cfg.spindle_rpm.unwrap_or(0),
+                    flute_count,
+                    material,
+                },
+                depths,
+            ))
         }
         OperationConfig::AlignmentPinDrill(cfg) => {
             // The same two sources `generate_alignment_pin_drill` drills,
@@ -130,7 +174,7 @@ pub fn build_drill_op_for_config(
             // `DrillParams::retract_z`, so the summary models the cycle
             // this op emits (R-2).
             let retract_z = crate::compute::config::effective_safe_z(cfg.retract_z, top_z);
-            let holes = hole_xys
+            let holes: Vec<DrillHole> = hole_xys
                 .iter()
                 .map(|&xy| DrillHole {
                     xy,
@@ -139,17 +183,23 @@ pub fn build_drill_op_for_config(
                     retract_z,
                 })
                 .collect();
-            Some(DrillOp {
-                holes,
-                hole_source: HoleSource::Snapshot(hole_xys),
-                tool_profile: ToolProfile::Flat,
-                tool_diameter_mm,
-                cycle,
-                feed_rate_mm_min: cfg.feed_rate?,
-                spindle_rpm: cfg.spindle_rpm.unwrap_or(0),
-                flute_count,
-                material,
-            })
+            // A pin hole runs from the stock box top: its wood depth is
+            // its own depth.
+            let depths = holes.iter().map(|h| h.top_z - h.bottom_z).collect();
+            Some((
+                DrillOp {
+                    holes,
+                    hole_source: HoleSource::Snapshot(hole_xys),
+                    tool_profile: ToolProfile::Flat,
+                    tool_diameter_mm,
+                    cycle,
+                    feed_rate_mm_min: cfg.feed_rate?,
+                    spindle_rpm: cfg.spindle_rpm.unwrap_or(0),
+                    flute_count,
+                    material,
+                },
+                depths,
+            ))
         }
         OperationConfig::Face(_)
         | OperationConfig::Pocket(_)
@@ -357,13 +407,18 @@ fn unique_holes(holes: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
 /// A hole whose column holds no material down to its bottom has nothing
 /// to cut and is dropped. The stock is read only when the W2.1
 /// guard (`StockReference::resolve`) finds it in the frame of the holes.
+///
+/// Each hole comes with its standing top (check 1, 2026-11-24): the top
+/// of the wood that the tool goes down through, which the reach rules
+/// read. It is above the cut start where the Top Z is pinned below the
+/// wood.
 fn drill_hole_columns(
     cfg: &crate::compute::operation_configs::DrillConfig,
     holes_in: &[([f64; 2], HoleSpan)],
     tops: DrillTops,
     initial_stock: Option<&crate::dexel_stock::TriDexelStock>,
     tool_radius: f64,
-) -> Vec<crate::ops::drill_op::DrillHole> {
+) -> Vec<(crate::ops::drill_op::DrillHole, f64)> {
     use super::standing_material::{ColumnTop, column_top};
     use crate::ops::drill_op::DrillHole;
 
@@ -402,7 +457,7 @@ fn drill_hole_columns(
         crate::surface::stock_reference::StockReference::resolve(initial_stock, &holes_bbox)
             .stock();
     let mut dropped = 0_usize;
-    let holes: Vec<DrillHole> = holes_in
+    let holes: Vec<(DrillHole, f64)> = holes_in
         .iter()
         .filter_map(|&(xy, span)| {
             let bottom_z = span.floor_z;
@@ -419,12 +474,15 @@ fn drill_hole_columns(
                 dropped += 1;
                 return None;
             }
-            Some(DrillHole {
-                xy,
-                top_z: hole_top,
-                bottom_z,
-                retract_z: r_plane_over(standing_top),
-            })
+            Some((
+                DrillHole {
+                    xy,
+                    top_z: hole_top,
+                    bottom_z,
+                    retract_z: r_plane_over(standing_top),
+                },
+                standing_top,
+            ))
         })
         .collect();
     if dropped > 0 {
@@ -482,7 +540,7 @@ pub(crate) fn generate_drill(
     // D8 (W3.4, `RestUse::StockColumn`): each hole starts at the remaining
     // stock top over it, capped at the Top Z. `build_drill_op_for_config`
     // reads the same columns through the same rule.
-    let holes = drill_hole_columns(
+    let holes: Vec<_> = drill_hole_columns(
         cfg,
         &holes_in,
         DrillTops {
@@ -491,7 +549,10 @@ pub(crate) fn generate_drill(
         },
         column_stock(op, prepared.territory().unguarded_stock()),
         ctx.tool_def.radius(),
-    );
+    )
+    .into_iter()
+    .map(|(hole, _standing_top)| hole)
+    .collect();
     let generated = generated_with_drill_spans(crate::ops::drill::drill_toolpath_at_holes(
         &holes,
         cfg.cycle.to_core(cfg)?,

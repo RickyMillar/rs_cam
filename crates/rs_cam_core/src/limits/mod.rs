@@ -103,6 +103,11 @@ pub enum LimitId {
     KinematicReach,
     /// The plunge rate of the operation on a descent.
     PlungeRate,
+    /// Check 2b (2026-11-24): the axial chip of a plunge, a peck or a drill
+    /// feed, `v_z / (rpm x Z)`, against the G6 axial chip (the vendor
+    /// plunge chip). A floor that warns as a reference: no source prints a
+    /// lower bound.
+    PlungeChip,
     /// The largest spindle speed of the machine.
     SpindleMaxRpm,
     /// The Z axis rate of the machine.
@@ -207,6 +212,11 @@ impl LimitId {
                 "plunge rate",
                 NoLine(NOT_ON_THE_PLANE),
             ),
+            Self::PlungeChip => (
+                "axial chip of a plunge",
+                "plunge chip",
+                NoLine(NOT_ON_THE_PLANE),
+            ),
             Self::SpindleMaxRpm => (
                 "largest spindle speed",
                 "spindle max",
@@ -233,11 +243,11 @@ impl LimitId {
     }
 
     /// Every member, in declaration order.
-    pub const ALL: [Self; 28] = crate::all_variants!(LimitId:
+    pub const ALL: [Self; 29] = crate::all_variants!(LimitId:
         SpindlePower, ToolDeflection, ForceBudget, ChipMax, ChipMin, RubbingFloor,
         FluteGuard, CuttingLength, VendorAxial, VendorDepthTable, CornerCoverage, ScallopDepth,
         ToolDiameter, MoveBudget, EngagementFloor, CuttingFeedCap, PlannerFeedCap,
-        KinematicReach, PlungeRate, SpindleMaxRpm, ZAxisRate, OperatorRpmCeiling, ChartRpm,
+        KinematicReach, PlungeRate, PlungeChip, SpindleMaxRpm, ZAxisRate, OperatorRpmCeiling, ChartRpm,
         VendorRpmMax, GantryPush, DrillChipWelding, DrillPeckAdequacy, DrillPlungeFeed,
     );
 
@@ -316,6 +326,7 @@ impl LimitId {
             | Self::PlannerFeedCap
             | Self::KinematicReach
             | Self::PlungeRate
+            | Self::PlungeChip
             | Self::SpindleMaxRpm
             | Self::ZAxisRate
             | Self::OperatorRpmCeiling

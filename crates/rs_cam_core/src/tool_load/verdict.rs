@@ -1831,6 +1831,9 @@ pub enum AdvisoryLowSide {
     Extrapolated,
     /// The row prints no `ae` window (the weakest-annotated class, F3.3).
     NoWidthWindow,
+    /// Check 2b (2026-11-24): the floor is a printed value that no source
+    /// states as a lower bound (the G6 axial chip of a plunge).
+    NoLowerBoundSource,
 }
 
 impl ChipBoundsSource {

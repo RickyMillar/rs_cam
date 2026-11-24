@@ -696,7 +696,7 @@ pub use dressup_apply::{
     DRESSUP_PIPELINE, DressupContext, DressupStage, DressupStep, PipelineEntry, apply_dressups,
     apply_dressups_with_entry, enter_clip_reentries,
 };
-pub use drilling::{build_drill_op_for_config, drill_depth_bases};
+pub use drilling::{build_drill_op_for_config, build_drill_op_with_wood_depths, drill_depth_bases};
 pub(crate) use drilling::{
     generate_alignment_pin_drill, generate_drill, pin_holes_in_emission_frame,
 };

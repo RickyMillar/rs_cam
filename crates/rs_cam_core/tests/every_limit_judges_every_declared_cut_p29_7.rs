@@ -753,8 +753,9 @@ fn claim_5_an_entry_is_a_value_check_never_a_ceiling_p29_8() {
                 row.check().state,
                 row.check().margin
             );
-            // A plunge is the axial circle: only the power and (P29-8e) the
-            // vertical rate have a number.
+            // A plunge is the axial circle: only the power, (P29-8e) the
+            // vertical rate and (check 2b, 2026-11-24) the axial chip have
+            // a number.
             if matches!(
                 cut(row),
                 CutKind::Entry(EntryKind::Plunge | EntryKind::PeckLadder)
@@ -763,7 +764,7 @@ fn claim_5_an_entry_is_a_value_check_never_a_ceiling_p29_8() {
                 assert!(
                     matches!(
                         row.check().limit,
-                        LimitId::SpindlePower | LimitId::PlungeRate
+                        LimitId::SpindlePower | LimitId::PlungeRate | LimitId::PlungeChip
                     ),
                     "{name}: a {} row with a number for {:?}",
                     cut(row).label(),

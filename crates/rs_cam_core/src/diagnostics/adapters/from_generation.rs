@@ -63,12 +63,14 @@ pub fn diagnostics_from_generation(
 
 /// K5 (feeds contract P7): one diagnostic per physical rule row of the
 /// feasibility stage, with the id of the rule's `physical_rules!` row. The
-/// verdict is the stage's; this adapter converts. Every row is `Caution`:
+/// verdict is the stage's; this adapter converts. A row is `Caution`:
 /// the pre-simulation reach rows read the stock box and can over-read
-/// (lead decision). Only CentreCut stays `Critical`. Silent when the stage
+/// (lead decision). Check 1 (2026-11-24): a reach row that the stage
+/// measured on each drill hole (`RuleMeasure::PerHole`) cannot over-read,
+/// so it is `Severe`. Only CentreCut stays `Critical`. Silent when the stage
 /// did not run or no rule warned.
 fn feasibility(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic> {
-    use crate::compute::feasibility::PhysicalRule;
+    use crate::compute::feasibility::{PhysicalRule, RuleMeasure};
     let Some(report) = stats.feasibility.as_ref() else {
         return Vec::new();
     };
@@ -79,12 +81,15 @@ fn feasibility(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic
         .filter(|row| row.rule() != PhysicalRule::CentreCut)
         .map(|row| {
             let id = row.id();
-            let severity = match row.rule() {
-                PhysicalRule::CentreCut
-                | PhysicalRule::HelixCore
-                | PhysicalRule::ReachFlute
-                | PhysicalRule::ReachHolder
-                | PhysicalRule::VTipFlat => Severity::Caution,
+            let severity = match row.measure() {
+                RuleMeasure::PerHole => Severity::Severe,
+                RuleMeasure::StockBox | RuleMeasure::MovesOrTool => match row.rule() {
+                    PhysicalRule::CentreCut
+                    | PhysicalRule::HelixCore
+                    | PhysicalRule::ReachFlute
+                    | PhysicalRule::ReachHolder
+                    | PhysicalRule::VTipFlat => Severity::Caution,
+                },
             };
             Diagnostic {
                 id: DiagnosticId::from(id),

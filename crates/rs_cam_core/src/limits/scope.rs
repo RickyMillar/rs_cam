@@ -109,7 +109,7 @@ pub const fn scope(limit: LimitId, group: CutGroup) -> Scope {
         },
         // P29-8e (c): the vertical rate of each cut; a cut with no vertical
         // feed answers `NotApplicable(NoVerticalFeed)`.
-        LimitId::PlungeRate => match group {
+        LimitId::PlungeRate | LimitId::PlungeChip => match group {
             CutGroup::Body
             | CutGroup::Entry
             | CutGroup::Cleanup

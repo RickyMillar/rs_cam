@@ -84,15 +84,18 @@ fn every_old_limit_name_maps_and_every_limit_id_has_a_source() {
         states, 2,
         "Unbounded and SafeBandEmpty are states, not limits"
     );
+    // Check 2b (2026-11-24): a limit added after P29-2 has no old list to
+    // map from. `PlungeChip` (the axial chip floor of a plunge) is new.
+    let added_after_p29_2 = [LimitId::PlungeChip];
     let missing: Vec<_> = LimitId::ALL
         .iter()
-        .filter(|id| !seen.contains(id))
+        .filter(|id| !seen.contains(id) && !added_after_p29_2.contains(id))
         .collect();
     assert!(
         missing.is_empty(),
         "LimitId members with no old source: {missing:?}"
     );
-    assert_eq!(LimitId::ALL.len(), 28);
+    assert_eq!(LimitId::ALL.len(), 28 + added_after_p29_2.len());
 }
 
 fn population() -> GatePopulation {

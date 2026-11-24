@@ -358,7 +358,10 @@ pub const fn gate_of(limit: LimitId) -> &'static [Gate] {
         LimitId::ToolDeflection => &[Gate::Deflection],
         LimitId::ForceBudget => &[Gate::Depth, Gate::CutForce],
         // EXEMPT(S-NoSampleGate)
-        LimitId::RubbingFloor | LimitId::VendorDepthTable | LimitId::PlungeRate => &[],
+        LimitId::RubbingFloor
+        | LimitId::VendorDepthTable
+        | LimitId::PlungeRate
+        | LimitId::PlungeChip => &[],
         LimitId::FluteGuard
         | LimitId::CuttingLength
         | LimitId::VendorAxial
@@ -445,6 +448,7 @@ pub const fn stated_row_warns_at_export(limit: LimitId, cut: Option<CutKind>) ->
         | LimitId::ForceBudget
         | LimitId::VendorDepthTable
         | LimitId::PlungeRate
+        | LimitId::PlungeChip
         | LimitId::FluteGuard
         | LimitId::CuttingLength
         | LimitId::VendorAxial

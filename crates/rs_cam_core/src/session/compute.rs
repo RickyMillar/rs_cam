@@ -616,7 +616,14 @@ pub fn execute_job(
     // K5 (feeds contract P7): the physical rules read the moves the
     // machine runs, so the stage runs after every stage, beside the gouge
     // guard. It needs no mesh. Every outcome is a warning (ruling Q6).
-    phases.guard_feasibility(&annotated, &mut findings);
+    // Check 1 (2026-11-24): the drill-op view is built once, here, so the
+    // reach rules measure each hole and the result stores the same holes.
+    let (drill_op, drill_hole_depths) = phases.drill_op().unzip();
+    phases.guard_feasibility(
+        &annotated,
+        drill_hole_depths.as_deref().unwrap_or_default(),
+        &mut findings,
+    );
 
     // Operator ruling 2026-10-15: a rest operation keeps its planned cycle
     // time for the on-demand comparison with its fresh twin. One
@@ -638,6 +645,7 @@ pub fn execute_job(
     // that borrow ended when it returned, so `finish` may consume it.
     phases.finish(
         annotated,
+        drill_op,
         findings,
         debug_recorder,
         semantic_recorder,
@@ -887,6 +895,26 @@ impl JobPhases<'_, '_> {
         Ok(())
     }
 
+    /// The drill-op view of the job (§6.E dual-rep invariant), or `None`
+    /// for an op that is not a drill cycle. Material comes from the live
+    /// stock config so the chip-welding, peck-adequacy and plunge-feed gates
+    /// (F-016) see the workpiece's actual hardness. `execute_job` builds it
+    /// once: the reach rules read the wood depth of each hole (check 1) and
+    /// the result stores the view beside the annotated toolpath.
+    fn drill_op(&self) -> Option<(crate::ops::drill_op::DrillOp, Vec<f64>)> {
+        crate::compute::execute::build_drill_op_with_wood_depths(
+            &self.inputs.operation,
+            &self.inputs.selection,
+            &self.inputs.alignment_pins,
+            &self.inputs.tool_def,
+            &self.inputs.tool,
+            &self.inputs.emission_stock_bbox,
+            &self.inputs.heights,
+            self.gen_initial_stock,
+            self.context.material.clone(),
+        )
+    }
+
     /// CONTRACT K5 (feeds contract P7): the feasibility stage. It reads the
     /// emitted moves, the tool facts (K3), the stock box and the Drill
     /// depth bases, and records the
@@ -897,6 +925,7 @@ impl JobPhases<'_, '_> {
     fn guard_feasibility(
         &self,
         annotated: &crate::compute::execute::GeneratedToolpath,
+        drill_hole_depths: &[f64],
         findings: &mut crate::compute::execute::GenerationFindings,
     ) {
         use crate::compute::feasibility::{FeasibilityInputs, assess};
@@ -915,6 +944,7 @@ impl JobPhases<'_, '_> {
             body: self.inputs.tool_def.body(),
             stock_bbox: &self.inputs.emission_stock_bbox,
             depth_bases: &depth_bases,
+            drill_hole_depths,
             entry_contract: self.context.entry_contract,
             entry_plunge: annotated.produced.non_centre_cutting_refusal,
             helix_fallbacks: &annotated.produced.helix_core_fallbacks,
@@ -1271,6 +1301,7 @@ impl JobPhases<'_, '_> {
     fn finish(
         &self,
         annotated: crate::compute::execute::GeneratedToolpath,
+        drill_op: Option<crate::ops::drill_op::DrillOp>,
         findings: crate::compute::execute::GenerationFindings,
         debug_recorder: ToolpathDebugRecorder,
         semantic_recorder: ToolpathSemanticRecorder,
@@ -1375,22 +1406,6 @@ impl JobPhases<'_, '_> {
         let mut semantic_trace = semantic_recorder.finish();
         enrich_traces(&mut debug_trace, &mut semantic_trace);
 
-        // Build the drill-op view atomically with the annotated
-        // toolpath when this is a drill cycle (§6.E dual-rep
-        // invariant). Material comes from the live stock config so
-        // the chip-welding / peck-adequacy / plunge-feed gates
-        // (F-016) see the workpiece's actual hardness.
-        let drill_op = crate::compute::execute::build_drill_op_for_config(
-            &self.inputs.operation,
-            &self.inputs.selection,
-            &self.inputs.alignment_pins,
-            &self.inputs.tool_def,
-            &self.inputs.tool,
-            &self.inputs.emission_stock_bbox,
-            &self.inputs.heights,
-            self.gen_initial_stock,
-            self.context.material.clone(),
-        );
         // K8 (ruling Q7): the lineage reads the stored stamps, the entry
         // records and the generation findings. It runs no calculator.
         let lineage = crate::trace::lineage::Lineage::of(crate::trace::lineage::LineageInputs {
