@@ -27,8 +27,8 @@
 //! - the cut-run spans and the depth-run annotation;
 //! - P35 G: the flute-length lift of the full-depth path
 //!   ([`keep_within_flute`]), for an op that states a [`FluteLimit`];
-//! - P35: the top of the pass ladder ([`ladder_top_z`]): the op top Z, or
-//!   the stock top under the curve for an op from remaining stock whose
+//! - P35: the top of the pass ladder ([`ladder_top`]): the op top Z, or
+//!   the contact top of each sample on the remaining stock for an op whose
 //!   rest rule is `RestUse::LadderTop`.
 
 use crate::compute::catalog::OperationType;
@@ -38,6 +38,7 @@ use crate::finish::unified_finish::RelinkTotals;
 use crate::geometry::region_set::RegionSet;
 use crate::interrupt::CancelCheck;
 use crate::machine::kinematics::LinkKinematics;
+use crate::ops::project_curve::LadderTop;
 use crate::polygon::Polygon2;
 use crate::toolpath::Toolpath;
 
@@ -123,12 +124,11 @@ pub(crate) trait CurveOp {
     }
 
     /// P33: the passes of the op over the planned curves, the first pass
-    /// first. `planned` is every curve at the full depth, and `top_z` is
-    /// the top of the pass ladder: the op top Z, or (P35) the stock top
-    /// under the curve for an op from remaining stock ([`ladder_top_z`]).
-    /// The last pass is the full depth. The default is one pass, `planned`
-    /// itself.
-    fn passes(&self, planned: Toolpath, _top_z: f64, _frame: CurveFrame) -> Vec<Toolpath> {
+    /// first. `planned` is every curve at the full depth, and `top` is the
+    /// top of the pass ladder: the op top Z, or (P35) the contact top of
+    /// each sample on the remaining stock ([`ladder_top`]). The last pass
+    /// is the full depth. The default is one pass, `planned` itself.
+    fn passes(&self, planned: Toolpath, _top: LadderTop, _frame: CurveFrame) -> Vec<Toolpath> {
         vec![planned]
     }
 }
@@ -199,8 +199,8 @@ pub(crate) fn run_curve<O: CurveOp>(
     let mut linked = Toolpath::new();
     let mut totals: Option<RelinkTotals> = None;
     let mut later_pass_starts: Vec<usize> = Vec::new();
-    let top_z = ladder_top_z(op_type, ctx, prepared, &planned);
-    for (pass_index, pass) in op.passes(planned, top_z, frame).into_iter().enumerate() {
+    let top = ladder_top(op_type, ctx, prepared, &planned);
+    for (pass_index, pass) in op.passes(planned, top, frame).into_iter().enumerate() {
         if pass_index > 0 {
             later_pass_starts.push(linked.moves.len());
         }
@@ -293,59 +293,62 @@ fn keep_within_flute(
 ///
 /// A Fresh op, and an op whose rest rule is not `RestUse::LadderTop`: the
 /// op top Z (`heights.top_z`), as before. A `LadderTop` op from remaining
-/// stock: the stock top under the curve ([`stock_top_under`]), whatever
-/// the heights state, so the first pass is one step below the highest
-/// material and the operator states no top. Where the stock grid holds no
-/// answer under any sample, the op top Z.
-fn ladder_top_z(
+/// stock: the contact top of each fed sample ([`contact_tops`]), whatever
+/// the heights state, so the first pass is one step below the material
+/// that the tool touches and the operator states no top. Where no fed
+/// sample is on the stock grid (a frame that does not match), the op top
+/// Z.
+fn ladder_top(
     op_type: OperationType,
     ctx: &ExecutionContext<'_>,
     prepared: &Prepared<'_>,
     planned: &Toolpath,
-) -> f64 {
+) -> LadderTop {
     use crate::compute::catalog::RestUse;
     if op_type.capabilities().rest_use != RestUse::LadderTop {
-        return ctx.heights.top_z;
+        return LadderTop::Flat(ctx.heights.top_z);
     }
     prepared
         .territory()
         .unguarded_stock()
-        .and_then(|stock| {
-            stock_top_under(
-                planned,
-                stock,
-                crate::tool::MillingCutter::radius(ctx.tool_def),
-            )
-        })
-        .unwrap_or(ctx.heights.top_z)
+        .and_then(|stock| contact_tops(planned, stock, ctx.tool_def))
+        .map_or(LadderTop::Flat(ctx.heights.top_z), LadderTop::Contact)
 }
 
-/// P35: the highest material top in the footprint of the tool over every
-/// fed move of `planned`: `standing_material::column_top` with the tool
-/// radius as the reach, so each cell whose centre lies within `R + cell`
-/// of a sample counts (the safe side: no material in the tool disc stands
-/// above the result). `None`: no fed sample has material or a grid answer
-/// in its footprint.
-fn stock_top_under(
+/// P35: for each fed move of `planned`, in move order, the highest tip Z
+/// at which `cutter` touches `stock` at the target XY: the tool profile
+/// over the whole envelope (`TriDexelStock::max_clearance_tip_z_for_profile`,
+/// the test of the air-cut filter, which errs high). A `None` element:
+/// no material is under the tool there.
+///
+/// P35 H: one top per sample, not one top for the op. A curve that
+/// follows a relief has its tip low in one place and the wood high in
+/// another, so one top and the lowest tip give a ladder that spans the
+/// relief, not the depth the tool engages (2026-11-24, wanaka "V rivers
+/// and lakes": one top at about Z 16 and the lowest tip at Z 2.34 gave 19
+/// passes for a 6.4 mm engagement; the air-cut filter then dropped the
+/// moves in air and left the rapid hops of each dropped chain). The test
+/// is the one of the air-cut filter, so a sample that the ladder keeps is
+/// a sample that the filter keeps.
+///
+/// `None`: no fed sample is on the stock grid.
+fn contact_tops(
     planned: &Toolpath,
     stock: &crate::dexel_stock::TriDexelStock,
-    tool_radius: f64,
-) -> Option<f64> {
-    use super::standing_material::{ColumnTop, column_top};
-    planned
+    cutter: &dyn crate::tool::MillingCutter,
+) -> Option<Vec<Option<f64>>> {
+    let radius = cutter.envelope_radius_mm();
+    let mut on_grid = false;
+    let tops: Vec<Option<f64>> = planned
         .moves
         .iter()
         .filter(|m| m.move_type != crate::toolpath::MoveType::Rapid)
-        .filter_map(|m| {
-            let xy = crate::geo::P2::new(m.target.x, m.target.y);
-            match column_top(stock, xy, tool_radius) {
-                ColumnTop::Top(z) => Some(z),
-                ColumnTop::NoEvidence | ColumnTop::Empty => None,
-            }
+        .map(|m| {
+            on_grid |= stock.z_grid.world_to_cell(m.target.x, m.target.y).is_some();
+            stock.max_clearance_tip_z_for_profile(m.target.x, m.target.y, radius, cutter)
         })
-        .fold(None, |top: Option<f64>, z| {
-            Some(top.map_or(z, |t| t.max(z)))
-        })
+        .collect();
+    on_grid.then_some(tops)
 }
 
 #[cfg(test)]

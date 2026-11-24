@@ -16,6 +16,10 @@ parameter-sweep entry points. Read root `CLAUDE.md` first and
   (the machine-safety pass, the rapid rewrite). K6 (ruling Q6): no finding
   refuses and no flag overrides one; the program header and `summary.json`
   `warnings` name each finding. Only an `EmitError` (`emit.*`) stops the file.
+  After the write, `project --emit-gcode` writes the run book beside the cut
+  file (`export::runbook::build`, the GUI and MCP door; `<stem>.runbook.html`
+  and `<stem>_by_tool/`), and `--summary` prints its path. Sentry
+  `the_cli_export_writes_the_run_book_runbook`.
 - Treat a missing diagnostic row as absent evidence, not a clean verdict.
   A blocked operation is LISTED in `summary.json` under
   `awaiting_prior_stock`, never left absent.

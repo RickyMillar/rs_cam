@@ -696,7 +696,10 @@ struct ProjectSummary {
 }
 
 /// The program text and its `summary.json` record, or the refusal.
-type CheckedExport = Result<(String, GcodeExportSummary), rs_cam_core::gcode::EmitError>;
+/// The checked export of `project --emit-gcode`: the export (the program
+/// and the facts the run book reads) and its `summary.json` record.
+type CheckedExport =
+    Result<(rs_cam_core::gcode::ExportedGcode, GcodeExportSummary), rs_cam_core::gcode::EmitError>;
 
 /// The G-code export of one `project` run in `summary.json` (F051, F067).
 #[derive(Clone, Serialize)]
@@ -1361,9 +1364,10 @@ pub fn run_project_command(
             .and_then(|s| s.cut_trace.as_deref());
         (
             path,
-            session
-                .export_gcode_checked(trace)
-                .map(report_export_checks),
+            session.export_gcode_checked(trace).map(|exported| {
+                let (_, summary) = report_export_checks(exported.clone());
+                (exported, summary)
+            }),
         )
     });
     let gcode_export_summary = gcode_emit.as_ref().map(|(_, result)| match result {
@@ -1409,18 +1413,23 @@ pub fn run_project_command(
         .context(format!("Failed to write {}", summary_path.display()))?;
     info!(path = %summary_path.display(), "Wrote project summary");
 
-    // 10. Write the G-code, or fail with the refusal.
+    // 10. Write the G-code, or fail with the refusal. Then write the run
+    // book beside it (`export::runbook`), as the GUI and MCP export do.
+    let mut run_book_paths: Option<rs_cam_core::export::artifact_io::RunBookPaths> = None;
     if let Some((gcode_path, result)) = gcode_emit {
-        let (gcode, _) = result.map_err(|refusal| anyhow::anyhow!("Emit G-code: {refusal}"))?;
-        std::fs::write(gcode_path, &gcode)
+        let (exported, _) = result.map_err(|refusal| anyhow::anyhow!("Emit G-code: {refusal}"))?;
+        std::fs::write(gcode_path, &exported.gcode)
             .context(format!("Failed to write {}", gcode_path.display()))?;
         info!(
             path = %gcode_path.display(),
-            bytes = gcode.len(),
+            bytes = exported.gcode.len(),
             modulated = adaptive_feed_modulation,
             kinematics_injected = inject_shapeoko_kinematics,
             "Wrote G-code"
         );
+        let paths = write_run_book(&session, &exported, gcode_path)?;
+        info!(page = %paths.page.display(), split_files = paths.split_files.len(), "Wrote run book");
+        run_book_paths = Some(paths);
     }
 
     // 11. Print human-readable summary
@@ -1507,9 +1516,69 @@ pub fn run_project_command(
         };
         eprintln!("Verdict: [{verdict_mark}] {}", verdict.headline());
         eprintln!("Output: {}", output_dir.display());
+        if let Some(paths) = run_book_paths.as_ref() {
+            eprintln!("Run book: {}", paths.page.display());
+            if let Some(dir) = paths.split_dir.as_ref() {
+                eprintln!(
+                    "Programs by tool: {} ({} files)",
+                    dir.display(),
+                    paths.split_files.len()
+                );
+            }
+        }
     }
 
     Ok(())
+}
+
+/// Write the run book of one CLI export beside the cut file `program`
+/// (`export::runbook::build`, the door the GUI and MCP job take). The run
+/// book reads the simulation that the export read: its trace, the
+/// toolpath of each boundary and the checkpoints. The emitted set is the
+/// core export scope: each enabled toolpath with a result.
+///
+/// # Errors
+/// The first I/O error of the write.
+fn write_run_book(
+    session: &rs_cam_core::session::ProjectSession,
+    exported: &rs_cam_core::gcode::ExportedGcode,
+    program: &Path,
+) -> Result<rs_cam_core::export::artifact_io::RunBookPaths> {
+    use rs_cam_core::export::runbook;
+    let emitted = session
+        .export_scope(
+            0..session.toolpath_configs().len(),
+            |idx| session.result_at(idx).is_some(),
+            |_| String::new(),
+        )
+        .emitted;
+    let sim = session.simulation_result();
+    let sim_trace = sim.and_then(|s| s.cut_trace.as_deref());
+    let boundary_ids: Vec<rs_cam_core::ids::ToolpathId> = sim
+        .map(|s| s.boundaries.iter().map(|b| b.id).collect())
+        .unwrap_or_default();
+    let checkpoints = sim.map_or(&[][..], |s| s.checkpoints.as_slice());
+    let program_file = program.file_name().map_or_else(
+        || "program.nc".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let book = runbook::build(
+        session,
+        &runbook::RunBookRequest {
+            exported,
+            emitted: &emitted,
+            sim_trace,
+            boundary_ids: &boundary_ids,
+            checkpoints,
+            program_file: &program_file,
+            date: runbook::today_utc(),
+            options: runbook::RunBookOptions::default(),
+        },
+    );
+    book.write_beside(program).context(format!(
+        "Failed to write the run book beside {}",
+        program.display()
+    ))
 }
 
 /// Iterate every enabled toolpath in the session and apply core's

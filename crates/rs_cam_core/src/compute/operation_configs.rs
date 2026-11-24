@@ -3626,8 +3626,9 @@ pub struct ProjectCurveConfig {
     /// built into the toolpath"): the largest depth (mm) of one pass.
     /// `None`, the default, cuts the full depth in one pass, the path of an
     /// op with no key. With a value the op cuts the curve in passes from
-    /// the op top Z down (`ops::project_curve::ladder_passes`). The range
-    /// is the range of the Trace depth per pass.
+    /// the op top Z down (`ops::project_curve::ladder_passes`); from
+    /// remaining stock (P35, P35 H) from the wood that the tool touches at
+    /// each sample. The range is the range of the Trace depth per pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[param(help = HELP_PROJECT_CURVE_DEPTH_PER_PASS, range = 0.1..=20.0)]
     pub depth_per_pass: Option<f64>,

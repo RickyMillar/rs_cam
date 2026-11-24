@@ -486,21 +486,37 @@ pub fn lateral_curves(curve: &Polygon2, offset: f64, drawing_mirrored: bool) -> 
 /// P33 (operator ruling 2026-11-15: "For multiple passes that should be
 /// built into the toolpath, not multiple tool paths"): the depth ladder of
 /// a Project Curve.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PassLadder {
-    /// The Z of the material top: the op top Z of the heights.
-    pub top_z: f64,
+    /// The material top over the path.
+    pub top: LadderTop,
     /// The largest depth (mm) of one pass.
     pub depth_per_pass: f64,
 }
 
+/// The material top of a [`PassLadder`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum LadderTop {
+    /// One Z over the whole path: the op top Z of the heights (a Fresh
+    /// op, the board top).
+    Flat(f64),
+    /// P35: one entry for each fed move of the planned path, in move
+    /// order: the highest tip Z at which the tool touches the remaining
+    /// stock at that sample (`TriDexelStock::max_clearance_tip_z_for_profile`,
+    /// the test of the air-cut filter). `None`: no material is under the
+    /// tool there, so only the full-depth pass feeds there.
+    Contact(Vec<Option<f64>>),
+}
+
 /// The fed chains of a planned path: the targets of each run of fed moves
-/// between two rapids. The kernel emits one such run for each chain
+/// between two rapids, each with its material top (`None`: no material).
+/// The kernel emits one such run for each chain
 /// (`Toolpath::emit_path_segment_with_intent`), and the plunge target is
 /// the first point of the chain.
-fn fed_chains(planned: &Toolpath) -> Vec<Vec<P3>> {
-    let mut chains: Vec<Vec<P3>> = Vec::new();
+fn fed_chains(planned: &Toolpath, top: &LadderTop) -> Vec<Vec<(P3, Option<f64>)>> {
+    let mut chains: Vec<Vec<(P3, Option<f64>)>> = Vec::new();
     let mut open = false;
+    let mut fed = 0usize;
     for m in &planned.moves {
         match m.move_type {
             crate::toolpath::MoveType::Rapid => open = false,
@@ -511,8 +527,13 @@ fn fed_chains(planned: &Toolpath) -> Vec<Vec<P3>> {
                     chains.push(Vec::new());
                     open = true;
                 }
+                let at = match top {
+                    LadderTop::Flat(z) => Some(*z),
+                    LadderTop::Contact(tops) => tops.get(fed).copied().flatten(),
+                };
+                fed += 1;
                 if let Some(chain) = chains.last_mut() {
-                    chain.push(m.target);
+                    chain.push((m.target, at));
                 }
             }
         }
@@ -530,15 +551,20 @@ fn fed_chains(planned: &Toolpath) -> Vec<Vec<P3>> {
 /// curve, and the deepest pass is the last.
 ///
 /// - The levels are the crate's one ladder ([`crate::ops::depth::z_ladder`],
-///   the 2.5D arm `EvenRedistributed`) from `ladder.top_z` down to the
+///   the 2.5D arm `EvenRedistributed`) from the ladder top down to the
 ///   lowest tip Z of `planned`: `n = ceil(total / depth_per_pass)` equal
-///   steps, the top itself no level.
+///   steps, the top itself no level. A [`LadderTop::Flat`] top is its Z.
+///   A [`LadderTop::Contact`] top is the lowest tip Z plus the deepest
+///   engagement of a sample (its material top less its tip Z): the
+///   material top changes along the path, so the count follows the depth
+///   that the tool engages, not the relief of the path.
 /// - Pass `i` is each chain moved up by `level_i - lowest tip Z`.
-/// - A sample of an earlier pass at or above `ladder.top_z` is left out,
-///   and the chain splits there as it does at a gap. So an earlier pass
-///   feeds only below the op top, and each pass cuts at most one step
-///   below the op top or below the pass before it (plus the Z change of
-///   the surface over one sample step, where a chain starts).
+/// - A sample of an earlier pass at or above its material top (the flat
+///   top, or the contact top of that sample) is left out, and the chain
+///   splits there as it does at a gap. So an earlier pass feeds only below
+///   the material top, and each pass cuts at most one step below the
+///   material top or below the pass before it (plus the Z change of the
+///   surface over one sample step, where a chain starts).
 /// - The last pass is `planned` itself: the full depth, every sample.
 /// - Each chain of each pass enters as a chain of today: a rapid at
 ///   `params.safe_z`, a straight plunge at `params.plunge_rate`, the cut,
@@ -551,20 +577,34 @@ fn fed_chains(planned: &Toolpath) -> Vec<Vec<P3>> {
 #[must_use]
 pub fn ladder_passes(
     planned: Toolpath,
-    ladder: PassLadder,
+    ladder: &PassLadder,
     params: &ProjectCurveParams,
 ) -> Vec<Toolpath> {
-    let chains = fed_chains(&planned);
+    let chains = fed_chains(&planned, &ladder.top);
     let lowest = chains
         .iter()
         .flatten()
-        .map(|p| p.z)
+        .map(|(p, _)| p.z)
         .fold(f64::INFINITY, f64::min);
     if !lowest.is_finite() {
         return vec![planned];
     }
+    let top_z = match &ladder.top {
+        LadderTop::Flat(z) => *z,
+        LadderTop::Contact(_) => {
+            let Some(deepest) = chains
+                .iter()
+                .flatten()
+                .filter_map(|(p, top)| top.map(|t| t - p.z))
+                .reduce(f64::max)
+            else {
+                return vec![planned];
+            };
+            lowest + deepest
+        }
+    };
     let levels = crate::ops::depth::z_ladder(
-        ladder.top_z,
+        top_z,
         lowest,
         ladder.depth_per_pass,
         crate::ops::depth::LadderMode::EvenRedistributed,
@@ -590,9 +630,9 @@ pub fn ladder_passes(
             }
         };
         for chain in &chains {
-            for p in chain {
+            for (p, top) in chain {
                 let z = p.z + lift;
-                if z < ladder.top_z {
+                if top.is_some_and(|t| z < t) {
                     run.push(P3::new(p.x, p.y, z));
                 } else {
                     flush(&mut run, &mut pass);
@@ -1028,8 +1068,8 @@ mod tests {
 
         let passes = ladder_passes(
             planned.clone(),
-            PassLadder {
-                top_z: 10.0,
+            &PassLadder {
+                top: LadderTop::Flat(10.0),
                 depth_per_pass: 2.5,
             },
             &params,
@@ -1052,8 +1092,8 @@ mod tests {
         // One step reaches the full depth: one pass, the planned path.
         let one = ladder_passes(
             planned.clone(),
-            PassLadder {
-                top_z: 10.0,
+            &PassLadder {
+                top: LadderTop::Flat(10.0),
                 depth_per_pass: 6.0,
             },
             &params,
@@ -1062,8 +1102,8 @@ mod tests {
         // The path is at or above the op top: an empty ladder, one pass.
         let above = ladder_passes(
             planned.clone(),
-            PassLadder {
-                top_z: 4.0,
+            &PassLadder {
+                top: LadderTop::Flat(4.0),
                 depth_per_pass: 1.0,
             },
             &params,
@@ -1095,8 +1135,8 @@ mod tests {
         let step = (top_z - lowest) / count;
         let passes = ladder_passes(
             planned.clone(),
-            PassLadder {
-                top_z,
+            &PassLadder {
+                top: LadderTop::Flat(top_z),
                 depth_per_pass,
             },
             &params,

@@ -24,10 +24,14 @@
 //!   2 passes, not the 3 that stay of a ladder from the stock top (the
 //!   pass on the floor itself is not air for the filter).
 //!
-//! - (d) P35 E: where the air-cut filter drops a run INSIDE a chain (a
-//!   pocket in the middle of the curve), it comes back with a rapid
-//!   descent to the resume point. No such rapid enters the stock, and the
-//!   first fed move after it cuts no more than one step.
+//! - (d) P35 E, P35 H: a run of a pass above the floor that is INSIDE a
+//!   chain (a pocket in the middle of the curve) is in air. Since P35 H
+//!   the ladder leaves it out (the contact top of each sample), so the
+//!   pass is two chains, each entered from the retract plane, and no
+//!   rapid descends below the stock top (before P35 H the air-cut filter
+//!   bridged the run with a rapid descent to the resume point). No rapid
+//!   enters the stock, and the first fed move of each chain cuts no more
+//!   than one step.
 //!
 //! Measured with the simulation (`axial_engagement_mm`, `plunge_descent_mm`
 //! and the air-cut time of the op's summary), not from the plan.
@@ -325,11 +329,12 @@ fn a_curve_under_the_floor_takes_its_ladder_from_the_floor_p35() {
     assert!(m.deepest_mm <= ONE_STEP_MM, "{m:?}");
 }
 
-/// (d) P35 E. The pocket is in the middle of the curve (X -30 to X 30), so
-/// each pass above the floor cuts at the two ends and is in air over
-/// 60 mm between them. The air-cut filter replaces that run with a retract
-/// bridge: a rapid up, a rapid across and a RAPID descent to the resume
-/// point.
+/// (d) P35 E, P35 H. The pocket is in the middle of the curve (X -30 to
+/// X 30), so each pass above the floor cuts at the two ends and is in air
+/// over 60 mm between them. P35 H: the ladder leaves that run out, so the
+/// pass is two chains; before P35 H the air-cut filter replaced it with a
+/// retract bridge (a rapid up, a rapid across and a RAPID descent to the
+/// resume point). Either way no rapid may enter the stock.
 #[test]
 fn a_rapid_re_entry_after_a_dropped_run_stays_out_of_the_stock_p35e() {
     let mut session = session_with_pocket(
@@ -411,11 +416,29 @@ fn a_rapid_re_entry_after_a_dropped_run_stays_out_of_the_stock_p35e() {
         "{descents} rapid descents below the stock top; {} rapid collisions in the simulation",
         sim.rapid_collisions.len()
     );
-    assert!(
-        descents >= 3,
-        "non-vacuity: the filter bridges the air run of each pass above the floor; \
-         {descents} rapid descents"
+    // P35 H: the ladder leaves the air run out, so no filter bridge
+    // descends below the stock top, and each pass above the floor is two
+    // chains: at least 4 entries (a fed move after a rapid) more than the
+    // passes on and under the floor give.
+    assert_eq!(
+        descents, 0,
+        "the ladder leaves the air run out: no filter bridge descends below the stock top"
     );
+    let entries: Vec<usize> = tp
+        .moves
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| {
+            pair[0].move_type == MoveType::Rapid && pair[1].move_type != MoveType::Rapid
+        })
+        .map(|(i, _)| i + 1)
+        .collect();
+    assert!(
+        entries.len() >= 6,
+        "non-vacuity: each pass above the floor is two chains; {} entries",
+        entries.len()
+    );
+    after_a_descent.extend(entries);
     assert!(
         sim.rapid_collisions.is_empty(),
         "the simulation finds a rapid into stock: {:?}",
@@ -434,7 +457,7 @@ fn a_rapid_re_entry_after_a_dropped_run_stays_out_of_the_stock_p35e() {
         deepest = deepest.max(s.axial_engagement_mm.max(s.plunge_descent_mm));
     }
     eprintln!(
-        "{judged} samples on the first fed move after a descent; the deepest cuts {deepest:.2} mm"
+        "{judged} samples on the first fed move after a descent or an entry; the deepest cuts {deepest:.2} mm"
     );
     assert!(
         judged > 0,
@@ -442,7 +465,7 @@ fn a_rapid_re_entry_after_a_dropped_run_stays_out_of_the_stock_p35e() {
     );
     assert!(
         deepest <= ONE_STEP_MM,
-        "the first fed move after a rapid descent cuts {deepest:.2} mm; one step is {STEP} mm"
+        "the first fed move after a rapid descent or an entry cuts {deepest:.2} mm; one step is {STEP} mm"
     );
     // And no sample of the op cuts more than one step.
     let worst = trace
