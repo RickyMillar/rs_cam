@@ -152,17 +152,72 @@ pub fn region_polygons_from_mask_reported(
     dilate_mm: f64,
     clamp: Option<&[bool]>,
 ) -> RegionExtraction {
+    let cell = cell_mm.max(1e-9);
+    let mut grouped = region_polygons_from_mask_uncapped(
+        mask,
+        origin_x,
+        origin_y,
+        cell_mm,
+        dilate_mm,
+        clamp,
+        cell * cell,
+    );
+    let total_before_cap = grouped.len();
+    if grouped.len() > MAX_REST_REGIONS {
+        let total_count = grouped.len();
+        let total_area: f64 = grouped.iter().map(Polygon2::signed_area).sum();
+        let kept_area: f64 = grouped
+            .iter()
+            .take(MAX_REST_REGIONS)
+            .map(Polygon2::signed_area)
+            .sum();
+        let dropped_pct = if total_area > 0.0 {
+            100.0 * (total_area - kept_area) / total_area
+        } else {
+            0.0
+        };
+        warn!(
+            total_count = total_count,
+            kept_count = MAX_REST_REGIONS,
+            dropped_area_pct = format!("{dropped_pct:.1}"),
+            "Rest-region count exceeds MAX_REST_REGIONS; keeping the largest by area and \
+             dropping the rest. This usually means the rest threshold is below the prior \
+             pass's cusp height — raise min_valley_depth."
+        );
+        grouped.truncate(MAX_REST_REGIONS);
+    }
+
+    RegionExtraction {
+        cap: RegionCapReport {
+            total_before_cap,
+            kept: grouped.len(),
+            cap: MAX_REST_REGIONS,
+        },
+        polygons: grouped,
+    }
+}
+
+/// [`region_polygons_from_mask_reported`] with no [`MAX_REST_REGIONS`] cap:
+/// every grouped region, largest area first. A caller whose region count
+/// has no bound by contract (the rest regions of a 3D Rough,
+/// `adaptive3d::rest_regions`) calls this form, so that no region is
+/// dropped. The arguments are those of the capped form, and `min_area`
+/// (mm²): a loop with a smaller enclosed area is dropped before the
+/// grouping. The capped form passes one cell². A caller that must keep a
+/// hole of one cell (half a cell² of area) passes a smaller value.
+pub(crate) fn region_polygons_from_mask_uncapped(
+    mask: &Grid2<bool>,
+    origin_x: f64,
+    origin_y: f64,
+    cell_mm: f64,
+    dilate_mm: f64,
+    clamp: Option<&[bool]>,
+    min_area: f64,
+) -> Vec<Polygon2> {
     let nx = mask.nx();
     let ny = mask.ny();
     if nx == 0 || ny == 0 || mask.as_slice().iter().all(|&v| !v) {
-        return RegionExtraction {
-            polygons: Vec::new(),
-            cap: RegionCapReport {
-                total_before_cap: 0,
-                kept: 0,
-                cap: MAX_REST_REGIONS,
-            },
-        };
+        return Vec::new();
     }
     let cell = cell_mm.max(1e-9);
 
@@ -214,7 +269,6 @@ pub fn region_polygons_from_mask_reported(
     // internally — no row/col transposition needed at this boundary.
     let loops = marching_squares_bool_grid(&dilated, ny, nx, origin_x, origin_y, cell);
 
-    let min_area = cell * cell;
     let candidate_polys: Vec<Polygon2> = loops
         .into_iter()
         .filter(|pts| pts.len() >= 3 && shoelace_area(pts).abs() >= min_area)
@@ -244,40 +298,7 @@ pub fn region_polygons_from_mask_reported(
             Some(ord) => ord,
         }
     });
-
-    let total_before_cap = grouped.len();
-    if grouped.len() > MAX_REST_REGIONS {
-        let total_count = grouped.len();
-        let total_area: f64 = grouped.iter().map(Polygon2::signed_area).sum();
-        let kept_area: f64 = grouped
-            .iter()
-            .take(MAX_REST_REGIONS)
-            .map(Polygon2::signed_area)
-            .sum();
-        let dropped_pct = if total_area > 0.0 {
-            100.0 * (total_area - kept_area) / total_area
-        } else {
-            0.0
-        };
-        warn!(
-            total_count = total_count,
-            kept_count = MAX_REST_REGIONS,
-            dropped_area_pct = format!("{dropped_pct:.1}"),
-            "Rest-region count exceeds MAX_REST_REGIONS; keeping the largest by area and \
-             dropping the rest. This usually means the rest threshold is below the prior \
-             pass's cusp height — raise min_valley_depth."
-        );
-        grouped.truncate(MAX_REST_REGIONS);
-    }
-
-    RegionExtraction {
-        cap: RegionCapReport {
-            total_before_cap,
-            kept: grouped.len(),
-            cap: MAX_REST_REGIONS,
-        },
-        polygons: grouped,
-    }
+    grouped
 }
 
 #[cfg(test)]
