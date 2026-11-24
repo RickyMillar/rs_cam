@@ -504,7 +504,10 @@ pub(crate) fn run_generation_plan(
     let guard = std::sync::Arc::new(rs_cam_core::budget::BudgetGuard::new(
         crate::memory_budget::current(),
     ));
-    let _watch = guard.watch();
+    // The runaway exit: a loop that never reads the flag (the 2026-11-23
+    // `i_overlay` contour walk) does not stop at a budget stop. The watch
+    // thread then ends the process with the budget message.
+    let _watch = guard.watch_with_runaway(crate::memory_budget::exit_on_runaway);
     let cancel: &AtomicBool = guard.flag();
     let sim_opts = SimulationOptions {
         resolution: rs_cam_core::session::SimulationResolution::Fixed(resolution.mm),

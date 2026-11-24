@@ -43,6 +43,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::runaway::{RunawayRule, RunawayStop, RunawayVerdict};
 use super::{MemoryBudget, StopReason};
 use crate::interrupt::CancelCheck;
 
@@ -55,6 +56,9 @@ use crate::interrupt::CancelCheck;
 /// the outer net for that case (plan, "Architecture" 7). It is a tuning
 /// value; change it here only.
 pub const PROBE_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The callback of [`BudgetGuard::watch_with_runaway`].
+type RunawayCallback = Box<dyn FnOnce(RunawayStop) + Send>;
 
 /// A reading of the memory the process uses.
 pub trait UsageProbe: Send + Sync {
@@ -259,6 +263,27 @@ impl BudgetGuard {
     /// A guard with no limit starts no thread.
     #[must_use]
     pub fn watch(self: &Arc<Self>) -> BudgetWatch {
+        self.spawn_watch(None)
+    }
+
+    /// [`Self::watch`], and after a budget stop the thread keeps reading
+    /// the probe. When the job does not stop and the process keeps rising
+    /// over the limit for [`super::runaway::RUNAWAY_GRACE`] ([`RunawayRule`]),
+    /// the thread calls `on_runaway` one time and stops.
+    ///
+    /// Only a surface that can end the process uses this door: the CLI
+    /// exits from `on_runaway`. The GUI uses [`Self::watch`]; its cgroup is
+    /// its outer net. The thread reads the one probe of this guard; it adds
+    /// no second probe.
+    #[must_use]
+    pub fn watch_with_runaway(
+        self: &Arc<Self>,
+        on_runaway: impl FnOnce(RunawayStop) + Send + 'static,
+    ) -> BudgetWatch {
+        self.spawn_watch(Some(Box::new(on_runaway)))
+    }
+
+    fn spawn_watch(self: &Arc<Self>, on_runaway: Option<RunawayCallback>) -> BudgetWatch {
         if !self.budget.is_limited() {
             return BudgetWatch {
                 done: Arc::new(AtomicBool::new(true)),
@@ -273,6 +298,9 @@ impl BudgetGuard {
             .spawn(move || {
                 while !thread_done.load(Ordering::SeqCst) {
                     if guard.probe_now() {
+                        if let Some(on_runaway) = on_runaway {
+                            guard.watch_after_stop(&thread_done, on_runaway);
+                        }
                         return;
                     }
                     std::thread::park_timeout(guard.interval);
@@ -286,6 +314,47 @@ impl BudgetGuard {
             }
         };
         BudgetWatch { done, thread }
+    }
+
+    /// The watch after the flag is set. It reads the probe every interval
+    /// until the handle drops, the reason is the operator's, or the
+    /// [`RunawayRule`] says [`RunawayVerdict::Runaway`].
+    ///
+    /// The thread reads the recorded reason at each step: another thread
+    /// can swap the flag before it records its reason.
+    fn watch_after_stop(&self, done: &AtomicBool, on_runaway: RunawayCallback) {
+        let start = Instant::now();
+        let mut rule: Option<RunawayRule> = None;
+        while !done.load(Ordering::SeqCst) {
+            if rule.is_none()
+                && let Some(reason) = self.reason.get()
+            {
+                match RunawayRule::for_reason(*reason) {
+                    Some(new_rule) => rule = Some(new_rule),
+                    None => return,
+                }
+            }
+            if let Some(rule) = rule.as_mut() {
+                let used = self.probe.used_bytes();
+                let verdict = rule.observe(used, start.elapsed());
+                tracing::debug!(
+                    used_bytes = used,
+                    limit_bytes = rule.limit_bytes(),
+                    rises = rule.rises(),
+                    since_stop_ms = start.elapsed().as_millis(),
+                    "memory budget: a reading after the stop"
+                );
+                if verdict == RunawayVerdict::Runaway {
+                    on_runaway(RunawayStop {
+                        used_bytes: rule.last_bytes(),
+                        limit_bytes: rule.limit_bytes(),
+                        since_stop: start.elapsed(),
+                    });
+                    return;
+                }
+            }
+            std::thread::park_timeout(self.interval);
+        }
     }
 
     /// True when the rate limit allows a probe read now. Records the time.
@@ -342,7 +411,7 @@ mod wave3_tests {
     use std::time::Duration;
 
     use super::{BudgetGuard, UsageProbe};
-    use crate::budget::{MemoryBudget, StopReason};
+    use crate::budget::{MemoryBudget, RUNAWAY_GRACE, StopReason};
 
     const LIMIT: u64 = 100;
 
@@ -403,5 +472,67 @@ mod wave3_tests {
                 limit_bytes: LIMIT,
             })
         );
+    }
+
+    /// A probe that adds `step` (may be negative) to the reading at each
+    /// read after the reading passes the limit.
+    struct Ramp {
+        now: Arc<AtomicU64>,
+        step: i64,
+    }
+
+    impl UsageProbe for Ramp {
+        fn used_bytes(&self) -> Option<u64> {
+            let now = self.now.load(Ordering::SeqCst);
+            if now > LIMIT {
+                let next = now.saturating_add_signed(self.step).max(LIMIT + 1);
+                self.now.store(next, Ordering::SeqCst);
+            }
+            Some(now)
+        }
+    }
+
+    /// Runs a runaway watch over a ramp: under the limit, then over it.
+    /// Returns true when the callback ran inside the wait.
+    fn runaway_fires(step: i64, wait: Duration) -> bool {
+        let now = Arc::new(AtomicU64::new(LIMIT / 2));
+        let guard = Arc::new(BudgetGuard::with_probe(
+            Arc::new(AtomicBool::new(false)),
+            MemoryBudget::with_limit(LIMIT),
+            Box::new(Ramp {
+                now: Arc::clone(&now),
+                step,
+            }),
+            Duration::from_millis(1),
+        ));
+        let fired = Arc::new(AtomicBool::new(false));
+        let thread_fired = Arc::clone(&fired);
+        let watch = guard.watch_with_runaway(move |stop| {
+            assert!(stop.used_bytes > stop.limit_bytes);
+            thread_fired.store(true, Ordering::SeqCst);
+        });
+        let start = std::time::Instant::now();
+        while !guard.is_armed() && start.elapsed() < wait {
+            std::thread::yield_now();
+        }
+        // The crossing: a high start, so a falling ramp stays over the limit.
+        now.store(LIMIT * 10, Ordering::SeqCst);
+        while !fired.load(Ordering::SeqCst) && start.elapsed() < wait {
+            std::thread::yield_now();
+        }
+        drop(watch);
+        assert!(guard.flag().load(Ordering::SeqCst), "the guard stopped");
+        fired.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_rising_process_after_the_stop_calls_the_runaway_callback() {
+        assert!(runaway_fires(1, Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn a_falling_process_after_the_stop_does_not_call_the_callback() {
+        // Five times the grace: a falling process never gets the verdict.
+        assert!(!runaway_fires(-1, RUNAWAY_GRACE.saturating_mul(5)));
     }
 }

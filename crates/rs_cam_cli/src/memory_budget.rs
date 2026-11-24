@@ -20,7 +20,9 @@
 use std::sync::OnceLock;
 
 use rs_cam_core::budget::settings as limit_text;
-use rs_cam_core::budget::{BudgetGuard, MemoryBudget, MemoryLimit, StopReason, format_bytes};
+use rs_cam_core::budget::{
+    BudgetGuard, MemoryBudget, MemoryLimit, RunawayStop, StopReason, format_bytes,
+};
 use rs_cam_core::settings::{self, LoadedSettings};
 
 /// The budget of this process, set once by `main`.
@@ -105,4 +107,51 @@ pub(crate) fn over_budget_message(need_bytes: u64, limit_bytes: u64) -> String {
         format_bytes(need_bytes),
         format_bytes(limit_bytes),
     )
+}
+
+/// The sentence for a budget stop that the job did not obey: the budget
+/// sentence, then what the watch saw.
+pub(crate) fn runaway_message(stop: &RunawayStop) -> String {
+    format!(
+        "{} The job did not stop: the process grew to {} in the {} ms after the stop, \
+         so the CLI exits.",
+        over_budget_message(stop.used_bytes, stop.limit_bytes),
+        format_bytes(stop.used_bytes),
+        stop.since_stop.as_millis(),
+    )
+}
+
+/// The runaway callback of the CLI budget guard: print the budget error to
+/// stderr in the form `main` gives an error, then exit with code 1.
+///
+/// The watch thread calls this. `std::process::exit` ends every thread,
+/// also a loop in third-party code that never reads the cancel flag.
+#[expect(
+    clippy::print_stderr,
+    reason = "the CLI error line; the process exits next, so no log subscriber can follow"
+)]
+pub(crate) fn exit_on_runaway(stop: RunawayStop) {
+    eprintln!("Error: {}", runaway_message(&stop));
+    std::process::exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use rs_cam_core::budget::RunawayStop;
+
+    use super::{over_budget_message, runaway_message};
+
+    #[test]
+    fn the_runaway_message_starts_with_the_budget_sentence() {
+        let stop = RunawayStop {
+            used_bytes: 7 << 30,
+            limit_bytes: 6 << 30,
+            since_stop: Duration::from_millis(500),
+        };
+        let message = runaway_message(&stop);
+        assert!(message.starts_with(&over_budget_message(7 << 30, 6 << 30)));
+        assert!(message.contains("500 ms"), "{message}");
+    }
 }

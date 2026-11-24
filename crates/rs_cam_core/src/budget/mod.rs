@@ -18,6 +18,7 @@
 pub mod estimate;
 pub mod grid;
 pub mod guard;
+pub mod runaway;
 pub mod settings;
 
 use std::fmt;
@@ -27,6 +28,7 @@ pub use estimate::{
 };
 pub use grid::{GridCapRole, grid_cells};
 pub use guard::{BudgetGuard, BudgetWatch, ProcessRss, UsageProbe};
+pub use runaway::{RUNAWAY_GRACE, RunawayRule, RunawayStop, RunawayVerdict};
 
 /// The default limit as a fraction of the system memory, when the settings
 /// file gives no limit.

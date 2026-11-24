@@ -9,6 +9,7 @@ Plan: `planning/memory_budget_2026-10-01/PLAN.md` (B1, B2, B3, B5).
   `format_exact_size`, `system_memory_bytes`, `DEFAULT_SYSTEM_FRACTION`.
 - `guard.rs` — `BudgetGuard`: one per job, shared by `Arc`. The cancel flag,
   the first stop reason, a rate-limited RSS probe. Implements `CancelCheck`.
+- `runaway.rs` — `RunawayRule`, the rise test after a stop (CLI exit only).
 - `estimate.rs` — the held-result formula R after waves 1-2, term by term
   (`SimulationEstimate`), the preflight and `largest_cell_that_fits`.
 - `grid.rs` — the ONE source of every dexel grid cap (`GridCapRole`) and the
@@ -36,5 +37,4 @@ Plan: `planning/memory_budget_2026-10-01/PLAN.md` (B1, B2, B3, B5).
 ## Sentries
 
 - `cargo test -p rs_cam_core -q --test memory_budget_core_b1_b2_b3`
-- `cargo test -p rs_cam_core -q --lib budget::` and
-  `--lib session::rest_stock::tests` (the one `Auto` rule, bit for bit).
+- `cargo test -p rs_cam_core -q --lib budget::`, `--lib session::rest_stock::tests` (the one `Auto` rule).
