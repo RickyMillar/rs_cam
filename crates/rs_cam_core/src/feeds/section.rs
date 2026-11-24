@@ -237,6 +237,37 @@ impl EngagedSection {
         }
     }
 
+    /// Check 3 (chip evacuation, 2026-11-24): the width of the section at
+    /// the top of the cut (mm), never below 0. The rectangle gives its
+    /// width `ae`. The V groove gives the new width at the depth,
+    /// `min(width, 2 r(depth))` with `r` the cone radius capped at `D/2`
+    /// (the width rule of the module doc). The axial circle gives `D`.
+    /// The groove reading of the rubbing gate (`tool_load::rubbing`)
+    /// divides the depth by this width.
+    #[must_use]
+    pub fn top_width_mm(&self) -> f64 {
+        let width = match *self {
+            Self::Rectangle { ae_mm, .. } => ae_mm,
+            Self::VGroove {
+                depth_mm,
+                half_angle_rad,
+                tip_diameter_mm,
+                width_mm,
+                diameter_mm,
+            } => {
+                let r = (tip_diameter_mm.max(0.0) / 2.0 + depth_mm.max(0.0) * half_angle_rad.tan())
+                    .min(diameter_mm / 2.0);
+                width_mm.min(2.0 * r)
+            }
+            Self::AxialCircle { diameter_mm, .. } => diameter_mm,
+        };
+        if width.is_finite() {
+            width.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// The section area `A` (mm^2), never below 0. A degenerate input
     /// gives 0 (no section), as the rectangle always did.
     #[must_use]

@@ -477,6 +477,7 @@ mod tests {
                 )]),
                 operation_config_hashes: BTreeMap::new(),
                 machine_hash: 0,
+                column_grid_cell_mm: None,
             }),
             ..SimulationCutTrace::test_fixture()
         }

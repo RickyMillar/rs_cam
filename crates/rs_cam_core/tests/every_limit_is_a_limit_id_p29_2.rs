@@ -540,6 +540,11 @@ fn the_basis_join_keeps_the_setting_and_the_export_rule() {
             depth_mm: 3.9,
         },
         BoundSource::DrillEnvelope,
+        // Check 2a (2026-11-24): the rubbing gate's floor, which does not gate.
+        BoundSource::RubbingFloor {
+            floor_mm_per_tooth: 0.025,
+            source: rs_cam_core::feeds::RubbingFloorSource::RepoConstant,
+        },
     ];
     let mut settings = BTreeSet::new();
     for source in &sources {

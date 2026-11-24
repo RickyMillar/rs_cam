@@ -121,7 +121,8 @@ impl CriterionKind {
             CriterionKind::GantryPush
             | CriterionKind::DrillChipWelding
             | CriterionKind::DrillPeckAdequacy
-            | CriterionKind::DrillPlungeFeed => None,
+            | CriterionKind::DrillPlungeFeed
+            | CriterionKind::RubbingFloor => None,
         }
     }
 }

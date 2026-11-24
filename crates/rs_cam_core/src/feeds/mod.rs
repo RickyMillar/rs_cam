@@ -1783,7 +1783,8 @@ pub const RUBBING_FLOOR_MM_TOOTH: f64 = 0.025;
 ///
 /// The cards and the diagnostics read this value to state the source status
 /// of the floor. A number alone cannot say which bound set it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RubbingFloorSource {
     /// The repo constant [`RUBBING_FLOOR_MM_TOOTH`] (repo rule, unsourced).
     /// The band minimum is at or above it, or no band exists.
@@ -2376,6 +2377,15 @@ pub fn formula_constants() -> Vec<FormulaConstant> {
         suggest::STEPOVER_BACKOFF_TARGET_MOVES_ROW,
         suggest::STEPOVER_BACKOFF_DIAMETER_FRACTION_ROW,
         suggest::DEFLECTION_BACKOFF_TARGET_ROW,
+        // Check 3 (chip evacuation, 2026-11-24): the chip bulking rows and
+        // the printed groove-depth rules of the groove reading
+        // (`tool_load::rubbing`). Report only; no feed reads them.
+        crate::tool_load::rubbing::BULKING_COMPACTED_OAK,
+        crate::tool_load::rubbing::BULKING_FREE_OAK,
+        crate::tool_load::rubbing::BULKING_LOOSE_LOW,
+        crate::tool_load::rubbing::BULKING_LOOSE_HIGH,
+        crate::tool_load::rubbing::AMANA_VGROOVE_DEPTH_D,
+        crate::tool_load::rubbing::SANDVIK_SLOT_EDGE_SHARE,
         FormulaConstant::unsourced(
             "feeds.RUBBING_FLOOR_MM_TOOTH",
             RUBBING_FLOOR_MM_TOOTH,

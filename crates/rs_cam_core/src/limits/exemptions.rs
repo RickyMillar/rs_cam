@@ -447,21 +447,19 @@ pub static EXEMPTIONS: [Exemption; 36] = [
         closes_in: "stays, as P28-02",
     },
     // P29-11 section 13, ruling 1 (2026-11-14): commit 11-8 is not built in
-    // P29, so the gap of the three sample gates has a row of its own.
+    // P29, so the gap of the sample gates has a row of its own. Check 2a
+    // (2026-11-24) closed the rubbing floor: `tool_load::rubbing`.
     Exemption {
         id: "S-NoSampleGate",
-        what: "the sample gate of the vendor depth table, the rubbing floor, the plunge rate \
-               and the plunge chip",
+        what: "the sample gate of the vendor depth table, the plunge rate and the plunge chip",
         limit: &[
             LimitId::VendorDepthTable,
-            LimitId::RubbingFloor,
             LimitId::PlungeRate,
             LimitId::PlungeChip,
         ],
         who: Who::Reader(
             "the samples after the simulation: the envelope judges each declared cut before the \
-             simulation (VendorDepthTablePlanned, RubbingFloorPlanned, VerticalRatePlanned, \
-             PlungeChipPlanned), and \
+             simulation (VendorDepthTablePlanned, VerticalRatePlanned, PlungeChipPlanned), and \
              tool_load::groups::gate_of gives no gate. The plunge rate needs the Suggest \
              vertical-rate limit (VerticalRateLimit::limit_at) in the gate context, which holds \
              no Suggest result, and a ramp or a helix sample has no vertical-rate field \

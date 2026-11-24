@@ -4,7 +4,9 @@
 use serde::Serialize;
 
 use super::LimitId;
-use crate::feeds::sourced::{Basis, DRILL_ENVELOPE_LAW, MachineField, RowRef};
+use crate::feeds::sourced::{
+    Basis, DRILL_ENVELOPE_LAW, MachineField, RUBBING_SAMPLE_FLOOR_LAW, RowRef,
+};
 use crate::tool_load::verdict::{BoundSource, GatePopulation, UnmodeledReason};
 
 /// Which side of the bound is inside.
@@ -230,6 +232,15 @@ pub fn basis_of_bound(source: &BoundSource) -> Basis {
         BoundSource::DrillEnvelope => Basis::Derived {
             law: DRILL_ENVELOPE_LAW,
             from: Vec::new(),
+        },
+        // Check 2a: the floor of the rubbing gate; the law does not gate.
+        BoundSource::RubbingFloor { .. } => Basis::Derived {
+            law: RUBBING_SAMPLE_FLOOR_LAW,
+            from: vec![Basis::Rule(crate::material::FormulaConstant::unsourced(
+                "feeds.RUBBING_FLOOR_MM_TOOTH",
+                crate::feeds::RUBBING_FLOOR_MM_TOOTH,
+                "repo rule with no primary source (the doc says so)",
+            ))],
         },
     }
 }

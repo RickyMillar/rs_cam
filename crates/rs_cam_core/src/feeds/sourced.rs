@@ -215,6 +215,13 @@ impl ToolFactKinds {
 /// (`limits::basis_of_bound`); [`Basis::setting`] reads it.
 pub const DRILL_ENVELOPE_LAW: &str = "drill envelope of the material";
 
+/// Check 2a (2026-11-24): the law of the basis of the rubbing gate's floor
+/// (`limits::basis_of_bound` of `BoundSource::RubbingFloor`). No source
+/// states the floor as a rubbing floor, so a bound with this law does not
+/// gate an export ([`Basis::gates_export`]), as the source does not.
+pub const RUBBING_SAMPLE_FLOOR_LAW: &str =
+    "rubbing floor min(0.025, band minimum) per tooth, no primary source";
+
 /// How one shipped value is known. CONTRACT K2.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Basis {
@@ -288,6 +295,7 @@ impl Basis {
     pub fn gates_export(&self) -> bool {
         match self {
             Self::Machine(MachineField::Rigidity) => false,
+            Self::Derived { law, .. } if *law == RUBBING_SAMPLE_FLOOR_LAW => false,
             Self::Derived { from, .. } => from.iter().all(Self::gates_export),
             Self::Operator { .. }
             | Self::Printed(_)

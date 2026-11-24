@@ -1062,6 +1062,32 @@ slip of 2026-11-23 (`planning/research_2026-11-24/COLLET_GRIP.md`).
   (math: the cut acts at the cutter radius, the grip at the shank radius).
   The threshold 2 is the lead's stated rule, not a measured limit.
 
+### Chip bulking and groove-depth context (rubbing gate, 2026-11-24)
+
+The rubbing gate (`crates/rs_cam_core/src/tool_load/rubbing.rs`) reports the
+chip ejection rate of a groove as the solid removal rate times a chip bulking
+factor `B`, and shows two printed groove-depth rules as context. The trigger
+is the packed V-bit channels of 2026-11-23
+(`planning/research_2026-11-24/CHIP_EVACUATION.md`, sources S1, S2, S6, S7).
+Each constant is a `FormulaConstant::cited` row of `feeds::formula_constants`
+with the text that the note prints; no constant gates or moves a feed.
+
+- **Bariska, M. et al. (2016), BioResources 11(4) 9811-9822, pp. 9815,
+  9819.** Free oak sawdust is about 6 x the solid volume
+  (`BULKING_FREE_OAK`); at the maximal permissible gullet filling about 2 x
+  (`BULKING_COMPACTED_OAK`). The gate prints the ejection rate at both.
+- **Matsumura, Y. et al. (2004), "Bulking factor of sawdust in band sawing",
+  Wood Industry 59(12) 591-594 (abstract).** Bulking factor 3.1 to 5.2 by
+  species and conditions (`BULKING_LOOSE_LOW`, `BULKING_LOOSE_HIGH`); the row
+  text names the range.
+- **Amana Tool, "2 Flute Solid Carbide V-Groove Engraving 15°, 60° & 90°"
+  speed chart.** Depth 1 x tool diameter with no derate; 2 x D takes -25 %
+  feed, 3 x D -50 % (`AMANA_VGROOVE_DEPTH_D`). Context only.
+- **Sandvik Coromant, "Groove or slot milling".** Axial depth "around 70% of
+  the edge length" (`SANDVIK_SLOT_EDGE_SHARE`). Context only.
+- The rubbing floor itself (`feeds::RUBBING_FLOOR_MM_TOOTH`, 0.025 mm/tooth)
+  is a repo rule with no primary source; the gate says so in every row.
+
 ### Literature-matrix source registry refresh (2026-08-13)
 
 `crates/rs_cam_core/tests/literature_matrix/sources.toml` was refreshed under

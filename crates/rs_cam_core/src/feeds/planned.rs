@@ -1218,9 +1218,9 @@ impl PlannedLimit for ChipMinPlanned {
 /// The rubbing floor (a value check, no ceiling; it warns, never lifts).
 pub struct RubbingFloorPlanned;
 
-// P29-11 section 13, ruling 1: no sample gate judges this limit after the
-// simulation (`tool_load::groups::gate_of` gives none).
-// EXEMPT(S-NoSampleGate)
+// Check 2a (2026-11-24): after the simulation the rubbing gate
+// (`tool_load::rubbing`) judges the samples of each group with the same
+// peak chip and floor rule.
 impl PlannedLimit for RubbingFloorPlanned {
     const LIMIT: LimitId = LimitId::RubbingFloor;
     type Env<'e> = ChipEnv;

@@ -297,7 +297,8 @@ fn histogram_population_is_the_gate_population() {
             | CriterionKind::GantryPush
             | CriterionKind::DrillChipWelding
             | CriterionKind::DrillPeckAdequacy
-            | CriterionKind::DrillPlungeFeed => &[13, 14, 17],
+            | CriterionKind::DrillPlungeFeed
+            | CriterionKind::RubbingFloor => &[13, 14, 17],
         };
         assert!(
             population.iter().all(|p| !decoys.contains(&p.sample_index)),

@@ -306,12 +306,14 @@ fn check_row(name: &str, row: &CheckRow) {
             row.face()
         );
     }
-    // Only the machine force budget does not gate an export.
+    // Only the machine force budget and (check 2a, 2026-11-24) the rubbing
+    // floor of a gate row do not gate an export.
     if row.caveats().contains(&Caveat::Advisory) {
-        assert_eq!(
-            c.limit,
-            LimitId::ForceBudget,
-            "{name}: {}: an advisory row off the force budget",
+        assert!(
+            c.limit == LimitId::ForceBudget
+                || (c.limit == LimitId::RubbingFloor
+                    && matches!(row.subject(), Subject::Group { .. })),
+            "{name}: {}: an advisory row off the force budget and the rubbing gate",
             row.face()
         );
     }
@@ -526,11 +528,12 @@ fn verdict_rows(name: &str, session: &ProjectSession) {
         .as_deref()
         .map_or(0, |s| s.own.len() * 4 + s.not_judged.len());
     let drill = verdict.drill_gates.as_ref().map_or(0, |_| 3);
-    // Four gates (chip, power, deflection, depth) over every group, the
-    // gantry row, the drill gates, the own materials.
+    // Five gates (chip, power, deflection, depth and, since check 2a of
+    // 2026-11-24, the rubbing floor) over every group, the gantry row, the
+    // drill gates, the own materials.
     assert_eq!(
         rows.len(),
-        4 * CutGroup::ALL.len() + 1 + drill + own,
+        5 * CutGroup::ALL.len() + 1 + drill + own,
         "{name}: the row count"
     );
     let mut cells = BTreeSet::new();
@@ -812,6 +815,9 @@ fn claim_9_the_drill_feed_row_states_its_floor_as_a_floor() {
         kinematic_utilization: None,
         material_split: None,
         cut_force: None,
+        rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     };
     let rows = limits::rows_of_verdict(&verdict);
     let feed = rows
@@ -1085,7 +1091,7 @@ fn claim_8_a_disabled_toolpath_and_a_drill_give_their_rows() {
     let rows = session.limit_rows(0, None).expect("the op").verdict();
     assert_eq!(
         rows.len(),
-        4 * CutGroup::ALL.len() + 1,
+        5 * CutGroup::ALL.len() + 1,
         "the no-simulation rows"
     );
     assert!(
@@ -1122,7 +1128,7 @@ fn claim_8_a_disabled_toolpath_and_a_drill_give_their_rows() {
         .verdict();
     assert_eq!(
         rows.len(),
-        4 * CutGroup::ALL.len() + 1 + 3,
+        5 * CutGroup::ALL.len() + 1 + 3,
         "the drill row count"
     );
     let drill: Vec<&CheckRow> = rows

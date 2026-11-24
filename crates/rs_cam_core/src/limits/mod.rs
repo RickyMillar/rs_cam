@@ -295,6 +295,7 @@ impl LimitId {
             CriterionKind::DrillChipWelding => Self::DrillChipWelding,
             CriterionKind::DrillPeckAdequacy => Self::DrillPeckAdequacy,
             CriterionKind::DrillPlungeFeed => Self::DrillPlungeFeed,
+            CriterionKind::RubbingFloor => Self::RubbingFloor,
         }
     }
 
@@ -312,8 +313,8 @@ impl LimitId {
             Self::DrillChipWelding => Some(CriterionKind::DrillChipWelding),
             Self::DrillPeckAdequacy => Some(CriterionKind::DrillPeckAdequacy),
             Self::DrillPlungeFeed => Some(CriterionKind::DrillPlungeFeed),
-            Self::RubbingFloor
-            | Self::FluteGuard
+            Self::RubbingFloor => Some(CriterionKind::RubbingFloor),
+            Self::FluteGuard
             | Self::CuttingLength
             | Self::VendorAxial
             | Self::VendorDepthTable

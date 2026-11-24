@@ -149,7 +149,8 @@ impl DistributionMetric {
                 CriterionKind::GantryPush
                 | CriterionKind::DrillChipWelding
                 | CriterionKind::DrillPeckAdequacy
-                | CriterionKind::DrillPlungeFeed => MetricText {
+                | CriterionKind::DrillPlungeFeed
+                | CriterionKind::RubbingFloor => MetricText {
                     title: kind.label(),
                     unit: kind.unit(),
                     scale: 1.0,
@@ -608,7 +609,9 @@ fn criterion_status(
         CriterionKind::GantryPush
         | CriterionKind::DrillChipWelding
         | CriterionKind::DrillPeckAdequacy
-        | CriterionKind::DrillPlungeFeed => None,
+        | CriterionKind::DrillPlungeFeed
+        // Check 2a: report-only, no card.
+        | CriterionKind::RubbingFloor => None,
     }
 }
 
@@ -800,7 +803,8 @@ pub fn gate_population(
             CriterionKind::GantryPush
             | CriterionKind::DrillChipWelding
             | CriterionKind::DrillPeckAdequacy
-            | CriterionKind::DrillPlungeFeed,
+            | CriterionKind::DrillPlungeFeed
+            | CriterionKind::RubbingFloor,
         ) => Vec::new(),
     }
 }

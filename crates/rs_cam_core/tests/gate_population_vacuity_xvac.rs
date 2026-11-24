@@ -193,6 +193,9 @@ fn verdict_for(t: &SimulationCutTrace) -> ToolpathLoadVerdict {
         kinematic_utilization: None,
         material_split: None,
         cut_force: None,
+        rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     }
 }
 
@@ -571,6 +574,9 @@ fn the_drill_criteria_and_diagnostics_carry_the_hole_population() {
         kinematic_utilization: None,
         material_split: None,
         cut_force: None,
+        rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     };
 
     let drill_kinds = [

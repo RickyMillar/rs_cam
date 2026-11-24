@@ -2783,6 +2783,9 @@ mod tests {
                 kinematic_utilization: None,
                 material_split: None,
                 cut_force: None,
+                rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         }
     }

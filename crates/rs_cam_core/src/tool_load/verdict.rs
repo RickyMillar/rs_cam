@@ -383,6 +383,12 @@ pub struct ToolpathLoadVerdict {
     /// and the budget the force card shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut_force: Option<super::cut_force::CutForceReading>,
+    /// Check 2a and 3 (chip evacuation, 2026-11-24): the rubbing reading of
+    /// the headline group (`tool_load::rubbing`): the shares below the
+    /// rubbing floor and the groove reading. Report-only: it joins neither
+    /// [`Self::criteria`] nor the export gate. Every group reaches every
+    /// surface as a `limits::CheckRow`.
+    pub rubbing: super::rubbing::RubbingVerdict,
     /// P29-6 6d: every gate over every cut group, one fixed record per gate
     /// (`groups::judge_by_group`). The headline fields above are the
     /// verdicts of the headline group, whose cell here is
@@ -408,6 +414,7 @@ pub struct GroupVerdicts {
     pub deflection: ByGroup<GroupCell<DeflectionVerdict>>,
     pub depth: ByGroup<GroupCell<DepthVerdict>>,
     pub cut_force: ByGroup<GroupCell<Option<super::cut_force::CutForceReading>>>,
+    pub rubbing: ByGroup<GroupCell<super::rubbing::RubbingVerdict>>,
 }
 
 impl GroupVerdicts {
@@ -435,6 +442,7 @@ impl GroupVerdicts {
             deflection: cells(headline),
             depth: cells(headline),
             cut_force: cells(headline),
+            rubbing: cells(headline),
         }
     }
 
@@ -450,6 +458,8 @@ impl GroupVerdicts {
             depth,
             // Report-only: the force reading is no criterion.
             cut_force: _,
+            // Report-only: the rubbing gate is no criterion.
+            rubbing: _,
         } = self;
         let mut rows = Vec::new();
         for group in CutGroup::ALL {
@@ -492,7 +502,13 @@ impl GroupVerdicts {
             depth,
             // No `Unmodeled` arm.
             cut_force: _,
+            rubbing,
         } = self;
+        for (_, cell) in rubbing.iter_mut() {
+            if let Some(v) = cell.verdict_mut() {
+                v.mark_stale();
+            }
+        }
         for (_, cell) in chipload.iter_mut() {
             if let Some(v) = cell.verdict_mut() {
                 stale_chipload(v);
@@ -587,9 +603,11 @@ impl ToolpathLoadVerdict {
             // P17: a report-only reading with no `Unmodeled` arm; it is
             // `None` when no trace was read, so a stale trace leaves it.
             cut_force: _,
+            rubbing,
             groups,
         } = self;
         groups.mark_simulation_stale();
+        rubbing.mark_stale();
         stale_chipload(chipload);
         stale_power(power);
         stale_deflection(deflection);
@@ -1140,14 +1158,19 @@ pub enum CriterionKind {
     DrillChipWelding,
     DrillPeckAdequacy,
     DrillPlungeFeed,
+    /// Check 2a (chip evacuation, 2026-11-24): the median peak chip of a
+    /// group against the rubbing floor, with the shares below it
+    /// (`tool_load::rubbing`). Report-only: no criterion, no export
+    /// warning; the bound is [`BoundSource::RubbingFloor`].
+    RubbingFloor,
 }
 
 impl CriterionKind {
     /// Every variant, in declaration order (P29-2: `limits::LimitId` maps
     /// each one).
-    pub const ALL: [Self; 8] = crate::all_variants!(CriterionKind:
+    pub const ALL: [Self; 9] = crate::all_variants!(CriterionKind:
         Chipload, Power, Deflection, DepthOfCut, GantryPush, DrillChipWelding,
-        DrillPeckAdequacy, DrillPlungeFeed,
+        DrillPeckAdequacy, DrillPlungeFeed, RubbingFloor,
     );
 
     pub fn label(self) -> &'static str {
@@ -1160,12 +1183,13 @@ impl CriterionKind {
             CriterionKind::DrillChipWelding => "chip welding",
             CriterionKind::DrillPeckAdequacy => "peck depth",
             CriterionKind::DrillPlungeFeed => "plunge feed",
+            CriterionKind::RubbingFloor => "rubbing floor",
         }
     }
 
     pub fn unit(self) -> &'static str {
         match self {
-            CriterionKind::Chipload => "mm/tooth",
+            CriterionKind::Chipload | CriterionKind::RubbingFloor => "mm/tooth",
             CriterionKind::Power => "kW",
             CriterionKind::Deflection | CriterionKind::DepthOfCut => "mm",
             CriterionKind::GantryPush => "N",
@@ -1259,6 +1283,16 @@ pub enum BoundSource {
     /// `chip_welding_threshold`, `per_peck_max_depth_to_diameter` and
     /// the plunge-feed envelope.
     DrillEnvelope,
+    /// Check 2a (2026-11-24): the rubbing floor of the rubbing gate
+    /// (`tool_load::rubbing`), `feeds::rubbing_floor_at` of the matched
+    /// row: `min(0.025, band minimum)`, else the repo constant
+    /// `feeds::RUBBING_FLOOR_MM_TOOTH`, which has no primary source. No
+    /// source states either as a rubbing floor, so it does not gate
+    /// ([`Self::gates_export`]).
+    RubbingFloor {
+        floor_mm_per_tooth: f64,
+        source: crate::feeds::RubbingFloorSource,
+    },
 }
 
 impl BoundSource {
@@ -1285,6 +1319,8 @@ impl BoundSource {
             // P13c: the budget is a machine value.
             BoundSource::MachineForceBudget { .. } => "machine",
             BoundSource::DrillEnvelope => "material",
+            // The floor follows the tool's vendor row, or the constant.
+            BoundSource::RubbingFloor { .. } => "tool",
         }
     }
 
@@ -1342,6 +1378,14 @@ impl BoundSource {
             BoundSource::DrillEnvelope => {
                 "the material's drilling envelope for this cycle".to_owned()
             }
+            BoundSource::RubbingFloor {
+                floor_mm_per_tooth,
+                source,
+            } => format!(
+                "the rubbing floor {floor_mm_per_tooth:.4} mm/tooth, {}; no source states it \
+                 as a rubbing floor, so it is a reference",
+                source.describe()
+            ),
         }
     }
 
@@ -1356,7 +1400,10 @@ impl BoundSource {
     /// gate that forgot, and that must fail safe.
     #[must_use]
     pub fn gates_export(&self) -> bool {
-        !matches!(self, BoundSource::MachineForceBudget { .. })
+        !matches!(
+            self,
+            BoundSource::MachineForceBudget { .. } | BoundSource::RubbingFloor { .. }
+        )
     }
 }
 
@@ -1554,6 +1601,8 @@ impl CriterionStatus<'_> {
                 CriterionKind::DrillChipWelding => Some(ids::DRILL_CHIP_WELDING),
                 CriterionKind::DrillPeckAdequacy => Some(ids::DRILL_PECK_ADEQUACY),
                 CriterionKind::DrillPlungeFeed => Some(ids::DRILL_PLUNGE_FEED),
+                // Report-only: the rubbing gate is no criterion.
+                CriterionKind::RubbingFloor => None,
             },
             LoadState::Unmodeled => match self.kind {
                 CriterionKind::Chipload => Some(ids::LOAD_CHIPLOAD_UNMODELED),
@@ -1564,6 +1613,7 @@ impl CriterionStatus<'_> {
                 CriterionKind::DrillChipWelding => Some(ids::DRILL_CHIP_WELDING),
                 CriterionKind::DrillPeckAdequacy => Some(ids::DRILL_PECK_ADEQUACY),
                 CriterionKind::DrillPlungeFeed => Some(ids::DRILL_PLUNGE_FEED),
+                CriterionKind::RubbingFloor => None,
             },
         }
     }
@@ -2756,6 +2806,20 @@ impl ExceededCriterion {
         }
     }
 
+    /// Check 2a (2026-11-24): the median peak chip is below the rubbing
+    /// floor. The remedy says the bound is a reference.
+    pub fn rubbing_floor() -> Self {
+        Self {
+            kind: CriterionKind::RubbingFloor,
+            label: "rubbing floor",
+            reason_label: "thin chip",
+            remedy: "more than half of the samples cut a peak chip below the rubbing floor: \
+                     the edge rubs and makes dust, which packs a narrow groove. The floor is \
+                     a reference with no primary source, so this does not stop the export. \
+                     Raise the feed, lower the RPM, or use fewer flutes.",
+        }
+    }
+
     pub fn drill_plunge_feed() -> Self {
         Self {
             kind: CriterionKind::DrillPlungeFeed,
@@ -2843,6 +2907,9 @@ mod tests {
             kinematic_utilization: None,
             material_split: None,
             cut_force: None,
+            rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         };
         // S3: three, not two. The fixture's chipload and deflection rows
         // were modelled before, and the depth row joined them. The count
@@ -2902,6 +2969,9 @@ mod tests {
                 kinematic_utilization: None,
                 material_split: None,
                 cut_force: None,
+                rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let v = serde_json::to_value(&r).expect("must round-trip");
@@ -2957,6 +3027,9 @@ mod tests {
                     kinematic_utilization: None,
                     material_split: None,
                     cut_force: None,
+                    rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
                 },
                 ToolpathLoadVerdict {
                     toolpath_id: ToolpathId::from_raw(1),
@@ -3000,6 +3073,9 @@ mod tests {
                     kinematic_utilization: None,
                     material_split: None,
                     cut_force: None,
+                    rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
                 },
             ],
         };
@@ -3059,6 +3135,9 @@ mod tests {
             kinematic_utilization: None,
             material_split: None,
             cut_force: None,
+            rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         };
 
         let healthy = drill_verdict(DrillGateOutcome::Within {
@@ -3146,6 +3225,9 @@ mod tests {
                     kinematic_utilization: None,
                     material_split: None,
                     cut_force: None,
+                    rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
                 },
                 // Sim wasn't run yet — every gate `SimulationRequired`.
                 // Operator action: run the sim.
@@ -3173,6 +3255,9 @@ mod tests {
                     kinematic_utilization: None,
                     material_split: None,
                     cut_force: None,
+                    rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
                 },
                 // Mixed: one gate N/A, one needs sim. Operator still
                 // has an action item, so this rolls up as
@@ -3201,6 +3286,9 @@ mod tests {
                     kinematic_utilization: None,
                     material_split: None,
                     cut_force: None,
+                    rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
                 },
             ],
         };
@@ -3266,6 +3354,9 @@ mod tests {
                 kinematic_utilization: None,
                 material_split: None,
                 cut_force: None,
+                rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         // Resolver hit — name flows into the entry.
@@ -3554,6 +3645,9 @@ mod tests {
                 kinematic_utilization: None,
                 material_split: None,
                 cut_force: None,
+                rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let s = serde_json::to_string(&r).expect("serialize");
@@ -3630,6 +3724,9 @@ mod tests {
                 kinematic_utilization: None,
                 material_split: None,
                 cut_force: None,
+                rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let exceeded = r.exceeded_criteria();
@@ -3712,6 +3809,9 @@ mod tests {
             kinematic_utilization: None,
             material_split: None,
             cut_force: None,
+            rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         };
         for status in v.criteria() {
             assert_eq!(
@@ -3763,6 +3863,9 @@ mod tests {
             kinematic_utilization: None,
             material_split: None,
             cut_force: None,
+            rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         }
     }
 
@@ -3793,6 +3896,9 @@ mod tests {
             kinematic_utilization: None,
             material_split: None,
             cut_force: None,
+            rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         }
     }
 
@@ -3883,6 +3989,9 @@ mod tests {
                 kinematic_utilization: None,
                 material_split: None,
                 cut_force: None,
+                rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let s = r.summary(|id| {
@@ -3945,6 +4054,9 @@ mod tests {
                 kinematic_utilization: None,
                 material_split: None,
                 cut_force: None,
+                rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let s = r.summary(|_| None);

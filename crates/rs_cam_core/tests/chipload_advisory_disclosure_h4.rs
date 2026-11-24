@@ -129,6 +129,9 @@ fn verdict_with(chipload: ChiploadVerdict) -> ToolpathLoadVerdict {
         kinematic_utilization: None,
         material_split: None,
         cut_force: None,
+        rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     }
 }
 

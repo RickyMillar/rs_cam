@@ -1491,7 +1491,10 @@ pub(crate) fn hash_toolpath(toolpath: &Toolpath) -> u64 {
 /// The provenance stamp of a run. F101: the per-toolpath tool hash and the
 /// stock hash had no reader, and the tool hash held no cutter shape (a Ø6
 /// flat and a Ø6 ball of one length hashed equal), so both are gone.
-fn build_simulation_provenance(request: &SimulationRequest) -> SimulationProvenance {
+fn build_simulation_provenance(
+    request: &SimulationRequest,
+    column_grid_cell_mm: f64,
+) -> SimulationProvenance {
     use crate::compute::sim_prefix::digest::hash_f64_bits;
     let mut toolpath_hashes = BTreeMap::new();
     let mut operation_config_hashes = BTreeMap::new();
@@ -1513,6 +1516,8 @@ fn build_simulation_provenance(request: &SimulationRequest) -> SimulationProvena
         toolpath_hashes,
         operation_config_hashes,
         machine_hash,
+        // The groove reading (`tool_load::rubbing`) reads the cell.
+        column_grid_cell_mm: Some(column_grid_cell_mm),
     }
 }
 
@@ -1874,6 +1879,7 @@ fn cold_prefix_state(request: &SimulationRequest, global_bbox: &BoundingBox3) ->
 fn assemble_cut_trace(
     request: &SimulationRequest,
     sample_step_mm: f64,
+    column_grid_cell_mm: f64,
     cut_samples: Vec<crate::stock::simulation_cut::SimulationCutSample>,
     drill_samples: Vec<crate::ops::drill_metrics::DrillSample>,
     drill_summaries: Vec<crate::ops::drill_metrics::DrillToolpathSummary>,
@@ -1906,7 +1912,7 @@ fn assemble_cut_trace(
         semantic_traces,
         &metrics_not_applicable_ids,
     );
-    trace.provenance = Some(build_simulation_provenance(request));
+    trace.provenance = Some(build_simulation_provenance(request, column_grid_cell_mm));
     trace.drill_samples = drill_samples;
     trace.drill_summaries = drill_summaries;
     trace.added_material_slots = added_material_slots(request, stock_change_volumes);
@@ -2847,6 +2853,7 @@ where
     let cut_trace = Some(Arc::new(assemble_cut_trace(
         request,
         sample_step_mm,
+        column_grid_cell_mm,
         cut_samples,
         drill_samples_all,
         drill_summaries_all,

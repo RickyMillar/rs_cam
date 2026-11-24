@@ -195,7 +195,8 @@ impl Compared {
             | CriterionKind::GantryPush
             | CriterionKind::DrillChipWelding
             | CriterionKind::DrillPeckAdequacy
-            | CriterionKind::DrillPlungeFeed => Self::Load,
+            | CriterionKind::DrillPlungeFeed
+            | CriterionKind::RubbingFloor => Self::Load,
         }
     }
 
@@ -1396,12 +1397,24 @@ fn empty_row(
     own_row: Option<&'static str>,
 ) -> CheckRow {
     let limit = LimitId::of_criterion(kind, crate::tool_load::verdict::ChipSide::High);
+    // Check 2a: the rubbing gate judges a floor; every other gate a ceiling.
+    let side = match kind {
+        CriterionKind::RubbingFloor => BoundSide::Floor,
+        CriterionKind::Chipload
+        | CriterionKind::Power
+        | CriterionKind::Deflection
+        | CriterionKind::DepthOfCut
+        | CriterionKind::GantryPush
+        | CriterionKind::DrillChipWelding
+        | CriterionKind::DrillPeckAdequacy
+        | CriterionKind::DrillPlungeFeed => BoundSide::Ceiling,
+    };
     let check = Check {
         limit,
         value: None,
         bound: None,
         unit: kind.unit(),
-        side: BoundSide::Ceiling,
+        side,
         margin: None,
         state,
         basis: None,
@@ -1431,7 +1444,7 @@ fn gate_rows<V>(
     headline: &V,
     cells: &super::ByGroup<GroupCell<V>>,
     headline_group: CutGroup,
-    status_of: impl Fn(&V) -> CriterionStatus<'_>,
+    row_of: impl Fn(&V) -> (CriterionStatus<'_>, Vec<String>),
     out: &mut Vec<CheckRow>,
 ) {
     for group in CutGroup::ALL {
@@ -1448,19 +1461,25 @@ fn gate_rows<V>(
                         scope_cell_row(kind, subject, cell.row, cell.reason)
                     }
                     super::Scope::Judged | super::Scope::NotACutLimit(_) => {
-                        group_row(&status_of(headline), subject)
+                        let (status, extra) = row_of(headline);
+                        group_row_with(&status, subject, of_criterion(&status), extra)
                     }
                 }
             }
-            GroupCell::Judged { samples, verdict } => group_row(
-                &status_of(verdict),
-                Subject::Group {
-                    group,
-                    headline: group == headline_group,
-                    samples: Some(*samples),
-                    material: None,
-                },
-            ),
+            GroupCell::Judged { samples, verdict } => {
+                let (status, extra) = row_of(verdict);
+                group_row_with(
+                    &status,
+                    Subject::Group {
+                        group,
+                        headline: group == headline_group,
+                        samples: Some(*samples),
+                        material: None,
+                    },
+                    of_criterion(&status),
+                    extra,
+                )
+            }
             GroupCell::NoSamples => empty_row(
                 kind,
                 Subject::Group {
@@ -1536,6 +1555,8 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         // `Exceeds` exactly when the force is over the budget); the reading
         // gives no row.
         cut_force: _,
+        // Check 2a and 3: the rubbing gate gives one row per group below.
+        rubbing,
         groups,
     } = verdict;
     let crate::tool_load::verdict::GroupVerdicts {
@@ -1546,6 +1567,7 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         depth: depth_cells,
         // As `cut_force` above: report-only.
         cut_force: _,
+        rubbing: rubbing_cells,
     } = groups;
     let h = *headline;
     let mut out = Vec::new();
@@ -1555,7 +1577,7 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         chipload,
         chip_cells,
         h,
-        |v| v.as_criterion_status(),
+        |v| (v.as_criterion_status(), Vec::new()),
         &mut out,
     );
     gate_rows(
@@ -1564,7 +1586,7 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         power,
         power_cells,
         h,
-        |v| v.as_criterion_status(),
+        |v| (v.as_criterion_status(), Vec::new()),
         &mut out,
     );
     gate_rows(
@@ -1573,7 +1595,7 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         deflection,
         deflection_cells,
         h,
-        |v| v.as_criterion_status(),
+        |v| (v.as_criterion_status(), Vec::new()),
         &mut out,
     );
     gate_rows(
@@ -1582,7 +1604,19 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         depth,
         depth_cells,
         h,
-        |v| v.as_criterion_status(),
+        |v| (v.as_criterion_status(), Vec::new()),
+        &mut out,
+    );
+    // Check 2a and 3 (2026-11-24): the rubbing floor of the samples, one
+    // row per group, report-only. The detail holds the shares below the
+    // floor and the groove reading.
+    gate_rows(
+        CriterionKind::RubbingFloor,
+        Gate::Rubbing.limits(),
+        rubbing,
+        rubbing_cells,
+        h,
+        |v| (v.as_criterion_status(), v.detail_clauses()),
         &mut out,
     );
     // The gantry push: a known absence, on the headline group only.
@@ -1674,6 +1708,8 @@ pub fn rows_without_a_verdict(reason: NoNumberReason) -> Vec<CheckRow> {
         CriterionKind::Power,
         CriterionKind::Deflection,
         CriterionKind::DepthOfCut,
+        // Check 2a (2026-11-24): the rubbing gate has a row per group too.
+        CriterionKind::RubbingFloor,
     ] {
         for group in CutGroup::ALL {
             out.push(empty_row(

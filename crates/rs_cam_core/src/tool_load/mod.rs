@@ -14,6 +14,9 @@
 //! - `cut_force` (P17) — the peak engaged-edge force of the deflection
 //!   gate's population against the machine force budget. A report-only
 //!   reading, not a criterion.
+//! - `rubbing` (check 2a and 3, 2026-11-24) — the shares of each group
+//!   below the rubbing floor, and the groove ratio and chip ejection rate
+//!   of the samples that cut on both sides. Report-only, not a criterion.
 //!
 //! There is no aggregate scalar "load %". A scalar would conflate inputs
 //! that are individually honest with inputs that are systematically
@@ -37,6 +40,7 @@ pub mod locality;
 pub mod metric_guide;
 pub mod plunge_stress;
 pub mod power;
+pub mod rubbing;
 pub mod verdict;
 
 use crate::ids::ToolpathId;
@@ -598,6 +602,28 @@ impl MetricEvaluator for CutForceGate {
     }
 }
 
+/// `MetricEvaluator` handle for the rubbing gate (check 2a and 3,
+/// 2026-11-24; report-only): the shares of each group below the rubbing
+/// floor, and the groove reading.
+pub struct RubbingGate;
+impl MetricEvaluator for RubbingGate {
+    const LIMITS: &'static [crate::limits::LimitId] = &[crate::limits::LimitId::RubbingFloor];
+    type Verdict = rubbing::RubbingVerdict;
+    type Extra = ();
+    fn judge(
+        ctx: &ToolpathLoadContext<'_>,
+        env: &GateEnv<'_>,
+        population: groups::GroupPopulation<'_>,
+    ) -> (rubbing::RubbingVerdict, ()) {
+        (rubbing::judge(ctx, env, population), ())
+    }
+    fn not_judged(cell: crate::limits::NotJudged) -> rubbing::RubbingVerdict {
+        rubbing::RubbingVerdict::Unmodeled {
+            reason: not_applicable(cell),
+        }
+    }
+}
+
 /// Evaluate every guardrail criterion for a single toolpath. All three
 /// criteria are independent — caller passes the inputs needed for each
 /// and the result carries per-criterion `Verdict`s.
@@ -735,6 +761,8 @@ fn evaluate_population(
     let depth = groups::judge_by_group::<DepthGate>(ctx, &env, &populations);
     // P17: the peak cutting force, report-only.
     let cut_force = groups::judge_by_group::<CutForceGate>(ctx, &env, &populations);
+    // Check 2a and 3: the rubbing floor of the samples, report-only.
+    let rubbing = groups::judge_by_group::<RubbingGate>(ctx, &env, &populations);
     let feed_explanation = chipload.extra;
     ToolpathLoadVerdict {
         toolpath_id: ctx.toolpath_id(),
@@ -743,6 +771,7 @@ fn evaluate_population(
         deflection: deflection.headline,
         depth: depth.headline,
         cut_force: cut_force.headline,
+        rubbing: rubbing.headline,
         groups: verdict::GroupVerdicts {
             headline: ctx.headline_group(),
             chipload: chipload.groups,
@@ -750,6 +779,7 @@ fn evaluate_population(
             deflection: deflection.groups,
             depth: depth.groups,
             cut_force: cut_force.groups,
+            rubbing: rubbing.groups,
         },
         drill_gates,
         // Feed-modulation rollup captured by the simulator for this

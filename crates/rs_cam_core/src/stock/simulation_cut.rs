@@ -117,7 +117,7 @@ impl Engagement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SimulationProvenance {
     pub trace_schema_version: u32,
     pub captured_arc_engagement: bool,
@@ -132,6 +132,15 @@ pub struct SimulationProvenance {
     #[serde(default)]
     pub operation_config_hashes: BTreeMap<ToolpathId, u64>,
     pub machine_hash: u64,
+    /// The whole-stock cell (mm) of the dexel columns of the run
+    /// (`SimulationResult::column_grid_cell_mm`, after the minimum floor and
+    /// any grid-cap coarsening). A per-setup grid can be finer, so this is
+    /// the coarsest cell of the run. One value per trace, never per sample
+    /// (G-SIMMEM). The groove reading (`tool_load::rubbing`) derives its
+    /// both-sides tolerance from it. `None` for a trace that does not state
+    /// it (an older trace, a hand-built fixture): no tolerance, no groove.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_grid_cell_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

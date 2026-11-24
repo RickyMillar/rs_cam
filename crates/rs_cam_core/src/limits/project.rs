@@ -57,6 +57,10 @@ pub fn of_criterion(status: &CriterionStatus<'_>) -> Check {
                 floor_mm_per_tooth, ..
             }),
         ) => (BoundSide::Floor, *floor_mm_per_tooth),
+        // Check 2a: the rubbing gate judges a floor.
+        (ChipSide::Low | ChipSide::High, Some(BoundSource::RubbingFloor { .. })) => {
+            (BoundSide::Floor, status.bound)
+        }
         (ChipSide::Low | ChipSide::High, _) => (BoundSide::Ceiling, status.bound),
     };
     let margin = match (status.display_peak, bound) {

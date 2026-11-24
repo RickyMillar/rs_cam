@@ -139,7 +139,7 @@ pub fn populations<'t>(
 pub enum GroupCell<V> {
     /// The group of the op's own cut: its verdict is the headline field of
     /// the gate on [`super::ToolpathLoadVerdict`] (`chipload`, `power`,
-    /// `deflection`, `depth`, `cut_force`).
+    /// `deflection`, `depth`, `cut_force`, `rubbing`).
     Headline,
     /// The group holds no sample that removes material.
     NoSamples,
@@ -306,12 +306,15 @@ pub enum Gate {
     Depth,
     /// The cut force reading (`super::CutForceGate`).
     CutForce,
+    /// The rubbing floor of the samples and the groove reading
+    /// (`super::RubbingGate`, check 2a and 3, 2026-11-24; report-only).
+    Rubbing,
 }
 
 impl Gate {
     /// Every gate, in declaration order.
-    pub const ALL: [Self; 5] = crate::all_variants!(Gate:
-        Chipload, Power, Deflection, Depth, CutForce,
+    pub const ALL: [Self; 6] = crate::all_variants!(Gate:
+        Chipload, Power, Deflection, Depth, CutForce, Rubbing,
     );
 
     /// The name of the gate, as the verdict record names its field.
@@ -323,6 +326,7 @@ impl Gate {
             Self::Deflection => "deflection",
             Self::Depth => "depth",
             Self::CutForce => "cut_force",
+            Self::Rubbing => "rubbing",
         }
     }
 
@@ -335,6 +339,7 @@ impl Gate {
             Self::Deflection => super::DeflectionGate::LIMITS,
             Self::Depth => super::DepthGate::LIMITS,
             Self::CutForce => super::CutForceGate::LIMITS,
+            Self::Rubbing => super::RubbingGate::LIMITS,
         }
     }
 }
@@ -346,10 +351,13 @@ impl Gate {
 /// `every_limit_judges_every_declared_cut_p29_7` holds that this list
 /// equals the gates whose [`Gate::limits`] name the limit.
 ///
-/// The vendor depth table, the rubbing floor and the plunge rate are limits
+/// The vendor depth table, the plunge rate and the plunge chip are limits
 /// of each cut (`limits::scope` judges them) with no sample gate: the
 /// envelope judges them before the simulation only (row `S-NoSampleGate`,
-/// P29-11 section 13, ruling 1).
+/// P29-11 section 13, ruling 1). Check 2a (2026-11-24) gave the rubbing
+/// floor its sample gate (`super::rubbing`): after a fresh simulation the
+/// gate rows judge it, and its stated rows no longer warn at export (lead
+/// ruling 2026-11-24, review R8).
 #[must_use]
 pub const fn gate_of(limit: LimitId) -> &'static [Gate] {
     match limit {
@@ -357,11 +365,9 @@ pub const fn gate_of(limit: LimitId) -> &'static [Gate] {
         LimitId::SpindlePower => &[Gate::Power],
         LimitId::ToolDeflection => &[Gate::Deflection],
         LimitId::ForceBudget => &[Gate::Depth, Gate::CutForce],
+        LimitId::RubbingFloor => &[Gate::Rubbing],
         // EXEMPT(S-NoSampleGate)
-        LimitId::RubbingFloor
-        | LimitId::VendorDepthTable
-        | LimitId::PlungeRate
-        | LimitId::PlungeChip => &[],
+        LimitId::VendorDepthTable | LimitId::PlungeRate | LimitId::PlungeChip => &[],
         LimitId::FluteGuard
         | LimitId::CuttingLength
         | LimitId::VendorAxial

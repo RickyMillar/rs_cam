@@ -2752,6 +2752,9 @@ mod tests {
             kinematic_utilization: None,
             material_split: None,
             cut_force: None,
+            rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+            },
         };
         let rows = rs_cam_core::limits::rows_of_verdict(&verdict);
         let headline: Vec<&CheckRow> = rows.iter().filter(|r| r.is_headline()).collect();
