@@ -1444,7 +1444,7 @@ fn gate_rows<V>(
     headline: &V,
     cells: &super::ByGroup<GroupCell<V>>,
     headline_group: CutGroup,
-    row_of: impl Fn(&V) -> (CriterionStatus<'_>, Vec<String>),
+    row_of: impl Fn(CutGroup, &V) -> (CriterionStatus<'_>, Vec<String>),
     out: &mut Vec<CheckRow>,
 ) {
     for group in CutGroup::ALL {
@@ -1461,13 +1461,13 @@ fn gate_rows<V>(
                         scope_cell_row(kind, subject, cell.row, cell.reason)
                     }
                     super::Scope::Judged | super::Scope::NotACutLimit(_) => {
-                        let (status, extra) = row_of(headline);
+                        let (status, extra) = row_of(group, headline);
                         group_row_with(&status, subject, of_criterion(&status), extra)
                     }
                 }
             }
             GroupCell::Judged { samples, verdict } => {
-                let (status, extra) = row_of(verdict);
+                let (status, extra) = row_of(group, verdict);
                 group_row_with(
                     &status,
                     Subject::Group {
@@ -1568,7 +1568,13 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         // As `cut_force` above: report-only.
         cut_force: _,
         rubbing: rubbing_cells,
+        resolution,
     } = groups;
+    // The one resolution rule (operator ruling 2026-11-25,
+    // `limits::resolution`): each row adds the note of every measure it
+    // reads that the cell of the run cannot resolve. Text only.
+    use super::resolution::Measure;
+    let notes = |group: CutGroup, measures: &[Measure]| resolution.get(group).texts(measures);
     let h = *headline;
     let mut out = Vec::new();
     gate_rows(
@@ -1577,7 +1583,12 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         chipload,
         chip_cells,
         h,
-        |v| (v.as_criterion_status(), Vec::new()),
+        |g, v| {
+            (
+                v.as_criterion_status(),
+                notes(g, &[Measure::EngagementWidth]),
+            )
+        },
         &mut out,
     );
     gate_rows(
@@ -1586,7 +1597,12 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         power,
         power_cells,
         h,
-        |v| (v.as_criterion_status(), Vec::new()),
+        |g, v| {
+            (
+                v.as_criterion_status(),
+                notes(g, &[Measure::EngagementWidth]),
+            )
+        },
         &mut out,
     );
     gate_rows(
@@ -1595,7 +1611,12 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         deflection,
         deflection_cells,
         h,
-        |v| (v.as_criterion_status(), Vec::new()),
+        |g, v| {
+            (
+                v.as_criterion_status(),
+                notes(g, &[Measure::EngagementWidth]),
+            )
+        },
         &mut out,
     );
     gate_rows(
@@ -1604,7 +1625,12 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         depth,
         depth_cells,
         h,
-        |v| (v.as_criterion_status(), Vec::new()),
+        |g, v| {
+            (
+                v.as_criterion_status(),
+                notes(g, &[Measure::EngagedDepth, Measure::EngagementWidth]),
+            )
+        },
         &mut out,
     );
     // Check 2a and 3 (2026-11-24): the rubbing floor of the samples, one
@@ -1616,7 +1642,11 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         rubbing,
         rubbing_cells,
         h,
-        |v| (v.as_criterion_status(), v.detail_clauses()),
+        |g, v| {
+            let mut clauses = v.detail_clauses();
+            clauses.extend(notes(g, &[Measure::EngagementWidth]));
+            (v.as_criterion_status(), clauses)
+        },
         &mut out,
     );
     // The gantry push: a known absence, on the headline group only.

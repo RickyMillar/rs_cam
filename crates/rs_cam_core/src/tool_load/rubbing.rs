@@ -167,13 +167,17 @@ pub enum SlotClass {
 #[must_use]
 pub fn slot_class(radial: f64, cell_mm: f64, d_eng_mm: f64) -> Option<SlotClass> {
     let shortfall = full_slot_radial_shortfall(cell_mm, d_eng_mm)?;
-    Some(if shortfall >= 0.5 {
-        SlotClass::NotResolved
-    } else if radial >= 1.0 - shortfall {
-        SlotClass::BothSides
-    } else {
-        SlotClass::OneSide
-    })
+    // The shortfall reaches one half exactly where the one resolution rule
+    // says the cell cannot resolve the width (`width_resolved`).
+    Some(
+        if !crate::limits::resolution::width_resolved(cell_mm, d_eng_mm) {
+            SlotClass::NotResolved
+        } else if radial >= 1.0 - shortfall {
+            SlotClass::BothSides
+        } else {
+            SlotClass::OneSide
+        },
+    )
 }
 
 /// **The groove reading of one group** (check 3). Report only.
@@ -188,6 +192,10 @@ pub struct GrooveReading {
     pub both_sides_samples: usize,
     /// The samples that the grid cannot classify ([`SlotClass::NotResolved`]).
     pub not_resolved_samples: usize,
+    /// The narrowest engaged diameter (mm) of the samples that the grid
+    /// cannot classify; `None` when every sample is classified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_resolved_narrowest_mm: Option<f64>,
     /// The share of the removed volume of the classified samples that the
     /// both-sides samples removed.
     pub both_sides_volume_share: f64,
@@ -359,6 +367,24 @@ impl RubbingVerdict {
 }
 
 impl GrooveReading {
+    /// The note of the samples that the cell cannot classify, by the one
+    /// resolution rule (`limits::resolution`); `None` when every sample is
+    /// classified or no cell is stated.
+    #[must_use]
+    pub fn not_resolved_note(&self) -> Option<crate::limits::resolution::NotResolved> {
+        use crate::limits::resolution::{Measure, NotResolved, width_max_cell_mm};
+        let cell_mm = self.cell_mm?;
+        let narrowest = self.not_resolved_narrowest_mm?;
+        (self.not_resolved_samples > 0).then(|| NotResolved {
+            measure: Measure::GrooveRatio,
+            feature_mm: narrowest,
+            cell_mm,
+            needs_cell_mm: Some(width_max_cell_mm(narrowest)),
+            samples: Some((self.not_resolved_samples, self.classified_samples)),
+            error_mm: None,
+        })
+    }
+
     /// The groove clauses of a row. No clause holds a bound: the numbers are
     /// context only.
     #[must_use]
@@ -368,25 +394,23 @@ impl GrooveReading {
                 "groove: the trace states no cell size, so no sample is classified".into(),
             ];
         };
+        // The one resolution rule (operator ruling 2026-11-25): the samples
+        // the cell cannot classify, in the shared text shape.
+        let note = self.not_resolved_note().map(|n| n.text());
         if self.both_sides_samples == 0 {
-            let mut line = format!(
-                "groove: no sample cuts on both sides ({} classified at a {cell:.3} mm cell",
+            let mut out = vec![format!(
+                "groove: no sample cuts on both sides ({} classified at a {cell:.3} mm cell)",
                 self.classified_samples
-            );
-            if self.not_resolved_samples > 0 {
-                line.push_str(&format!(
-                    "; {} too narrow for the cell to tell a slot from a half immersion",
-                    self.not_resolved_samples
-                ));
-            }
-            line.push(')');
-            return vec![line];
+            )];
+            out.extend(note);
+            return out;
         }
         let mut out = vec![format!(
             "groove: {} samples cut on both sides, {} of the classified volume",
             self.both_sides_samples,
             percent(self.both_sides_volume_share)
         )];
+        out.extend(note);
         if let Some(p) = self.peak_ratio {
             out.push(format!(
                 "groove ratio depth / top width up to {:.2} ({:.2} mm / {:.2} mm)",
@@ -560,6 +584,7 @@ fn groove_of(
         classified_samples: 0,
         both_sides_samples: 0,
         not_resolved_samples: 0,
+        not_resolved_narrowest_mm: None,
         both_sides_volume_share: 0.0,
         peak_ratio: None,
         peak_depth_over_diameter: None,
@@ -592,6 +617,9 @@ fn groove_of(
             SlotClass::OneSide => continue,
             SlotClass::NotResolved => {
                 out.not_resolved_samples += 1;
+                let d = e.d_eng_mm();
+                out.not_resolved_narrowest_mm =
+                    Some(out.not_resolved_narrowest_mm.map_or(d, |n| n.min(d)));
                 continue;
             }
             SlotClass::BothSides => {}

@@ -1517,6 +1517,73 @@ pub(super) fn stamp_segment_on_band(
     out
 }
 
+/// G-VDEPTH (2026-11-25): one cut cell's share of the engaged depth.
+///
+/// The engaged depth of a stamp is the height of the material that the
+/// cutter touches: from the lowest cutter surface over a cell that the stamp
+/// cuts up to the highest material top over a cell that the stamp cuts. The
+/// two can be different cells. On a V-bit in a groove the low point is the
+/// tip, at the axis, and the top is the wood beside the flank.
+///
+/// Before G-VDEPTH the depth was the largest height that ONE cell lost in
+/// ONE stamp. That height equals the depth only where a cell loses its full
+/// column at once: a flat end mill whose stamp is longer than a cell. On a
+/// cone the previous stamp already cut most of each column, so one stamp
+/// removes about `stamp length / tan(half angle)`. The wanaka V op read
+/// 2.236 mm over 6.4 mm of wood.
+///
+/// Both values sit on the cut side: `s = surface` when the cutter comes from
+/// the high side, `s = -surface` otherwise. Then `low = s` and
+/// `top = s + material`.
+///
+/// The material of a cell ([`Self::material_of`]):
+///
+/// - a cell that the stamp covers to [`PERP_COVERAGE_GATE`] gives
+///   `pre_fresh`, the material on the cut side of the surface before the
+///   stamp: its full column is under the cutter;
+/// - a cell that the stamp covers in part gives only what it removed. A
+///   partly covered cell at the edge of an earlier pass keeps a blend
+///   residue (the coverage blend), and a later level along the same wall
+///   would otherwise read that residue as wood up to the stock top.
+///
+/// So `top - low >= removed` for every cut cell: the depth is never below
+/// the old reading. A flat end mill whose moves are shorter than a cell
+/// meets every new cell in part first, so its depth can still read low.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct EngagedSpan {
+    pub(super) top: f32,
+    pub(super) low: f32,
+}
+
+impl EngagedSpan {
+    /// The material of one cut cell: `pre_fresh` at full coverage, else
+    /// the removed height (see the type docs).
+    #[inline]
+    pub(super) fn material_of(coverage: f32, pre_fresh: f64, removed: f64) -> f64 {
+        if coverage >= PERP_COVERAGE_GATE {
+            pre_fresh
+        } else {
+            removed
+        }
+    }
+
+    /// The span of one cell: the cutter surface over the cell (the tip
+    /// depth plus the profile height) and its material
+    /// ([`Self::material_of`]).
+    #[inline]
+    pub(super) fn of_cell(cell_tool_surface: f64, material: f64, from_high: bool) -> Self {
+        let s = if from_high {
+            cell_tool_surface
+        } else {
+            -cell_tool_surface
+        };
+        Self {
+            top: (s + material.max(0.0)) as f32,
+            low: s as f32,
+        }
+    }
+}
+
 /// One row band's share of a single stamp's metrics (PERF_REVIEW S3).
 ///
 /// The metric kernel used to return the four published numbers directly. It
@@ -1527,7 +1594,8 @@ pub(super) fn stamp_segment_on_band(
 ///
 /// # Which of these reduce exactly and which do not
 ///
-/// `max_penetration` is a max, `perp_min`/`perp_max` are a min and a max:
+/// `engaged_top` and `perp_max` are maxima, `engaged_low` and `perp_min`
+/// are minima:
 /// order-independent, so banding cannot move them. `pre_volume` and
 /// `post_volume` are **sums**, and `(a₁+a₂)+(a₃+a₄)` is not
 /// `((a₁+a₂)+a₃)+a₄` in `f64` — so banding reassociates the removed-volume
@@ -1538,7 +1606,13 @@ pub(super) fn stamp_segment_on_band(
 pub(super) struct StampPartial {
     pub(super) pre_volume: f64,
     pub(super) post_volume: f64,
-    pub(super) max_penetration: f64,
+    /// G-VDEPTH: the highest material top over a cell that this stamp cuts,
+    /// on the cut side ([`EngagedSpan`]). `f32`, as the dexel lengths are,
+    /// so the partial stays at 80 B.
+    pub(super) engaged_top: f32,
+    /// G-VDEPTH: the lowest cutter surface over a cell that this stamp cuts,
+    /// on the cut side ([`EngagedSpan`]).
+    pub(super) engaged_low: f32,
     pub(super) perp_min: f64,
     pub(super) perp_max: f64,
     /// The pure-vertical branch, which has one running sum instead of a
@@ -1565,7 +1639,8 @@ impl StampPartial {
         Self {
             pre_volume: 0.0,
             post_volume: 0.0,
-            max_penetration: 0.0,
+            engaged_top: f32::NEG_INFINITY,
+            engaged_low: f32::INFINITY,
             perp_min: f64::INFINITY,
             perp_max: f64::NEG_INFINITY,
             degenerate: false,
@@ -1602,8 +1677,11 @@ impl StampPartial {
         self.post_volume += other.post_volume;
         self.removed_volume += other.removed_volume;
         self.removed_by_slot.merge(&other.removed_by_slot);
-        if other.max_penetration > self.max_penetration {
-            self.max_penetration = other.max_penetration;
+        if other.engaged_top > self.engaged_top {
+            self.engaged_top = other.engaged_top;
+        }
+        if other.engaged_low < self.engaged_low {
+            self.engaged_low = other.engaged_low;
         }
         if other.perp_min < self.perp_min {
             self.perp_min = other.perp_min;
@@ -1618,6 +1696,28 @@ impl StampPartial {
         self.bbox_cells += other.bbox_cells;
         self.cells_skipped += other.cells_skipped;
         self.stamp_skipped &= other.stamp_skipped;
+    }
+
+    /// Add one cut cell to the engaged span ([`EngagedSpan`]).
+    #[inline]
+    pub(super) fn record_engaged_cell(&mut self, cell: EngagedSpan) {
+        if cell.top > self.engaged_top {
+            self.engaged_top = cell.top;
+        }
+        if cell.low < self.engaged_low {
+            self.engaged_low = cell.low;
+        }
+    }
+
+    /// G-VDEPTH: the engaged depth of the stamp, mm: the highest material
+    /// top over a cut cell minus the lowest cutter surface over a cut cell
+    /// ([`EngagedSpan`]). `0.0` when the stamp cuts no cell.
+    pub(super) fn engaged_depth_mm(&self) -> f64 {
+        if self.engaged_top >= self.engaged_low {
+            f64::from(self.engaged_top) - f64::from(self.engaged_low)
+        } else {
+            0.0
+        }
     }
 
     /// Form the four published numbers.
@@ -1651,7 +1751,7 @@ impl StampPartial {
     /// the engaged radius saturates at the envelope and the fraction is simply
     /// unchanged.
     ///
-    /// The depth is `max_penetration`, which is the same `f64` this function
+    /// The depth is [`Self::engaged_depth_mm`], which is the same `f64` this function
     /// publishes as element 0 of the tuple and hence as
     /// `SimulationCutSample::axial_doc_mm`. That identity is what makes
     /// `tool_load::power`'s `engagement_radius(depth) × (arc / π)` (M4-A: the
@@ -1682,7 +1782,7 @@ impl StampPartial {
         // `perp_min`/`perp_max` are only recorded for a cell carrying
         // `pre_fresh > FRESH_MATERIAL_THRESHOLD_MM` at coverage >= 0.95
         // (see `stamp_segment_with_metrics`), which forces a removal well
-        // above the `1e-6` bar that sets `max_penetration`, and every cutter
+        // above the `1e-6` bar that sets the engaged span, and every cutter
         // shape has a strictly positive `width_at_height` for a positive
         // height. Reading full immersion is nevertheless the right answer if
         // it ever fired: a measured perpendicular extent against a vanishing
@@ -1697,8 +1797,9 @@ impl StampPartial {
         // Evaluated INSIDE the guard: M1 measured ~48 % of cutting samples
         // (2,391,921 of 4,987,734) reading a hard zero here, and none of them
         // need a profile lookup.
+        let engaged_depth_mm = self.engaged_depth_mm();
         let radial_engagement = if self.perp_max > self.perp_min {
-            let engaged_radius = cutter.engagement_radius_mm(self.max_penetration.max(0.0));
+            let engaged_radius = cutter.engagement_radius_mm(engaged_depth_mm);
             if engaged_radius > 0.0 {
                 ((self.perp_max - self.perp_min) / (2.0 * engaged_radius)).clamp(0.0, 1.0)
             } else {
@@ -1736,7 +1837,7 @@ impl StampPartial {
             None
         };
         (
-            self.max_penetration.max(0.0),
+            engaged_depth_mm,
             radial_engagement,
             arc_engagement_radians,
             (self.pre_volume - self.post_volume).max(0.0),
@@ -1767,8 +1868,8 @@ impl StampPartial {
 /// to a thin sliver.
 ///
 /// Returns `(axial_doc_mm, radial_engagement, arc_engagement_radians, volume_removed_mm3)`,
-/// where `axial_doc_mm` is the maximum per-cell material length removed by
-/// this stamp.
+/// where `axial_doc_mm` is the engaged span of this stamp ([`EngagedSpan`],
+/// G-VDEPTH).
 ///
 /// # The S2 air-skip
 ///
@@ -1782,7 +1883,7 @@ impl StampPartial {
 ///   returns without touching the grid. `pre_volume` and `post_volume` would
 ///   have accumulated *identical addend sequences in identical order*, so
 ///   their difference is exactly `0.0`; `perp_max > perp_min` is false so
-///   radial is `0.0`; `max_penetration` never leaves `0.0`.
+///   radial is `0.0`; the engaged span stays empty, so the depth is `0.0`.
 /// * **Per cell.** A cell whose own `conservative_top` is at or below the tip
 ///   floor still has to contribute `pre_len·cell_area` to **both** volume
 ///   accumulators, because `post_len == pre_len` bit-for-bit on an inert cell
@@ -2026,7 +2127,6 @@ pub(super) fn stamp_segment_with_metrics(
     // Metrics accumulators.
     let mut pre_volume = 0.0f64;
     let mut post_volume = 0.0f64;
-    let mut max_penetration = 0.0f64;
     // Perpendicular-to-bearing extent of cells that contained fresh material
     // above the cutter surface before the stamp. Used to derive the
     // conventional "radial width of cut / diameter" engagement metric in a
@@ -2159,10 +2259,10 @@ pub(super) fn stamp_segment_with_metrics(
             //    width-of-cut measurement. radial_engagement and
             //    arc_engagement_radians both gate on pre-stamp fresh
             //    material above the cutter surface (independent of
-            //    sample density). max_penetration (axial DOC) still
-            //    gates on actual removal — it's the per-cell removed
-            //    height, which is well-defined per stamp regardless of
-            //    overlap with prior stamps.
+            //    sample density). The engaged span (axial DOC, G-VDEPTH)
+            //    gates on actual removal: a cell counts when this stamp
+            //    cuts it, and it gives its cutter surface and its material
+            //    top before the stamp (`EngagedSpan`).
             let dm_u = cell_u - mid_u;
             let dm_v = cell_v - mid_v;
             let mid_dist_sq = dm_u * dm_u + dm_v * dm_v;
@@ -2178,7 +2278,11 @@ pub(super) fn stamp_segment_with_metrics(
                 }
                 let removed_here = (pre_len - post_len).max(0.0);
                 if removed_here > 1e-6 {
-                    max_penetration = max_penetration.max(removed_here);
+                    out.record_engaged_cell(EngagedSpan::of_cell(
+                        cell_tool_surface,
+                        EngagedSpan::material_of(coverage, pre_fresh, removed_here),
+                        from_high,
+                    ));
                 }
             }
         },
@@ -2186,7 +2290,6 @@ pub(super) fn stamp_segment_with_metrics(
 
     out.pre_volume = pre_volume;
     out.post_volume = post_volume;
-    out.max_penetration = max_penetration;
     out.perp_min = perp_min;
     out.perp_max = perp_max;
     out
@@ -2700,6 +2803,12 @@ mod tests {
     ///
     /// Teeth: perturb any arithmetic inside any of the six loops and the row
     /// for that kernel goes red with both numbers printed.
+    ///
+    /// G-VDEPTH (2026-11-25) changed the `ball6` and `vbit60` `with_metrics`
+    /// rows on purpose: the axial depth is now the engaged span
+    /// (`EngagedSpan`), not the largest per-cell removal. The `flat6` rows
+    /// and every grid row (`on_grid`, `on_band`) did not move: the change
+    /// writes no grid bit, and a flat end mill gives the old depth here.
     #[test]
     fn the_six_cell_loops_write_the_bits_they_wrote_before_the_driver() {
         const PINNED: [(&str, u64); 18] = [
@@ -2711,16 +2820,16 @@ mod tests {
             ("flat6/mip/with_metrics", 13765166122266273719),
             ("ball6/nomip/on_grid", 2877188092313091237),
             ("ball6/nomip/on_band", 2877188092313091237),
-            ("ball6/nomip/with_metrics", 1294570243024499159),
+            ("ball6/nomip/with_metrics", 6380422528773471284),
             ("ball6/mip/on_grid", 2877188092313091237),
             ("ball6/mip/on_band", 2877188092313091237),
-            ("ball6/mip/with_metrics", 1294570243024499159),
+            ("ball6/mip/with_metrics", 6380422528773471284),
             ("vbit60/nomip/on_grid", 2591068941031782879),
             ("vbit60/nomip/on_band", 2591068941031782879),
-            ("vbit60/nomip/with_metrics", 1310437466774715824),
+            ("vbit60/nomip/with_metrics", 3269415557503514673),
             ("vbit60/mip/on_grid", 2591068941031782879),
             ("vbit60/mip/on_band", 2591068941031782879),
-            ("vbit60/mip/with_metrics", 1310437466774715824),
+            ("vbit60/mip/with_metrics", 3269415557503514673),
         ];
         let readings = cell_driver_readings();
         assert_eq!(readings.len(), PINNED.len(), "reading count");

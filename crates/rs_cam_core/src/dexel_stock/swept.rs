@@ -47,10 +47,11 @@ use rayon::prelude::*;
 
 use super::band::{self, BAND_ROWS, GridBand};
 use super::stamping::{
-    BladeRing, CoverageFastPath, FRESH_MATERIAL_THRESHOLD_MM, FULL_COVERAGE, PERP_COVERAGE_GATE,
-    SUBSAMPLE_HALF_EXTENT, StampPartial, cell_can_remove, cell_upper_bound_height,
-    cell_upper_bound_surface, clamped_cell_bbox, deeper_at_end, lut_h_with_edge_fallback,
-    point_coverage, segment_tip_low, stamp_segment_with_metrics, swept_coverage,
+    BladeRing, CoverageFastPath, EngagedSpan, FRESH_MATERIAL_THRESHOLD_MM, FULL_COVERAGE,
+    PERP_COVERAGE_GATE, SUBSAMPLE_HALF_EXTENT, StampPartial, cell_can_remove,
+    cell_upper_bound_height, cell_upper_bound_surface, clamped_cell_bbox, deeper_at_end,
+    lut_h_with_edge_fallback, point_coverage, segment_tip_low, stamp_segment_with_metrics,
+    swept_coverage,
 };
 use super::tile_mip::TileMaxTop;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
@@ -779,6 +780,13 @@ fn stamp_swept_chunk(
                     pre_fresh > FRESH_MATERIAL_THRESHOLD_MM && coverage >= PERP_COVERAGE_GATE;
                 let perp = (-seg_dv * dm_u + seg_du * dm_v) * inv_seg_len;
                 let removed_here = (pre_len - post_len).max(0.0);
+                // G-VDEPTH: the cell's share of the engaged depth, as in
+                // the per-stamp kernel (`EngagedSpan`).
+                let engaged = EngagedSpan::of_cell(
+                    cell_tool_surface,
+                    EngagedSpan::material_of(coverage, pre_fresh, removed_here),
+                    from_high,
+                );
                 #[expect(
                     clippy::needless_range_loop,
                     reason = "The index is the loop's subject, not an accident: `b` addresses `weight(b)` as well as `out[b]`, so `enumerate()` would only move the same integer across the tuple."
@@ -795,8 +803,8 @@ fn stamp_swept_chunk(
                             out[b].perp_max = perp;
                         }
                     }
-                    if removed_here > 1e-6 && removed_here > out[b].max_penetration {
-                        out[b].max_penetration = removed_here;
+                    if removed_here > 1e-6 {
+                        out[b].record_engaged_cell(engaged);
                     }
                 }
             }

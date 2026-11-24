@@ -17,7 +17,7 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry point:
 - A 2D operation cuts at negative Z, so `StockConfig.origin_z` in
   `compute/stock_config.rs` is negative and the stock top sits at Z zero. A
   positive `origin_z` puts the retract plane INSIDE the stock.
-- The simulation cell must be much smaller than the tool tip radius.
+- The simulation cell must be much smaller than the tool tip radius; `limits::resolution` states each measure the cell cannot resolve (width `w / (4 sqrt 2)`, depth `h(c / sqrt 2) <= c`).
 - The metric route and the playback route must agree on the stamped volume.
   They share `band_batch.rs` and differ only in what they record.
 - Production stamps the Z grid only; the side grids are test-reachable. Keep
@@ -27,7 +27,7 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry point:
   `walk_cell_box`, which `stock_edit.rs` also uses. Nothing copies either.
 - The 0.02 mm Z subdivision serves the STAMP. A move keeps at most
   `⌈len/step⌉` samples (`sample_coalesce`); a sample per stamp was 20 GB.
-- `playback.rs` is the NON-metric replay route. Do not read a metric from it.
+- `playback.rs` is the NON-metric replay route. Do not read a metric from it. G-VDEPTH (2026-11-25): the axial depth of a stamp is the engaged span (`stamping::EngagedSpan`: the highest material top over a cut cell minus the lowest cutter surface over a cut cell), in both kernels; never the per-cell removal of one stamp (2.24 mm over 6.4 mm of wood on a 20 deg V). Sentry `--test a_vbit_groove_reports_the_wood_over_its_tip_g_vdepth`.
 - G-SIMCORE: a non-centre-cutting tool cuts with its blade ring only (`point_coverage`, `swept_coverage`; the ring from `tool::body::cut_table`). P22-0c-3/4: every fed move and every rapid asks `stock::contact::StockContactCheck` (the mounted body: head bands too); it flushes only for a zone that meets the unflushed stock.
 
 ## Sentries

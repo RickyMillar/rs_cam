@@ -415,6 +415,10 @@ pub struct GroupVerdicts {
     pub depth: ByGroup<GroupCell<DepthVerdict>>,
     pub cut_force: ByGroup<GroupCell<Option<super::cut_force::CutForceReading>>>,
     pub rubbing: ByGroup<GroupCell<super::rubbing::RubbingVerdict>>,
+    /// The one resolution rule (operator ruling 2026-11-25,
+    /// `limits::resolution`): per group, the measures that the simulation
+    /// cell cannot resolve. Text in the rows only; no state reads it.
+    pub resolution: ByGroup<crate::limits::resolution::GroupResolution>,
 }
 
 impl GroupVerdicts {
@@ -443,6 +447,7 @@ impl GroupVerdicts {
             depth: cells(headline),
             cut_force: cells(headline),
             rubbing: cells(headline),
+            resolution: ByGroup::from_fn(|_| crate::limits::resolution::GroupResolution::default()),
         }
     }
 
@@ -460,6 +465,8 @@ impl GroupVerdicts {
             cut_force: _,
             // Report-only: the rubbing gate is no criterion.
             rubbing: _,
+            // Text in the rows only: no criterion.
+            resolution: _,
         } = self;
         let mut rows = Vec::new();
         for group in CutGroup::ALL {
@@ -503,6 +510,8 @@ impl GroupVerdicts {
             // No `Unmodeled` arm.
             cut_force: _,
             rubbing,
+            // A fact of the cell of the run, not of a simulation's age.
+            resolution: _,
         } = self;
         for (_, cell) in rubbing.iter_mut() {
             if let Some(v) = cell.verdict_mut() {

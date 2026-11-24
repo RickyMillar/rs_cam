@@ -31,6 +31,7 @@ mod check;
 mod cut;
 mod exemptions;
 mod project;
+pub mod resolution;
 mod row;
 mod sample;
 mod scope;

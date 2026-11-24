@@ -722,6 +722,45 @@ pub struct MaterialSplit {
     pub not_judged: Vec<crate::stock::cut_as::NotJudgedCount>,
 }
 
+/// The measures of each group that the cell of the run cannot resolve
+/// (`limits::resolution`). The cell is the column cell the trace states
+/// (`SimulationProvenance::column_grid_cell_mm`, the cell the groove reading
+/// reads); a trace that states none gives no note.
+///
+/// - The width: the engaged diameter of each removing sample with an
+///   engagement (`Engagement::from_sample`, the door of every gate that
+///   reads the arc), against `width_max_cell_mm`.
+/// - The depth: the profile of the tool against `depth_max_cell_mm`, for a
+///   group with a sample that has a depth.
+fn resolution_by_group(
+    ctx: &ToolpathLoadContext<'_>,
+    sim_trace: Option<&crate::stock::simulation_cut::SimulationCutTrace>,
+    populations: &groups::Populations<'_>,
+) -> crate::limits::ByGroup<crate::limits::resolution::GroupResolution> {
+    use crate::limits::resolution::{GroupResolution, Measure, depth_note, width_note};
+    let cell_mm = sim_trace
+        .and_then(|t| t.provenance.as_ref())
+        .and_then(|p| p.column_grid_cell_mm);
+    let tool = ctx.tool();
+    crate::limits::ByGroup::from_fn(|group| {
+        let samples = populations.of(group).samples;
+        let width = width_note(
+            Measure::EngagementWidth,
+            samples.iter().filter_map(|&(_, s)| {
+                crate::feeds::engagement::Engagement::from_sample(s, tool).map(|e| e.d_eng_mm())
+            }),
+            cell_mm,
+        );
+        let has_depth = samples.iter().any(|&(_, s)| s.axial_engagement_mm > 0.0);
+        let depth = if has_depth {
+            depth_note(tool, cell_mm)
+        } else {
+            None
+        };
+        GroupResolution { width, depth }
+    })
+}
+
 /// The gates over one population of samples. The body of
 /// [`evaluate_toolpath`] before S6.
 fn evaluate_population(
@@ -763,6 +802,9 @@ fn evaluate_population(
     let cut_force = groups::judge_by_group::<CutForceGate>(ctx, &env, &populations);
     // Check 2a and 3: the rubbing floor of the samples, report-only.
     let rubbing = groups::judge_by_group::<RubbingGate>(ctx, &env, &populations);
+    // The one resolution rule (operator ruling 2026-11-25): per group, the
+    // measures that the cell of the run cannot resolve.
+    let resolution = resolution_by_group(ctx, sim_trace, &populations);
     let feed_explanation = chipload.extra;
     ToolpathLoadVerdict {
         toolpath_id: ctx.toolpath_id(),
@@ -780,6 +822,7 @@ fn evaluate_population(
             depth: depth.groups,
             cut_force: cut_force.groups,
             rubbing: rubbing.groups,
+            resolution,
         },
         drill_gates,
         // Feed-modulation rollup captured by the simulator for this

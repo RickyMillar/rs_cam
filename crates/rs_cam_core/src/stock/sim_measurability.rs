@@ -91,9 +91,10 @@ pub enum SimMetric {
     /// explicitly because the previous wording said the opposite and
     /// would have mis-scoped what this variant abstains from.
     ChipEngagement,
-    /// `axial_engagement_mm` / `peak_axial_doc_mm`. Measured as
-    /// `pre_ray_len − post_ray_len`, with no coverage gate; survives both
-    /// floors.
+    /// `axial_engagement_mm` / `peak_axial_doc_mm`. G-VDEPTH: measured as
+    /// the engaged span of the stamp (`dexel_stock::stamping::EngagedSpan`),
+    /// with no coverage gate; survives both floors. Its own resolution
+    /// limit is `limits::resolution::depth_max_cell_mm`.
     AxialEngagement,
     /// Gross removed volume / removed height. Z is continuous; survives.
     MaterialRemoval,
@@ -206,16 +207,20 @@ impl MeasurabilityReason {
                 peak_removed_mm,
                 blind_fraction,
             } => {
-                let cell = match cell_mm {
-                    Some(c) => format!("{c:.3} mm cell"),
-                    None => "the simulation cell".to_owned(),
-                };
-                format!(
-                    "{:.0}% of material-removing samples read zero engagement at {cell}, \
-                     while removing up to {peak_removed_mm:.3} mm: the contact patch is \
-                     narrower than the grid can resolve. Re-simulate below the tool's TIP \
-                     radius.",
-                    blind_fraction * 100.0
+                // The one resolution rule's text shape
+                // (`limits::resolution::note_text`). The trace carries no
+                // tool, so the note names the tip radius, not a cell size.
+                crate::limits::resolution::note_text(
+                    crate::limits::resolution::Measure::EngagementWidth.name(),
+                    &format!(
+                        "not calculated on {:.0}% of the material-removing samples (they \
+                         read zero engagement)",
+                        blind_fraction * 100.0
+                    ),
+                    &format!("the contact patch (removing up to {peak_removed_mm:.3} mm)"),
+                    cell_mm,
+                    None,
+                    "needs a cell well below the tool's tip radius",
                 )
             }
             Self::KinematicsNotModelled => "the dexel's XY-cylinder side-engagement model does \
