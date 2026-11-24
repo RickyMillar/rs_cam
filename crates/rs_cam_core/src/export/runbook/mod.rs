@@ -14,6 +14,7 @@
 //! - `html.rs` writes the one self-contained page.
 //! - `split.rs` cuts the program at each tool change.
 
+mod collet;
 mod frame;
 mod html;
 mod render;
@@ -21,6 +22,7 @@ mod scene;
 mod split;
 mod svg;
 
+pub use collet::{ToolNote, ToolNoteKind};
 pub use frame::ZeroHeight;
 pub use render::{Figure, FigureLabel, LabelKind};
 pub use split::SplitFile;
@@ -229,6 +231,9 @@ pub struct ToolCard {
     pub name: String,
     pub kind: String,
     pub facts: Vec<FactRow>,
+    /// The collet lines: the nut torque, the lever caution and the bore
+    /// check (`collet::tool_notes`, read from the machine collet).
+    pub notes: Vec<ToolNote>,
     /// The profile to scale (SVG), or `None` when the tool does not build.
     pub profile: Option<String>,
 }
@@ -404,7 +409,7 @@ fn collect(session: &ProjectSession, request: &RunBookRequest<'_>) -> RunBookDat
                     Some(prev) if prev == tool_id => ToolStart::Kept,
                     Some(_) => ToolStart::Change,
                 };
-                let card = tool_card_index(&mut tools, tool);
+                let card = tool_card_index(&mut tools, tool, session.machine().collet);
                 page.segments.push(ToolSegment {
                     letter: char::from(letter),
                     tool: card,
@@ -667,12 +672,13 @@ fn op_row(session: &ProjectSession, request: &RunBookRequest<'_>, idx: usize) ->
 fn tool_card_index(
     tools: &mut Vec<ToolCard>,
     tool: Option<&crate::compute::tool_config::ToolConfig>,
+    collet: Option<crate::machine::collet::ColletSpec>,
 ) -> usize {
     let id = tool.map(|t| t.id);
     if let Some(i) = tools.iter().position(|c| c.id == id) {
         return i;
     }
-    tools.push(tool_card(tool));
+    tools.push(tool_card(tool, collet));
     tools.len() - 1
 }
 
@@ -696,7 +702,10 @@ fn mm_fact(label: &'static str, fact: &crate::compute::tool_config::ToolFact<f64
     }
 }
 
-fn tool_card(tool: Option<&crate::compute::tool_config::ToolConfig>) -> ToolCard {
+fn tool_card(
+    tool: Option<&crate::compute::tool_config::ToolConfig>,
+    collet: Option<crate::machine::collet::ColletSpec>,
+) -> ToolCard {
     use crate::compute::tool_config::CentreCutting;
     use crate::compute::tool_config::{BitCutDirection, ToolType};
     let Some(tool) = tool else {
@@ -706,6 +715,7 @@ fn tool_card(tool: Option<&crate::compute::tool_config::ToolConfig>) -> ToolCard
             name: "No tool".to_owned(),
             kind: String::new(),
             facts: Vec::new(),
+            notes: Vec::new(),
             profile: None,
         };
     };
@@ -780,6 +790,11 @@ fn tool_card(tool: Option<&crate::compute::tool_config::ToolConfig>) -> ToolCard
         name: tool.name.clone(),
         kind: tool.tool_type.label().to_owned(),
         facts,
+        notes: collet::tool_notes(
+            collet,
+            tool.shank_diameter_fact().planning().map(|(d, _)| *d),
+            tool.diameter,
+        ),
         profile: svg::tool_profile(tool),
     }
 }

@@ -115,6 +115,8 @@ p{margin:0}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;display:grid;gap:12px;min-width:0}
 .caution{background:var(--warn-soft);border-left:4px solid var(--warn);padding:10px 14px;border-radius:4px}
 .caution b{color:var(--warn)}
+.toolcard p{margin:8px 0}
+.toolcard p.check{font-weight:600}
 .zero{background:var(--accent-soft);border-left:4px solid var(--accent);padding:10px 14px;border-radius:4px}
 .tbl{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
@@ -468,7 +470,16 @@ fn segment_step(
                 esc(&f.known)
             );
         }
-        o.push_str("</table></div><div>");
+        o.push_str("</table>");
+        for n in &card.notes {
+            let class = match n.kind {
+                super::ToolNoteKind::Collet => "collet",
+                super::ToolNoteKind::Caution => "caution",
+                super::ToolNoteKind::Check => "check",
+            };
+            let _ = write!(o, "<p class=\"{class}\">{}</p>", esc(&n.text));
+        }
+        o.push_str("</div><div>");
         if let Some(svg) = &card.profile {
             o.push_str(svg);
         }

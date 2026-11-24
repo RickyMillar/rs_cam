@@ -118,7 +118,7 @@ fn load_text(text: &str) -> Result<ProjectSession, SessionError> {
 }
 
 /// The file rs_cam writes for [`PROJECT`], with a `$$` controller table
-/// added so that table is in the file too.
+/// and a collet table added so those tables are in the file too.
 fn saved_project(dir: &Path) -> String {
     let src = dir.join("hand.toml");
     std::fs::write(&src, PROJECT).unwrap();
@@ -130,6 +130,10 @@ fn saved_project(dir: &Path) -> String {
     let mut controller = toml::Table::new();
     controller.insert("tool_change_mode".into(), toml::Value::Integer(3));
     machine.insert("controller".into(), toml::Value::Table(controller));
+    let mut collet = toml::Table::new();
+    collet.insert("system".into(), toml::Value::String("er11".into()));
+    collet.insert("nut".into(), toml::Value::String("standard".into()));
+    machine.insert("collet".into(), toml::Value::Table(collet));
     toml::to_string(&value).unwrap()
 }
 
@@ -168,6 +172,7 @@ fn a_saved_project_round_trips_byte_for_byte_f034() {
     assert_eq!(second, third, "a load and a save must keep every byte");
     for needle in [
         "tool_change_mode = 3",
+        "system = \"er11\"",
         "[job.stock.material.Custom]",
         "z_datum = \"table\"",
     ] {
@@ -198,6 +203,7 @@ fn every_closed_table_refuses_an_unknown_key_f034() {
         &["job", "machine", "chip_load"],
         &["job", "machine", "rigidity"],
         &["job", "machine", "controller"],
+        &["job", "machine", "collet"],
         &["tools", "0"],
         &["models", "0"],
         &["setups", "0"],

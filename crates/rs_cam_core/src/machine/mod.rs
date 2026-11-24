@@ -6,6 +6,7 @@
 //! The folder holds the machine model: this profile, the kinematics, the
 //! utilisation instrument and the strategy advisor that reads them.
 
+pub mod collet;
 pub mod domain;
 pub mod head;
 pub mod kinematic_utilization;
@@ -573,6 +574,12 @@ pub struct MachineProfile {
     /// old file saves as it loaded.
     #[serde(default, skip_serializing_if = "head::MachineHead::is_unmodelled")]
     pub head: head::MachineHead,
+    /// The spindle collet system and its nut (`[collet]`). `None` until
+    /// the operator states it: no default has a derivation. The run book
+    /// reads it for the nut torque of each tool (`collet::nut_torque_row`).
+    /// Nothing that moves a toolpath reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collet: Option<collet::ColletSpec>,
 }
 
 /// The file form of a [`MachineProfile`] (P11c): the same keys, with the
@@ -598,6 +605,8 @@ pub struct MachineProfileWire {
     controller: Option<ControllerSettings>,
     #[serde(default)]
     head: head::MachineHead,
+    #[serde(default)]
+    collet: Option<collet::ColletSpec>,
 }
 
 /// The refusal of an industrial machine table with no `[rigidity]` block.
@@ -643,6 +652,7 @@ impl TryFrom<MachineProfileWire> for MachineProfile {
             kinematics: w.kinematics,
             controller: w.controller,
             head: w.head,
+            collet: w.collet,
         })
     }
 }
@@ -1160,6 +1170,7 @@ impl MachineProfile {
             kinematics: None,
             controller: None,
             head: head::MachineHead::default(),
+            collet: None,
         }
     }
 
@@ -1188,6 +1199,7 @@ impl MachineProfile {
             kinematics: None,
             controller: None,
             head: head::MachineHead::default(),
+            collet: None,
         }
     }
 
@@ -1212,6 +1224,7 @@ impl MachineProfile {
             kinematics: None,
             controller: None,
             head: head::MachineHead::default(),
+            collet: None,
         }
     }
 

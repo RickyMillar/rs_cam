@@ -12,7 +12,7 @@ entry point `export::mod` declares each surface as a module and re-exports nothi
 - `gcode_validator.rs` — the G-code invariant validator.
 - `artifact_io.rs` — one home for the files core writes: the JSON dumps, the run book files.
 - `runbook/` — the run book beside a cut file (`planning/runbook_2026-11-23/DESIGN.md`): `runbook/mod.rs` data and `build`,
-  `runbook/{frame,scene,render,svg,html,split}.rs` (program frame, scenes, PNG, SVG, page, split per tool).
+  `runbook/{frame,scene,render,svg,html,split,collet}.rs` (program frame, scenes, PNG, SVG, page, split per tool, the collet lines of a tool card).
 
 ## Invariants
 

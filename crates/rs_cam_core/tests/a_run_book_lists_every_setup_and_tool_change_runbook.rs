@@ -545,3 +545,130 @@ fn the_run_book_of_one_setup_names_its_flip_and_number_runbook() {
     assert_eq!(book.split_files.len(), 1, "{:?}", data.split_note);
     assert_eq!(m6_numbers(&book.split_files[0].gcode), vec![2]);
 }
+
+/// The book of a one-setup job with a D18 and a D6 end mill, both on a
+/// 6 mm shank, with images and split files off.
+fn collet_book(collet: Option<rs_cam_core::machine::collet::ColletSpec>) -> runbook::RunBook {
+    let mut builder = ProjectSessionBuilder::new();
+    builder = builder.stock(StockConfig {
+        x: 60.0,
+        y: 60.0,
+        z: Some(12.0),
+        auto_from_model: false,
+        ..StockConfig::default()
+    });
+    let big = builder.add_tool(endmill(1, 18.0, "18 mm flat"));
+    let small = builder.add_tool(endmill(2, 6.0, "6 mm flat"));
+    let big = builder.tools()[big].id;
+    let small = builder.tools()[small].id;
+    let model = builder.add_model(polygon_model(vec![square(10.0, 10.0, 40.0)], "square"));
+    builder.add_toolpath(0, trace("big", big, model)).unwrap();
+    builder
+        .add_toolpath(0, trace("small", small, model))
+        .unwrap();
+    let mut session = builder.build();
+    generate_and_simulate(&mut session);
+    // The collet moves no toolpath: the command drops no result and no
+    // simulation.
+    let effects = session
+        .apply(Command::SetMachineCollet(
+            rs_cam_core::session::SetMachineColletArgs { collet },
+        ))
+        .expect("set the collet");
+    assert!(effects.stale.is_empty(), "the collet drops no result");
+    assert!(session.result_at(0).is_some() && session.result_at(1).is_some());
+    assert!(
+        session.simulation_result().is_some(),
+        "the collet drops no simulation"
+    );
+    assert_eq!(session.machine().collet, collet);
+    let exported = session.export_gcode_checked(None).expect("export");
+    runbook::build(
+        &session,
+        &RunBookRequest {
+            exported: &exported,
+            emitted: &[0, 1],
+            sim_trace: None,
+            boundary_ids: &[],
+            checkpoints: &[],
+            program_file: "collet.nc",
+            date: "2026-11-24".to_owned(),
+            options: RunBookOptions {
+                images: false,
+                split: false,
+                image_width: 160,
+            },
+        },
+    )
+}
+
+/// The texts of the collet lines of the card named `name`.
+fn card_notes<'a>(book: &'a runbook::RunBook, name: &str) -> Vec<&'a runbook::ToolNote> {
+    book.data
+        .tools
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no card {name}"))
+        .notes
+        .iter()
+        .collect()
+}
+
+/// Collet grip (`planning/research_2026-11-24/COLLET_GRIP.md`): with an
+/// ER11 standard nut the card of a 6 mm shank prints 24 Nm (PreciseBits);
+/// with no collet it prints the rows for the shank and says the profile
+/// states none. The lever caution (D/d >= 2) is on the D18 card only.
+#[test]
+fn each_tool_card_prints_the_collet_nut_torque_runbook() {
+    use rs_cam_core::export::runbook::ToolNoteKind;
+    use rs_cam_core::machine::collet::{ColletNut, ColletSpec, ColletSystem};
+    let er11 = collet_book(Some(ColletSpec {
+        system: ColletSystem::Er11,
+        nut: ColletNut::Standard,
+    }));
+    for name in ["18 mm flat", "6 mm flat"] {
+        let notes = card_notes(&er11, name);
+        let torque = &notes[0];
+        assert_eq!(torque.kind, ToolNoteKind::Collet);
+        assert!(
+            torque.text.contains(
+                "Collet: ER11 standard nut (hex, std, UM), nut torque 24 Nm for a 6 mm shank"
+            ),
+            "{name}: {}",
+            torque.text
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.kind == ToolNoteKind::Check && n.text.contains("6 mm (not 1/4\"")),
+            "{name}: {notes:?}"
+        );
+    }
+    assert!(er11.html.contains("nut torque 24 Nm for a 6 mm shank"));
+    let caution = |book: &runbook::RunBook, name: &str| {
+        card_notes(book, name)
+            .iter()
+            .any(|n| n.kind == ToolNoteKind::Caution)
+    };
+    assert!(caution(&er11, "18 mm flat"), "D18 on a 6 mm shank");
+    assert!(!caution(&er11, "6 mm flat"), "D6 on a 6 mm shank");
+    assert!(er11.html.contains("lever ratio is D/d = 3.0"));
+
+    let none = collet_book(None);
+    let text = &card_notes(&none, "6 mm flat")[0].text;
+    assert!(
+        text.contains("the machine profile states no collet"),
+        "{text}"
+    );
+    for row in [
+        "ER11 standard 24 Nm",
+        "ER11 mini 16 Nm",
+        "ER20 standard 32 Nm",
+    ] {
+        assert!(text.contains(row), "{row}: {text}");
+    }
+    assert!(
+        !text.contains("ER20 standard 80 Nm"),
+        "the 7-13 mm ER20 row: {text}"
+    );
+}

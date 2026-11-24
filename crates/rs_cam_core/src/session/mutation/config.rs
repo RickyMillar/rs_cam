@@ -752,6 +752,19 @@ impl ProjectSession {
         }))
     }
 
+    /// Write the spindle collet (the system and the nut), or clear it.
+    ///
+    /// The door of the `SetMachineCollet` command row. Only the run book
+    /// reads the collet, so the row drops no result and no simulation.
+    pub(crate) fn set_machine_collet(
+        &mut self,
+        collet: Option<crate::machine::collet::ColletSpec>,
+    ) -> Effects {
+        self.with_effects(None, move |session| {
+            session.machine.collet = collet;
+        })
+    }
+
     /// H1: drop every result when the fixed head moved. The obstacle step,
     /// the link ceiling and the shelf floor of each operation read the
     /// fixed parts, so any result can move with them.

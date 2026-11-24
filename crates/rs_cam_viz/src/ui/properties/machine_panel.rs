@@ -6,8 +6,8 @@
 
 use super::PanelEdit;
 use super::panel_apply::{
-    apply_head, apply_machine, apply_machine_import, apply_machine_kinematics,
-    machine_panel_fields_moved,
+    apply_head, apply_machine, apply_machine_collet, apply_machine_import,
+    apply_machine_kinematics, machine_panel_fields_moved,
 };
 use crate::state::AppState;
 use crate::ui::AppEvent;
@@ -159,6 +159,7 @@ pub(super) fn draw_machine_panel(
         None => state.session().machine().clone(),
     };
     let mut edit = PanelEdit::default();
+    let mut collet_pick: Option<Option<rs_cam_core::machine::collet::ColletSpec>> = None;
     ui.param_grid("machine_specs", |ui| {
         let (min_rpm, max_rpm) = state.session().machine().rpm_range();
         ui.label("RPM Range:");
@@ -199,7 +200,14 @@ pub(super) fn draw_machine_panel(
         .keep_existing()
         .show(ui);
         edit.drag(&out.value_response);
+
+        if let Some(collet) = draw_collet_row(ui, state.session().machine().collet) {
+            collet_pick = Some(collet);
+        }
     });
+    if let Some(collet) = collet_pick {
+        apply_machine_collet(state, collet);
+    }
 
     ui.add_space(8.0);
     draw_rigidity_section(ui, state.session().machine());
@@ -230,6 +238,50 @@ pub(super) fn draw_machine_panel(
     // gone. D9 (2026-11-04): the aggressiveness slider is gone too.
 
     draw_head_section(ui, state);
+}
+
+/// The hover of the Collet row.
+pub(crate) const COLLET_HOVER: &str = "The spindle collet system and its nut. The run book \
+     prints the nut torque for each tool shank from it (PreciseBits ER torque chart). Empty: \
+     not stated.";
+
+/// The Collet row: one combo of "Not stated" and each system with each
+/// nut. It returns the pick when the operator picks a different value.
+fn draw_collet_row(
+    ui: &mut egui::Ui,
+    stored: Option<rs_cam_core::machine::collet::ColletSpec>,
+) -> Option<Option<rs_cam_core::machine::collet::ColletSpec>> {
+    use rs_cam_core::machine::collet::{ColletNut, ColletSpec, ColletSystem};
+    let mut pick = None;
+    ui.label("Collet:").on_hover_text(COLLET_HOVER);
+    egui::ComboBox::from_id_salt("machine_collet")
+        .truncate()
+        .selected_text(stored.map_or_else(|| "Not stated".to_owned(), ColletSpec::label))
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(stored.is_none(), "Not stated")
+                .clicked()
+                && stored.is_some()
+            {
+                pick = Some(None);
+            }
+            for system in ColletSystem::ALL {
+                for nut in ColletNut::ALL {
+                    let spec = ColletSpec { system, nut };
+                    if ui
+                        .selectable_label(stored == Some(spec), spec.label())
+                        .clicked()
+                        && stored != Some(spec)
+                    {
+                        pick = Some(Some(spec));
+                    }
+                }
+            }
+        })
+        .response
+        .on_hover_text(COLLET_HOVER);
+    ui.end_row();
+    pick
 }
 
 /// P11c (D13 item 6): the rigidity values, read-only, with the machine

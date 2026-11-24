@@ -465,6 +465,17 @@ macro_rules! for_each_command {
                      "the batch CLI exposes no such command",
                  ),
              }),
+            (Command, SetMachineCollet, "set_machine_collet", SetMachineColletArgs, Effects,
+             Surfaces {
+                 gui: Reach::Reached,
+                 mcp: Reach::Skip(
+                     "no MCP tool writes the collet; set it in the GUI machine panel or in \
+                      [job.machine.collet] of the project file",
+                 ),
+                 cli: Reach::Skip(
+                     "the batch CLI exposes no such command",
+                 ),
+             }),
             (Command, SetToolpathShoe, "set_toolpath_shoe", SetToolpathShoeArgs, Effects,
              Surfaces {
                  gui: Reach::Reached,
@@ -1944,6 +1955,15 @@ pub struct SetMachineHeadArgs {
     pub head: Box<crate::machine::head::MachineHead>,
 }
 
+/// The arguments of the `set_machine_collet` command: the spindle collet
+/// system and its nut, or `None` to clear it. The run book reads it; no
+/// toolpath and no simulation reads it, so the row drops nothing.
+#[derive(Debug, Clone)]
+pub struct SetMachineColletArgs {
+    /// The collet to write.
+    pub collet: Option<crate::machine::collet::ColletSpec>,
+}
+
 /// The arguments of the `set_toolpath_floor` command (geometry selection
 /// P3.3). The floor is the file value (`{ from = "top", depth = 6.0 }`).
 #[derive(Debug, Clone)]
@@ -3000,6 +3020,7 @@ impl ProjectSession {
             Command::SetMachineKinematics(args) => self.set_machine_kinematics(*args.kinematics),
             Command::ImportMachineSettings(args) => Ok(self.import_machine_settings(&args.import)),
             Command::SetMachineHead(args) => self.set_machine_head(*args.head),
+            Command::SetMachineCollet(args) => Ok(self.set_machine_collet(args.collet)),
             Command::SetToolpathShoe(args) => self.set_toolpath_shoe(args.index, args.shoe),
             Command::SetToolpathFloor(args) => self.set_toolpath_floor(args.index, args.floor),
             Command::SetPostConfig(args) => self.set_post_config(*args.post),

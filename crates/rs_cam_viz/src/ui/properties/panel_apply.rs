@@ -403,6 +403,19 @@ pub(super) fn apply_machine(state: &mut AppState, machine: rs_cam_core::machine:
     }
 }
 
+/// Write the spindle collet through `Command::SetMachineCollet`. The row
+/// drops no result and no simulation: only the run book reads the collet.
+pub(super) fn apply_machine_collet(
+    state: &mut AppState,
+    collet: Option<rs_cam_core::machine::collet::ColletSpec>,
+) {
+    use rs_cam_core::session::{Command, SetMachineColletArgs};
+    let command = Command::SetMachineCollet(SetMachineColletArgs { collet });
+    if apply_panel_command(state, command) {
+        state.gui.mark_edited();
+    }
+}
+
 /// Write the machine's kinematics block through
 /// `Command::SetMachineKinematics`.
 ///

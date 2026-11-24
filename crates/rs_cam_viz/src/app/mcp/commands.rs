@@ -1867,6 +1867,7 @@ impl RsCamApp {
             | CommandId::SetSetupDatum
             | CommandId::SetSetupModels
             | CommandId::SetSetupPauseMessage
+            | CommandId::SetMachineCollet
             | CommandId::MoveToolpathToSetup
             | CommandId::SetToolpathParam
             | CommandId::EditSelection
@@ -3008,6 +3009,7 @@ impl RsCamApp {
             | CommandId::SetSetupDatum
             | CommandId::SetSetupModels
             | CommandId::SetSetupPauseMessage
+            | CommandId::SetMachineCollet
             | CommandId::SetToolpathDebugOptions
             | CommandId::ReplaceTool
             | CommandId::ToolpathCycleTime

@@ -1035,6 +1035,33 @@ folder. Retrieved 2026-11-06.
   (`thirdparty_carbide3d_forum_28669_backlash_deflection.txt`). Context
   only; no number from it is in the table.
 
+### ER collet nut tightening torque (run book, 2026-11-24)
+
+The run book prints the nut torque of each tool from the machine collet
+(`crates/rs_cam_core/src/machine/collet.rs`). The trigger is the collet
+slip of 2026-11-23 (`planning/research_2026-11-24/COLLET_GRIP.md`).
+
+- **PreciseBits (Think & Tinker Ltd.), "ER Collet Torque Chart"**,
+  <https://www.precisebits.com/reference/ertorque>, fetched 2026-11-24.
+  The repo copy, one table row per line, is
+  `crates/rs_cam_core/data/collet/precisebits_er_collet_torque_chart.txt`.
+  It gives every nut torque row (Nm) for ER11 to ER32, by nut (standard,
+  hex and UM in one row; mini) and shank range. Each row in
+  `NUT_TORQUE_ROWS` keeps its printed line, and a test finds that line in
+  the file.
+- **REGO-FIX, ER Technical Information, Edition 9/2009, p. 14.03**,
+  <https://www.productivity.com/wp-content/uploads/2015/05/Rego-Fix-Technical-Information-Catalog-Section.pdf>,
+  fetched 2026-11-24. The repo copy is the `pdftotext -layout` text of
+  pp. 14.03-14.04,
+  `crates/rs_cam_core/data/collet/rego_fix_er_technical_information_2009_p14_03.txt`.
+  The repo reads only the rule "The maximum torque must not be more than
+  25% above the recommended tightening torque" (`MAX_OVER_RECOMMENDED`).
+  It does not read the REGO-FIX torque rows: they print "ft-lbs", and a
+  forum thread reports unit errors in them (COLLET_GRIP.md, source S6).
+- The lever caution reads the ratio cutter diameter / shank diameter
+  (math: the cut acts at the cutter radius, the grip at the shank radius).
+  The threshold 2 is the lead's stated rule, not a measured limit.
+
 ### Literature-matrix source registry refresh (2026-08-13)
 
 `crates/rs_cam_core/tests/literature_matrix/sources.toml` was refreshed under
