@@ -486,6 +486,15 @@ kind = "dxf"
 [models.units]
 kind = "millimeters"
 
+[[models]]
+id = 19
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_21/front_face_inside_clamp_ring.dxf"
+name = "front_face_inside_clamp_ring.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
 [[setups]]
 id = 0
 name = "1 Back"
@@ -5179,90 +5188,14 @@ face_up = "bottom"
 z_rotation = "0"
 xy_datum = "pins"
 z_datum = "table"
-datum_notes = "Front up, flipped on the pins. Z0 = spoilboard = the back face. CAUTION: the pins must stay below 25.0 (the face pass crosses them). Top clamps as in setup 1."
-
-[[setups.obstacles]]
-id = 0
-name = "Clamp X min 1"
-enabled = true
-clearance = 1.0
-
-[setups.obstacles.geometry]
-kind = "box"
-min = [
-    -20.0,
-    133.3333,
-    0.0,
-]
-max = [
-    10.0,
-    173.3333,
-    29.5,
-]
-
-[[setups.obstacles]]
-id = 1
-name = "Clamp X max 1"
-enabled = true
-clearance = 1.0
-
-[setups.obstacles.geometry]
-kind = "box"
-min = [
-    385.0,
-    133.3333,
-    0.0,
-]
-max = [
-    415.0,
-    173.3333,
-    29.5,
-]
-
-[[setups.obstacles]]
-id = 2
-name = "Clamp X min 2"
-enabled = true
-clearance = 1.0
-
-[setups.obstacles.geometry]
-kind = "box"
-min = [
-    -20.0,
-    286.6667,
-    0.0,
-]
-max = [
-    10.0,
-    326.6667,
-    29.5,
-]
-
-[[setups.obstacles]]
-id = 3
-name = "Clamp X max 2"
-enabled = true
-clearance = 1.0
-
-[setups.obstacles.geometry]
-kind = "box"
-min = [
-    385.0,
-    286.6667,
-    0.0,
-]
-max = [
-    415.0,
-    326.6667,
-    29.5,
-]
+datum_notes = "Front up, flipped on the pins. Z0 = spoilboard = the back face. CAUTION: the pins must stay below 25.0 (the face pass crosses them). Clamps anywhere around the edge: at most 2 mm onto the stock on the 460 mm sides, at most 1 mm on the 395 mm sides (the outline cut passes 2.5 mm from those edges); clamp tops below Z 29.5."
 
 [[setups.toolpaths]]
 id = 18
 name = "Face front to T"
 enabled = true
 tool_id = 6
-model_id = 5
+model_id = 19
 boundary_inherit = true
 stock_source = "fresh"
 coolant = "off"
@@ -5280,6 +5213,11 @@ ramp_feed_rate = 3975.0
 stock_offset = 18.0
 direction = "zigzag"
 spindle_rpm = 11096
+
+[[setups.toolpaths.operation.params.selection.rules]]
+source = "toolpath_model"
+
+[setups.toolpaths.operation.params.selection.rules.filter]
 
 [setups.toolpaths.dressups]
 entry_style = "ramp"
