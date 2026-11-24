@@ -1869,7 +1869,7 @@ cycle = "peck"
 peck_depth = 6.0
 feed_rate = 1000.0
 retract_z = 2.0
-spindle_rpm = 18000
+spindle_rpm = 7874
 
 [setups.toolpaths.dressups]
 entry_style = "none"
@@ -2082,7 +2082,7 @@ peck_depth = 6.0
 retract_amount = 0.5
 feed_rate = 1000.0
 retract_z = 2.0
-spindle_rpm = 18000
+spindle_rpm = 7874
 size_tolerance = 0.2
 
 [setups.toolpaths.operation.params.floor]
@@ -3392,7 +3392,7 @@ enabled = true
 tool_id = 5
 model_id = 15
 boundary_inherit = true
-stock_source = "fresh"
+stock_source = "from_remaining_stock"
 coolant = "off"
 
 [setups.toolpaths.operation]
@@ -3686,7 +3686,7 @@ enabled = true
 tool_id = 5
 model_id = 16
 boundary_inherit = true
-stock_source = "fresh"
+stock_source = "from_remaining_stock"
 coolant = "off"
 
 [setups.toolpaths.operation]
@@ -3971,7 +3971,7 @@ enabled = true
 tool_id = 5
 model_id = 10
 boundary_inherit = true
-stock_source = "fresh"
+stock_source = "from_remaining_stock"
 coolant = "off"
 
 [setups.toolpaths.operation]
@@ -4281,7 +4281,7 @@ surface_model_id = 4
 direction = "from_below"
 side = "center"
 projection = "point"
-spindle_rpm = 24000
+spindle_rpm = 17124
 chain_distance_mm = 0.0
 keep_within_flute_length = true
 
