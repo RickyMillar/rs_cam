@@ -6,6 +6,18 @@ packed the channels with wood dust/paste at a 40 % feed override; the operator c
 and re-ran the op. A research agent of the lead session wrote this report. No code changed.
 Marks: [S] sourced, [M] measured in the repo, [I] inferred.
 
+## Correction 2026-11-25 (lead)
+
+The V depth of 2.24 mm in this report is wrong. It came from the app's depth row for the V op
+("value 2.236 mm"), which the lead passed on without a check. Measured on the simulated stock before
+the op (heightmap replay of the "1 Back" G-code): wood over the V tip median 6.43 mm, p90 6.49,
+p99 7.09, max 8.05; more than 5 mm on 96 % of the path. The op geometry agrees (the 6 mm channel
+stops 4.0 mm above the relief; the V goes 2.418 mm below it, 6.42 mm). With 6.43 mm: groove width at
+depth = 0.3 + 2 x 6.43 x tan 10 deg = 2.57 mm; depth/width = 2.5; full V section = (0.3 + 2.57)/2 x
+6.43 = 9.2 mm^2, about 6 x the section above; at 3048 mm/min about 470 mm^3/s of solid oak. The
+pass advice changes: about 3 passes of 2.15 mm, not 3 of 0.75 mm. The app row is under
+investigation (an agent of 2026-11-25).
+
 ## Summary
 
 1. No source gives a threshold for wood chip evacuation. The sources give qualitative rules: make
