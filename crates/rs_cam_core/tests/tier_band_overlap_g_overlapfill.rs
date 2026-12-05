@@ -138,6 +138,7 @@ fn band_only_params(overlap_mm: f64) -> TierIslandParams {
         // anything; the bound is the ceiling, as written before F1 moved
         // the default to 0, only to keep the struct exact.
         max_close_raises: MAX_CLOSE_RAISES,
+        fill_holes_below_mm2: 0.0,
     }
 }
 

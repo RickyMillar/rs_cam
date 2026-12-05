@@ -331,6 +331,19 @@ pub struct TierIslandParams {
     /// behaviour before the dial existed; read that constant's doc for the
     /// defect it carries.
     pub max_close_raises: usize,
+    /// Fill each hole of a fine tier's island that is smaller than this
+    /// area (mm²) and closed on every side by the island. `0.0` (the
+    /// default) fills nothing.
+    ///
+    /// A hole is ground where the coarser tool is good enough, inside ground
+    /// where it is not. A small hole saves almost no cutting, and it makes
+    /// the island a maze: on the wanaka front relief (2026-12-05) the R1
+    /// tier was one island of 40 900 mm² with 2 263 holes, and its rings
+    /// broke into thousands of short runs. The fine tool cuts a filled hole
+    /// to the same surface, so the fill moves time, never the finish. Only
+    /// cells the tier may own are filled (`allowed`): a gap that touches
+    /// uncovered ground or the grid edge is not a hole.
+    pub fill_holes_below_mm2: f64,
 }
 
 impl Default for TierIslandParams {
@@ -343,6 +356,7 @@ impl Default for TierIslandParams {
             max_regions_per_tier: DEFAULT_MAX_REGIONS_PER_TIER,
             rim_erosion_mm: 0.0,
             max_close_raises: DEFAULT_MAX_CLOSE_RAISES,
+            fill_holes_below_mm2: 0.0,
         }
     }
 }
@@ -394,6 +408,42 @@ impl TierIslandParams {
             self.max_close_raises
         } else {
             MAX_CLOSE_RAISES
+        }
+    }
+}
+
+/// Fill each hole of `mask` with fewer than `max_cells` cells
+/// ([`TierIslandParams::fill_holes_below_mm2`]). A hole is an 8-connected
+/// component of cells that are not in `mask` but are `allowed`, with no cell
+/// on the grid edge and no 8-neighbour that is neither in `mask` nor in the
+/// component. So a gap that touches uncovered ground is never filled.
+fn fill_small_holes(mask: &mut [bool], allowed: &[bool], rows: usize, cols: usize, max_cells: f64) {
+    let gaps = label_components(rows, cols, |i| {
+        !mask.get(i).copied().unwrap_or(true) && allowed.get(i).copied().unwrap_or(false)
+    });
+    for gap in gaps {
+        if gap.len() as f64 >= max_cells {
+            continue;
+        }
+        let enclosed = gap.iter().all(|&i| {
+            let (r, c) = (i / cols, i % cols);
+            if r == 0 || c == 0 || r + 1 >= rows || c + 1 >= cols {
+                return false;
+            }
+            (r - 1..=r + 1).all(|rr| {
+                (c - 1..=c + 1).all(|cc| {
+                    let j = rr * cols + cc;
+                    mask.get(j).copied().unwrap_or(false)
+                        || allowed.get(j).copied().unwrap_or(false)
+                })
+            })
+        });
+        if enclosed {
+            for &i in &gap {
+                if let Some(cell) = mask.get_mut(i) {
+                    *cell = true;
+                }
+            }
         }
     }
 }
@@ -922,6 +972,15 @@ pub fn extract_tier_islands(
             if close_radius_mm > 0.0 {
                 mask = morphological_close(&mask, ny, nx, close_radius_mm / cell);
                 and_masks_in_place(&mut mask, &allowed);
+            }
+            if params.fill_holes_below_mm2 > 0.0 {
+                fill_small_holes(
+                    &mut mask,
+                    &allowed,
+                    ny,
+                    nx,
+                    params.fill_holes_below_mm2 / cell_area,
+                );
             }
 
             let comps = label_components(ny, nx, |i| mask.get(i).copied().unwrap_or(false));

@@ -332,6 +332,8 @@ impl MultitoolPlannerState {
                 // The dialog carries no raise dial: the core default is in
                 // force (tiered-finish plan F1: 0 since 2026-10-01).
                 max_close_raises: TierIslandParams::default().max_close_raises,
+                // No hole-fill dial in the dialog yet: the core default (off).
+                fill_holes_below_mm2: TierIslandParams::default().fill_holes_below_mm2,
             },
             cusp_height_mm: self.cusp_height_mm,
             coarse_skips_fine_islands: self.coarse_skips_fine_islands,

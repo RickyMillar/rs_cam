@@ -89,6 +89,7 @@ fn recipe(tool_ids: Vec<usize>) -> BoundarySource {
             max_regions_per_tier: 13,
             rim_erosion_mm: 3.25,
             max_close_raises: 1,
+            fill_holes_below_mm2: 120.0,
         },
     }
 }
