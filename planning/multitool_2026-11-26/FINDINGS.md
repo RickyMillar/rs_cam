@@ -184,3 +184,22 @@ after the big ball, link programme on, today's machine profile:
 
 Open: at 6 400 mm² two land areas get no R1 path although they hold ground the big ball cannot reach
 (`paths_fill2.png`); not the region cap. Next: find why; then the planner can default to a hole fill.
+
+## Addendum 2026-12-06: the slope correction was the cause; raw treatment
+
+The two empty land areas at 6 400 mm² come from `ResidualTreatment::SlopeCompensated`: on steep ground it
+reads the big ball's residual as small, and gives those cells to the big ball. With `treatment = "raw"`
+(variant `n_valley_rings_fill6400_raw.toml`) the land is covered (`paths_fill5_raw.png`):
+
+| R1 pass after the big ball | Time | Retracts | Over 0.05 / 0.1 / 0.2 mm | Collisions |
+|---|---|---|---|---|
+| 6 400 mm² fill, slope-compensated | 59 min | 361 | - / 13 % / - | 0 |
+| **6 400 mm² fill, raw** | **52.0 min** | **53** | **28.0 / 8.1 / 0.9 %** | **0** |
+| land-only raster | 64.7 min | 64 | - / 8.8 % / - | 0 |
+| whole-board R1 rings (today) | 79 min | 125 | - / 7.2 % / - | 0 |
+
+Finish total: big ball 32.5 + R1 52.0 = 84.5 min, against 6 mm rough 37.9 + R1 78.6 = 116.5 min (-28 %).
+Simulation only, today's profile (the a500 times of this batch are not valid: the profile was not read).
+Open: small R1 fragments in the sea (probably raw-residual false positives, not checked); planner defaults
+(raw, a hole fill, no lead arcs, link reach 40 mm) need the operator's go-ahead; `ref_cache.npz` (25 MB)
+is not committed.
