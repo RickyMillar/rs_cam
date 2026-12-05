@@ -18,6 +18,7 @@ mod run;
 mod smoke;
 mod suggest;
 mod sweep;
+mod variants;
 
 /// K6: the project with each finding that refused a job before P2, shared
 /// with the core sentry and the viz twin.
@@ -520,6 +521,89 @@ enum Commands {
         rapid_feed: Option<f64>,
     },
 
+    /// Run N variants of the last operations of one setup on one shared
+    /// prefix.
+    ///
+    /// The command loads the base project, generates the operations of the
+    /// setup up to and including `--keep-through` one time, then runs each
+    /// variant on a clone of that session: it makes the tail of the clone
+    /// equal to the tail of the variant file through session commands,
+    /// generates the tail, runs the closing simulation and writes the
+    /// report of `project` into `<output-dir>/<name>/`. A variant file is
+    /// the base file with another tail in that setup, and possibly other
+    /// tools for the tail; a variant with any other difference is refused
+    /// by name and the others still run. `<output-dir>/variants.json`
+    /// holds the status, the wall seconds and the tail rows of each.
+    Variants {
+        /// The base project .toml file (GUI format, format_version=3).
+        #[arg(long)]
+        base: PathBuf,
+
+        /// Run only this setup (by name or ID), as `project --setup`.
+        #[arg(long)]
+        setup: String,
+
+        /// The id of the last operation of the shared prefix. The
+        /// operations of the setup after it are the tail.
+        #[arg(long)]
+        keep_through: usize,
+
+        /// One variant, as `<name>=<project.toml>` (repeatable). The name
+        /// is the folder of the variant under the output directory.
+        #[arg(long = "variant", value_parser = variants::parse_variant_flag)]
+        variant: Vec<(String, PathBuf)>,
+
+        /// A JSON file that holds a list of `{"name": .., "project": ..}`;
+        /// its variants run after the `--variant` ones.
+        #[arg(long)]
+        variants_file: Option<PathBuf>,
+
+        /// The directory of `variants.json` and of one folder per variant.
+        #[arg(long)]
+        output_dir: PathBuf,
+
+        /// How many variants run at one time. Each variant holds its own
+        /// copy of the session, so the memory use grows with this number.
+        #[arg(long, default_value_t = 1)]
+        jobs: usize,
+
+        /// Write `<name>/<name>.nc` and its run book for each variant.
+        #[arg(long)]
+        emit_gcode: bool,
+
+        /// Write `<name>/deviations.bin` and `deviations.json`: the grid
+        /// of column top z minus model z of the setup after the closing
+        /// simulation.
+        #[arg(long)]
+        deviations: bool,
+
+        /// Print the text summary of `project` for each variant on stderr.
+        #[arg(long)]
+        summary: bool,
+
+        /// Override the project's stored simulation resolution, in mm, as
+        /// `project --resolution`.
+        #[arg(long, value_parser = parse_positive_mm)]
+        resolution: Option<f64>,
+
+        /// Set the feed modulation of the run, as
+        /// `project --feed-modulation`.
+        #[arg(long = "feed-modulation", value_enum)]
+        feed_modulation: Option<FeedModulationArg>,
+
+        /// The modulation algorithm, as `project --modulation-strategy`.
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = ModulationStrategyArg::from(ModulationStrategy::default())
+        )]
+        modulation_strategy: ModulationStrategyArg,
+
+        /// The modulation feed scale, as `project --modulation-feed-scale`.
+        #[arg(long, default_value_t = 1.0)]
+        modulation_feed_scale: f64,
+    },
+
     /// Score toolpaths for a roughing A/B with the numbers the GUI and MCP
     /// publish, plus the whole-cycle engagement and entry and retract counts.
     ///
@@ -748,6 +832,41 @@ fn main() -> Result<()> {
             rapid_feed,
         } => {
             nc_replay::run_nc_time(&inputs, machine.as_deref(), max_feed, rapid_feed)?;
+        }
+        Commands::Variants {
+            base,
+            setup,
+            keep_through,
+            mut variant,
+            variants_file,
+            output_dir,
+            jobs,
+            emit_gcode,
+            deviations,
+            summary,
+            resolution,
+            feed_modulation,
+            modulation_strategy,
+            modulation_feed_scale,
+        } => {
+            if let Some(path) = variants_file.as_deref() {
+                variant.extend(variants::read_variants_file(path)?);
+            }
+            variants::run_variants_command(&variants::VariantsArgs {
+                base,
+                setup,
+                keep_through: rs_cam_core::ToolpathId::from_wire(keep_through),
+                variants: variant,
+                output_dir,
+                jobs,
+                emit_gcode,
+                deviations,
+                summary,
+                resolution,
+                feed_modulation: feed_modulation.map(Into::into),
+                modulation_strategy: modulation_strategy.into(),
+                modulation_feed_scale,
+            })?;
         }
         Commands::Suggest { input, json } => {
             suggest::run_suggest(&input, json)?;

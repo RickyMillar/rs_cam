@@ -244,6 +244,15 @@ struct ToolpathSummaryEntry {
     /// (`EmittedFeeds::above_stated_warning`); `null` when no move runs
     /// above a stated feed.
     emitted_feeds_warning: Option<String>,
+    /// The cycle time of the toolpath in seconds, from the closing
+    /// simulation (`session::cycle_time::toolpath_cycle_time`: the
+    /// kinematic integral of the stored motion, else the simulated
+    /// segment time). `null` = no simulated evidence for the toolpath;
+    /// never a time from distance over feed.
+    runtime_s: Option<f64>,
+    /// What `runtime_s` measures (`CycleTimeBasis::qualifier`); `null`
+    /// with no `runtime_s`.
+    runtime_basis: Option<&'static str>,
 }
 
 /// One operation that never generated because an upstream simulated stock was
@@ -446,6 +455,19 @@ pub(crate) struct PlanWalkOptions {
     /// plan emits no trailing full step, so every reading of metrics,
     /// collisions and diagnostics needs this simulation.
     pub closing_simulation: bool,
+    /// `true`: the walk does not generate an operation that holds a
+    /// result, and it runs no Simulate step for an operation it does not
+    /// generate (one that holds a result, or one in `skip_ids`). The rule
+    /// for "holds a current result" is the GUI plan driver's
+    /// (`submit_plan_step`): `ProjectSession::result_at(index).is_some()`,
+    /// because every edit that moves an input drops the result. `false`
+    /// (`project`, `rough-score`): the walk runs every step.
+    pub skip_current: bool,
+    /// `Some`: an earlier walk settled the cell size and the feed
+    /// modulation switch on the session this one is a clone of. The walk
+    /// applies no settle command and reports these records. `None`: the
+    /// walk settles both ([`settle_cell_size`], [`settle_feed_modulation`]).
+    pub settled: Option<(ResolutionUsed, FeedModulationUsed)>,
 }
 
 /// What one walk over the generation plan did.
@@ -460,10 +482,23 @@ pub(crate) struct PlanWalk {
     /// Operations that never generated because an upstream simulated stock
     /// was missing. An EMPTY list means none were blocked.
     pub blocked: Vec<BlockedEntry>,
+    /// The number of operations the walk generated (refused runs included).
+    pub generated: usize,
+    /// The number of Generate steps the walk did not run because the
+    /// operation held a result (`PlanWalkOptions::skip_current`).
+    pub already_current: usize,
+    /// The wall seconds of the Generate steps.
+    pub generate_s: f64,
+    /// The wall seconds of the simulations, the closing one included.
+    pub simulate_s: f64,
+    /// The S5 prefix memo counters of the walk.
+    pub sim_memo: rs_cam_core::compute::sim_prefix::SimPrefixStats,
 }
 
 /// Walk `session::generation_plan::plan` for `opts.scope`, and optionally run
-/// the closing simulation.
+/// the closing simulation. The walk has its own budget guard and watch
+/// thread; a command that runs more than one walk makes one guard and
+/// calls [`run_generation_plan_under`].
 ///
 /// # Errors
 /// - when [`resolve_cell_size`] refuses the cell size;
@@ -472,31 +507,6 @@ pub(crate) fn run_generation_plan(
     session: &mut ProjectSession,
     opts: &PlanWalkOptions,
 ) -> Result<PlanWalk> {
-    let combined_skip = &opts.skip_ids;
-    let resolution = opts.resolution;
-    // Operator ruling 2026-11-15: the ONE stored switch decides; the flag
-    // sets it off on the in-memory session.
-    let feed_modulation = settle_feed_modulation(session, opts.feed_modulation)?;
-    let adaptive_feed_modulation = feed_modulation.state.mode().is_some();
-    let modulation_strategy = opts.modulation_strategy;
-    let modulation_feed_scale = opts.modulation_feed_scale;
-    // 2c. W5 item (f): the cell size is REFUSED, never guessed, whenever the
-    // plan has to simulate. `--resolution` no longer carries a clap default,
-    // because clap cannot see the project and the question only has an answer
-    // once the edges are known.
-    let steps = generation_plan::plan(session, opts.scope);
-    let plans_a_simulation = steps
-        .iter()
-        .any(|step| matches!(step, generation_plan::Step::Simulate { .. }));
-    let resolution = settle_cell_size(session, resolution, plans_a_simulation)?;
-
-    // 3. Walk the plan core owns. Setup order, then `toolpath_indices`, with
-    // a Simulate step immediately before every operation that starts from
-    // remaining stock and has no snapshot. There is no cap and no ladder: the
-    // list is finite and no step is retried, so the GUI, the MCP server and
-    // this command cannot disagree about what "make the project current"
-    // means.
-    //
     // B3: one budget guard for the whole walk. Its watch thread sets the
     // flag when the process goes over `--memory-limit`, so every step stops
     // at its next flag read. With no limit, no thread starts and the flag
@@ -508,6 +518,57 @@ pub(crate) fn run_generation_plan(
     // `i_overlay` contour walk) does not stop at a budget stop. The watch
     // thread then ends the process with the budget message.
     let _watch = guard.watch_with_runaway(crate::memory_budget::exit_on_runaway);
+    run_generation_plan_under(session, opts, &guard)
+}
+
+/// [`run_generation_plan`] under the budget guard of the caller. The guard
+/// measures the whole process, so `variants` holds one guard and one watch
+/// thread for every walk it runs, also for walks on more than one thread.
+///
+/// # Errors
+/// As [`run_generation_plan`].
+pub(crate) fn run_generation_plan_under(
+    session: &mut ProjectSession,
+    opts: &PlanWalkOptions,
+    guard: &rs_cam_core::budget::BudgetGuard,
+) -> Result<PlanWalk> {
+    let combined_skip = &opts.skip_ids;
+    let resolution = opts.resolution;
+    // Operator ruling 2026-11-15: the ONE stored switch decides; the flag
+    // sets it off on the in-memory session.
+    let feed_modulation = match opts.settled.as_ref() {
+        Some((_, settled)) => *settled,
+        None => settle_feed_modulation(session, opts.feed_modulation)?,
+    };
+    let adaptive_feed_modulation = feed_modulation.state.mode().is_some();
+    let modulation_strategy = opts.modulation_strategy;
+    let modulation_feed_scale = opts.modulation_feed_scale;
+    // 2c. W5 item (f): the cell size is REFUSED, never guessed, whenever the
+    // plan has to simulate. `--resolution` no longer carries a clap default,
+    // because clap cannot see the project and the question only has an answer
+    // once the edges are known.
+    let steps = generation_plan::plan(session, opts.scope);
+    let plans_a_simulation = steps
+        .iter()
+        .any(|step| matches!(step, generation_plan::Step::Simulate { .. }));
+    let resolution = match opts.settled.as_ref() {
+        Some((settled, _)) => {
+            if plans_a_simulation && let Some(refusal) = session.rest_resolution_refusal() {
+                anyhow::bail!("{refusal}");
+            }
+            settled.clone()
+        }
+        None => settle_cell_size(session, resolution, plans_a_simulation)?,
+    };
+
+    // 3. Walk the plan core owns. Setup order, then `toolpath_indices`, with
+    // a Simulate step immediately before every operation that starts from
+    // remaining stock and has no snapshot. There is no cap and no ladder: the
+    // list is finite and no step is retried, so the GUI, the MCP server and
+    // this command cannot disagree about what "make the project current"
+    // means.
+    //
+    // B3: the budget guard of the caller covers the whole walk.
     let cancel: &AtomicBool = guard.flag();
     let sim_opts = SimulationOptions {
         resolution: rs_cam_core::session::SimulationResolution::Fixed(resolution.mm),
@@ -526,9 +587,28 @@ pub(crate) fn run_generation_plan(
     let mut sim_cache = rs_cam_core::compute::sim_prefix::SimPrefixCache::new();
     let mut simulations = 0usize;
     let mut blocked: Vec<BlockedEntry> = Vec::new();
+    let mut generated = 0usize;
+    let mut already_current = 0usize;
+    let mut generate_s = 0.0_f64;
+    let mut simulate_s = 0.0_f64;
+    // `skip_current`: the walk does not generate this operation.
+    let not_generated = |session: &ProjectSession, id: rs_cam_core::ToolpathId| {
+        opts.skip_current
+            && (combined_skip.contains(&id)
+                || session
+                    .find_toolpath_config_by_id(id)
+                    .is_some_and(|(index, _)| session.result_at(index).is_some()))
+    };
     for step in &steps {
         match *step {
             generation_plan::Step::Simulate { upto, .. } => {
+                // `skip_current`: a Simulate step gives `upto` its
+                // prior-stock snapshot for its generation. The walk does
+                // not generate `upto`, so the step has no reader. The
+                // closing simulation gives every snapshot again.
+                if not_generated(session, upto) {
+                    continue;
+                }
                 // A setup whose earlier operation is already blocked cannot
                 // be unlocked by another simulation: the phantom scan latches
                 // on the first enabled operation with no result, which is
@@ -537,6 +617,7 @@ pub(crate) fn run_generation_plan(
                     continue;
                 }
                 simulations += 1;
+                let started = std::time::Instant::now();
                 session
                     .run_simulation_memoized(
                         &sim_opts,
@@ -547,19 +628,34 @@ pub(crate) fn run_generation_plan(
                         }),
                     )
                     .map_err(|error| {
-                        crate::memory_budget::over_budget(&guard)
+                        crate::memory_budget::over_budget(guard)
                             .unwrap_or_else(|| anyhow::Error::from(error))
                     })?;
+                let seconds = started.elapsed().as_secs_f64();
+                simulate_s += seconds;
+                debug!(upto = upto.raw(), seconds, "plan simulation finished");
             }
             generation_plan::Step::Generate { toolpath, index } => {
                 if combined_skip.contains(&toolpath) {
                     continue;
                 }
-                if let Err(error) = session.generate_toolpath(index, cancel) {
+                if opts.skip_current && session.result_at(index).is_some() {
+                    already_current += 1;
+                    debug!(
+                        toolpath = toolpath.raw(),
+                        "not generated: it already holds a current result"
+                    );
+                    continue;
+                }
+                generated += 1;
+                let started = std::time::Instant::now();
+                let outcome = session.generate_toolpath(index, cancel);
+                generate_s += started.elapsed().as_secs_f64();
+                if let Err(error) = outcome {
                     // A budget stop ends the walk. Warn-and-continue would
                     // run the next steps, and the closing simulation, over
                     // the stop.
-                    if let Some(stop) = crate::memory_budget::over_budget(&guard) {
+                    if let Some(stop) = crate::memory_budget::over_budget(guard) {
                         return Err(stop);
                     }
                     match blocked_entry(session, toolpath, index, &error) {
@@ -582,6 +678,7 @@ pub(crate) fn run_generation_plan(
     // from one simulation over the whole project.
     if opts.closing_simulation {
         simulations += 1;
+        let started = std::time::Instant::now();
         session
             .run_simulation_memoized(
                 &sim_opts,
@@ -592,15 +689,22 @@ pub(crate) fn run_generation_plan(
                 }),
             )
             .map_err(|error| {
-                crate::memory_budget::over_budget(&guard)
+                crate::memory_budget::over_budget(guard)
                     .unwrap_or_else(|| anyhow::Error::from(error))
             })?;
+        let seconds = started.elapsed().as_secs_f64();
+        simulate_s += seconds;
+        debug!(seconds, "closing simulation finished");
     }
     info!(
         steps = steps.len(),
         simulations,
         blocked = blocked.len(),
         "generation plan finished"
+    );
+    debug!(
+        generated,
+        already_current, generate_s, simulate_s, "generation plan counts"
     );
 
     let sim_memo_stats = sim_cache.stats();
@@ -615,6 +719,11 @@ pub(crate) fn run_generation_plan(
         feed_modulation,
         simulations,
         blocked,
+        generated,
+        already_current,
+        generate_s,
+        simulate_s,
+        sim_memo: sim_memo_stats,
     })
 }
 
@@ -920,27 +1029,19 @@ fn check_toolpath_filters(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is one CLI flag or input, and the one caller in `main.rs` passes each by name from the parsed arguments"
-)]
-pub fn run_project_command(
+/// Load the project of `input` into a session and apply the session
+/// overrides of the command line: the Shapeoko kinematics preset and the
+/// spindle policy. The first step of `project` and of `variants`.
+///
+/// # Errors
+/// - when the file does not exist or does not load;
+/// - when a command refuses an override.
+pub(crate) fn prepare_project_session(
     input: &Path,
-    output_dir: &Path,
-    setup_filter: Option<&str>,
-    skip_ids: &[rs_cam_core::ToolpathId],
-    resolution: Option<f64>,
-    summary: bool,
-    emit_gcode: Option<&Path>,
-    feed_modulation: Option<rs_cam_core::session::FeedModulationSwitch>,
-    modulation_strategy: rs_cam_core::dressup::feed_modulation::ModulationStrategy,
-    modulation_feed_scale: f64,
     inject_shapeoko_kinematics: bool,
-    apply_suggest: Option<Option<rs_cam_core::feeds::envelope::PickRequest>>,
     spindle_strategy_override: Option<rs_cam_core::feeds::SpindleStrategyKind>,
     spindle_rpm_ceiling_override: Option<u32>,
-    sim_artifact: bool,
-) -> Result<()> {
+) -> Result<ProjectSession> {
     // 1. Load project into a session
     let project_path = input
         .canonicalize()
@@ -1000,11 +1101,25 @@ pub fn run_project_command(
         setups = session.setup_count(),
         "Loaded project"
     );
+    Ok(session)
+}
 
+/// The skip ids of a run: `skip_ids`, and with a setup filter each
+/// toolpath of every setup that the filter does not name (the rule of
+/// `project --setup`).
+///
+/// # Errors
+/// F014: a skip id or a setup filter that names nothing
+/// ([`check_toolpath_filters`]).
+pub(crate) fn skip_ids_with_setup_filter(
+    session: &ProjectSession,
+    skip_ids: &[rs_cam_core::ToolpathId],
+    setup_filter: Option<&str>,
+) -> Result<Vec<rs_cam_core::ToolpathId>> {
     // F014: a skip id or a setup filter that names nothing is refused. A
     // typo used to emit the toolpath the operator asked to skip, or skip
     // every toolpath and report a clean run.
-    check_toolpath_filters(&session, skip_ids, setup_filter)?;
+    check_toolpath_filters(session, skip_ids, setup_filter)?;
 
     // 2. Map setup_filter to additional skip IDs
     let mut combined_skip: Vec<rs_cam_core::ToolpathId> = skip_ids.to_vec();
@@ -1022,6 +1137,38 @@ pub fn run_project_command(
             }
         }
     }
+    Ok(combined_skip)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is one CLI flag or input, and the one caller in `main.rs` passes each by name from the parsed arguments"
+)]
+pub fn run_project_command(
+    input: &Path,
+    output_dir: &Path,
+    setup_filter: Option<&str>,
+    skip_ids: &[rs_cam_core::ToolpathId],
+    resolution: Option<f64>,
+    summary: bool,
+    emit_gcode: Option<&Path>,
+    feed_modulation: Option<rs_cam_core::session::FeedModulationSwitch>,
+    modulation_strategy: rs_cam_core::dressup::feed_modulation::ModulationStrategy,
+    modulation_feed_scale: f64,
+    inject_shapeoko_kinematics: bool,
+    apply_suggest: Option<Option<rs_cam_core::feeds::envelope::PickRequest>>,
+    spindle_strategy_override: Option<rs_cam_core::feeds::SpindleStrategyKind>,
+    spindle_rpm_ceiling_override: Option<u32>,
+    sim_artifact: bool,
+) -> Result<()> {
+    // 1. Prepare the session.
+    let mut session = prepare_project_session(
+        input,
+        inject_shapeoko_kinematics,
+        spindle_strategy_override,
+        spindle_rpm_ceiling_override,
+    )?;
+    let combined_skip = skip_ids_with_setup_filter(&session, skip_ids, setup_filter)?;
 
     // 2b. Optionally apply LUT-suggested feeds/speeds to every
     // enabled toolpath before generation. Replaces feed_rate /
@@ -1041,13 +1188,88 @@ pub fn run_project_command(
         &PlanWalkOptions {
             scope: Scope::Project,
             resolution,
-            skip_ids: combined_skip.clone(),
+            skip_ids: combined_skip,
             feed_modulation,
             modulation_strategy,
             modulation_feed_scale,
             closing_simulation: true,
+            skip_current: false,
+            settled: None,
         },
     )?;
+
+    // 5-11. The report.
+    let _rows = report_session(
+        &session,
+        walk,
+        &ReportOptions {
+            output_dir,
+            summary,
+            emit_gcode,
+            modulation_strategy,
+            modulation_feed_scale,
+            kinematics_injected: inject_shapeoko_kinematics,
+            sim_artifact,
+        },
+    )?;
+    Ok(())
+}
+
+/// The inputs of [`report_session`] that are not the session and the walk.
+pub(crate) struct ReportOptions<'a> {
+    /// The directory of `summary.json` and the per-toolpath files.
+    pub output_dir: &'a Path,
+    /// `--summary`: print the text summary on stderr.
+    pub summary: bool,
+    /// `--emit-gcode`: the path of the cut file. The run book goes beside
+    /// it.
+    pub emit_gcode: Option<&'a Path>,
+    pub modulation_strategy: rs_cam_core::dressup::feed_modulation::ModulationStrategy,
+    pub modulation_feed_scale: f64,
+    /// `--inject-shapeoko-kinematics`, for the log line of the G-code write.
+    pub kinematics_injected: bool,
+    /// `--sim-artifact`: write `simulation.json`.
+    pub sim_artifact: bool,
+}
+
+/// One toolpath of a report, for a caller that prints its own table
+/// (`variants`). The values are the values of `summary.json`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ReportRow {
+    pub id: rs_cam_core::ToolpathId,
+    pub name: String,
+    pub operation: String,
+    pub tool: String,
+    pub move_count: usize,
+    pub cutting_distance_mm: f64,
+    pub rapid_distance_mm: f64,
+    /// As `per_toolpath[].runtime_s` of `summary.json`.
+    pub runtime_s: Option<f64>,
+}
+
+/// The report of one walked session: the collision checks, the
+/// per-toolpath files, `summary.json`, the optional G-code with its run
+/// book, and the `--summary` text. `project` and `variants` share it, so
+/// the two commands cannot report one session in two ways.
+///
+/// # Errors
+/// - an I/O error of a write;
+/// - an emit error of the G-code export (`EmitError`), after `summary.json`
+///   holds it.
+pub(crate) fn report_session(
+    session: &ProjectSession,
+    walk: PlanWalk,
+    opts: &ReportOptions<'_>,
+) -> Result<Vec<ReportRow>> {
+    let ReportOptions {
+        output_dir,
+        summary,
+        emit_gcode,
+        modulation_strategy,
+        modulation_feed_scale,
+        kinematics_injected: inject_shapeoko_kinematics,
+        sim_artifact,
+    } = *opts;
     let resolution_used = walk.resolution.clone();
     let resolution = resolution_used.mm;
     // The switch the run used: the stored value of the project, or off by
@@ -1230,6 +1452,31 @@ pub fn run_project_command(
         .filter_map(|d| holder_count_of(d.toolpath_id))
         .sum();
 
+    // The per-toolpath cycle time, from the core door. A nominal feed of 0
+    // closes the distance-over-feed arm, so a toolpath with no simulated
+    // evidence gives `None`.
+    let cycle_time_of = |id: rs_cam_core::ToolpathId| -> Option<(f64, &'static str)> {
+        let trace = session
+            .simulation_result()
+            .and_then(|sim| sim.cut_trace.as_deref());
+        let time = rs_cam_core::session::toolpath_cycle_time(trace, id, 0.0, 0.0);
+        time.basis.map(|basis| (time.seconds, basis.qualifier()))
+    };
+    let rows: Vec<ReportRow> = diag
+        .per_toolpath
+        .iter()
+        .map(|d| ReportRow {
+            id: d.toolpath_id,
+            name: d.name.clone(),
+            operation: d.operation_type.clone(),
+            tool: d.tool_name.clone(),
+            move_count: d.move_count,
+            cutting_distance_mm: d.cutting_distance_mm,
+            rapid_distance_mm: d.rapid_distance_mm,
+            runtime_s: cycle_time_of(d.toolpath_id).map(|(seconds, _)| seconds),
+        })
+        .collect();
+
     let per_toolpath: Vec<ToolpathSummaryEntry> = diag
         .per_toolpath
         .iter()
@@ -1283,6 +1530,8 @@ pub fn run_project_command(
                     .find_toolpath_config_by_id(d.toolpath_id)
                     .and_then(|(index, _)| session.emitted_feeds(index))
                     .and_then(|feeds| feeds.above_stated_warning()),
+                runtime_s: cycle_time_of(d.toolpath_id).map(|(seconds, _)| seconds),
+                runtime_basis: cycle_time_of(d.toolpath_id).map(|(_, basis)| basis),
             }
         })
         .collect();
@@ -1340,7 +1589,7 @@ pub fn run_project_command(
     // CMP-25: the default-findings validator, on the one artifact a batch run
     // leaves behind. The adapter already turns these into `Diagnostic`s for
     // the GUI and MCP; the CLI simply had no call.
-    let default_findings = rs_cam_core::compute::validate::validate_stale_defaults(&session);
+    let default_findings = rs_cam_core::compute::validate::validate_stale_defaults(session);
     if !default_findings.is_empty() {
         for finding in &default_findings {
             warn!(
@@ -1427,7 +1676,7 @@ pub fn run_project_command(
             kinematics_injected = inject_shapeoko_kinematics,
             "Wrote G-code"
         );
-        let paths = write_run_book(&session, &exported, gcode_path)?;
+        let paths = write_run_book(session, &exported, gcode_path)?;
         info!(page = %paths.page.display(), split_files = paths.split_files.len(), "Wrote run book");
         run_book_paths = Some(paths);
     }
@@ -1528,7 +1777,7 @@ pub fn run_project_command(
         }
     }
 
-    Ok(())
+    Ok(rows)
 }
 
 /// Write the run book of one CLI export beside the cut file `program`

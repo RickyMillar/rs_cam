@@ -241,6 +241,8 @@ pub(crate) fn score_session(
                 rs_cam_core::dressup::feed_modulation::ModulationStrategy::ConstrainedMax,
             modulation_feed_scale: 1.0,
             closing_simulation: !opts.no_sim,
+            skip_current: false,
+            settled: None,
         },
     )?;
 
