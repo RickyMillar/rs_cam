@@ -165,3 +165,22 @@ R1 finish needs a 0.1 mm cell; not run yet. Pictures: `links_side_view.png`, `pa
 - The planner's valley-scale region is one piece of 40 900 mm2 with 2 263 holes. Recommendation: fill holes
   below an area limit in `maps/tier_islands.rs`; the land-only split (regions closed at 4 mm) already works.
 - `variants/` is not committed: `python3 make_set<N>.py` writes it again from the job file.
+
+## Addendum 2026-12-05 (later): hole fill in the planner regions (d19ab812b)
+
+`TierIslandParams::fill_holes_below_mm2` (off by default). R1 rings in the valley-scale planner regions
+after the big ball, link programme on, today's machine profile:
+
+| Hole fill limit | Time | Retracts | Over 0.1 mm |
+|---|---|---|---|
+| none | 112 min | 1 555 | 32 % |
+| 25 mm² | (see results/fill25) | | 28.5 % |
+| 100 mm² | 102 min | 1 412 | 26 % |
+| 400 mm² | 85 min | 1 034 | 22 % |
+| 1 600 mm² | 73 min | 721 | 17 % |
+| 6 400 mm² (cap 24 or 200: identical) | 59 min | 361 | 13 % |
+| 25 600 mm² | 53 min | 5 | 8.2 %, but not valid: the sea and the land close into one square region and the cascade stops at max_rings, leaving a 40 mm square uncut (`rest_fill25600.png`) |
+| whole-board R1 rings (today) | 79 min | 125 | 7.2 % |
+
+Open: at 6 400 mm² two land areas get no R1 path although they hold ground the big ball cannot reach
+(`paths_fill2.png`); not the region cap. Next: find why; then the planner can default to a hole fill.
