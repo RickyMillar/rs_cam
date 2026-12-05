@@ -1,0 +1,122 @@
+diff --git a/crates/rs_cam_core/src/finish/scallop/ring_generation.rs b/crates/rs_cam_core/src/finish/scallop/ring_generation.rs
+index 9c4501465..6f1beb530 100644
+--- a/crates/rs_cam_core/src/finish/scallop/ring_generation.rs
++++ b/crates/rs_cam_core/src/finish/scallop/ring_generation.rs
+@@ -126,6 +126,97 @@ fn decimate_closed_ring(ring: &[P2], min_spacing: f64) -> Option<Vec<P2>> {
+     (out.len() >= 3).then_some(out)
+ }
+ 
++/// G-RINGFILL: the share of the stepover that a fill point must stand clear
++/// of the next ring region. A half-step ring beside the next region sits
++/// 0.5 x stepover from it; at a square convex corner of an inward offset it
++/// sits sqrt(2)/2 = 0.707 x stepover from it, and the ground there is
++/// already within 0.586 x stepover of a pass. The clearance stays above
++/// both, so a region wider than two steps gets no fill point.
++const FILL_CLEARANCE_OF_STEPOVER: f64 = 0.75;
++
++/// G-RINGFILL: the rings that cover the ground one cascade step leaves.
++///
++/// One offset step moves each ring by `distance_for(i)`. Where the region
++/// is narrower than two steps (a thin band, a neck, the gap between a hole
++/// and the exterior), the next offset collapses or splits there. The
++/// ground between the current ring and that collapse is up to one full
++/// step from any pass, so its middle is never cut.
++///
++/// The fix offsets each current polygon by HALF a step. That ring lies
++/// along the middle of the ground the next step leaves. Where the next
++/// region continues beside it, it is redundant, so the function marks those
++/// points `false` (a gap for the run splitter, the same channel as an
++/// off-mesh point). Only the stretches farther than
++/// [`FILL_CLEARANCE_OF_STEPOVER`] x `stepover` from the next region stay.
++/// A region that is wider than two steps everywhere gets no fill point.
++fn remnant_fill_rings(
++    current: &[Polygon2],
++    next: &[Polygon2],
++    distance_for: &dyn Fn(usize) -> f64,
++    stepover: f64,
++    ring_min_spacing: f64,
++    lift_ctx: &RingLiftCtx<'_>,
++    cancel: &dyn CancelCheck,
++) -> Result<Vec<Vec<(P3, bool)>>, Cancelled> {
++    let clearance = FILL_CLEARANCE_OF_STEPOVER * stepover;
++    let grown: Vec<Polygon2> = next
++        .iter()
++        .flat_map(|poly| offset_polygon(poly, -clearance))
++        .collect();
++    let near_next = |p: &P2| grown.iter().any(|g| g.contains_point(p));
++    // Densify so that a kept stretch starts and ends within a quarter step
++    // of where the next region stops; the decimation floor still holds.
++    let max_gap = (stepover * 0.25).max(ring_min_spacing);
++    let mut out = Vec::new();
++    for (i, poly) in current.iter().enumerate() {
++        check_cancel(cancel)?;
++        for half in offset_polygon(poly, distance_for(i) * 0.5) {
++            for ring in std::iter::once(&half.exterior).chain(half.holes.iter()) {
++                // Cheap reject before the lift: a ring with every vertex
++                // near the next region has nothing to fill.
++                let Some(ring) = decimate_closed_ring(ring, ring_min_spacing) else {
++                    continue;
++                };
++                let dense = densify_closed_ring(&ring, max_gap);
++                if dense.iter().all(&near_next) {
++                    continue;
++                }
++                let mut ring_3d = ring_to_3d(&dense, lift_ctx);
++                for (p, kept) in &mut ring_3d {
++                    if *kept && near_next(&P2::new(p.x, p.y)) {
++                        *kept = false;
++                    }
++                }
++                if ring_3d.len() >= 3 && ring_3d.iter().any(|(_, kept)| *kept) {
++                    out.push(ring_3d);
++                }
++            }
++        }
++    }
++    Ok(out)
++}
++
++/// Insert points on a closed ring so that no edge is longer than `max_gap`.
++fn densify_closed_ring(ring: &[P2], max_gap: f64) -> Vec<P2> {
++    let mut out = Vec::with_capacity(ring.len());
++    for (i, &a) in ring.iter().enumerate() {
++        let Some(&b) = ring.get((i + 1) % ring.len()) else {
++            continue;
++        };
++        out.push(a);
++        let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
++        let pieces = (len / max_gap).ceil();
++        if pieces.is_finite() && pieces > 1.0 {
++            let n = pieces as usize;
++            for k in 1..n {
++                let t = k as f64 / pieces;
++                out.push(P2::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)));
++            }
++        }
++    }
++    out
++}
++
+ /// Lift a 2D ring to 3D, then refine its chords ([`refine_ring_chords`]).
+ ///
+ /// P3 (perf sweep 2026-11-03): each point is a separate exact probe, so the
+@@ -690,6 +781,19 @@ pub(super) fn generate_scallop_rings_with_cancel(
+             next_polys
+         };
+ 
++        // G-RINGFILL: cover the ground this step leaves where the region
++        // is narrower than two steps. It runs before the collapse exit,
++        // because a collapse leaves that ground too.
++        rings_3d.extend(remnant_fill_rings(
++            &current_polys,
++            &next_polys,
++            &distance_for,
++            stepover,
++            ring_min_spacing,
++            &lift_ctx,
++            cancel,
++        )?);
++
+         if next_polys.is_empty() {
+             exhausted = false;
+             break; // Collapsed to nothing — the intended exit

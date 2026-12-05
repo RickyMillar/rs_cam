@@ -1,0 +1,201 @@
+//! G-RINGFILL sentry: a scallop ring cascade fills a thin region.
+//!
+//! A thin dendritic region (a band 4 mm wide, with one branch and one hole)
+//! must be covered by tool-centre passes: no interior point may sit farther
+//! than 0.6 x the stepover from a pass. A wide simple region keeps the same
+//! rings as before.
+
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+
+use rs_cam_core::finish::finish_setup::build_finish_surface_with_cell_size_and_cancel;
+use rs_cam_core::finish::scallop::generate_scallop_rings;
+use rs_cam_core::finish::scallop_math::stepover_from_scallop_flat;
+use rs_cam_core::geo::{P2, P3};
+use rs_cam_core::mesh::{SpatialIndex, TriangleMesh, make_test_flat};
+use rs_cam_core::polygon::Polygon2;
+use rs_cam_core::tool::{BallEndmill, MillingCutter};
+
+const SCALLOP_HEIGHT: f64 = 0.075;
+
+fn never_cancel() -> bool {
+    false
+}
+
+fn rings_for(
+    boundary: &Polygon2,
+    mesh: &TriangleMesh,
+    cell_mm: f64,
+) -> (Vec<Vec<(P3, bool)>>, f64) {
+    let si = SpatialIndex::build(mesh, 10.0);
+    // An R1 ball: the stepover at 0.075 mm scallop is about 0.76 mm.
+    let cutter = BallEndmill::new(2.0, 25.0);
+    let cusp_r = cutter.radius();
+    let surface =
+        build_finish_surface_with_cell_size_and_cancel(mesh, &si, &cutter, cell_mm, &never_cancel)
+            .expect("finish surface");
+    let (rings, _metrics) = generate_scallop_rings(
+        boundary,
+        mesh,
+        &si,
+        &cutter,
+        &surface.slope_map,
+        &surface.heightmap,
+        cusp_r,
+        SCALLOP_HEIGHT,
+        0.0,
+        mesh.bbox.min.z,
+        500,
+        0.05,
+    );
+    (rings, stepover_from_scallop_flat(cusp_r, SCALLOP_HEIGHT))
+}
+
+fn segments(rings: &[Vec<(P3, bool)>]) -> Vec<(P2, P2)> {
+    let mut out = Vec::new();
+    for ring in rings {
+        let n = ring.len();
+        for i in 0..n {
+            let (a, ka) = ring[i];
+            let (b, kb) = ring[(i + 1) % n];
+            if ka && kb {
+                out.push((P2::new(a.x, a.y), P2::new(b.x, b.y)));
+            }
+        }
+    }
+    out
+}
+
+fn dist_to_segment(p: P2, a: P2, b: P2) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (cx, cy) = (a.x + t * dx, a.y + t * dy);
+    ((p.x - cx).powi(2) + (p.y - cy).powi(2)).sqrt()
+}
+
+fn point_in_ring(p: P2, ring: &[P2]) -> bool {
+    let mut inside = false;
+    let n = ring.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn in_region(p: P2, poly: &Polygon2) -> bool {
+    point_in_ring(p, &poly.exterior) && !poly.holes.iter().any(|h| point_in_ring(p, h))
+}
+
+/// The worst distance from a 0.1 mm sample of the region to a pass, and
+/// the sample that has it.
+fn worst_gap(boundary: &Polygon2, segs: &[(P2, P2)]) -> (f64, P2) {
+    let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in &boundary.exterior {
+        lo_x = lo_x.min(p.x);
+        lo_y = lo_y.min(p.y);
+        hi_x = hi_x.max(p.x);
+        hi_y = hi_y.max(p.y);
+    }
+    let mut worst = (0.0, P2::new(lo_x, lo_y));
+    let nx = ((hi_x - lo_x) / 0.1).round() as usize;
+    let ny = ((hi_y - lo_y) / 0.1).round() as usize;
+    for iy in 0..=ny {
+        for ix in 0..=nx {
+            let p = P2::new(lo_x + ix as f64 * 0.1, lo_y + iy as f64 * 0.1);
+            if !in_region(p, boundary) {
+                continue;
+            }
+            let d = segs
+                .iter()
+                .map(|&(a, b)| dist_to_segment(p, a, b))
+                .fold(f64::INFINITY, f64::min);
+            if d > worst.0 {
+                worst = (d, p);
+            }
+        }
+    }
+    worst
+}
+
+/// A band 4 mm wide and 40 mm long, a branch 4 mm wide, and a hole.
+fn thin_band() -> Polygon2 {
+    Polygon2::with_holes(
+        vec![
+            P2::new(-20.0, -2.0),
+            P2::new(20.0, -2.0),
+            P2::new(20.0, 2.0),
+            P2::new(2.0, 2.0),
+            P2::new(2.0, 15.0),
+            P2::new(-2.0, 15.0),
+            P2::new(-2.0, 2.0),
+            P2::new(-20.0, 2.0),
+        ],
+        vec![vec![
+            P2::new(10.0, -0.5),
+            P2::new(10.0, 0.5),
+            P2::new(11.0, 0.5),
+            P2::new(11.0, -0.5),
+        ]],
+    )
+}
+
+#[test]
+fn a_thin_band_is_covered_by_passes() {
+    let mesh = make_test_flat(60.0);
+    let boundary = thin_band();
+    let (rings, stepover) = rings_for(&boundary, &mesh, 0.25);
+    let segs = segments(&rings);
+    let (gap, at) = worst_gap(&boundary, &segs);
+    assert!(
+        gap <= 0.6 * stepover,
+        "an interior point at ({:.2}, {:.2}) is {gap:.3} mm from a pass; \
+         the bound is 0.6 x stepover = {:.3} mm ({} rings)",
+        at.x,
+        at.y,
+        0.6 * stepover,
+        rings.len()
+    );
+}
+
+/// The rings of a wide simple region are those of the plain offset cascade:
+/// the boundary, then one ring per stepover until the offset collapses.
+#[test]
+fn a_wide_square_keeps_its_rings() {
+    let mesh = make_test_flat(60.0);
+    let half = 10.0;
+    let boundary = Polygon2::new(vec![
+        P2::new(-half, -half),
+        P2::new(half, -half),
+        P2::new(half, half),
+        P2::new(-half, half),
+    ]);
+    let (rings, stepover) = rings_for(&boundary, &mesh, 0.25);
+    // Ring k sits k x stepover inside the boundary; the last one has a
+    // positive half-width.
+    let expected = 1 + ((half / stepover).ceil() as usize - 1);
+    assert_eq!(rings.len(), expected, "a 20 mm square keeps its ring count");
+    for (k, ring) in rings.iter().enumerate() {
+        let inset = k as f64 * stepover;
+        let max_x = ring.iter().map(|(p, _)| p.x).fold(f64::MIN, f64::max);
+        assert!(
+            (max_x - (half - inset)).abs() < 1e-3,
+            "ring {k} sits at x = {max_x:.4}, expected {:.4}",
+            half - inset
+        );
+    }
+    let (gap, _) = worst_gap(&boundary, &segments(&rings));
+    assert!(gap <= 0.6 * stepover, "the square is covered: {gap:.3} mm");
+}
