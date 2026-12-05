@@ -2177,7 +2177,13 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
             let tp = {
                 let mut channels =
                     crate::trace::transform_provenance::ReconcileSet::new(None, Some(&mut anns));
-                linked.reconcile(&mut channels).into_inner().toolpath
+                let linked = linked.reconcile(&mut channels).into_inner();
+                // G-LIVELINK: the boundary clip keeps these link moves whole.
+                report
+                    .produced
+                    .airborne_links
+                    .absorb(linked.produced.airborne_links);
+                linked.toolpath
             };
             (tp, anns)
         } else {

@@ -380,6 +380,34 @@ pub fn clip_annotated_to_boundary_set(
     safe_z: f64,
     plunge_feed: Option<EntryPlungeFeed>,
 ) -> Clipped {
+    clip_annotated_to_boundary_set_keeping_links(input, boundaries, None, safe_z, plunge_feed)
+}
+
+/// [`clip_annotated_to_boundary_set`] that keeps the accepted lifted links
+/// of the link kernel whole (G-LIVELINK).
+///
+/// A lifted link that the kernel let leave the territory
+/// ([`crate::trace::produced::AirborneLinks`], read from the input's
+/// `produced`) cuts nothing, so the clip does not cut it at the region
+/// edge. The walk keeps such a move whole only when all of these are true:
+///
+/// - its exact start and end are on record;
+/// - it is a straight fed move, and the walk stands at its start (the move
+///   before it was kept to its end);
+/// - its whole XY segment is inside the union of `link_room`.
+///
+/// `link_room` is where a link may travel: the caller builds it with the
+/// same keep-out subtraction and the same offsets as `boundaries`, so a
+/// link over a keep-out is clipped as before. `None` keeps no link: every
+/// move is clipped as by [`clip_annotated_to_boundary_set`]. A cutting
+/// move and a move off the record are clipped as before.
+pub fn clip_annotated_to_boundary_set_keeping_links(
+    input: Reentering,
+    boundaries: &[Polygon2],
+    link_room: Option<&[Polygon2]>,
+    safe_z: f64,
+    plunge_feed: Option<EntryPlungeFeed>,
+) -> Clipped {
     let (annotated, carried) = input.into_parts();
     let AnnotatedToolpath {
         toolpath,
@@ -392,9 +420,15 @@ pub fn clip_annotated_to_boundary_set(
         let n = toolpath.moves.len();
         (toolpath, (0..=n).collect::<Vec<usize>>(), carried)
     } else {
+        let links = link_room
+            .filter(|_| !produced.airborne_links.is_empty())
+            .map(|room| AirborneLinkRoom {
+                keys: produced.airborne_links.keys(),
+                room,
+            });
         clip_walk(
             &toolpath,
-            &BoundaryPermit { boundaries },
+            &BoundaryPermit { boundaries, links },
             safe_z,
             plunge_feed,
             &carried,
@@ -529,7 +563,10 @@ pub fn clip_toolpath_to_boundary_set_with_provenance(
 ) -> (Toolpath, Vec<usize>) {
     let (clipped, mapping, _reentries) = clip_walk(
         tp,
-        &BoundaryPermit { boundaries },
+        &BoundaryPermit {
+            boundaries,
+            links: None,
+        },
         safe_z,
         plunge_feed,
         &ClipReentries::default(),
@@ -552,12 +589,31 @@ pub(crate) trait ClipPermit {
     fn allowed_intervals(&self, start: P3, end: P3) -> Vec<(f64, f64)>;
     /// May the arc move `m`, from `start`, be kept whole?
     fn arc_allowed(&self, start: P3, m: &crate::toolpath::Move) -> bool;
+    /// G-LIVELINK: is the straight fed move `start`→`end` a lifted link
+    /// that the walk keeps whole? The walk asks only when it stands at
+    /// `start`. Default: no. Only the boundary says yes; the obstacle step
+    /// clips every move.
+    fn keeps_airborne_link(&self, _start: P3, _end: P3) -> bool {
+        false
+    }
 }
 
 /// The machining boundary as a [`ClipPermit`]: XY membership in the union
 /// of `boundaries`. An arc is kept when both ends are inside.
 struct BoundaryPermit<'b> {
     boundaries: &'b [Polygon2],
+    /// G-LIVELINK: the lifted links on record and the room they may cross.
+    /// `None`: every move is clipped.
+    links: Option<AirborneLinkRoom<'b>>,
+}
+
+/// G-LIVELINK: the lifted links that the boundary clip keeps whole
+/// ([`clip_annotated_to_boundary_set_keeping_links`]).
+struct AirborneLinkRoom<'b> {
+    /// The exact keys of the recorded moves (`AirborneLinks::keys`).
+    keys: std::collections::HashSet<[u64; 6]>,
+    /// Where a link may travel: the keep-outs are out of it.
+    room: &'b [Polygon2],
 }
 
 impl ClipPermit for BoundaryPermit<'_> {
@@ -572,6 +628,21 @@ impl ClipPermit for BoundaryPermit<'_> {
 
     fn arc_allowed(&self, start: P3, m: &crate::toolpath::Move) -> bool {
         self.point_allowed(m.target) && self.point_allowed(start)
+    }
+
+    fn keeps_airborne_link(&self, start: P3, end: P3) -> bool {
+        let Some(links) = &self.links else {
+            return false;
+        };
+        if !links
+            .keys
+            .contains(&crate::trace::produced::AirborneLinks::key(start, end))
+        {
+            return false;
+        }
+        // The whole segment inside the room: one interval from 0 to 1.
+        matches!(maximal_inside_intervals(start, end, links.room).as_slice(), [(a, b)]
+            if *a <= CLIP_PARAMETER_EPSILON && *b >= 1.0 - CLIP_PARAMETER_EPSILON)
     }
 }
 
@@ -704,6 +775,17 @@ pub(crate) fn clip_walk(
                 }
                 at_source_target = target_inside;
             }
+            prev_pos = Some(m.target);
+            continue;
+        }
+
+        // G-LIVELINK: an accepted lifted link cuts nothing; keep it whole
+        // when the walk stands at its start (`ClipPermit::keeps_airborne_link`).
+        if at_source_target && permit.keeps_airborne_link(start, m.target) {
+            if carried_here {
+                reentries.record(result.moves.len());
+            }
+            result.moves.push(m.clone());
             prev_pos = Some(m.target);
             continue;
         }
@@ -2115,6 +2197,144 @@ mod tests {
                 (last.target.x - 40.0).abs() < 1e-12 && (last.target.z - 2.0).abs() < 1e-12
             }),
             "the tab top is kept to its end"
+        );
+    }
+
+    // --- G-LIVELINK: the clip keeps an accepted lifted link whole ---
+
+    /// Two islands on the X axis, a gap from x = 2 to x = 8.
+    fn two_islands() -> [Polygon2; 2] {
+        [
+            Polygon2::rectangle(-1.0, -1.0, 2.0, 1.0),
+            Polygon2::rectangle(8.0, -1.0, 11.0, 1.0),
+        ]
+    }
+
+    /// A cut in island A, a lifted link over the gap (exit leg, traverse,
+    /// landing), a cut in island B. `cut_end_x` is where the first cut ends:
+    /// past x = 2 it leaves island A.
+    fn cut_link_cut(cut_end_x: f64) -> Toolpath {
+        let mut tp = Toolpath::new();
+        tp.rapid_to_with_intent(P3::new(0.0, 0.0, 5.0), MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(0.0, 0.0, 0.0), 300.0, MoveIntent::EntryPlunge);
+        tp.feed_to_with_intent(
+            P3::new(cut_end_x, 0.0, 0.0),
+            1_000.0,
+            MoveIntent::FinishingCut,
+        );
+        tp.feed_to_with_intent(P3::new(cut_end_x, 0.0, 2.0), 1_000.0, MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(9.0, 0.0, 2.0), 1_000.0, MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(9.0, 0.0, 0.0), 1_000.0, MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(10.0, 0.0, 0.0), 1_000.0, MoveIntent::FinishingCut);
+        tp
+    }
+
+    /// Clip `tp` with `record` on the record and `room` as the link room.
+    fn clip_with_links(tp: Toolpath, record: &[[P3; 2]], room: Option<&[Polygon2]>) -> Toolpath {
+        let mut annotated = AnnotatedToolpath::new(tp);
+        for [a, b] in record {
+            annotated.produced.airborne_links.record(*a, *b);
+        }
+        let clipped = clip_annotated_to_boundary_set_keeping_links(
+            Reentering::none(annotated),
+            &two_islands(),
+            room,
+            20.0,
+            None,
+        );
+        clipped
+            .reconcile(&mut ReconcileSet::empty())
+            .annotated()
+            .toolpath
+            .clone()
+    }
+
+    fn the_traverse() -> [P3; 2] {
+        [P3::new(1.0, 0.0, 2.0), P3::new(9.0, 0.0, 2.0)]
+    }
+
+    fn open_room() -> Vec<Polygon2> {
+        vec![Polygon2::rectangle(-50.0, -50.0, 50.0, 50.0)]
+    }
+
+    fn has_retract(tp: &Toolpath) -> bool {
+        tp.moves.iter().any(|m| m.intent == MoveIntent::Retract)
+    }
+
+    #[test]
+    fn a_recorded_lifted_link_crosses_the_gap_whole_g_livelink() {
+        let room = open_room();
+        let out = clip_with_links(cut_link_cut(1.0), &[the_traverse()], Some(&room));
+        assert!(
+            !has_retract(&out),
+            "the lifted link stays down: {:?}",
+            out.moves
+        );
+        let traverse = out.moves.windows(2).any(|w| {
+            w[1].move_type != MoveType::Rapid
+                && w[0].target == the_traverse()[0]
+                && w[1].target == the_traverse()[1]
+        });
+        assert!(traverse, "the traverse is kept whole: {:?}", out.moves);
+    }
+
+    #[test]
+    fn a_link_off_the_record_is_clipped_g_livelink() {
+        let room = open_room();
+        // The same lifted link with an empty record, and with no room.
+        let off_record = clip_with_links(cut_link_cut(1.0), &[], Some(&room));
+        assert!(has_retract(&off_record), "{:?}", off_record.moves);
+        let no_room = clip_with_links(cut_link_cut(1.0), &[the_traverse()], None);
+        assert!(has_retract(&no_room), "{:?}", no_room.moves);
+    }
+
+    #[test]
+    fn a_cutting_move_that_leaves_the_territory_is_still_clipped_g_livelink() {
+        let room = open_room();
+        // A cut across the gap, with the record of another (lifted) move.
+        let mut tp = Toolpath::new();
+        tp.rapid_to_with_intent(P3::new(0.0, 0.0, 5.0), MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(0.0, 0.0, 0.0), 300.0, MoveIntent::EntryPlunge);
+        tp.feed_to_with_intent(P3::new(10.0, 0.0, 0.0), 1_000.0, MoveIntent::FinishingCut);
+        let out = clip_with_links(tp, &[the_traverse()], Some(&room));
+        assert!(has_retract(&out), "{:?}", out.moves);
+        for m in &out.moves {
+            if m.intent == MoveIntent::FinishingCut {
+                assert!(
+                    m.target.x <= 2.0 + 1e-9 || m.target.x >= 8.0 - 1e-9,
+                    "a cut ends in the gap: {:?}",
+                    m.target
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_recorded_link_over_a_keep_out_is_clipped_g_livelink() {
+        // The room with a keep-out hole across the gap.
+        let mut hole = Polygon2::rectangle(4.0, -5.0, 6.0, 5.0).exterior;
+        hole.reverse();
+        let room = vec![Polygon2::with_holes(
+            Polygon2::rectangle(-50.0, -50.0, 50.0, 50.0).exterior,
+            vec![hole],
+        )];
+        let out = clip_with_links(cut_link_cut(1.0), &[the_traverse()], Some(&room));
+        assert!(has_retract(&out), "{:?}", out.moves);
+    }
+
+    #[test]
+    fn a_recorded_link_from_a_clipped_cut_is_clipped_g_livelink() {
+        let room = open_room();
+        // The first cut ends at x = 3, outside island A, so the walk does
+        // not stand at the start of the link.
+        let record = [P3::new(3.0, 0.0, 2.0), P3::new(9.0, 0.0, 2.0)];
+        let out = clip_with_links(cut_link_cut(3.0), &[record], Some(&room));
+        assert!(
+            out.moves
+                .iter()
+                .any(|m| m.intent == MoveIntent::EntryPlunge && (m.target.x - 8.0).abs() < 1e-9),
+            "the link re-enters at the island edge: {:?}",
+            out.moves
         );
     }
 }

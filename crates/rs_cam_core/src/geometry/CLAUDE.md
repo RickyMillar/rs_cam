@@ -20,12 +20,12 @@ principal type is `RegionSet`; the boundary entry points are
 
 ## Invariants
 
-- A setup-local boundary and a world-frame boundary are different. Keep the
-  frame with the boundary; never mix the two in one comparison.
+- A setup-local boundary and a world-frame boundary are different. Keep the frame with the boundary; never mix the two in one comparison.
 - An empty containment set passes `clip_annotated_to_boundary_set`
   unclipped. The session refuses that case (G-BOUNDCOLLAPSE,
   `ProjectSession::boundary_collapse`); a new caller must refuse it too.
 - `build_enriched_mesh` refuses with `EnrichedMeshError`, never a `String`.
+- G-LIVELINK: `clip_annotated_to_boundary_set_keeping_links` keeps a straight fed move whole when its exact ends are in `Produced::airborne_links`, the walk stands at its start, and it lies inside the link room (the keep-outs and the offsets of the boundary, `ProjectSession::airborne_link_room`). Only the boundary permit does this; the K1 obstacle step clips every move. `--lib g_livelink`.
 
 ## Sentries
 

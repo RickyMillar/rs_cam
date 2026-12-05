@@ -1078,6 +1078,7 @@ pub fn scallop_toolpath_structured_annotated_with_cancel(
         None,
         cancel,
     )
+    .map(|(tp, anns, report, _)| (tp, anns, report))
 }
 
 /// [`scallop_toolpath_structured_annotated_with_cancel`] with the shared
@@ -1097,6 +1098,9 @@ pub fn scallop_toolpath_structured_annotated_with_cancel(
 ///
 /// `None` is the ring-order relink ([`RingLink::RingOrder`]) with no
 /// ceiling: `reorder: false`, `link_ceiling: None`, no loop rotation.
+///
+/// G-LIVELINK: the fourth value is the record of the lifted links that the
+/// boundary clip keeps whole ([`crate::trace::produced::AirborneLinks`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input that the callers supply"
@@ -1110,8 +1114,16 @@ pub fn scallop_toolpath_structured_annotated_with_cancel_and_stage(
     boundary_regions: Option<&RegionSet<'_>>,
     link_stage: Option<&crate::finish::surface_link::FinishingLinkStage<'_>>,
     cancel: &dyn CancelCheck,
-) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), Cancelled> {
-    let (tp, anns, report, _trace) = scallop_toolpath_research_with_link(
+) -> Result<
+    (
+        Toolpath,
+        Vec<ScallopRuntimeAnnotation>,
+        ScallopReport,
+        crate::trace::produced::AirborneLinks,
+    ),
+    Cancelled,
+> {
+    let (tp, anns, report, _trace, airborne) = scallop_toolpath_research_with_link(
         mesh,
         index,
         cutter,
@@ -1124,7 +1136,7 @@ pub fn scallop_toolpath_structured_annotated_with_cancel_and_stage(
         link_stage.map_or(RingLink::RingOrder { ceiling: None }, RingLink::Stage),
         cancel,
     )?;
-    Ok((tp, anns, report))
+    Ok((tp, anns, report, airborne))
 }
 
 /// [`scallop_toolpath_structured_annotated_with_cancel`] with the generation

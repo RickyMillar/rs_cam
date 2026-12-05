@@ -82,6 +82,7 @@ pub(super) fn make_stock_with_cells(
         axis: crate::stock::dexel::DexelAxis::Z,
         conservative_top,
         has_added_material: false,
+        machined: vec![false; rows * cols],
     };
     TriDexelStock {
         z_grid: grid,

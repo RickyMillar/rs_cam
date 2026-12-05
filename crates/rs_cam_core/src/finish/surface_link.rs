@@ -242,6 +242,92 @@ impl LinkCeiling<'_> {
     ) -> f64 {
         surface_z.max(self.required_tip_z(cutter, x, y)) + crate::toolpath::PLUNGE_CLEARANCE_MM
     }
+
+    /// G-LIVELINK: the clearance of a lifted link sample at `(x, y)` over
+    /// its ceiling.
+    ///
+    /// It is [`crate::toolpath::MACHINED_GROUND_CLEARANCE_MM`] (operator
+    /// ruling 2026-11-27), and at least one cell of the stock grid, when
+    /// every Z-grid column under the tool's envelope disc is machined
+    /// ([`crate::dexel_stock::TriDexelStock::machined_under_disc`]): the
+    /// stock model there is a surface that a tool cut. In every other case
+    /// it is [`crate::toolpath::PLUNGE_CLEARANCE_MM`], the margin for a
+    /// stock top that is not certain: no stock in scope, a column that no
+    /// tool cut, added material, a disc that leaves the grid, or an
+    /// obstacle under the tool (an obstacle is not in the stock model).
+    pub(crate) fn link_clearance(&self, x: f64, y: f64) -> f64 {
+        let full = crate::toolpath::PLUNGE_CLEARANCE_MM;
+        match self.stock {
+            Some(stock)
+                if self.obstacle_tip_z(x, y) == f64::NEG_INFINITY
+                    && stock.machined_under_disc(x, y, self.tool_radius) =>
+            {
+                crate::toolpath::MACHINED_GROUND_CLEARANCE_MM
+                    .max(stock.z_grid.cell_size)
+                    .min(full)
+            }
+            _ => full,
+        }
+    }
+}
+
+/// G-LIVELINK: which stock the link ceiling of one relink reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkStockRead {
+    /// The stock before the op, for every link. The default.
+    #[default]
+    Snapshot,
+    /// The stock before the op less the cuts of the CHAIN the link is in:
+    /// the fed moves that the kernel emitted since its last rapid.
+    ///
+    /// A caller may ask for it only when every later stage ships each fed
+    /// move of a chain before the link, and moves no cut by more than half
+    /// a stock cell. A stage that reorders whole rapid-framed groups
+    /// (`dressup::tsp`) is allowed: a chain stays in one group, in order.
+    /// A stage that deletes or lifts a fed move is not (the boundary clip,
+    /// the obstacle step). `compute::execute::shared::link_after_plan`
+    /// holds the proof for its callers.
+    LiveChain,
+}
+
+/// G-LIVELINK: the live stock of [`LinkStockRead::LiveChain`].
+///
+/// It holds a copy of the stock before the op and stamps the emitted moves
+/// of the current chain into it, with the replay of the entry pass
+/// ([`crate::dressup::OwnStockReplay`]). The copy is made at the first
+/// ceiling read, so a relink that reads no ceiling makes none.
+struct LiveChain<'s> {
+    prior: &'s crate::dexel_stock::TriDexelStock,
+    replay: Option<crate::dressup::OwnStockReplay>,
+    /// How many of the emitted moves the replay holds or has passed.
+    stamped: usize,
+}
+
+impl LiveChain<'_> {
+    /// The stock as it is after the emitted moves `moves` of the chain.
+    fn stock(
+        &mut self,
+        moves: &[crate::toolpath::Move],
+        cutter: &dyn MillingCutter,
+    ) -> &crate::dexel_stock::TriDexelStock {
+        let prior = self.prior;
+        let replay = self
+            .replay
+            .get_or_insert_with(|| crate::dressup::OwnStockReplay::from_prior(cutter, prior));
+        replay.catch_up(moves, &mut self.stamped);
+        replay.stock()
+    }
+
+    /// A rapid ends the chain at emitted index `at`: the cuts before it are
+    /// not read again. A later stage can run them after the next chain.
+    fn break_chain(&mut self, at: usize) {
+        if let Some(replay) = self.replay.as_mut()
+            && !replay.restore_from(self.prior)
+        {
+            self.replay = None;
+        }
+        self.stamped = at;
+    }
 }
 
 /// The shape a link candidate takes under a [`LinkCeiling`]: the ONE
@@ -253,10 +339,12 @@ pub(crate) enum CeilingShape {
     /// the material, so the surface-riding candidate is correct. Only with
     /// `flush_ride`.
     Flush(Vec<P3>),
-    /// The exit lift, the interior samples and the re-entry lift, all at
+    /// The vertices of the taut string over the required heights, all at
     /// clearance: nothing standing between the two ends is crossed at cut
-    /// depth. `landing` states how the last vertical leg reaches the entry
-    /// (B20).
+    /// depth. The caller emits them, then the landing onto the entry.
+    /// `landing` states how that last move reaches the entry (B20). Under
+    /// [`shape_sloped_lift`] a true end point is not in `pts`: the first
+    /// point can be off the exit XY, and the landing can be a sloped ride.
     Lifted { pts: Vec<P3>, landing: LinkLanding },
     /// The clearance reaches `safe_z`: the caller keeps the retract.
     AboveSafeZ,
@@ -264,10 +352,11 @@ pub(crate) enum CeilingShape {
 
 /// How a link reaches the entry of the next cut (B20, C2).
 ///
-/// A lifted link ends with a vertical leg from the clearance height down to
-/// the entry. Where material stands above the entry, that leg is a plunge
-/// into stock, so it takes the plunge feed and the `EntryPlunge` intent, as
-/// a retract junction does. [`push_link_landing`] emits the leg for every
+/// A lifted link ends with a move onto the entry: a vertical leg from the
+/// clearance height, or (G-LIVELINK Part B) the last edge of a sloped
+/// link. Where the cutter would cut more than the flush skim at the entry
+/// ([`landing_at`]), the leg is a plunge into stock, so it takes the plunge
+/// feed and the `EntryPlunge` intent, as a retract junction does. [`push_link_landing`] emits the leg for every
 /// emitter, so the two link emitters cannot disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinkLanding {
@@ -322,11 +411,27 @@ pub(crate) fn push_link_landing(
 ///
 /// # The lifted arm
 ///
-/// Exit lift, then the interior samples, then the re-entry lift: the
-/// traverse is entirely at clearance and both ends of it are vertical. The
+/// Exit lift, then the traverse, then the re-entry lift: the traverse is
+/// entirely at clearance and both ends of it are vertical. The
 /// degenerate case — a gap shorter than one sample spacing, where
 /// `build_surface_link` yields no interior points at all — is the same rule
 /// with an empty middle, not a special case that feeds across at depth.
+///
+/// G-LIVELINK (taut string): each sample has a required height
+/// `h = max(surface, required_tip_z) + clearance`. The traverse is the
+/// UPPER CONVEX HULL of the points `(distance along the hop, h)`, from the
+/// sample over the exit to the sample over the entry (`taut_string`). It
+/// is at or above `h` at every sample, its slope never increases along the
+/// hop, and it does not go down into a dip between two rises. Only the
+/// hull vertices are emitted.
+///
+/// G-LIVELINK Part B: a finishing op (`flush_ride`) over a stock snapshot
+/// takes [`shape_sloped_lift`]: the clearance fades in from each end, and
+/// an end point at or above the no-touch height is a hull point, so that
+/// end has no vertical leg. Every other caller keeps
+/// `PLUNGE_CLEARANCE_MM` and the two vertical legs.
+///
+/// The landing is [`landing_at`] (Part C).
 #[expect(
     clippy::too_many_arguments,
     reason = "the candidate, the surface and the ceiling are separate inputs"
@@ -360,7 +465,6 @@ pub(crate) fn shape_under_ceiling(
                 surface_z_at(entry.x, entry.y),
             )))
             .collect();
-    const FLUSH_EPS_MM: f64 = 0.15;
     let flush = flush_ride
         && samples
             .iter()
@@ -368,27 +472,288 @@ pub(crate) fn shape_under_ceiling(
     if flush {
         return CeilingShape::Flush(pts);
     }
-    let mut lifted: Vec<P3> = Vec::with_capacity(samples.len());
-    for &(x, y, surface_z) in &samples {
-        let z = ceiling.clear_z(cutter, x, y, surface_z);
-        if z >= safe_z - 1e-6 {
-            return CeilingShape::AboveSafeZ;
-        }
-        lifted.push(P3::new(x, y, z));
+    // G-LIVELINK: a finishing op over a stock snapshot takes the sloped
+    // ends and the machined-ground clearance (`shape_sloped_lift`).
+    if flush_ride && let Some(stock) = ceiling.stock {
+        return shape_sloped_lift(
+            ceiling,
+            stock,
+            from,
+            &samples,
+            entry,
+            &surface_z_at,
+            cutter,
+            safe_z,
+        );
     }
-    // B20: the last lifted sample stands over the entry, at the material
-    // top plus clearance. The leg down to the entry plunges into stock
-    // when the conservative material top over the tool disc stands above
-    // the entry.
-    let landing = if ceiling.material_top(entry.x, entry.y) > entry.z + 1e-6 {
+    // Every other caller: `PLUNGE_CLEARANCE_MM` over the ceiling at every
+    // sample, and a vertical leg at each end. An engraving op keeps it
+    // everywhere: its contract is the ceiling plus the full clearance,
+    // flats included (`project_curve_chaining::stock_safety_links_clear_standing_material`).
+    // A finishing op with no stock snapshot reads the fallback top, which
+    // is not machined ground, so `link_clearance` would give the same.
+    let full = crate::toolpath::PLUNGE_CLEARANCE_MM;
+    let required: Vec<P3> = samples
+        .iter()
+        .map(|&(x, y, surface_z)| {
+            P3::new(
+                x,
+                y,
+                surface_z.max(ceiling.required_tip_z(cutter, x, y)) + full,
+            )
+        })
+        .collect();
+    // The taut string: only the hull vertices are emitted. Each vertex is
+    // one of the required points, so a vertex is at its own `h`, and the
+    // hull is at or above every other required point.
+    let lifted = taut_string(&required);
+    if lifted.iter().any(|p| p.z >= safe_z - 1e-6) {
+        return CeilingShape::AboveSafeZ;
+    }
+    CeilingShape::Lifted {
+        pts: lifted,
+        landing: landing_at(ceiling, cutter, entry),
+    }
+}
+
+/// The flush skim (mm): a hop rides the surface when the conservative
+/// material top stays within this height over the surface at every sample
+/// (the flush arm of [`shape_under_ceiling`]), and a lifted link lands as a
+/// ride when the stock that the cutter would cut at the entry is not more
+/// than this ([`landing_at`]).
+const FLUSH_EPS_MM: f64 = 0.15;
+
+/// How a lifted link reaches its entry (B20, G-LIVELINK Part C).
+///
+/// The landing is [`LinkLanding::Plunge`] only when the stock that the
+/// cutter's real profile would cut at the entry is more than the flush
+/// skim: `required_tip_z(entry) - entry.z > FLUSH_EPS_MM`. A slope with no
+/// stock over its surface, or a cusp of the flush skim at most, is a ride.
+///
+/// `required_tip_z` reads the tool profile over its envelope. The flat-disc
+/// `material_top` read above the entry on a slope with no stock under the
+/// cutter, so a rest pass plunged at almost every landing.
+fn landing_at(ceiling: &LinkCeiling<'_>, cutter: &dyn MillingCutter, entry: P3) -> LinkLanding {
+    if ceiling.required_tip_z(cutter, entry.x, entry.y) - entry.z > FLUSH_EPS_MM {
         LinkLanding::Plunge
     } else {
         LinkLanding::Ride
+    }
+}
+
+/// G-LIVELINK Part B: the lifted arm of a finishing op over a stock
+/// snapshot, with sloped ends ("fade-in clearance").
+///
+/// Along the hop, `s` is the distance from the exit and `L` the hop length.
+///
+/// 1. `r(s) = max(surface, required_tip_z)`: the height at which the
+///    cutter touches nothing (the profile-aware read).
+/// 2. The clearance fades in from each end:
+///    `c(s) = link_clearance(s) * min(1, d(s) / b)`, with `d(s)` the
+///    distance to the nearer end and `b` the envelope radius of the cutter
+///    (`LinkCeiling::tool_radius`, the radius the ceiling searches with).
+/// 3. `h(s) = r(s) + c(s)`, read at each sample and at a pitch of one stock
+///    cell between them. The link is the taut string over `h`.
+/// 4. An end point at or above `r` at its XY (within 1e-6) is a hull input
+///    itself: no vertical leg, the first or the last hull edge is the
+///    departure or the arrival. An end point below `r` keeps its vertical
+///    leg, to `r + link_clearance` (the full clearance) over that end.
+/// 5. Each chord is held at or above `r + c` at a pitch of one stock cell.
+///    A chord with a shortfall that ends on a true end point puts that end
+///    back on its vertical leg, and the string is built again. A shortfall
+///    of any other chord raises every vertex that is not a true end point
+///    by the largest shortfall. The pass only raises; every vertex is at or
+///    above `r`.
+///
+/// The returned points leave out each true end point: the caller emits the
+/// points, then the landing onto the entry, so a true exit point is the
+/// tool's position and a true entry point is the landing. A true entry
+/// lands as a ride; an entry under its `r` takes [`landing_at`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the ceiling, the ends, the samples and the surface are separate inputs"
+)]
+fn shape_sloped_lift(
+    ceiling: &LinkCeiling<'_>,
+    stock: &crate::dexel_stock::TriDexelStock,
+    from: P3,
+    samples: &[(f64, f64, f64)],
+    entry: P3,
+    surface_z_at: &dyn Fn(f64, f64) -> f64,
+    cutter: &dyn MillingCutter,
+    safe_z: f64,
+) -> CeilingShape {
+    // Slack for "at or above r" and for a chord shortfall: f64 noise of a
+    // sum of heights (mm).
+    const ON_R_MM: f64 = 1e-6;
+    let (Some(&(x0, y0, sz0)), Some(&(xl, yl, szl))) = (samples.first(), samples.last()) else {
+        return CeilingShape::AboveSafeZ;
+    };
+    let cell = stock.z_grid.cell_size.max(1e-6);
+    let hop = (entry.x - from.x).hypot(entry.y - from.y);
+    let fade_len = ceiling.tool_radius;
+    let r_at = |x: f64, y: f64, surface: f64| surface.max(ceiling.required_tip_z(cutter, x, y));
+    let fade = |x: f64, y: f64| {
+        let s = (x - from.x).hypot(y - from.y);
+        let d = s.min(hop - s).max(0.0);
+        if fade_len > 0.0 {
+            (d / fade_len).min(1.0)
+        } else {
+            1.0
+        }
+    };
+    let need_at = |x: f64, y: f64, surface: f64| {
+        r_at(x, y, surface) + ceiling.link_clearance(x, y) * fade(x, y)
+    };
+    // The required heights `h`: each sample, and the reads between two
+    // samples at one cell at most.
+    let mut dense: Vec<P3> = Vec::with_capacity(samples.len());
+    let mut prev: Option<(f64, f64)> = None;
+    for &(x, y, surface_z) in samples {
+        if let Some((px, py)) = prev {
+            for_each_chord_read(
+                P3::new(px, py, 0.0),
+                P3::new(x, y, 0.0),
+                cell,
+                |rx, ry, _| {
+                    dense.push(P3::new(rx, ry, need_at(rx, ry, surface_z_at(rx, ry))));
+                },
+            );
+        }
+        dense.push(P3::new(x, y, need_at(x, y, surface_z)));
+        prev = Some((x, y));
+    }
+    let r0 = r_at(x0, y0, sz0);
+    let rl = r_at(xl, yl, szl);
+    let mut exit_on = from.z >= r0 - ON_R_MM;
+    let mut entry_on = entry.z >= rl - ON_R_MM;
+    let shortfall_of = |a: P3, b: P3| {
+        let mut worst = 0.0_f64;
+        for_each_chord_read(a, b, cell, |x, y, chord_z| {
+            worst = worst.max(need_at(x, y, surface_z_at(x, y)) - chord_z);
+        });
+        worst
+    };
+    // At most two rebuilds: each end goes back to its leg once.
+    let mut lifted = loop {
+        let mut inputs = dense.clone();
+        if let Some(first) = inputs.first_mut() {
+            *first = if exit_on {
+                from
+            } else {
+                P3::new(x0, y0, r0 + ceiling.link_clearance(x0, y0))
+            };
+        }
+        if let Some(last) = inputs.last_mut() {
+            *last = if entry_on {
+                entry
+            } else {
+                P3::new(xl, yl, rl + ceiling.link_clearance(xl, yl))
+            };
+        }
+        let mut hull = taut_string(&inputs);
+        let shortfalls: Vec<f64> = hull
+            .windows(2)
+            .map(|w| match w {
+                [a, b] => shortfall_of(*a, *b),
+                _ => 0.0,
+            })
+            .collect();
+        if exit_on && shortfalls.first().is_some_and(|&f| f > ON_R_MM) {
+            exit_on = false;
+            continue;
+        }
+        if entry_on && shortfalls.last().is_some_and(|&f| f > ON_R_MM) {
+            entry_on = false;
+            continue;
+        }
+        // Every chord that ends on a true end point holds. A raise of the
+        // other vertices lifts each chord at every point, and a chord with
+        // one fixed end only rises, so it still holds.
+        let raise = shortfalls.iter().copied().fold(0.0_f64, f64::max);
+        if raise > 0.0 {
+            let n = hull.len();
+            for (i, p) in hull.iter_mut().enumerate() {
+                let fixed = (i == 0 && exit_on) || (i + 1 == n && entry_on);
+                if !fixed {
+                    p.z += raise;
+                }
+            }
+        }
+        break hull;
+    };
+    if lifted.iter().any(|p| p.z >= safe_z - 1e-6) {
+        return CeilingShape::AboveSafeZ;
+    }
+    if entry_on {
+        lifted.pop();
+    }
+    if exit_on && !lifted.is_empty() {
+        lifted.remove(0);
+    }
+    let landing = if entry_on {
+        LinkLanding::Ride
+    } else {
+        landing_at(ceiling, cutter, entry)
     };
     CeilingShape::Lifted {
         pts: lifted,
         landing,
     }
+}
+
+/// G-LIVELINK: the read points of the chord from `a` to `b`, its ends left
+/// out: an even count of steps of one `cell` at most, so the midpoint is a
+/// read point. `visit` gets the XY and the chord Z of each point.
+fn for_each_chord_read(a: P3, b: P3, cell: f64, mut visit: impl FnMut(f64, f64, f64)) {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len = dx.hypot(dy);
+    let steps = 2 * ((len / (2.0 * cell)).ceil().max(1.0) as usize);
+    for k in 1..steps {
+        let t = k as f64 / steps as f64;
+        visit(a.x + dx * t, a.y + dy * t, a.z + (b.z - a.z) * t);
+    }
+}
+
+/// G-LIVELINK (taut string): the upper convex hull of the required heights
+/// `required` of a lifted link, in the plane of the distance along the hop
+/// and Z. `required` runs from the point over the exit to the point over
+/// the entry; the result keeps both and a subset of the points between.
+///
+/// A string pulled tight over the heights: it is at or above each input
+/// point, its slope never increases along the hop, and a point in a dip
+/// between two higher points is not a vertex. Points on one straight line
+/// leave only their two ends, so a level stretch is two points.
+fn taut_string(required: &[P3]) -> Vec<P3> {
+    // Slack for the turn test: a point this far under the line of its two
+    // neighbours (mm, f64 noise of a sum of heights) is on the line.
+    const ON_LINE_MM: f64 = 1e-9;
+    let mut hull: Vec<(f64, P3)> = Vec::with_capacity(required.len());
+    let mut s = 0.0_f64;
+    let mut prev: Option<P3> = None;
+    for &p in required {
+        if let Some(q) = prev {
+            s += (p.x - q.x).hypot(p.y - q.y);
+        }
+        prev = Some(p);
+        // Drop the last vertex while it is on or under the line from the
+        // vertex before it to `p`.
+        while let [.., (sa, a), (sb, b)] = hull.as_slice() {
+            let run = s - sa;
+            let on_line = if run > 0.0 {
+                a.z + (p.z - a.z) * (sb - sa) / run
+            } else {
+                a.z.max(p.z)
+            };
+            if b.z <= on_line + ON_LINE_MM {
+                hull.pop();
+            } else {
+                break;
+            }
+        }
+        hull.push((s, p));
+    }
+    hull.into_iter().map(|(_, p)| p).collect()
 }
 
 /// What one fragment IS, so the stage knows whether it may change where the
@@ -850,6 +1215,28 @@ pub fn relink_fragments(
     relink_fragments_with_kinds(annotated, mesh, index, cutter, params, None)
 }
 
+/// [`relink_fragments_reading`] with the stock before the op for every
+/// link ([`LinkStockRead::Snapshot`]). See that function for
+/// `fragment_kinds`.
+pub fn relink_fragments_with_kinds(
+    annotated: AnnotatedToolpath,
+    mesh: &TriangleMesh,
+    index: &SpatialIndex,
+    cutter: &dyn MillingCutter,
+    params: &RelinkParams<'_>,
+    fragment_kinds: Option<&[FragmentKind]>,
+) -> (Transformed, RelinkReport) {
+    relink_fragments_reading(
+        annotated,
+        mesh,
+        index,
+        cutter,
+        params,
+        fragment_kinds,
+        LinkStockRead::Snapshot,
+    )
+}
+
 /// [`relink_fragments`] told what each fragment IS, so it may rotate a closed
 /// loop to start near the previous fragment's exit.
 ///
@@ -869,13 +1256,29 @@ pub fn relink_fragments(
 /// purpose: `RelinkParams` is spelled out as an exhaustive struct literal at
 /// 27 sites across the crate and its tests, and a new field would rewrite
 /// every one of them for a value that only two callers can supply.
-pub fn relink_fragments_with_kinds(
+///
+/// # The stock a link reads (G-LIVELINK)
+///
+/// `read` is [`LinkStockRead`]. With `LiveChain` and a ceiling that holds a
+/// stock and no obstacle, each ceiling read (the flush test, the lift, the
+/// landing) sees the stock less the fed moves the kernel emitted since its
+/// last rapid: a fragment where the kernel appended it (after a reorder or
+/// a rotation), and the fed moves of an accepted link. An arc and a rapid
+/// stamp nothing. With no ceiling stock nothing of this runs.
+///
+/// The accept rule costs the retract as it runs: with a ceiling stock, the
+/// retract goes down by a rapid to the split height of
+/// [`crate::dressup::entry_split_z`] (the read of the entry-descent split,
+/// on the stock before the op) and plunges the rest. With no ceiling stock
+/// the retract plunges from `safe_z`, as before.
+pub fn relink_fragments_reading(
     annotated: AnnotatedToolpath,
     mesh: &TriangleMesh,
     index: &SpatialIndex,
     cutter: &dyn MillingCutter,
     params: &RelinkParams<'_>,
     fragment_kinds: Option<&[FragmentKind]>,
+    read: LinkStockRead,
 ) -> (Transformed, RelinkReport) {
     use crate::toolpath::{MoveIntent, MoveType, Toolpath};
 
@@ -883,7 +1286,7 @@ pub fn relink_fragments_with_kinds(
         toolpath,
         spans,
         spans_valid,
-        produced,
+        mut produced,
     } = annotated;
     let n_in = toolpath.moves.len();
 
@@ -1045,6 +1448,18 @@ pub fn relink_fragments_with_kinds(
 
     // ── re-emit ─────────────────────────────────────────────────────────
     let mut out = Toolpath::new();
+    // G-LIVELINK: `None` on the snapshot read, with no ceiling stock, and
+    // with an obstacle (the obstacle step can lift a stamped move).
+    let mut live: Option<LiveChain<'_>> = match (read, params.link_ceiling) {
+        (LinkStockRead::LiveChain, Some(ceiling)) if ceiling.obstacles.is_none() => {
+            ceiling.stock.map(|prior| LiveChain {
+                prior,
+                replay: None,
+                stamped: 0,
+            })
+        }
+        _ => None,
+    };
     let mut old_to_new: Vec<Option<std::ops::Range<usize>>> = vec![None; n_in];
     let mut prev_exit: Option<P3> = None;
     let mut visited = 0usize;
@@ -1144,7 +1559,14 @@ pub fn relink_fragments_with_kinds(
             let (pts, tier) = match params.link_ceiling {
                 None => (pts, LinkTier::AtDepth),
                 Some(ceiling) => match shape_under_ceiling(
-                    &ceiling,
+                    // G-LIVELINK: the live stock of the chain, when asked.
+                    &match live.as_mut() {
+                        Some(live) => LinkCeiling {
+                            stock: Some(live.stock(&out.moves, cutter)),
+                            ..ceiling
+                        },
+                        None => ceiling,
+                    },
                     from,
                     pts,
                     entry,
@@ -1196,11 +1618,29 @@ pub fn relink_fragments_with_kinds(
                         lk.max_feed_mm_min,
                         lk.rapid_feed_mm_min,
                     );
+                    // G-LIVELINK: with a ceiling stock the retract is costed as
+                    // the entry-descent split runs it: a rapid down to the
+                    // split height, then the plunge. Same read as the split
+                    // (the stock before the op, the cutter radius).
+                    let descend_rapid_to = params
+                        .link_ceiling
+                        .filter(|ceiling| ceiling.stock.is_some())
+                        .and_then(|ceiling| {
+                            crate::dressup::entry_split_z(
+                                ceiling.stock,
+                                ceiling.fallback_top_z,
+                                (entry.x, entry.y),
+                                params.safe_z,
+                                entry.z,
+                                cutter.radius(),
+                                cutter,
+                            )
+                        });
                     let retract_t = crate::machine::kinematics::retract_link_time(
                         from,
                         entry,
                         params.safe_z,
-                        None,
+                        descend_rapid_to,
                         params.plunge_rate,
                         &lk.kinematics,
                         lk.max_feed_mm_min,
@@ -1241,9 +1681,30 @@ pub fn relink_fragments_with_kinds(
                     params.feed_rate,
                     params.plunge_rate,
                 );
+                // G-LIVELINK: a lifted link that the op lets leave its
+                // territory is not a cut, so the boundary clip must keep
+                // it whole. Each of its moves that travels in XY goes on
+                // record (`Produced::airborne_links`); a vertical leg stands
+                // over a cut position, and the clip judges it there.
+                if matches!(tier, LinkTier::ClearanceHop { .. })
+                    && params.link_ceiling.is_some()
+                    && params.airborne_links_may_leave_territory
+                {
+                    for k in junction_start.max(1)..out.moves.len() {
+                        if let (Some(a), Some(b)) = (out.moves.get(k - 1), out.moves.get(k)) {
+                            let (a, b) = (a.target, b.target);
+                            if (b.x - a.x).hypot(b.y - a.y) > 1e-9 {
+                                produced.airborne_links.record(a, b);
+                            }
+                        }
+                    }
+                }
             }
             (_, Some(from)) => {
                 report.retract_links += 1;
+                if let Some(live) = live.as_mut() {
+                    live.break_chain(out.moves.len());
+                }
                 out.rapid_to_with_intent(
                     P3::new(from.x, from.y, params.safe_z),
                     MoveIntent::Retract,

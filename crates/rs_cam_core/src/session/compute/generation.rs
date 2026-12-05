@@ -1208,7 +1208,7 @@ impl ProjectSession {
         channels: &mut crate::trace::transform_provenance::ReconcileSet<'_>,
     ) -> Result<crate::geometry::boundary::Reentering, crate::compute::execute::OperationError>
     {
-        use crate::geometry::boundary::clip_annotated_to_boundary_set;
+        use crate::geometry::boundary::clip_annotated_to_boundary_set_keeping_links;
 
         // The source polygon (ModelSilhouette falls back to the stock
         // rectangle when the model has no mesh), less the keep-outs, with
@@ -1240,9 +1240,22 @@ impl ProjectSession {
         // `apply_boundary_clip_multi` already disagreed by keeping them all.
         // The multi-region semantics win: membership downstream is "inside
         // ANY", which is what a split containment means.
-        let clipped =
-            clip_annotated_to_boundary_set(annotated, &set.boundaries, safe_z, plunge_feed)
-                .reconcile(channels);
+        // G-LIVELINK: the lifted links of the link kernel stay whole inside
+        // the room that the keep-outs leave (`airborne_link_room`).
+        let room = Self::airborne_link_room(
+            boundary_config,
+            keep_out_footprints,
+            tool_diameter,
+            annotated.annotated(),
+        );
+        let clipped = clip_annotated_to_boundary_set_keeping_links(
+            annotated,
+            &set.boundaries,
+            room.as_deref(),
+            safe_z,
+            plunge_feed,
+        )
+        .reconcile(channels);
 
         // Recorded AFTER the reconcile so this item's own link is bound to
         // post-clip indices and is not then remapped a second time.
@@ -1350,6 +1363,58 @@ impl ProjectSession {
                 })
             }
         }
+    }
+
+    /// G-LIVELINK: the room where a lifted link of the link kernel may
+    /// travel through the boundary clip
+    /// ([`crate::geometry::boundary::clip_annotated_to_boundary_set_keeping_links`]).
+    ///
+    /// The boundary clip also keeps the tool out of the keep-out footprints
+    /// (the obstacles): `clip_containment` subtracts them from the regions
+    /// before the offsets. A lifted link keeps that protection. The room is
+    /// a rectangle around the whole toolpath with the same keep-outs, the
+    /// same user offset and the same containment offset, through the same
+    /// `clip_containment`. The rectangle grows by twice the tool diameter
+    /// plus twice the user offset, more than any offset takes off it, so
+    /// only the keep-outs take ground out of the room.
+    ///
+    /// `None` (no link stays whole) when the toolpath has no lifted link on
+    /// record, or when the room does not resolve (an offset failure, a
+    /// collapse, a non-finite toolpath).
+    fn airborne_link_room(
+        boundary_config: &crate::compute::config::BoundaryConfig,
+        keep_out_footprints: &[crate::polygon::Polygon2],
+        tool_diameter: f64,
+        annotated: &crate::trace::toolpath_spans::AnnotatedToolpath,
+    ) -> Option<Vec<crate::polygon::Polygon2>> {
+        if annotated.produced.airborne_links.is_empty() {
+            return None;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for m in &annotated.toolpath.moves {
+            x0 = x0.min(m.target.x);
+            y0 = y0.min(m.target.y);
+            x1 = x1.max(m.target.x);
+            y1 = y1.max(m.target.y);
+        }
+        let grow = 2.0 * (tool_diameter.abs() + boundary_config.offset.abs());
+        if ![x0, y0, x1, y1, grow].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let rect = crate::polygon::Polygon2::rectangle(x0 - grow, y0 - grow, x1 + grow, y1 + grow);
+        let set = Self::clip_containment(
+            boundary_config,
+            ContainmentSource::Regions(std::slice::from_ref(&rect)),
+            keep_out_footprints,
+            tool_diameter,
+        )
+        .ok()?;
+        (set.offset_failure.is_none() && !set.boundaries.is_empty()).then_some(set.boundaries)
     }
 
     /// The refusal for an EMPTY containment set, in one place because both
@@ -1611,7 +1676,7 @@ impl ProjectSession {
         channels: &mut crate::trace::transform_provenance::ReconcileSet<'_>,
     ) -> Result<crate::geometry::boundary::Reentering, crate::compute::execute::OperationError>
     {
-        use crate::geometry::boundary::clip_annotated_to_boundary_set;
+        use crate::geometry::boundary::clip_annotated_to_boundary_set_keeping_links;
 
         // Per-region keep-out subtraction, user offset and containment
         // offset (`clip_containment`). A region that collapses drops.
@@ -1633,8 +1698,22 @@ impl ProjectSession {
         }
         let boundaries = set.boundaries;
 
-        let clipped = clip_annotated_to_boundary_set(annotated, &boundaries, safe_z, plunge_feed)
-            .reconcile(channels);
+        // G-LIVELINK: the lifted links of the link kernel stay whole inside
+        // the room that the keep-outs leave (`airborne_link_room`).
+        let room = Self::airborne_link_room(
+            boundary_config,
+            keep_out_footprints,
+            tool_diameter,
+            annotated.annotated(),
+        );
+        let clipped = clip_annotated_to_boundary_set_keeping_links(
+            annotated,
+            &boundaries,
+            room.as_deref(),
+            safe_z,
+            plunge_feed,
+        )
+        .reconcile(channels);
 
         // Recorded AFTER the reconcile so this item's own link is bound to
         // post-clip indices and is not then remapped a second time.

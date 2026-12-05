@@ -133,6 +133,19 @@
 //!   arc and re-entered with a straight plunge into stock. Field-only bless
 //!   of the new fields of the 26 lead arms (12 scoped runs, one per field
 //!   set; no field of a known row). The 46 known rows did not move.
+//! - G-LIVELINK (2026-12-05, lead, operator go-ahead "commit"): field-only
+//!   bless of `cutting_length_mm`, `gcode_hash`, `linear_count`,
+//!   `move_count`, `moves_hash`, `rapid_count`, `rapid_length_mm`,
+//!   `span_count` and `spans_hash` of `project_curve/split_chained`,
+//!   `scallop/iso_field_rest`, `scallop/regions_rest`, `scallop/rest`,
+//!   `steep_shallow/rest_hookup`, `unified_finish/claims_rest_clip` and
+//!   `unified_finish/rest`. The shared link kernel lifts 0.5 mm over machined
+//!   ground (not 2 mm), shapes a lifted link as a taut string with sloped
+//!   ends, lands on a skim as a ride, and the boundary clip and the air
+//!   filter keep a recorded lifted link. Measured against HEAD 4335ef3a0 by
+//!   an A/B run: no fresh arm moved; HEAD itself showed the 46 known rows.
+//!   The bless also takes 13 known fields that lie in these arms and fields
+//!   (this change moved them again); 33 known rows remain, none owned here.
 //!
 //! `RS_CAM_OPGOLDEN_DUMP_GCODE=<dir>` writes the program of each arm into
 //! `<dir>/<op>__<arm>.nc`. Use it to show that a change of `gcode_hash`

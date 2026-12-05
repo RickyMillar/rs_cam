@@ -2973,6 +2973,396 @@ fn apply_boundary_clip_multi_clips_to_disjoint_regions() {
     }
 }
 
+/// Isolate the production stages that can multiply a generator's lifted links.
+/// Run explicitly with `--ignored`: every stage has a pinned retract census,
+/// and the disabled-filter arm proves which stage introduces the bridge.
+#[test]
+#[ignore = "diagnostic: pins per-stage lifted-link retract deltas"]
+fn lifted_link_dressup_clip_retract_diagnostic() {
+    use crate::compute::config::{ArcFitParams, SegmentMergeParams};
+    use crate::compute::execute::{DressupContext, apply_dressups_with_entry};
+    use crate::dexel_stock::{StockCutDirection, TriDexelStock};
+    use crate::gcode::ir::Statement;
+    use crate::gcode::program_builder::build_single;
+    use crate::geometry::boundary::PlungesStay;
+    use crate::machine::MachineProfile;
+    use crate::tool::{FlatEndmill, MillingCutter as _};
+    use crate::toolpath::{MoveIntent, MoveType, Toolpath};
+    use crate::trace::toolpath_spans::AnnotatedToolpath;
+    use crate::trace::transform_provenance::ReconcileSet;
+
+    const SAFE_Z: f64 = 20.0;
+    const CUT_Z: f64 = 0.0;
+    const Z_EPSILON: f64 = 1.0e-9;
+
+    struct Outcome {
+        /// Generator, arc fit, merge, rapid order, air filter, boundary,
+        /// entry descent, then the Program IR.
+        retracts: [usize; 8],
+        /// The exact recorded fed move at each toolpath stage above.
+        exact_link: [bool; 7],
+        /// The coordinate record itself at each toolpath stage above.
+        link_record: [bool; 7],
+        entry_splits: usize,
+        final_path: AnnotatedToolpath,
+    }
+
+    fn toolpath_safe_retracts(toolpath: &Toolpath, safe_z: f64) -> usize {
+        // `windows(2)` deliberately excludes the first positioning rapid.
+        toolpath
+            .moves
+            .windows(2)
+            .filter(|moves| {
+                moves[1].move_type == MoveType::Rapid
+                    && (moves[1].target.z - safe_z).abs() <= Z_EPSILON
+                    && moves[1].target.z > moves[0].target.z + Z_EPSILON
+            })
+            .count()
+    }
+
+    fn program_safe_retracts(toolpath: &Toolpath, safe_z: f64) -> usize {
+        let program = build_single(toolpath, 18_000);
+        let mut positioned = false;
+        let mut previous_z = None;
+        let mut retracts = 0usize;
+        for statement in &program.statements {
+            let (z, retract_candidate) = match statement {
+                Statement::SafeZRetract { z } => (Some(z.get()), true),
+                Statement::Rapid { z, .. } => (Some(*z), true),
+                Statement::Linear { z, .. }
+                | Statement::LinearModal { z, .. }
+                | Statement::ArcCw { z, .. }
+                | Statement::ArcCcw { z, .. } => (Some(*z), false),
+                Statement::Preamble { .. }
+                | Statement::SpindleSet { .. }
+                | Statement::Postamble
+                | Statement::ProgramPause { .. }
+                | Statement::Comment(_)
+                | Statement::ToolChange { .. }
+                | Statement::Raw(_)
+                | Statement::Dwell { .. }
+                | Statement::CannedDrill { .. }
+                | Statement::CannedCancel => (None, false),
+            };
+            let Some(z) = z else {
+                continue;
+            };
+            // `build_single` emits a Z-first SafeZRetract before its first
+            // positioning rapid. Exclude it explicitly rather than relying
+            // on an absent previous Z to happen to suppress it.
+            if !positioned {
+                positioned = true;
+                previous_z = Some(z);
+                continue;
+            }
+            if retract_candidate
+                && previous_z.is_some_and(|before| z > before + Z_EPSILON)
+                && (z - safe_z).abs() <= Z_EPSILON
+            {
+                retracts += 1;
+            }
+            previous_z = Some(z);
+        }
+        retracts
+    }
+
+    fn stage_deltas(counts: &[usize; 8]) -> [usize; 7] {
+        std::array::from_fn(|index| {
+            counts[index + 1]
+                .checked_sub(counts[index])
+                .expect("this fixture has no stage that removes an established retract")
+        })
+    }
+
+    let regions = vec![
+        crate::polygon::Polygon2::rectangle(0.0, 0.0, 20.0, 20.0),
+        crate::polygon::Polygon2::rectangle(100.0, 0.0, 120.0, 20.0),
+    ];
+    let lifted = [P3::new(18.0, 10.0, 2.0), P3::new(102.0, 10.0, 2.0)];
+    let genuine_cut = P3::new(118.0, 2.0, CUT_Z);
+    let source = || {
+        let mut tp = Toolpath::new();
+        tp.rapid_to(P3::new(2.0, 2.0, SAFE_Z));
+        tp.feed_to_with_intent(P3::new(2.0, 2.0, CUT_Z), 300.0, MoveIntent::EntryPlunge);
+        tp.feed_to_with_intent(P3::new(6.0, 2.0, CUT_Z), 1_000.0, MoveIntent::FinishingCut);
+        tp.feed_to_with_intent(P3::new(10.0, 2.5, CUT_Z), 1_000.0, MoveIntent::FinishingCut);
+        tp.feed_to_with_intent(P3::new(14.0, 2.0, CUT_Z), 1_000.0, MoveIntent::FinishingCut);
+        // This chord reaches the separately machined trench but crosses
+        // standing stock first, so the fixture contains genuine cuts.
+        tp.feed_to_with_intent(
+            P3::new(18.0, 10.0, CUT_Z),
+            1_000.0,
+            MoveIntent::FinishingCut,
+        );
+        tp.feed_to_with_intent(lifted[0], 1_000.0, MoveIntent::Linking);
+        tp.feed_to_with_intent(lifted[1], 1_000.0, MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(102.0, 10.0, CUT_Z), 1_000.0, MoveIntent::Linking);
+        tp.feed_to_with_intent(
+            P3::new(106.0, 2.0, CUT_Z),
+            1_000.0,
+            MoveIntent::FinishingCut,
+        );
+        tp.feed_to_with_intent(
+            P3::new(112.0, 2.5, CUT_Z),
+            1_000.0,
+            MoveIntent::FinishingCut,
+        );
+        tp.feed_to_with_intent(genuine_cut, 1_000.0, MoveIntent::FinishingCut);
+        let mut annotated = AnnotatedToolpath::new(tp);
+        annotated
+            .produced
+            .airborne_links
+            .record(lifted[0], lifted[1]);
+        annotated
+    };
+
+    let recorded_key = crate::trace::produced::AirborneLinks::key(lifted[0], lifted[1]);
+    let has_record = |at: &AnnotatedToolpath| {
+        at.produced.airborne_links.len() == 1
+            && at.produced.airborne_links.keys().contains(&recorded_key)
+    };
+    let exact_link_survives = |at: &AnnotatedToolpath| {
+        has_record(at)
+            && at
+                .toolpath
+                .moves
+                .windows(2)
+                .filter(|moves| {
+                    moves[0].target == lifted[0]
+                        && moves[1].target == lifted[1]
+                        && moves[1].intent == MoveIntent::Linking
+                        && moves[1].move_type != MoveType::Rapid
+                })
+                .count()
+                == 1
+    };
+    let genuine_cut_survives = |at: &AnnotatedToolpath| {
+        at.toolpath.moves.iter().any(|move_| {
+            move_.target == genuine_cut
+                && move_.intent == MoveIntent::FinishingCut
+                && move_.move_type != MoveType::Rapid
+        })
+    };
+
+    let cfg = DressupConfig {
+        arc_fitting: Some(ArcFitParams::default()),
+        segment_merge: Some(SegmentMergeParams::default()),
+        optimize_rapid_order: true,
+        link_moves: None,
+        feed_optimization: false,
+        ..DressupConfig::default()
+    };
+    let operation = OperationConfig::Scallop(crate::compute::operation_configs::ScallopConfig {
+        continuous: false,
+        ..Default::default()
+    });
+    let capabilities = operation.capabilities().transform;
+    assert!(
+        capabilities.allows_unbarriered_rapid_reorder(),
+        "the synthetic discrete-ring Scallop must exercise the unbarriered rapid-order slot"
+    );
+
+    // A one-stage production pipeline makes the filter/no-filter control
+    // use the real `link_kinematics` gate without rerunning the three
+    // individually observed stages above it.
+    let filter_cfg = DressupConfig {
+        link_moves: None,
+        arc_fitting: None,
+        segment_merge: None,
+        feed_optimization: false,
+        optimize_rapid_order: false,
+        ..DressupConfig::default()
+    };
+    let material = crate::material::Material::default();
+    let cutter = FlatEndmill::new(2.0, 25.0);
+    let link = MachineProfile::default().link_kinematics();
+    let mut prior_stock = TriDexelStock::from_stock(0.0, 0.0, 120.0, 20.0, -10.0, 5.0, 0.25);
+    let mut prior_cut = Toolpath::new();
+    prior_cut.rapid_to(P3::new(18.0, 10.0, SAFE_Z));
+    prior_cut.feed_to(P3::new(18.0, 10.0, CUT_Z), 500.0);
+    prior_cut.feed_to(P3::new(102.0, 10.0, CUT_Z), 500.0);
+    prior_stock.simulate_toolpath(
+        &prior_cut,
+        &FlatEndmill::new(8.0, 25.0),
+        StockCutDirection::FromTop,
+    );
+    assert!(
+        prior_stock
+            .max_conservative_top_z_in_disc(60.0, 10.0, cutter.radius())
+            .is_some_and(|top| top <= CUT_Z + Z_EPSILON),
+        "the lifted link runs over a trench cut by the production stock simulator"
+    );
+    assert!(
+        prior_stock
+            .max_conservative_top_z_in_disc(genuine_cut.x, genuine_cut.y, cutter.radius())
+            .is_some_and(|top| top >= 5.0 - Z_EPSILON),
+        "standing stock remains under the fixture's finishing cuts"
+    );
+
+    let run = |air_filter_enabled: bool| {
+        let mut retracts = [0usize; 8];
+        let mut exact_link = [false; 7];
+        let mut link_record = [false; 7];
+        let mut channels = ReconcileSet::empty();
+
+        let mut current = source();
+        retracts[0] = toolpath_safe_retracts(&current.toolpath, SAFE_Z);
+        exact_link[0] = exact_link_survives(&current);
+        link_record[0] = has_record(&current);
+
+        current = crate::dressup::arcfit::fit_arcs(
+            current,
+            cfg.arc_fitting.expect("arc fit is enabled").tolerance,
+            cutter.radius(),
+        )
+        .reconcile(&mut channels)
+        .into_inner();
+        retracts[1] = toolpath_safe_retracts(&current.toolpath, SAFE_Z);
+        exact_link[1] = exact_link_survives(&current);
+        link_record[1] = has_record(&current);
+
+        let merge_tolerance = capabilities.segment_merge_tolerance(
+            cfg.segment_merge
+                .expect("segment merge is enabled")
+                .tolerance,
+        );
+        current = crate::dressup::condition::merge_linear_runs(current, merge_tolerance)
+            .reconcile(&mut channels)
+            .into_inner();
+        retracts[2] = toolpath_safe_retracts(&current.toolpath, SAFE_Z);
+        exact_link[2] = exact_link_survives(&current);
+        link_record[2] = has_record(&current);
+
+        current = crate::dressup::tsp::optimize_rapid_order(current, SAFE_Z, None)
+            .reconcile(&mut channels)
+            .into_inner();
+        retracts[3] = toolpath_safe_retracts(&current.toolpath, SAFE_Z);
+        exact_link[3] = exact_link_survives(&current);
+        link_record[3] = has_record(&current);
+
+        // All other `DRESSUP_PIPELINE` gates are off in `filter_cfg`, so
+        // this call observes AirCutFilter alone. `None` is the production
+        // disabled control; `Some` times and emits the bridge.
+        (current, _) = apply_dressups_with_entry(
+            current,
+            DressupContext {
+                cfg: &filter_cfg,
+                material: &material,
+                nominal_feed_rate: 1_000.0,
+                plunge_rate_mm_min: 300.0,
+                ramp_feed_rate_mm_min: None,
+                tool_diameter: cutter.diameter(),
+                safe_z: SAFE_Z,
+                stock_top: 5.0,
+                prior_stock: Some(&prior_stock),
+                link_kinematics: air_filter_enabled.then_some(&link),
+                op_cutting_ceiling: None,
+                feed_opt_stock: None,
+                cutter: Some(&cutter),
+                entry_surface: None,
+                transform_capabilities: capabilities,
+                entry: crate::compute::catalog::OperationType::Scallop
+                    .registry_entry()
+                    .entry,
+                debug_ctx: None,
+                semantic_ctx: None,
+                entry_containment: None,
+            },
+            &mut channels,
+        );
+        retracts[4] = toolpath_safe_retracts(&current.toolpath, SAFE_Z);
+        exact_link[4] = exact_link_survives(&current);
+        link_record[4] = has_record(&current);
+
+        let recorder = ToolpathSemanticRecorder::new("lifted-link diagnostic", "Scallop");
+        let semantic_ctx = recorder.root_context();
+        let clipped = ProjectSession::apply_boundary_clip_multi(
+            crate::geometry::boundary::Reentering::none(current),
+            &derived_boundary(0),
+            &regions,
+            &[],
+            cutter.diameter(),
+            SAFE_Z,
+            None,
+            &semantic_ctx,
+            &mut channels,
+        )
+        .expect("diagnostic containment resolves");
+        assert!(
+            clipped.reentries().is_empty(),
+            "the recorded airborne link crosses the region gap without a boundary re-entry"
+        );
+        let boundary = clipped.stay_plunges(PlungesStay::NoOperation);
+        retracts[5] = toolpath_safe_retracts(&boundary.toolpath, SAFE_Z);
+        exact_link[5] = exact_link_survives(&boundary);
+        link_record[5] = has_record(&boundary);
+
+        let (entry, entry_splits) = crate::dressup::optimize_entry_descents_annotated(
+            boundary,
+            Some(&prior_stock),
+            5.0,
+            cutter.radius(),
+            &cutter,
+            None,
+        );
+        let final_path = entry.reconcile(&mut channels).into_inner();
+        retracts[6] = toolpath_safe_retracts(&final_path.toolpath, SAFE_Z);
+        exact_link[6] = exact_link_survives(&final_path);
+        link_record[6] = has_record(&final_path);
+        retracts[7] = program_safe_retracts(&final_path.toolpath, SAFE_Z);
+
+        Outcome {
+            retracts,
+            exact_link,
+            link_record,
+            entry_splits,
+            final_path,
+        }
+    };
+
+    let enabled = run(true);
+    let disabled = run(false);
+
+    assert_eq!(
+        enabled.retracts,
+        [0, 0, 0, 0, 1, 1, 1, 2],
+        "enabled counts are generator, arc fit, merge, rapid order, air filter, boundary, entry descent, G-code"
+    );
+    assert_eq!(
+        stage_deltas(&enabled.retracts),
+        [0, 0, 0, 1, 0, 0, 1],
+        "only the air filter and G-code's final safety retract add rising safe-plane moves"
+    );
+    assert_eq!(
+        disabled.retracts,
+        [0, 0, 0, 0, 0, 0, 0, 1],
+        "the disabled-filter control reaches G-code with no toolpath safe-plane retract"
+    );
+    assert_eq!(
+        stage_deltas(&disabled.retracts),
+        [0, 0, 0, 0, 0, 0, 1],
+        "the control adds only G-code's final safety retract"
+    );
+
+    assert_eq!(
+        enabled.exact_link,
+        [true, true, true, true, false, false, false],
+        "arc fit, merge, and rapid order preserve the exact recorded link; the enabled air filter replaces it"
+    );
+    assert_eq!(
+        disabled.exact_link, [true; 7],
+        "without the air filter the boundary-protected recorded link stays exact through entry descent"
+    );
+    assert_eq!(enabled.link_record, [true; 7]);
+    assert_eq!(disabled.link_record, [true; 7]);
+    assert_eq!(enabled.entry_splits, 1);
+    assert_eq!(disabled.entry_splits, 1);
+    assert!(enabled.final_path.spans_valid);
+    assert!(disabled.final_path.spans_valid);
+    assert!(genuine_cut_survives(&enabled.final_path));
+    assert!(genuine_cut_survives(&disabled.final_path));
+}
+
 #[test]
 fn apply_boundary_clip_multi_all_regions_collapsed_refuses() {
     use crate::trace::toolpath_spans::AnnotatedToolpath;

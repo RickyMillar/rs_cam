@@ -113,7 +113,7 @@ impl HeightFieldOp for ScallopPass {
     ) -> Result<Planned<Self::Annotation, Self::Report>, OperationError> {
         let (surface, cutter) = query.mesh(self.op_type())?;
         let regions = territory.regions();
-        let (tp, annotations, report) = if self.iso_field {
+        let (tp, annotations, report, airborne_links) = if self.iso_field {
             // M8 iso-field rings: per-point spacing, cosine slope law,
             // completion by construction. See the kernel's doc for evidence.
             crate::finish::scallop::scallop_toolpath_iso_field_with_cancel(
@@ -125,7 +125,18 @@ impl HeightFieldOp for ScallopPass {
                 regions,
                 pctx.link_stage.and_then(|stage| stage.link_ceiling),
                 pctx.cancel,
-            )?
+            )
+            // The iso field keeps its lifted links inside the territory
+            // (`airborne_links_may_leave_territory: false`), so it records
+            // none.
+            .map(|(tp, annotations, report)| {
+                (
+                    tp,
+                    annotations,
+                    report,
+                    crate::trace::produced::AirborneLinks::default(),
+                )
+            })?
         } else {
             crate::finish::scallop::scallop_toolpath_structured_annotated_with_cancel_and_stage(
                 surface.mesh,
@@ -138,7 +149,10 @@ impl HeightFieldOp for ScallopPass {
                 pctx.cancel,
             )?
         };
-        Ok(Planned::new(tp, report).with_annotations(annotations))
+        let mut planned = Planned::new(tp, report).with_annotations(annotations);
+        // G-LIVELINK: the boundary clip keeps these link moves whole.
+        planned.produced.airborne_links = airborne_links;
+        Ok(planned)
     }
 }
 

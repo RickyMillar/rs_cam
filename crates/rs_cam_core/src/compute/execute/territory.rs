@@ -139,6 +139,61 @@ pub struct TerritoryInputs<'a> {
     /// only what the clip keeps. `None`: no boundary, or a caller that
     /// applies no clip.
     centre: Option<&'a [Polygon2]>,
+    /// G-LIVELINK: what the stages after the generator do to a fed move.
+    later_stages: LaterStages,
+}
+
+/// G-LIVELINK: what the stages after the generator (the dressup pipeline,
+/// the boundary clip, the obstacle step) do to a fed move of the op. The
+/// caller that runs those stages states it
+/// ([`TerritoryInputs::later_stages`]); the link stage reads it
+/// (`shared::link_after_plan`) before it reads the op's live stock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LaterStages {
+    /// A later stage can delete, lift or move a fed move. The value of a
+    /// caller that states nothing.
+    #[default]
+    MayChangeCuts,
+    /// Every fed move ships. No stage moves a cut by more than half a cell
+    /// of the remaining stock. A stage can reorder whole rapid-framed
+    /// groups, and no stage takes a group apart before the last reorder.
+    KeepChains,
+}
+
+impl LaterStages {
+    /// The stock that the after-plan link stage reads: the live stock of
+    /// the link's chain only under [`Self::KeepChains`].
+    #[must_use]
+    pub const fn link_stock_read(self) -> crate::finish::surface_link::LinkStockRead {
+        use crate::finish::surface_link::LinkStockRead;
+        match self {
+            Self::KeepChains => LinkStockRead::LiveChain,
+            Self::MayChangeCuts => LinkStockRead::Snapshot,
+        }
+    }
+}
+
+#[cfg(test)]
+mod later_stages_tests {
+    use super::{LaterStages, TerritoryInputs};
+    use crate::finish::surface_link::LinkStockRead;
+
+    /// G-LIVELINK: a caller that states nothing reads the snapshot.
+    #[test]
+    fn only_a_stated_keep_chains_reads_the_live_stock_g_livelink() {
+        assert_eq!(
+            TerritoryInputs::default().later_stages,
+            LaterStages::MayChangeCuts
+        );
+        assert_eq!(
+            LaterStages::MayChangeCuts.link_stock_read(),
+            LinkStockRead::Snapshot
+        );
+        assert_eq!(
+            LaterStages::KeepChains.link_stock_read(),
+            LinkStockRead::LiveChain
+        );
+    }
 }
 
 impl<'a> TerritoryInputs<'a> {
@@ -170,6 +225,13 @@ impl<'a> TerritoryInputs<'a> {
         self.centre = centre;
         self
     }
+
+    /// G-LIVELINK: what the stages after the generator do to a fed move.
+    #[must_use]
+    pub(crate) fn later_stages(mut self, later_stages: LaterStages) -> Self {
+        self.later_stages = later_stages;
+        self
+    }
 }
 
 /// The territory of one op, resolved once by the prologue. The obstacle
@@ -193,6 +255,8 @@ pub struct Territory<'a> {
     /// them with no opt-in: the link ceiling lifts over them and the
     /// session clips the result after the dressups. `None`: no obstacle.
     pub obstacles: Option<&'a ObstacleToolView>,
+    /// G-LIVELINK: what the stages after the generator do to a fed move.
+    pub later_stages: LaterStages,
 }
 
 impl<'a> Territory<'a> {
@@ -227,6 +291,7 @@ impl<'a> Territory<'a> {
             stock,
             unguarded: inputs.stock,
             obstacles,
+            later_stages: inputs.later_stages,
         }
     }
 

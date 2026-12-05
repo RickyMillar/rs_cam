@@ -181,10 +181,11 @@ pub fn carry_stock_into_group(
 
     let mut max_node_offset_mm = 0.0_f64;
     let dst_grid = &mut dst.z_grid;
-    for (idx, (ray, top)) in dst_grid
+    for (idx, ((ray, top), machined)) in dst_grid
         .rays
         .iter_mut()
         .zip(dst_grid.conservative_top.iter_mut())
+        .zip(dst_grid.machined.iter_mut())
         .enumerate()
     {
         let (row, col) = (idx / cols, idx % cols);
@@ -211,6 +212,10 @@ pub fn carry_stock_into_group(
         };
         if !z_flipped {
             *top = map_z(src_grid.conservative_top_at(src_row, src_col));
+            // G-LIVELINK: the cell keeps the record of its source cell, as
+            // it keeps the bound. After a flip the top of a cell is the old
+            // bottom, which no tool of this record cut: it stays `false`.
+            *machined = src_grid.machined_at(src_row, src_col);
         }
     }
 

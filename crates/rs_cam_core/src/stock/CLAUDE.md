@@ -24,7 +24,7 @@ The entry point for an operator answer: `stock::sim_triage::SimulationTriage`.
   pass or fail. On a non-flat tool it uses the engaged radius.
 - In a cascade, `claims_reference` must be `machined_stock`. Re-simulating
   does not stale a toolpath; regenerate the rest operations afterwards.
-- Only a union writes a `MaterialSlot` (0 = stock); it never merges two.
+- Only a union writes a `MaterialSlot` (0 = stock); it never merges two. G-LIVELINK: `DexelGrid::machined` is true where a stamp lowered `conservative_top` and no union came after; only `lower_conservative_top` sets it (one byte per cell).
 - `SimulationCutArtifact.trace` is an `Arc` SHARED with the result: pass
   `Arc::clone`, never a deep copy of the trace (G-SIMMEM).
 - `crosses_standing_material` (G-OVERCUTREF): a stepped op is read against its

@@ -710,7 +710,7 @@ pub(crate) use prologue::SelectionInputs;
 pub use prologue::{MeshInput, Prepared};
 pub(crate) use rough_3d::generate_adaptive3d;
 pub use shared::{LinkCeilingNeed, link_ceiling_for};
-pub use territory::{SurfaceMask, Territory, TerritoryInputs, XyTerritory};
+pub use territory::{LaterStages, SurfaceMask, Territory, TerritoryInputs, XyTerritory};
 
 /// THE dispatch: run one operation and produce its toolpath, spans and
 /// annotations.

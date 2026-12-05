@@ -415,6 +415,22 @@ pub struct DexelGrid {
     /// set, so a one-material stock pays nothing. It is never cleared: a
     /// stale `true` costs time, never a wrong number.
     pub has_added_material: bool,
+    /// G-LIVELINK: `true` where a stamp of a tool lowered
+    /// [`Self::conservative_top`] of the cell (parallel to `rays`), and no
+    /// material was added to the cell after that.
+    ///
+    /// A stamp lowers the bound only where the cutter covers the whole
+    /// cell. So in a machined cell the bound is a surface that a tool cut,
+    /// and not the top the stock was built with. A link over machined
+    /// ground reads this record (`TriDexelStock::machined_under_disc`).
+    ///
+    /// The writers: [`Self::lower_conservative_top`] sets it (the stamp
+    /// kernels). [`Self::union_interval_at`] clears it (a stock change that
+    /// adds material). [`Self::from_bounds`] starts it at `false`. A height
+    /// test cannot give this answer: a stock change can add material below
+    /// the box top, and a stock can stand below its box top with no cut.
+    /// It costs one byte for each cell.
+    pub machined: Vec<bool>,
 }
 
 /// G-RESTLEVELS: a rectangle of cells on the lattice of a [`DexelGrid`].
@@ -493,6 +509,7 @@ impl Clone for DexelGrid {
             axis: self.axis,
             conservative_top: self.conservative_top.clone(),
             has_added_material: self.has_added_material,
+            machined: self.machined.clone(),
         }
     }
 }
@@ -569,6 +586,7 @@ impl DexelGrid {
             axis,
             conservative_top: vec![depth_max as f32; rows * cols],
             has_added_material: false,
+            machined: vec![false; rows * cols],
         }
     }
 
@@ -783,6 +801,10 @@ impl DexelGrid {
         {
             *bound = top;
         }
+        // G-LIVELINK: the cell holds material that no tool cut.
+        if let Some(machined) = self.machined.get_mut(idx) {
+            *machined = false;
+        }
         if !slot.is_stock() {
             self.has_added_material = true;
         }
@@ -811,11 +833,41 @@ impl DexelGrid {
     /// caller that stamps the same ground twice cannot walk the bound back
     /// up. `surface` must already be an upper bound of the removal surface
     /// across the WHOLE cell, not a cell-centre sample.
+    ///
+    /// G-LIVELINK: this is the door of the stamp kernels, so a call that
+    /// lowers the bound marks the cell [`Self::machined`]. A caller that is
+    /// not a tool calls [`Self::lower_conservative_top_no_cut`].
     #[inline]
     pub fn lower_conservative_top(&mut self, idx: usize, surface: f32) {
         if surface < self.conservative_top[idx] {
             self.conservative_top[idx] = surface;
+            self.machined[idx] = true;
         }
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "bounded indexing in algorithmic code"
+    )]
+    /// [`Self::lower_conservative_top`] for a caller that is not a tool
+    /// (a border clear of a planner, a stock that a test shapes). It does
+    /// not mark the cell [`Self::machined`].
+    #[inline]
+    pub fn lower_conservative_top_no_cut(&mut self, idx: usize, surface: f32) {
+        if surface < self.conservative_top[idx] {
+            self.conservative_top[idx] = surface;
+        }
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "bounded indexing in algorithmic code"
+    )]
+    /// G-LIVELINK: did a stamp lower this cell, with no material added
+    /// after it? See [`Self::machined`].
+    #[inline]
+    pub fn machined_at(&self, row: usize, col: usize) -> bool {
+        self.machined[row * self.cols + col]
     }
 }
 

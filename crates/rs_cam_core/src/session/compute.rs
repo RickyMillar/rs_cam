@@ -1445,6 +1445,46 @@ impl JobPhases<'_, '_> {
     }
 }
 
+/// G-LIVELINK: what the stages of [`execute_job`] after the generator do to
+/// a fed move of this job. The link stage reads the op's live stock only
+/// under [`LaterStages::KeepChains`](crate::compute::execute::LaterStages).
+///
+/// `KeepChains` needs every line below. Each names the stage it rules out:
+///
+/// - a remaining stock (`seed_stock`): the half-cell bound reads its cell;
+/// - no boundary clip (`clip_and_split_entries`): the clip deletes the fed
+///   moves outside the boundary;
+/// - no obstacle: the obstacle step lifts the fed moves over an obstacle;
+/// - arc fit and segment merge off, or their tolerance at most half a
+///   stock cell: each moves a cut by its tolerance at most, and the stock
+///   reads of a link reach half a cell past the tool.
+///
+/// The rapid-order dressup needs no line: it moves whole groups, and the
+/// link stage reads only the cuts of the link's own chain.
+fn later_stages_of(
+    inputs: &ResolvedGenInputs,
+    context: &GenContext,
+    seed_stock: Option<&crate::dexel_stock::TriDexelStock>,
+) -> crate::compute::execute::LaterStages {
+    use crate::compute::execute::LaterStages;
+    let Some(stock) = seed_stock else {
+        return LaterStages::MayChangeCuts;
+    };
+    let clips = inputs.boundary_config.enabled && context.territory_xy.session_clip_applies();
+    let obstacles = !inputs.obstacles.is_empty() || !inputs.obstacle_view.is_empty();
+    let half_cell = stock.z_grid.cell_size / 2.0;
+    let moved_mm = context
+        .dressups
+        .arc_fitting
+        .map_or(0.0, |arc| arc.tolerance)
+        .max(context.dressups.segment_merge.map_or(0.0, |m| m.tolerance));
+    if clips || obstacles || moved_mm > half_cell {
+        LaterStages::MayChangeCuts
+    } else {
+        LaterStages::KeepChains
+    }
+}
+
 /// Generate one operation's motion from the resolved bundle — the narrowed
 /// executor.
 ///
@@ -1502,7 +1542,8 @@ pub fn execute_generation(
             .stock(seed_stock)
             .boundary(inputs.pre_boundary.as_ref())
             .regions(regions.as_ref())
-            .centre(boundary_centre.as_deref()),
+            .centre(boundary_centre.as_deref())
+            .later_stages(later_stages_of(inputs, context, seed_stock)),
         rest_top_z: inputs.rest_top_z,
         // W2 (D69 §3): the wall step of the helical Waterline.
         rest_axial_step_mm: inputs.rest_axial_step_mm,

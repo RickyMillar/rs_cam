@@ -25,6 +25,15 @@ use crate::surface::dropcutter::DropCutterGrid;
 /// generation, as a toolpath post-pass — never inside a generator.
 pub const PLUNGE_CLEARANCE_MM: f64 = 2.0;
 
+/// The clearance of a lifted link over ground that a tool has cut
+/// (G-LIVELINK, [`crate::finish::surface_link::LinkCeiling::link_clearance`]).
+///
+/// Operator ruling 2026-11-27: 0.5 mm, "in case we lose a step somewhere".
+/// One stock cell (0.2 mm on the job of that day) was the first value; the
+/// operator asked for more room over a machine that can lose a step. The
+/// clearance is never below one cell of the stock grid.
+pub const MACHINED_GROUND_CLEARANCE_MM: f64 = 0.5;
+
 /// Type of motion for a toolpath move.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MoveType {

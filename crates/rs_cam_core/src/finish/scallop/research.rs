@@ -97,7 +97,7 @@ pub fn scallop_toolpath_iso_field_with_cancel(
         geometry: StepoverGeometry::CosineSlope,
         ..ScallopStepoverPolicy::SHIPPED
     };
-    let (tp, annotations, report, _) = scallop_toolpath_research_with_link(
+    let (tp, annotations, report, _, _) = scallop_toolpath_research_with_link(
         mesh,
         index,
         cutter,
@@ -200,6 +200,7 @@ pub fn scallop_toolpath_research(
         RingLink::RingOrder { ceiling: None },
         cancel,
     )
+    .map(|(tp, annotations, report, trace, _)| (tp, annotations, report, trace))
 }
 
 /// How the scallop kernel links its rings (`intra_pass_hookup_mm > 0`, not
@@ -240,6 +241,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
         Vec<ScallopRuntimeAnnotation>,
         ScallopReport,
         ScallopStepoverTrace,
+        crate::trace::produced::AirborneLinks,
     ),
     Cancelled,
 > {
@@ -452,6 +454,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 relink: None,
             },
             trace,
+            crate::trace::produced::AirborneLinks::default(),
         ));
     }
 
@@ -755,6 +758,8 @@ pub(crate) fn scallop_toolpath_research_with_link(
     // runs. That is the "not measured" half of `ScallopReport::relink` —
     // written exactly where the pass is, so the two cannot disagree.
     let mut relink_totals: Option<crate::finish::unified_finish::RelinkTotals> = None;
+    // G-LIVELINK: the lifted links that the boundary clip must keep whole.
+    let mut airborne_links = crate::trace::produced::AirborneLinks::default();
     if params.intra_pass_hookup_mm > 0.0 && !params.continuous {
         // G-LINKSTAGE. Two configurations ([`RingLink`]), and the caller
         // picks one.
@@ -859,7 +864,9 @@ pub(crate) fn scallop_toolpath_research_with_link(
         tp = {
             let mut channels =
                 crate::trace::transform_provenance::ReconcileSet::new(None, Some(&mut annotations));
-            linked.reconcile(&mut channels).into_inner().toolpath
+            let linked = linked.reconcile(&mut channels).into_inner();
+            airborne_links = linked.produced.airborne_links;
+            linked.toolpath
         };
     }
 
@@ -887,5 +894,5 @@ pub(crate) fn scallop_toolpath_research_with_link(
         ring_count: annotations.len(),
         relink: relink_totals,
     };
-    Ok((tp, annotations, report, trace))
+    Ok((tp, annotations, report, trace, airborne_links))
 }

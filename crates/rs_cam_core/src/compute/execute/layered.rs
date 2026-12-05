@@ -665,13 +665,15 @@ pub(crate) fn run_layered<O: LayeredOp>(
     // G-RESTLEVELS: the level tally of the contour filter. `None` (no
     // record) when the rule did not run.
     ctx.record(&tally.get());
-    let linked = match op.after_plan_link() {
+    let (linked, airborne_links) = match op.after_plan_link() {
         Some(link) => link_after_plan(&link, ctx, territory, combined),
-        None => combined,
+        None => (combined, crate::trace::produced::AirborneLinks::default()),
     };
     // P3.5: the spans snap to the union of the ladders (one ladder: the
     // ladder itself).
     let mut generated = op.annotate(op.spans(linked, &union.z), ctx.semantic_ctx);
+    // G-LIVELINK: the boundary clip keeps these link moves whole.
+    generated.produced.airborne_links.absorb(airborne_links);
     // P6.0c: the stated side of each closed pass, for the lead dressup.
     generated.produced.closed_passes.extend(closed_passes);
     Ok(generated)

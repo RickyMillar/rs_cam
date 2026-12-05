@@ -10,7 +10,7 @@ use crate::trace::toolpath_spans::AnnotatedToolpath;
 
 use crate::compute::catalog::OperationType;
 use crate::dexel_stock::TriDexelStock;
-use crate::finish::surface_link::{FinishingLinkStage, LinkCeiling, LinkGeometry};
+use crate::finish::surface_link::{FinishingLinkStage, LinkCeiling, LinkGeometry, LinkStockRead};
 use crate::finish::unified_finish::RelinkTotals;
 use crate::mesh::{SpatialIndex, TriangleMesh};
 use crate::tool::{MillingCutter, ToolDefinition};
@@ -227,15 +227,48 @@ pub(super) struct AfterPlanLink<'a> {
 /// ([`finishing_link_stage`]), relinks the planned toolpath, and records
 /// the link totals when the stage ran (G-LINKVISIBLE). No stage: the
 /// toolpath comes back unchanged and nothing is recorded.
+///
+/// # The live stock (G-LIVELINK)
+///
+/// The stage reads the live stock of each chain
+/// ([`LinkStockRead::LiveChain`]) when the territory states
+/// [`super::LaterStages::KeepChains`]. The proof that each stamped move
+/// ships before the link that read it:
+///
+/// - This stage is the last step of the two runners (Drop Cutter in
+///   `height_field.rs`, Waterline in `layered.rs`). After it they only
+///   build spans. The plan filters (`min_z`, the slope band, the rest
+///   rule, the through-cut hold) run before it.
+/// - The session states `KeepChains` only with no boundary clip, no
+///   obstacle and no arc fit or segment merge wider than half a stock cell
+///   (`session::compute::later_stages_of`).
+/// - Of the dressup steps that then run, the entries, the leads, the
+///   dogbones and the link moves add fed moves or change a plunge that
+///   ends on the same point. The air-cut filter drops a move only when its
+///   whole cutter is in air over the stock before the op, and such a move
+///   stamps nothing. The feed steps keep the geometry.
+/// - The rapid-order step moves whole rapid-framed groups and keeps the
+///   order inside each group. A chain has no rapid, so it stays in one
+///   group. The kernel reads only the cuts of the chain the link is in.
+///   Both rapid-order positions run before the air-cut filter, the one
+///   step that can split a chain.
+///
+/// A caller that states nothing (a test, a direct call) reads the
+/// snapshot.
+///
+/// G-LIVELINK: the second value is the record of the lifted links that the
+/// boundary clip keeps whole. The runner puts it in
+/// `Produced::airborne_links`.
 pub(super) fn link_after_plan(
     link: &AfterPlanLink<'_>,
     ctx: &ExecutionContext<'_>,
     territory: &Territory<'_>,
     toolpath: Toolpath,
-) -> Toolpath {
+) -> (Toolpath, crate::trace::produced::AirborneLinks) {
     let Some(stage) = finishing_link_stage(link.op_type, ctx, territory, link.hookup_mm) else {
-        return toolpath;
+        return (toolpath, crate::trace::produced::AirborneLinks::default());
     };
+    let read = territory.later_stages.link_stock_read();
     let (linked, totals) = relink_in_adapter(
         &stage,
         &link.geometry,
@@ -244,9 +277,10 @@ pub(super) fn link_after_plan(
         link.cutter,
         toolpath,
         link.op_type.kind_str(),
+        read,
     );
     ctx.record(&totals);
-    linked
+    (linked.toolpath, linked.produced.airborne_links)
 }
 
 /// Run the shared stage over a finishing family's emitted path and report
@@ -260,6 +294,10 @@ pub(super) fn link_after_plan(
 ///
 /// G-LINKVISIBLE: the totals come BACK; the one caller
 /// ([`link_after_plan`]) records them.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the stage, the surface and the read are separate inputs"
+)]
 fn relink_in_adapter(
     stage: &FinishingLinkStage<'_>,
     geom: &LinkGeometry,
@@ -268,17 +306,22 @@ fn relink_in_adapter(
     cutter: &ToolDefinition,
     tp: Toolpath,
     family: &'static str,
-) -> (Toolpath, RelinkTotals) {
+    read: LinkStockRead,
+) -> (AnnotatedToolpath, RelinkTotals) {
     let rp = stage.params(geom);
-    let (linked, rep) = crate::finish::surface_link::relink_fragments(
+    let (linked, rep) = crate::finish::surface_link::relink_fragments_reading(
         AnnotatedToolpath::new(tp),
         mesh,
         index,
         cutter,
         &rp,
+        None,
+        read,
     );
     tracing::info!(
         family,
+        // G-LIVELINK: which stock the ceiling reads.
+        read = ?read,
         hookup_mm = stage.hookup_distance,
         fragments = rep.fragments,
         surface_links = rep.surface_links,
@@ -296,10 +339,7 @@ fn relink_in_adapter(
     let mut totals = RelinkTotals::default();
     totals.add(&rep);
     (
-        linked
-            .reconcile(&mut ReconcileSet::empty())
-            .into_inner()
-            .toolpath,
+        linked.reconcile(&mut ReconcileSet::empty()).into_inner(),
         totals,
     )
 }

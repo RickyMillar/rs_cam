@@ -360,10 +360,18 @@ pub struct EntryStockReplay<'a> {
 
 /// The op's own stock, replayed move by move as `apply_entry` walks the
 /// toolpath. See [`EntrySafety::own_stock`].
-struct OwnStockReplay {
+///
+/// G-LIVELINK: the link stage (`finish::surface_link`) replays the op's
+/// moves with this same type. No pass keeps a second replay.
+pub(crate) struct OwnStockReplay {
     stock: TriDexelStock,
     lut: crate::stock::radial_profile::RadialProfileLUT,
     radius: f64,
+    /// G-LIVELINK: one Z-grid cell box (`row_lo`, `row_hi`, `col_lo`,
+    /// `col_hi`) for each stamp since the last [`Self::restore_from`]: the
+    /// cells that the stamp can have changed. Only a replay that restores
+    /// keeps it ([`Self::from_prior`]).
+    dirty: Option<Vec<(usize, usize, usize, usize)>>,
 }
 
 impl OwnStockReplay {
@@ -416,12 +424,28 @@ impl OwnStockReplay {
                 crate::stock::radial_profile::LUT_SAMPLES,
             ),
             radius,
+            dirty: None,
         })
+    }
+
+    /// G-LIVELINK: a replay on a copy of `prior`, for `cutter`.
+    pub(crate) fn from_prior(cutter: &dyn MillingCutter, prior: &TriDexelStock) -> Self {
+        Self {
+            stock: prior.clone(),
+            lut: crate::tool::body::cut_table(cutter, crate::stock::radial_profile::LUT_SAMPLES),
+            radius: cutter.radius(),
+            dirty: Some(Vec::new()),
+        }
+    }
+
+    /// G-LIVELINK: the stock with every stamped move cut out.
+    pub(crate) fn stock(&self) -> &TriDexelStock {
+        &self.stock
     }
 
     /// Stamp one move. A feed cuts; a rapid does not; an arc is left out,
     /// which can only leave the read material top higher (safe).
-    fn stamp(&mut self, from: P3, m: &Move) {
+    pub(crate) fn stamp(&mut self, from: P3, m: &Move) {
         if let MoveType::Linear { .. } = m.move_type {
             self.stock.stamp_linear_segment(
                 &self.lut,
@@ -430,7 +454,66 @@ impl OwnStockReplay {
                 m.target,
                 crate::dexel_stock::StockCutDirection::FromTop,
             );
+            self.mark_dirty(from, m.target);
         }
+    }
+
+    /// Stamp the moves of `moves` from index `*stamped` on, and move
+    /// `*stamped` to the end. The first move of a toolpath has no start
+    /// point and stamps nothing.
+    pub(crate) fn catch_up(&mut self, moves: &[Move], stamped: &mut usize) {
+        while let Some(m) = moves.get(*stamped) {
+            if let Some(prev) = stamped.checked_sub(1).and_then(|i| moves.get(i)) {
+                self.stamp(prev.target, m);
+            }
+            *stamped += 1;
+        }
+    }
+
+    /// Record in [`Self::dirty`] the cells a stamp from `a` to `b` can
+    /// change: the box of the two points, grown by the stamp radius and two
+    /// cells.
+    fn mark_dirty(&mut self, a: P3, b: P3) {
+        let grid = &self.stock.z_grid;
+        let Some(dirty) = self.dirty.as_mut() else {
+            return;
+        };
+        if grid.rows == 0 || grid.cols == 0 {
+            return;
+        }
+        let cs = grid.cell_size;
+        let pad = self.radius + 2.0 * cs;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the value is clamped to the cell range of the grid"
+        )]
+        let cell = |v: f64, origin: f64, count: usize| -> usize {
+            let last = count.saturating_sub(1) as f64;
+            ((v - origin) / cs).round().clamp(0.0, last) as usize
+        };
+        let row_lo = cell(a.y.min(b.y) - pad, grid.origin_v, grid.rows);
+        let row_hi = cell(a.y.max(b.y) + pad, grid.origin_v, grid.rows);
+        let col_lo = cell(a.x.min(b.x) - pad, grid.origin_u, grid.cols);
+        let col_hi = cell(a.x.max(b.x) + pad, grid.origin_u, grid.cols);
+        dirty.push((row_lo, row_hi, col_lo, col_hi));
+    }
+
+    /// G-LIVELINK: put back the cells of `prior` that the stamps since the
+    /// last call changed. After it the stock is `prior` again. `prior` is
+    /// the stock this replay was built from ([`Self::from_prior`]).
+    ///
+    /// Returns `false` when the grids differ; the stock then keeps its
+    /// stamps, and the caller must not read it as `prior`.
+    pub(crate) fn restore_from(&mut self, prior: &TriDexelStock) -> bool {
+        let Some(dirty) = self.dirty.as_mut() else {
+            return false;
+        };
+        let mut restored = true;
+        for (r0, r1, c0, c1) in dirty.drain(..) {
+            restored &= self.stock.restore_z_window_from(prior, r0..=r1, c0..=c1);
+        }
+        restored
     }
 
     /// The highest material may stand under a disc of `reach` at `(x, y)`
@@ -538,12 +621,7 @@ pub fn apply_entry_at(
     let mut stamped = 0usize;
     let catch_up = |own: &mut Option<OwnStockReplay>, result: &Toolpath, stamped: &mut usize| {
         if let Some(own) = own.as_mut() {
-            while *stamped < result.moves.len() {
-                if *stamped > 0 {
-                    own.stamp(result.moves[*stamped - 1].target, &result.moves[*stamped]);
-                }
-                *stamped += 1;
-            }
+            own.catch_up(&result.moves, stamped);
         } else {
             *stamped = result.moves.len();
         }
@@ -975,6 +1053,89 @@ pub fn optimize_entry_descents_annotated(
     )
 }
 
+/// A descent that starts less than this above its split height is not
+/// split ([`entry_split_z`]).
+const MIN_SPLIT_MM: f64 = 0.5;
+
+/// THE split height of an entry descent: the Z that the rapid goes down to
+/// before the plunge at `xy` from `rapid_z` to `plunge_z`. `None`: no split.
+///
+/// [`optimize_entry_descents`] calls it for each descent. G-LIVELINK: the
+/// link stage calls it too, to cost a retract as it runs after the split
+/// (`finish::surface_link`).
+pub(crate) fn entry_split_z(
+    stock: Option<&TriDexelStock>,
+    fresh_stock_top_z: f64,
+    xy: (f64, f64),
+    rapid_z: f64,
+    plunge_z: f64,
+    tool_radius: f64,
+    cutter: &dyn crate::tool::MillingCutter,
+) -> Option<f64> {
+    // A/M10 — resolution honesty, by model rather than by pad.
+    //
+    // This used to read `max_top_z_in_disc` (cell-centre columns)
+    // and add `2 * cell_size` of slack, because the snapshot's
+    // disc-max under-reads material the grid smoothed away: the
+    // SAME generated chain measured 0/15/20 rapid collisions at
+    // 0.5/0.25/0.1 mm (TP15 RCA, 2026-07-13). A cell-scaled pad
+    // is the right shape for a ridge CREST, whose error scales
+    // with the cell — and no shape at all for an uncut rib
+    // narrower than one cell, which stands at whatever the
+    // original stock was, an unbounded distance above the
+    // blended reading. Padding could only ever chase that class.
+    //
+    // `max_conservative_top_z_in_disc` answers the question this
+    // code is actually asking — *how high can material be
+    // ANYWHERE under the tool* — and answers it as an upper
+    // bound that refining the grid can only lower. So the pad is
+    // gone: the bound is already conservative, and stacking a
+    // heuristic on top of a bound just buys air time back.
+    //
+    // B2 (2026-08-29, PROGRAMME.md Track B) — *how high can
+    // material be* is still the right question for the DECISION,
+    // and the wrong one for the HEIGHT. The flat disc models the
+    // cutter as a cylinder of `tool_radius`; past its tip a real
+    // cutter RISES, so material at lateral offset `r` can only
+    // strike it if it stands more than `height_at_radius(r)`
+    // above the tip. Reading the disc flat demanded clearance
+    // over ridges a tapered flank physically clears, and every
+    // millimetre of that surplus was then spent as fed air at
+    // plunge rate. Same defect Track A1 fixed for stay-down
+    // links, same primitive.
+    //
+    // The split gate stays on the flat answer verbatim, so the
+    // pass fires on exactly the entries it always did; only the
+    // target moves, and only downward.
+    let flat_ceiling = stock
+        .and_then(|s| s.max_conservative_top_z_in_disc(xy.0, xy.1, tool_radius))
+        .unwrap_or(fresh_stock_top_z);
+    let z_flat = flat_ceiling + crate::toolpath::PLUNGE_CLEARANCE_MM;
+    (z_flat <= rapid_z - MIN_SPLIT_MM && z_flat > plunge_z).then(|| {
+        // `min(z_flat)` is belt-and-braces: the profile query is
+        // bounded above by the flat one whenever both have an
+        // answer, and this also covers the case where the
+        // profile query abstains (every visited cell past the
+        // envelope) while the flat one did not.
+        let z_profile = stock
+            .and_then(|s| s.max_clearance_tip_z_for_profile(xy.0, xy.1, tool_radius, cutter))
+            .map_or(z_flat, |c| {
+                (c + crate::toolpath::PLUNGE_CLEARANCE_MM).min(z_flat)
+            });
+        // Never rapid to or below the plunge's own target: that
+        // would emit a zero-length or inverted feed. Near-dead
+        // arm (`h(0) = 0` puts the profile ceiling above the
+        // column the plunge lands in whenever it lands in
+        // material at all), and the flat target — shipped
+        // behaviour — is what stands there.
+        if z_profile > plunge_z {
+            z_profile
+        } else {
+            z_flat
+        }
+    })
+}
+
 /// Same as [`optimize_entry_descents`] but also returns the per-input-move
 /// provenance mapping — same shape as
 /// [`crate::geometry::boundary::clip_toolpath_to_boundary_with_provenance`]'s second
@@ -993,7 +1154,6 @@ pub fn optimize_entry_descents_with_provenance(
 ) -> (usize, Vec<usize>) {
     use crate::toolpath::MoveIntent;
 
-    const MIN_SPLIT_MM: f64 = 0.5;
     const XY_EPS_MM: f64 = 1e-6;
 
     let moves = std::mem::take(&mut tp.moves);
@@ -1041,77 +1201,15 @@ pub fn optimize_entry_descents_with_provenance(
                     && plunge.target.z < rapid_z - 1e-6
             })
             .and_then(|plunge| {
-                // A/M10 — resolution honesty, by model rather than by pad.
-                //
-                // This used to read `max_top_z_in_disc` (cell-centre columns)
-                // and add `2 * cell_size` of slack, because the snapshot's
-                // disc-max under-reads material the grid smoothed away: the
-                // SAME generated chain measured 0/15/20 rapid collisions at
-                // 0.5/0.25/0.1 mm (TP15 RCA, 2026-07-13). A cell-scaled pad
-                // is the right shape for a ridge CREST, whose error scales
-                // with the cell — and no shape at all for an uncut rib
-                // narrower than one cell, which stands at whatever the
-                // original stock was, an unbounded distance above the
-                // blended reading. Padding could only ever chase that class.
-                //
-                // `max_conservative_top_z_in_disc` answers the question this
-                // code is actually asking — *how high can material be
-                // ANYWHERE under the tool* — and answers it as an upper
-                // bound that refining the grid can only lower. So the pad is
-                // gone: the bound is already conservative, and stacking a
-                // heuristic on top of a bound just buys air time back.
-                //
-                // B2 (2026-08-29, PROGRAMME.md Track B) — *how high can
-                // material be* is still the right question for the DECISION,
-                // and the wrong one for the HEIGHT. The flat disc models the
-                // cutter as a cylinder of `tool_radius`; past its tip a real
-                // cutter RISES, so material at lateral offset `r` can only
-                // strike it if it stands more than `height_at_radius(r)`
-                // above the tip. Reading the disc flat demanded clearance
-                // over ridges a tapered flank physically clears, and every
-                // millimetre of that surplus was then spent as fed air at
-                // plunge rate. Same defect Track A1 fixed for stay-down
-                // links, same primitive.
-                //
-                // The split gate stays on the flat answer verbatim, so the
-                // pass fires on exactly the entries it always did; only the
-                // target moves, and only downward.
-                let flat_ceiling = stock
-                    .and_then(|s| {
-                        s.max_conservative_top_z_in_disc(rapid_xy.0, rapid_xy.1, tool_radius)
-                    })
-                    .unwrap_or(fresh_stock_top_z);
-                let z_flat = flat_ceiling + crate::toolpath::PLUNGE_CLEARANCE_MM;
-                (z_flat <= rapid_z - MIN_SPLIT_MM && z_flat > plunge.target.z).then(|| {
-                    // `min(z_flat)` is belt-and-braces: the profile query is
-                    // bounded above by the flat one whenever both have an
-                    // answer, and this also covers the case where the
-                    // profile query abstains (every visited cell past the
-                    // envelope) while the flat one did not.
-                    let z_profile = stock
-                        .and_then(|s| {
-                            s.max_clearance_tip_z_for_profile(
-                                rapid_xy.0,
-                                rapid_xy.1,
-                                tool_radius,
-                                cutter,
-                            )
-                        })
-                        .map_or(z_flat, |c| {
-                            (c + crate::toolpath::PLUNGE_CLEARANCE_MM).min(z_flat)
-                        });
-                    // Never rapid to or below the plunge's own target: that
-                    // would emit a zero-length or inverted feed. Near-dead
-                    // arm (`h(0) = 0` puts the profile ceiling above the
-                    // column the plunge lands in whenever it lands in
-                    // material at all), and the flat target — shipped
-                    // behaviour — is what stands there.
-                    if z_profile > plunge.target.z {
-                        z_profile
-                    } else {
-                        z_flat
-                    }
-                })
+                entry_split_z(
+                    stock,
+                    fresh_stock_top_z,
+                    rapid_xy,
+                    rapid_z,
+                    plunge.target.z,
+                    tool_radius,
+                    cutter,
+                )
             });
 
         // G-ISOCLIPENTRY: the same peek, asked a second question. `ramp` is
@@ -2471,11 +2569,27 @@ pub fn filter_air_cuts(
 
     // Phase 1: classify each move as "in air" or not.
     let mut air_flags: Vec<bool> = Vec::with_capacity(moves.len());
+    let airborne_keys = produced.airborne_links.keys();
 
     let mut arc_buf: Vec<P3> = Vec::new();
     for (i, m) in moves.iter().enumerate() {
         // A ramp or helix entry is never air: its emitter chose the start.
+        // G-LIVELINK: a recorded lifted link is never air either
+        // (`Produced::airborne_links`). The link stage chose it against the
+        // retract it replaces, and it touches no stock by design. As air it
+        // was deleted here and a retract to the safe plane took its place.
+        // Only the recorded moves are kept: another op's `Linking` move in
+        // air still becomes a rapid.
+        let recorded_link = i
+            .checked_sub(1)
+            .and_then(|k| moves.get(k))
+            .is_some_and(|p| {
+                airborne_keys.contains(&crate::trace::produced::AirborneLinks::key(
+                    p.target, m.target,
+                ))
+            });
         if m.move_type == MoveType::Rapid
+            || recorded_link
             || matches!(
                 m.intent,
                 crate::toolpath::MoveIntent::EntryRamp | crate::toolpath::MoveIntent::EntryHelix

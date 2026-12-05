@@ -476,6 +476,88 @@ impl TriDexelStock {
         max_top
     }
 
+    /// G-LIVELINK: is every Z-grid column under a disc of `radius` around
+    /// `(cx, cy)` machined ([`crate::stock::dexel::DexelGrid::machined`])?
+    ///
+    /// It reads the cell set of [`Self::max_conservative_top_z_in_disc`]:
+    /// every cell whose square overlaps the disc. That set holds each cell
+    /// that [`Self::max_clearance_tip_z_for_profile`] reads. The answer is
+    /// `false` when a part of the disc is off the grid: the grid holds no
+    /// record there.
+    #[must_use]
+    pub fn machined_under_disc(&self, cx: f64, cy: f64, radius: f64) -> bool {
+        let grid = &self.z_grid;
+        let cs = grid.cell_size;
+        let reach = radius + cs * 0.5;
+        let r_cells = (reach / cs).ceil() as isize;
+        let center_col = ((cx - grid.origin_u) / cs).round() as isize;
+        let center_row = ((cy - grid.origin_v) / cs).round() as isize;
+        let (col_lo, col_hi) = (center_col - r_cells, center_col + r_cells);
+        let (row_lo, row_hi) = (center_row - r_cells, center_row + r_cells);
+        if col_lo < 0 || row_lo < 0 || col_hi >= grid.cols as isize || row_hi >= grid.rows as isize
+        {
+            return false;
+        }
+        let reach_sq = reach * reach;
+        for row in row_lo..=row_hi {
+            let dy = grid.origin_v + row as f64 * cs - cy;
+            let dy_sq = dy * dy;
+            if dy_sq > reach_sq {
+                continue;
+            }
+            for col in col_lo..=col_hi {
+                let dx = grid.origin_u + col as f64 * cs - cx;
+                if dx * dx + dy_sq > reach_sq {
+                    continue;
+                }
+                if !grid.machined_at(row as usize, col as usize) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// G-LIVELINK: copy the Z-grid cells of the inclusive window
+    /// (`rows`, `cols`) from `src` into this stock. `src` must have the
+    /// grid of this stock (this stock is a clone of it); with another grid
+    /// the call copies nothing and returns `false`.
+    pub(crate) fn restore_z_window_from(
+        &mut self,
+        src: &Self,
+        rows: std::ops::RangeInclusive<usize>,
+        cols: std::ops::RangeInclusive<usize>,
+    ) -> bool {
+        let (dst, src) = (&mut self.z_grid, &src.z_grid);
+        if dst.rows != src.rows || dst.cols != src.cols || dst.rows == 0 || dst.cols == 0 {
+            return false;
+        }
+        let row_hi = (*rows.end()).min(dst.rows - 1);
+        let col_hi = (*cols.end()).min(dst.cols - 1);
+        let col_lo = *cols.start();
+        if col_lo > col_hi {
+            return true;
+        }
+        for row in *rows.start()..=row_hi {
+            let span = row * dst.cols + col_lo..=row * dst.cols + col_hi;
+            if let (Some(d), Some(s)) = (dst.rays.get_mut(span.clone()), src.rays.get(span.clone()))
+            {
+                d.clone_from_slice(s);
+            }
+            if let (Some(d), Some(s)) = (
+                dst.conservative_top.get_mut(span.clone()),
+                src.conservative_top.get(span.clone()),
+            ) {
+                d.copy_from_slice(s);
+            }
+            if let (Some(d), Some(s)) = (dst.machined.get_mut(span.clone()), src.machined.get(span))
+            {
+                d.copy_from_slice(s);
+            }
+        }
+        true
+    }
+
     /// **Profile-aware clearance.** Lowest tool TIP Z at `(cx, cy)` from which
     /// nothing standing under the cutter can touch it — the reading a
     /// clearance ceiling should use once the tool's SHAPE is known.
@@ -673,7 +755,9 @@ impl TriDexelStock {
         crate::stock::dexel::ray_subtract_above(ray, z);
         // A/M10: a whole-cell clear is exactly the case the sliver-safe
         // bound trusts — no partial coverage, no sub-cell remainder.
-        self.z_grid.lower_conservative_top(idx, z);
+        // G-LIVELINK: this door is not a tool (a planner border clear), so
+        // the cell is not marked machined.
+        self.z_grid.lower_conservative_top_no_cut(idx, z);
     }
 
     #[expect(

@@ -43,6 +43,8 @@ use crate::stock::dexel::{DexelGrid, DexelRay};
 pub(super) struct GridBand<'a> {
     pub(super) rays: &'a mut [DexelRay],
     pub(super) conservative_top: &'a mut [f32],
+    /// G-LIVELINK: the rows of [`DexelGrid::machined`], as `conservative_top`.
+    pub(super) machined: &'a mut [bool],
     /// Global row index of this band's local row 0.
     pub(super) row_offset: usize,
     /// Rows in this band.
@@ -87,6 +89,7 @@ impl GridBand<'_> {
     pub(super) fn lower_conservative_top(&mut self, local: usize, surface: f32) {
         if surface < self.conservative_top[local] {
             self.conservative_top[local] = surface;
+            self.machined[local] = true;
         }
     }
 }
@@ -157,10 +160,11 @@ impl DexelGrid {
         self.rays
             .chunks_mut(chunk)
             .zip(self.conservative_top.chunks_mut(chunk))
+            .zip(self.machined.chunks_mut(chunk))
             .enumerate()
             .skip(skip)
             .take(take)
-            .map(move |(i, (rays, conservative_top))| GridBand {
+            .map(move |(i, ((rays, conservative_top), machined))| GridBand {
                 rows: rays.len().checked_div(cols).unwrap_or(0),
                 grid_rows,
                 row_offset: i * BAND_ROWS,
@@ -171,6 +175,7 @@ impl DexelGrid {
                 has_added_material,
                 rays,
                 conservative_top,
+                machined,
             })
     }
 
@@ -192,10 +197,11 @@ impl DexelGrid {
         self.rays
             .par_chunks_mut(chunk)
             .zip(self.conservative_top.par_chunks_mut(chunk))
+            .zip(self.machined.par_chunks_mut(chunk))
             .enumerate()
             .skip(skip)
             .take(take)
-            .map(move |(i, (rays, conservative_top))| GridBand {
+            .map(move |(i, ((rays, conservative_top), machined))| GridBand {
                 rows: rays.len().checked_div(cols).unwrap_or(0),
                 grid_rows,
                 row_offset: i * BAND_ROWS,
@@ -206,6 +212,7 @@ impl DexelGrid {
                 has_added_material,
                 rays,
                 conservative_top,
+                machined,
             })
     }
 }

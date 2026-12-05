@@ -143,7 +143,9 @@ pub(crate) struct Planned<A, R> {
     /// The link geometry the plan used, for [`LinkRule::AfterPlan`]. Only
     /// the plan knows its sampling (Drop Cutter: its grid step).
     pub link_geometry: Option<LinkGeometry>,
-    /// The W6.2 side channel. Empty for every op of this shape today.
+    /// The W6.2 side channel. Scallop puts its lifted-link record here
+    /// (G-LIVELINK, `Produced::airborne_links`); empty for every other op
+    /// of this shape.
     pub produced: Produced,
 }
 
@@ -299,6 +301,7 @@ pub(crate) fn run_height_field<O: HeightFieldOp>(
     } = op.plan(query, territory, &pctx)?;
     // W2.3: always, an inert report too (PR-8b: Ramp's reach clamp).
     ctx.record(&report);
+    let mut after_plan_airborne = crate::trace::produced::AirborneLinks::default();
     if let LinkRule::AfterPlan { hookup_mm } = rule
         && hookup_mm > 0.0
     {
@@ -310,7 +313,7 @@ pub(crate) fn run_height_field<O: HeightFieldOp>(
         })?;
         let (surface, cutter) = query.mesh(op.op_type())?;
         // G-LINKVISIBLE: only a stage that ran records its totals.
-        toolpath = link_after_plan(
+        let linked = link_after_plan(
             &AfterPlanLink {
                 op_type: op.op_type(),
                 hookup_mm,
@@ -322,6 +325,8 @@ pub(crate) fn run_height_field<O: HeightFieldOp>(
             territory,
             toolpath,
         );
+        toolpath = linked.0;
+        after_plan_airborne = linked.1;
     }
     let mut generated = match op.span_rule() {
         SpanRule::CutRuns(label) => with_depth_run_annotation(
@@ -340,6 +345,11 @@ pub(crate) fn run_height_field<O: HeightFieldOp>(
         }
     };
     generated.produced = produced;
+    // G-LIVELINK: the boundary clip keeps these link moves whole.
+    generated
+        .produced
+        .airborne_links
+        .absorb(after_plan_airborne);
     Ok(generated)
 }
 

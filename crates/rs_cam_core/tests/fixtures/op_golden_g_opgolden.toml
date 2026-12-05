@@ -812,18 +812,18 @@ gcode_hash = "863d9ee4df7d35ba"
 
 ["project_curve/split_chained"]
 outcome = "ok"
-move_count = 48
+move_count = 44
 rapid_count = 3
-linear_count = 45
+linear_count = 41
 arc_count = 0
 cutting_length_mm = 45.859
 rapid_length_mm = 11.885
 bbox_min = [-7.0, -2.0, 4.1155]
 bbox_max = [7.0, 2.0, 13.0]
-moves_hash = "ace97f380febf8b6"
+moves_hash = "9735e359564f30d5"
 span_count = 8
-spans_hash = "dfb92919fd3c2ef0"
-gcode_hash = "12259a049362c03b"
+spans_hash = "e36bbf41551c8237"
+gcode_hash = "7e61ef39735ff85b"
 
 ["project_curve/square"]
 outcome = "ok"
@@ -962,18 +962,18 @@ gcode_hash = "5ceedea070c3b1f8"
 
 ["scallop/iso_field_rest"]
 outcome = "ok"
-move_count = 799
+move_count = 772
 rapid_count = 44
-linear_count = 590
+linear_count = 563
 arc_count = 165
-cutting_length_mm = 978.423
-rapid_length_mm = 224.998
+cutting_length_mm = 976.748
+rapid_length_mm = 224.885
 bbox_min = [-17.0, -17.0, 0.0]
 bbox_max = [15.0, 15.0, 13.0]
-moves_hash = "ecbe33084f16a089"
+moves_hash = "27268480ff7e0799"
 span_count = 225
-spans_hash = "4426517e42e82397"
-gcode_hash = "05a7850fd88d98a6"
+spans_hash = "db1270c323fb2fac"
+gcode_hash = "02eaaa079ab3d4e3"
 
 ["scallop/regions"]
 outcome = "ok"
@@ -992,33 +992,33 @@ gcode_hash = "e434ec02cdc87a90"
 
 ["scallop/regions_rest"]
 outcome = "ok"
-move_count = 426
-rapid_count = 15
-linear_count = 409
+move_count = 279
+rapid_count = 13
+linear_count = 264
 arc_count = 2
-cutting_length_mm = 460.147
-rapid_length_mm = 58.048
+cutting_length_mm = 449.244
+rapid_length_mm = 56.031
 bbox_min = [-14.0, -10.0, 0.0]
 bbox_max = [4.6294, 7.5129, 13.0]
-moves_hash = "d8e79ad5c8e9966d"
-span_count = 30
-spans_hash = "042b9a4761ddf6e6"
-gcode_hash = "53b01d4a1d190483"
+moves_hash = "f3fa44a8e5dcdd8a"
+span_count = 28
+spans_hash = "c6e678bf658c38b2"
+gcode_hash = "e766016cb5314f3b"
 
 ["scallop/rest"]
 outcome = "ok"
 move_count = 692
-rapid_count = 44
-linear_count = 633
+rapid_count = 34
+linear_count = 643
 arc_count = 15
-cutting_length_mm = 923.583
-rapid_length_mm = 231.628
+cutting_length_mm = 936.954
+rapid_length_mm = 216.87
 bbox_min = [-17.0, -15.0, 0.0]
 bbox_max = [15.0, 15.0, 13.0]
-moves_hash = "1105b2a8f66f73cd"
-span_count = 72
-spans_hash = "ed504d7d2b6cb99c"
-gcode_hash = "94ec34b508a6145a"
+moves_hash = "adf088dd2dc8666c"
+span_count = 62
+spans_hash = "a524cb7451251bf0"
+gcode_hash = "c9baf9924910a054"
 
 ["spiral_finish/fresh"]
 outcome = "ok"
@@ -1097,18 +1097,18 @@ gcode_hash = "e74982a37c2fee09"
 
 ["steep_shallow/rest_hookup"]
 outcome = "ok"
-move_count = 1634
-rapid_count = 106
-linear_count = 1480
+move_count = 1604
+rapid_count = 102
+linear_count = 1454
 arc_count = 48
-cutting_length_mm = 1879.387
-rapid_length_mm = 778.299
+cutting_length_mm = 1877.865
+rapid_length_mm = 772.612
 bbox_min = [-18.175, -18.175, 0.0]
 bbox_max = [17.825, 17.825, 13.0]
-moves_hash = "5e44fd950d0df84f"
-span_count = 204
-spans_hash = "c1c12df7ab8efe47"
-gcode_hash = "3cab10b087cc4f17"
+moves_hash = "db3b57dbee9ff18a"
+span_count = 200
+spans_hash = "5a3e99928102c433"
+gcode_hash = "44a591a028014d16"
 
 ["steep_shallow/rest_regions"]
 outcome = "ok"
@@ -1208,18 +1208,18 @@ rest_regions_hash = "81f970936b56f930"
 
 ["unified_finish/claims_rest_clip"]
 outcome = "ok"
-move_count = 9444
-rapid_count = 283
-linear_count = 7664
+move_count = 10138
+rapid_count = 298
+linear_count = 8380
 arc_count = 1497
-cutting_length_mm = 7342.281
-rapid_length_mm = 2208.159
+cutting_length_mm = 7825.411
+rapid_length_mm = 2272.119
 bbox_min = [-13.9324, -13.9324, 0.0]
 bbox_max = [13.6448, 13.6448, 13.0]
-moves_hash = "27d61cefed2ac170"
+moves_hash = "99b0c32cd5e45bb3"
 span_count = 2082
-spans_hash = "d5fff39febd4a6f6"
-gcode_hash = "a0f9fa5e2d49ccff"
+spans_hash = "7a4d802c52333a55"
+gcode_hash = "48477ab797909542"
 
 ["unified_finish/claims_rest_clip".produced]
 rest_grid_cells = 5929
@@ -1259,18 +1259,18 @@ gcode_hash = "77d00fb9209638ef"
 
 ["unified_finish/rest"]
 outcome = "ok"
-move_count = 1813
+move_count = 1776
 rapid_count = 16
-linear_count = 1672
+linear_count = 1635
 arc_count = 125
-cutting_length_mm = 1450.737
-rapid_length_mm = 158.189
+cutting_length_mm = 1413.826
+rapid_length_mm = 158.182
 bbox_min = [-13.9324, -13.9324, 0.0]
 bbox_max = [13.6448, 13.6448, 13.0]
-moves_hash = "c09e3694497a9277"
+moves_hash = "bdbb954de4cd1e55"
 span_count = 162
-spans_hash = "bfbb5b0c882cf88d"
-gcode_hash = "9c0b8ec9318be622"
+spans_hash = "760a99548fd7dfbb"
+gcode_hash = "4c39002bdc0bc1c6"
 
 ["v_carve/fresh"]
 outcome = "ok"

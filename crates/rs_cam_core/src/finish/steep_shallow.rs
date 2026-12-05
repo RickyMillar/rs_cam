@@ -659,6 +659,9 @@ pub(crate) struct SteepShallowReport {
     pub split: SteepShallowSplit,
     /// G-LINKVISIBLE: `Some` exactly when the link stage ran.
     pub relink: Option<RelinkTotals>,
+    /// G-LIVELINK: the lifted links that the boundary clip keeps whole.
+    /// The runner moves it to `Produced::airborne_links`.
+    pub airborne_links: crate::trace::produced::AirborneLinks,
 }
 
 /// The two regions of the op. Each one is a cell mask on the classifier
@@ -784,6 +787,7 @@ impl ComposedSurfaceOp for SteepShallowOp<'_> {
                     shallow: 0..0,
                 },
                 relink: self.link_stage.as_ref().map(|_| RelinkTotals::default()),
+                airborne_links: crate::trace::produced::AirborneLinks::default(),
             },
         ))
     }
@@ -908,6 +912,14 @@ impl ComposedSurfaceOp for SteepShallowOp<'_> {
         })
     }
 
+    /// G-LIVELINK: the lifted-link record of the link stage.
+    fn take_produced(report: &mut SteepShallowReport) -> crate::trace::produced::Produced {
+        crate::trace::produced::Produced {
+            airborne_links: std::mem::take(&mut report.airborne_links),
+            ..crate::trace::produced::Produced::default()
+        }
+    }
+
     /// The two halves. The steep half is a waterline: it ladders down in
     /// Z, so its runs must keep their relative depth order. The shallow
     /// half is a raster over a height field: its runs are materially
@@ -985,10 +997,9 @@ impl SteepShallowOp<'_> {
         if let Some(totals) = report.relink.as_mut() {
             totals.add(&rep);
         }
-        linked
-            .reconcile(&mut ReconcileSet::empty())
-            .into_inner()
-            .toolpath
+        let linked = linked.reconcile(&mut ReconcileSet::empty()).into_inner();
+        report.airborne_links.absorb(linked.produced.airborne_links);
+        linked.toolpath
     }
 
     /// [`Self::link`] for the steep half, one Z level at a time: the stage

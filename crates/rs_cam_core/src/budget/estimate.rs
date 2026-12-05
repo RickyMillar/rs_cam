@@ -49,12 +49,12 @@ fn bytes(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// Bytes of one dexel column: one [`DexelRay`] in `DexelGrid::rays` plus one
-/// `f32` in `DexelGrid::conservative_top` (`stock/dexel.rs`, the
-/// `DexelGrid` fields).
+/// Bytes of one dexel column: one [`DexelRay`] in `DexelGrid::rays`, one
+/// `f32` in `DexelGrid::conservative_top` and one `bool` in
+/// `DexelGrid::machined` (`stock/dexel.rs`, the `DexelGrid` fields).
 #[must_use]
 pub fn dexel_cell_bytes() -> u64 {
-    bytes(size_of::<DexelRay>() + size_of::<f32>())
+    bytes(size_of::<DexelRay>() + size_of::<f32>() + size_of::<bool>())
 }
 
 /// Bytes of the display mesh per grid column.

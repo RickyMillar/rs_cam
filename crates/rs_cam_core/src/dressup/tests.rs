@@ -1328,6 +1328,51 @@ fn filter_air_cuts_removes_air_moves() {
     );
 }
 
+/// G-LIVELINK: a move the link stage recorded as a lifted link
+/// (`Produced::airborne_links`) stays fed although it is in air; the same
+/// move unrecorded is still air and leaves the toolpath.
+#[test]
+fn filter_air_cuts_keeps_only_recorded_lifted_links_g_livelink() {
+    let link_start = P3::new(60.0, 50.0, 2.0);
+    let link_end = P3::new(90.0, 50.0, 2.0);
+    let mut tp = Toolpath::new();
+    tp.rapid_to(P3::new(10.0, 50.0, 10.0));
+    tp.feed_to(P3::new(10.0, 50.0, 2.0), 500.0);
+    tp.feed_to(P3::new(30.0, 50.0, 2.0), 1000.0);
+    tp.feed_to(link_start, 1000.0);
+    tp.feed_to_with_intent(link_end, 1000.0, crate::toolpath::MoveIntent::Linking);
+    tp.rapid_to(P3::new(90.0, 50.0, 10.0));
+    let stock = half_cleared_stock();
+    let run = |record: bool| {
+        let mut annotated = AnnotatedToolpath::new(tp.clone());
+        if record {
+            annotated
+                .produced
+                .airborne_links
+                .record(link_start, link_end);
+        }
+        without_provenance(filter_air_cuts(
+            annotated,
+            &stock,
+            &probe_cutter(),
+            10.0,
+            0.1,
+            air_timing(&generic_link(), 1000.0),
+        ))
+        .toolpath
+    };
+    let fed_link = |out: &Toolpath| {
+        out.moves
+            .iter()
+            .any(|m| matches!(m.move_type, MoveType::Linear { .. }) && m.target == link_end)
+    };
+    assert!(fed_link(&run(true)), "a recorded lifted link stays fed");
+    assert!(
+        !fed_link(&run(false)),
+        "an unrecorded link move in air is still air"
+    );
+}
+
 /// A ramp or helix entry leg entirely above the stock stays fed; a plain
 /// cut along the same leg still becomes air (G-RESTRES).
 #[test]
@@ -3471,4 +3516,63 @@ fn a_lead_arc_over_a_surface_holds_the_leave_p48() {
         "a lead chord is {worst:.3} mm under the surface of the probe (the bar is {} mm)",
         ChordLift::SURFACE_OP.tolerance_mm
     );
+}
+
+/// G-LIVELINK: `OwnStockReplay::restore_from` gives back the prior stock,
+/// cell for cell. The link kernel forgets the cuts of a chain with it; a
+/// cell that keeps a cut would let a later link read ground that a later
+/// stage can leave standing.
+#[test]
+fn a_restored_replay_is_the_prior_stock_g_livelink() {
+    let mut prior = TriDexelStock::from_stock(-10.0, -10.0, 10.0, 10.0, -5.0, 2.0, 0.25);
+    // A prior cut, so the prior holds machined cells and lowered bounds.
+    let earlier = crate::tool::FlatEndmill::new(8.0, 20.0);
+    prior.stamp_linear_segment(
+        &crate::tool::body::cut_table(&earlier, crate::stock::radial_profile::LUT_SAMPLES),
+        earlier.radius(),
+        P3::new(-12.0, 3.0, 1.0),
+        P3::new(12.0, -2.0, 1.0),
+        crate::dexel_stock::StockCutDirection::FromTop,
+    );
+    let cutter = crate::tool::BallEndmill::new(6.0, 20.0);
+    let mut replay = OwnStockReplay::from_prior(&cutter, &prior);
+    // A diagonal move, a move over the grid edge, a plunge and an arc-free
+    // rapid: every stamp shape the kernel feeds it.
+    let mut tp = Toolpath::new();
+    tp.rapid_to(P3::new(-8.0, -7.0, 10.0));
+    tp.feed_to(P3::new(-8.0, -7.0, 0.0), 300.0);
+    tp.feed_to(P3::new(6.0, 5.5, -1.0), 1000.0);
+    tp.feed_to(P3::new(13.0, 9.9, -1.0), 1000.0);
+    tp.rapid_to(P3::new(13.0, 9.9, 10.0));
+    tp.rapid_to(P3::new(-9.9, 9.9, 10.0));
+    tp.feed_to(P3::new(-9.9, 9.9, 0.5), 300.0);
+    let mut stamped = 0;
+    replay.catch_up(&tp.moves, &mut stamped);
+    assert_eq!(stamped, tp.moves.len());
+    let cut = |a: &TriDexelStock, b: &TriDexelStock| {
+        a.z_grid
+            .conservative_top
+            .iter()
+            .zip(&b.z_grid.conservative_top)
+            .filter(|(x, y)| x.to_bits() != y.to_bits())
+            .count()
+    };
+    assert!(cut(replay.stock(), &prior) > 100, "the stamps cut the copy");
+
+    assert!(replay.restore_from(&prior));
+    let (got, want) = (&replay.stock().z_grid, &prior.z_grid);
+    assert_eq!(cut(replay.stock(), &prior), 0, "every bound is restored");
+    assert_eq!(
+        got.machined, want.machined,
+        "every machined cell is restored"
+    );
+    for (i, (a, b)) in got.rays.iter().zip(&want.rays).enumerate() {
+        assert_eq!(a.len(), b.len(), "ray {i}");
+        for (sa, sb) in a.iter().zip(b.iter()) {
+            assert_eq!(sa.enter.to_bits(), sb.enter.to_bits(), "ray {i}");
+            assert_eq!(sa.exit.to_bits(), sb.exit.to_bits(), "ray {i}");
+        }
+    }
+    // A second restore with no stamp between is a no-op that holds.
+    assert!(replay.restore_from(&prior));
 }

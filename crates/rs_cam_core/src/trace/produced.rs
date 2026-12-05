@@ -104,6 +104,75 @@ pub struct Produced {
     /// case, the margins and the two clip results. Empty for every other
     /// toolpath.
     pub region_openings: Vec<crate::adaptive3d::RegionOpening>,
+    /// G-LIVELINK: the moves of the accepted LIFTED links that the link
+    /// kernel let leave the op's territory
+    /// ([`crate::finish::surface_link::RelinkParams::airborne_links_may_leave_territory`]).
+    /// The boundary clip keeps such a move whole. Empty for every other
+    /// toolpath. See [`AirborneLinks`].
+    pub airborne_links: AirborneLinks,
+}
+
+/// G-LIVELINK: the moves of the accepted lifted links of a toolpath, each
+/// keyed by its exact start and end point.
+///
+/// The link kernel ([`crate::finish::surface_link::relink_fragments`])
+/// records a move here when the move is part of a link that took the
+/// lifted arm (the link clears its ceiling along the whole hop), the op lets
+/// such a link leave its territory, and the move travels in XY. The
+/// vertical legs are not recorded: the clip judges them by their XY, which
+/// is a cut position.
+///
+/// The key is the exact pair of points, so a later stage that moves a
+/// point (an arc fit that joins two chords, an entry that rebuilds a
+/// descent) makes the key miss. A miss gives the old clip, which is the
+/// safe side.
+#[derive(Debug, Clone, Default)]
+pub struct AirborneLinks {
+    segments: Vec<[P3; 2]>,
+}
+
+impl AirborneLinks {
+    /// Record the move from `start` to `end`.
+    pub(crate) fn record(&mut self, start: P3, end: P3) {
+        self.segments.push([start, end]);
+    }
+
+    /// Add every move of `other`.
+    pub(crate) fn absorb(&mut self, other: Self) {
+        self.segments.extend(other.segments);
+    }
+
+    /// How many moves are recorded.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.segments.len()
+    }
+
+    /// True when no move is recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
+
+    /// The exact keys of the recorded moves, for a lookup.
+    pub(crate) fn keys(&self) -> std::collections::HashSet<[u64; 6]> {
+        self.segments
+            .iter()
+            .map(|[a, b]| Self::key(*a, *b))
+            .collect()
+    }
+
+    /// The exact key of the move from `start` to `end`.
+    pub(crate) fn key(start: P3, end: P3) -> [u64; 6] {
+        [
+            start.x.to_bits(),
+            start.y.to_bits(),
+            start.z.to_bits(),
+            end.x.to_bits(),
+            end.y.to_bits(),
+            end.z.to_bits(),
+        ]
+    }
 }
 
 impl Produced {
@@ -131,6 +200,7 @@ impl Produced {
     ///   feed do not.
     /// - `region_openings`: each level Z shifts by `shift.z`; the margins,
     ///   the areas and the decisions do not.
+    /// - `airborne_links`: both points of each recorded move shift.
     #[must_use]
     pub fn translated(&self, shift: P3) -> Self {
         let Self {
@@ -144,6 +214,7 @@ impl Produced {
             helix_core_fallbacks,
             entries,
             region_openings,
+            airborne_links,
         } = self;
 
         let planner_engagement = planner_engagement
@@ -236,6 +307,24 @@ impl Produced {
             })
             .collect();
 
+        // G-LIVELINK: both points of each link move shift as the moves do
+        // (`AnnotatedToolpath::translated` adds the shift per axis), so a
+        // key still meets its move.
+        let shift_point = |p: P3| {
+            let mut q = p;
+            q.x += shift.x;
+            q.y += shift.y;
+            q.z += shift.z;
+            q
+        };
+        let airborne_links = AirborneLinks {
+            segments: airborne_links
+                .segments
+                .iter()
+                .map(|[a, b]| [shift_point(*a), shift_point(*b)])
+                .collect(),
+        };
+
         Self {
             planner_engagement,
             rest_grid,
@@ -247,6 +336,7 @@ impl Produced {
             helix_core_fallbacks,
             entries,
             region_openings,
+            airborne_links,
         }
     }
 }
