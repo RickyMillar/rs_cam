@@ -449,6 +449,25 @@ fn draw_advanced_body(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
              coarsest tool's ENVELOPE radius is what that band is worth.",
         );
     });
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Fill holes under").small());
+        let drag = ui.add(
+            egui::DragValue::new(&mut planner.fill_holes_below_mm2)
+                .suffix(" mm²")
+                .speed(50.0)
+                .range(0.0..=100_000.0),
+        );
+        if drag.changed() {
+            planner.mark_island_dial_dirty();
+        }
+        drag.on_hover_text(
+            "A hole in a fine-tier island that is smaller than this area, and closed on \
+             every side by the island, joins the island. Few holes give long rings with few \
+             retracts. Too large a value joins separate areas into one region. 0 fills \
+             nothing.",
+        );
+    });
 }
 
 /// Everything one optional override dial needs except its value — a struct

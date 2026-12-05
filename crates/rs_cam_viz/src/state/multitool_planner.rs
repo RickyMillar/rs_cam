@@ -157,6 +157,9 @@ pub struct MultitoolPlannerState {
     pub min_region_area_mm2: Option<f64>,
     pub max_regions_per_tier: usize,
     pub rim_erosion_mm: f64,
+    /// Mirrors `TierIslandParams::fill_holes_below_mm2` (mm²). Seeded from
+    /// the plan default.
+    pub fill_holes_below_mm2: f64,
     pub treatment: ResidualTreatment,
     /// Tier 0 skips the fine tiers' owned islands instead of sweeping the
     /// whole board. Mirrors `MultitoolPlanSpec::coarse_skips_fine_islands`
@@ -216,6 +219,7 @@ impl MultitoolPlannerState {
             min_region_area_mm2: defaults.islands.min_region_area_mm2,
             max_regions_per_tier: defaults.islands.max_regions_per_tier,
             rim_erosion_mm: defaults.islands.rim_erosion_mm,
+            fill_holes_below_mm2: defaults.islands.fill_holes_below_mm2,
             treatment: defaults.treatment,
             coarse_skips_fine_islands: defaults.coarse_skips_fine_islands,
             monotone_cell_decomposition: defaults.monotone_cell_decomposition,
@@ -332,8 +336,7 @@ impl MultitoolPlannerState {
                 // The dialog carries no raise dial: the core default is in
                 // force (tiered-finish plan F1: 0 since 2026-10-01).
                 max_close_raises: TierIslandParams::default().max_close_raises,
-                // No hole-fill dial in the dialog yet: the core default (off).
-                fill_holes_below_mm2: TierIslandParams::default().fill_holes_below_mm2,
+                fill_holes_below_mm2: self.fill_holes_below_mm2.max(0.0),
             },
             cusp_height_mm: self.cusp_height_mm,
             coarse_skips_fine_islands: self.coarse_skips_fine_islands,
@@ -427,6 +430,7 @@ mod tests {
         s.margin_mm = 0.9;
         s.max_regions_per_tier = 11;
         s.rim_erosion_mm = 3.0;
+        s.fill_holes_below_mm2 = 900.0;
         s.treatment = ResidualTreatment::Raw;
         s.coarse_skips_fine_islands = true;
         s.monotone_cell_decomposition = true;
@@ -451,6 +455,7 @@ mod tests {
         assert!((spec.islands.overlap_mm - 1.25).abs() < 1e-12);
         assert_eq!(spec.islands.max_regions_per_tier, 11);
         assert!((spec.islands.rim_erosion_mm - 3.0).abs() < 1e-12);
+        assert!((spec.islands.fill_holes_below_mm2 - 900.0).abs() < 1e-12);
         assert!(spec.coarse_skips_fine_islands);
         assert!(
             spec.monotone_cell_decomposition,

@@ -744,7 +744,10 @@ impl RsCamApp {
         // The remaining fields (raw close radius / min island area, rim
         // erosion) stay at their core derivation; `coarseness` is the one
         // knob the operator turns and it scales both.
-        let island_defaults = rs_cam_core::maps::tier_islands::TierIslandParams::default();
+        // The PLAN's island defaults (they carry the plan's hole fill), not
+        // the bare `TierIslandParams` ones.
+        let plan_defaults = rs_cam_core::session::MultitoolPlanSpec::default();
+        let island_defaults = plan_defaults.islands;
         let islands = rs_cam_core::maps::tier_islands::TierIslandParams {
             coarseness: dials.coarseness.unwrap_or(island_defaults.coarseness),
             overlap_mm: dials.overlap_mm.unwrap_or(island_defaults.overlap_mm),
@@ -756,7 +759,6 @@ impl RsCamApp {
 
         // Unset dials fall back to the CORE's own defaults, never to numbers
         // copied here: a second copy is a second thing to drift.
-        let plan_defaults = rs_cam_core::session::MultitoolPlanSpec::default();
         Ok(rs_cam_core::session::MultitoolPlanSpec {
             setup_index,
             model_id,
@@ -768,14 +770,10 @@ impl RsCamApp {
             tolerance_mm: dials.tolerance_mm.unwrap_or(plan_defaults.tolerance_mm),
             margin_mm: dials.margin_mm.unwrap_or(plan_defaults.margin_mm),
             cusp_height_mm: dials.cusp_height_mm.unwrap_or(plan_defaults.cusp_height_mm),
-            // B1 decision, not a dial: the raw drop-cutter residual is a
-            // tool-CENTRE difference biased by R*(sec theta - 1), so a slope
-            // both tools machine perfectly still reads as fine-tier
-            // territory. Measured on wanaka200: raw claimed 71.6% of the
-            // board for the fine tiers, compensated 22.0% — within 3% of the
-            // stock-referenced truth. Stated here rather than inherited so a
-            // change to the core default cannot silently move this surface.
-            treatment: rs_cam_core::maps::tier_map::ResidualTreatment::SlopeCompensated,
+            // Not a dial: the core plan default (`Raw` since 2026-12-06; the
+            // field doc of `MultitoolPlanSpec::treatment` gives the
+            // measurement). The GUI dialog seeds from the same default.
+            treatment: plan_defaults.treatment,
             islands,
             coarse_skips_fine_islands: dials
                 .coarse_skips_fine_islands

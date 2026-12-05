@@ -111,6 +111,24 @@ pub const DEFAULT_PLAN_MARGIN_MM: f64 = 0.5;
 /// number the C2 keeper and the T4 two-tier probe were both measured at.
 pub const DEFAULT_PLAN_CUSP_HEIGHT_MM: f64 = 0.03;
 
+/// Default hole-fill limit (mm²) of the plan's island conditioning
+/// ([`TierIslandParams::fill_holes_below_mm2`]). Measured on the wanaka front
+/// relief (`planning/multitool_2026-11-26/FINDINGS.md`, addenda 2026-12-05 and
+/// 2026-12-06): with no fill the R1 tier was one island with 2 263 holes and
+/// its rings ran 112 min; at 6 400 mm² they ran 52 min (raw treatment). At
+/// 25 600 mm² the sea and the land closed into one region, which is why the
+/// default stops one step below it.
+pub const DEFAULT_PLAN_FILL_HOLES_MM2: f64 = 6_400.0;
+
+/// The ring-to-ring link cap (mm) of a per-island scallop tier. The link
+/// kernel (G-LIVELINK) takes a lifted link over machined ground at
+/// [`crate::toolpath::MACHINED_GROUND_CLEARANCE_MM`], so a long link is cheap.
+/// Measured on the wanaka front relief (`planning/multitool_2026-11-26/
+/// FINDINGS.md`): the valley rings took 690 min with lead arcs and a 3 mm
+/// cap, 251 min with no lead arcs and a 40 mm cap, and 112 min with the
+/// G-LIVELINK kernel too, all before the hole fill.
+pub const TIER_SCALLOP_HOOKUP_MM: f64 = 40.0;
+
 /// The stepover that leaves cusp height `cusp_height_mm` between adjacent
 /// passes of a ball of tip radius `cusp_radius_mm`:
 /// `s = 2·√(2·R·h − h²)`.
@@ -156,10 +174,15 @@ pub struct MultitoolPlanSpec {
     pub tolerance_mm: f64,
     /// Grid padding (mm) beyond the finest tool's envelope.
     pub margin_mm: f64,
-    /// How the raw residual is treated. `SlopeCompensated` is the B1
-    /// decision (`ORCHESTRATION_PLAN.md` §6): on the wanaka A/B the raw
-    /// treatment gave the fine tier 71.6% of the board and the compensated
-    /// one 22.0%, within 3% of the stock-referenced truth.
+    /// How the raw residual is treated. Default `Raw` since 2026-12-06
+    /// (operator go-ahead): on the wanaka front relief `SlopeCompensated`
+    /// read the big ball's residual on steep ground as small and gave two
+    /// land areas to it; with `Raw` the R1 tier covered them, 52 min and
+    /// 8.1 % over 0.1 mm against 59 min and 13 %
+    /// (`planning/multitool_2026-11-26/FINDINGS.md`, addendum 2026-12-06).
+    /// The earlier B1 decision (`ORCHESTRATION_PLAN.md` §6) chose
+    /// `SlopeCompensated` on a measure of territory share, not of the
+    /// finished surface.
     pub treatment: ResidualTreatment,
     /// Island close / min-area / overlap / cap dials.
     pub islands: TierIslandParams,
@@ -230,9 +253,12 @@ impl Default for MultitoolPlanSpec {
             cell_mm: DEFAULT_PLAN_CELL_MM,
             tolerance_mm: DEFAULT_PLAN_TOLERANCE_MM,
             margin_mm: DEFAULT_PLAN_MARGIN_MM,
-            // B1 decision — see the field doc.
-            treatment: ResidualTreatment::SlopeCompensated,
-            islands: TierIslandParams::default(),
+            // See the field doc (2026-12-06).
+            treatment: ResidualTreatment::Raw,
+            islands: TierIslandParams {
+                fill_holes_below_mm2: DEFAULT_PLAN_FILL_HOLES_MM2,
+                ..TierIslandParams::default()
+            },
             cusp_height_mm: DEFAULT_PLAN_CUSP_HEIGHT_MM,
             coarse_skips_fine_islands: false,
             // ON since 2026-09-01 (C4 ruling) — the planner follows the op
@@ -485,7 +511,11 @@ impl ProjectSession {
         };
         // G6 ramp: the tier's own dressups, so Suggest reads the entry the
         // tier ships ("entry off" on a finish tier, not "entry unknown").
-        let dressups = plan_tier_dressups(dressup_op, spec.cusp_height_mm);
+        let dressups = plan_tier_dressups(
+            dressup_op,
+            spec.cusp_height_mm,
+            tier_is_per_island(tier, spec),
+        );
         let feeds_provenance = self.suggest_feeds_for(&mut operation, tool, spec, &dressups);
         let strategy_tag = match strategy {
             TierStrategy::UnifiedFinish => "",
@@ -938,12 +968,21 @@ pub fn tier_arc_tolerance_mm(cusp_height_mm: f64) -> Option<f64> {
 /// ([`DressupConfig::for_op`]), then the arc-fit tolerance
 /// [`tier_arc_tolerance_mm`] when the type fits arcs.
 ///
+/// A per-island tier ([`tier_is_per_island`]) carries no lead arcs: a lead
+/// arc forces a retract at each run end and runs at the plunge feed, and the
+/// link kernel joins the runs on the surface instead. Measured on the wanaka
+/// valley rings (`planning/multitool_2026-11-26/FINDINGS.md`): the lead arcs
+/// copied from the job's finish op took the pass to 690 min.
+///
 /// Only planner tier ops read this. A Finish op the operator adds keeps the
 /// role's [`crate::compute::config::ArcFitParams`] default (0.05 mm): the
 /// tier op is the one whose cusp target the planner knows. With a cusp
 /// height that gives no tolerance, the tier fits no arcs.
-fn plan_tier_dressups(op: OperationType, cusp_height_mm: f64) -> DressupConfig {
+fn plan_tier_dressups(op: OperationType, cusp_height_mm: f64, per_island: bool) -> DressupConfig {
     let mut dressups = DressupConfig::for_op(op);
+    if per_island {
+        dressups.lead_in_out = None;
+    }
     dressups.arc_fitting = dressups.arc_fitting.and_then(|_role_default| {
         tier_arc_tolerance_mm(cusp_height_mm).map(|tolerance| ArcFitParams { tolerance })
     });
@@ -988,11 +1027,18 @@ fn plan_tier_operation(
                 // T3b): 929 → 613 retracts over 484 rings (2.04 → 1.02 per
                 // ring), pair time −15 %, entry_load CRITICAL → caution.
                 //
-                // `intra_pass_hookup_mm` is deliberately NOT set here: the
-                // type default is already 3.0 mm, the value the T3b run
-                // measured, and `..defaults` carries it. Raising it to 6.0
-                // (T3c) joined only 46 more ring pairs.
+                // A per-island tier takes the long link cap
+                // [`TIER_SCALLOP_HOOKUP_MM`]: since G-LIVELINK a link over
+                // machined ground lifts 0.5 mm, not to the safe height, so a
+                // long link is cheap. (Before G-LIVELINK, T3c measured 6 mm
+                // against 3 mm and joined only 46 more ring pairs.) A
+                // whole-board tier keeps the type default.
                 continuous: !tier_is_per_island(tier, spec),
+                intra_pass_hookup_mm: if tier_is_per_island(tier, spec) {
+                    TIER_SCALLOP_HOOKUP_MM
+                } else {
+                    defaults.intra_pass_hookup_mm
+                },
                 slope_from: 0.0,
                 slope_to: 90.0,
                 stock_to_leave: 0.0,
@@ -1877,5 +1923,46 @@ mod tests {
         };
         assert!(!cfg.continuous);
         assert!(cfg.intra_pass_hookup_mm >= 3.0);
+    }
+
+    /// The plan defaults of 2026-12-06 (operator go-ahead): raw treatment,
+    /// a hole fill, and on a per-island tier no lead arcs and the long
+    /// scallop link cap. The whole-board tier keeps its own defaults.
+    #[test]
+    fn the_plan_defaults_are_raw_with_a_hole_fill_and_cheap_links_g_plandefaults() {
+        let spec = MultitoolPlanSpec::default();
+        assert_eq!(spec.treatment, ResidualTreatment::Raw);
+        assert!((spec.islands.fill_holes_below_mm2 - DEFAULT_PLAN_FILL_HOLES_MM2).abs() < 1e-9);
+
+        let OperationConfig::Scallop(fine) =
+            plan_tier_operation(1, 1.0, &spec, TierStrategy::Scallop)
+        else {
+            panic!("a scallop strategy emits a scallop op");
+        };
+        assert!((fine.intra_pass_hookup_mm - TIER_SCALLOP_HOOKUP_MM).abs() < 1e-9);
+        let OperationConfig::Scallop(whole) =
+            plan_tier_operation(0, 3.0, &spec, TierStrategy::Scallop)
+        else {
+            panic!("a scallop strategy emits a scallop op");
+        };
+        assert!(
+            (whole.intra_pass_hookup_mm
+                - crate::compute::operation_configs::ScallopConfig::default().intra_pass_hookup_mm)
+                .abs()
+                < 1e-9
+        );
+
+        for op in [OperationType::Scallop, OperationType::UnifiedFinish] {
+            assert!(
+                plan_tier_dressups(op, spec.cusp_height_mm, true)
+                    .lead_in_out
+                    .is_none()
+            );
+            assert_eq!(
+                plan_tier_dressups(op, spec.cusp_height_mm, false).lead_in_out,
+                DressupConfig::for_op(op).lead_in_out,
+                "the whole-board tier keeps the op type's lead arcs"
+            );
+        }
     }
 }
