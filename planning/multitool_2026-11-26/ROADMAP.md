@@ -112,6 +112,16 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
 
 4. **Finish preparation op.** Design in section 5. Write the design for the operator's
    approval before code. Measure first how many levels this job needs.
+   - **Step 0, a prototype with job edits only (hours, not days; do this first).** Each
+     toolpath has `rest_analysis` (`enabled`, `cell_mm`, `min_valley_depth`,
+     `region_margin_mm`). VERIFY first what it does (the lead believes it confines an op to
+     where stock stands above a depth on the remaining stock; not checked). If it does: in a
+     copy of the review job, put 2 or 3 copies of the R1 tier before the real R1 tier, each
+     with rest analysis on and `stock_to_leave` 1.5 / 1.0 / 0.5 mm (deepest first), same
+     tool (no tool change). Run the five acceptance tests below and look at the pictures.
+     This tells the operator whether the clean, low-link finish is real before the product
+     op is built. Full product op estimate: several days (most of it in the derived-op
+     lifecycle across session, project file, GUI and MCP).
 5. **6 mm rest before the big ball: REJECTED (measured 2026-12-07).** Variant
    `$S/deep/rest6.toml` (op 21, 6 mm 3D adaptive from remaining stock, confined to the
    planner tier-1 regions, before the big ball): 69.1 min at a500 (the tier-1 regions cover
