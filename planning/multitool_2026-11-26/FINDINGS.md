@@ -319,3 +319,12 @@ designed ~0.08 mm cusp; no spacing bug. Ridge height grows with slope (offset ri
 the cusp grows ~1/cos^2): over 0.1 mm 3.6 % on 0-10 deg, 9.7 % on 20-30 deg (planner R1). A finer big ball
 alone does not pay: an equal 0.05 cusp is better for less time. The big ball's peak cut (planner, after the
 18 mm rough at 4.17 mm steps) is ap 5.85 x ae 6.0 mm: a coarser rough makes these deeper.
+
+## Addendum 2026-12-06 (night 3): flush ride vs taut lift (operator: "following terrain in mountains is a lot of accel")
+
+Agent experiment (`$S/agent_flush/`, reverted): ride flush only where the hop's samples lie within X of the
+straight chord, else take the taut lift. On the planner R1 tier (cusp 0.05): 723 links; 31 flush (0.24 m,
+~0.1 min), 688 lifted taut strings (3.56 m, ~3.2 min at a500, about 4 % of the tier). All 31 flush rides are
+within 0.048 mm of a straight line (the flat Z 25.0 face): the material-top test already sends rough terrain
+to the taut lift. X = 0.2 and 0.05 gave byte-identical G-code. The big-ball tier is one continuous chain with
+no relink links. No change. Picture `side_view.png`. Open (minor): hull vertices are not rounded.
