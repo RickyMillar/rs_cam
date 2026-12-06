@@ -203,3 +203,19 @@ Simulation only, today's profile (the a500 times of this batch are not valid: th
 Open: small R1 fragments in the sea (probably raw-residual false positives, not checked); planner defaults
 (raw, a hole fill, no lead arcs, link reach 40 mm) need the operator's go-ahead; `ref_cache.npz` (25 MB)
 is not committed.
+
+## Addendum 2026-12-06 (later): the planner end to end (f15c18842 + be77472b6)
+
+GUI plan on the front setup: tools [7, 4], strategies [scallop, scallop], cusp 0.075 mm, every other dial at
+the plan default (cell 0.4, tolerance 0.05, overlap 2.0, raw, hole fill 6 400 mm², Suggest feeds). The two
+tiers were copied into the variant file (`$S/e2e/planner_tail.toml`) and run on the same runner:
+
+| | Hand (f6400raw) | Planner |
+|---|---|---|
+| Big ball | 32.5 min | 34.5 min |
+| R1 | 52.0 min, 157.5 m, 53 retracts, F3657 S24000 | 74.5 min, 176.0 m, 178 retracts, F2743 S18000 (Suggest) |
+| over 0.05 / 0.1 / 0.2 mm | 28.0 / 8.1 / 0.9 % | 21.9 / 6.2 / 0.7 % |
+
+Most of the gap is the Suggest feed; the tighter tier tolerance (0.05 against 0.075) adds 18.5 m and the
+better surface. Found and fixed: a re-plan put the chain after "Outline profile with tabs" (be77472b6).
+Open: the planner's feed source (Suggest vs the job's finish op) is an operator decision.
