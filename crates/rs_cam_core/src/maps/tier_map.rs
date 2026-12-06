@@ -58,6 +58,9 @@
 //! this board already OOMs simulation at 0.1 mm cells. At 0.3 mm over wanaka
 //! (473 k cells) the map is **2.4 MB**; the same grid as five cached
 //! per-tool `FinishSurface`s would be 463 MB.
+//! [`ResidualTreatment::Formed`] is the exception: it holds one `f64` tip
+//! plane per ladder tool during the walk (`8·n` B/cell) and releases them
+//! before the map returns.
 //!
 //! # What this module deliberately does NOT do
 //!
@@ -192,7 +195,7 @@ pub fn reset_drop_call_count() {
 /// the same mesh, ladder and grid are different answers, and a memo that
 /// could not tell them apart would serve one for the other.
 ///
-/// Both variants are payload-free on purpose: every dial they could carry
+/// Every variant is payload-free on purpose: every dial they could carry
 /// would have to be `to_bits`-keyed in [`crate::maps::tier_map_cache`], and a
 /// discriminant cannot be got wrong. The compensation cap is therefore a
 /// module constant ([`MAX_COMPENSATED_SLOPE_DEG`]), not a field.
@@ -223,6 +226,22 @@ pub enum ResidualTreatment {
     /// On a plane of any slope inside the cap this reads ~0 for every ladder
     /// tool, so the plane is claimed by the coarsest — which is the point.
     SlopeCompensated,
+    /// `formed_k − formed_finest`: the difference of the two FORMED surfaces,
+    /// not of the two tip planes (G-FORMED). The formed surface is the
+    /// surface a tool leaves when it visits every grid cell:
+    ///
+    /// ```text
+    /// formed_k(p) = min over cells c, |p − c| ≤ radius_k, of tip_k(c) + h_k(|p − c|)
+    /// ```
+    ///
+    /// `tip_k` is the drop-cutter tip plane and `h_k` is
+    /// [`MillingCutter::height_at_radius`], so a flat, bull nose or tapered
+    /// ball uses its own profile. It is the grey closing that
+    /// `planning/multitool_2026-11-26/census.py` uses as the reference. It
+    /// has no slope bias: on a plane every tool forms the plane. It costs
+    /// one full drop plane per ladder tool and a profile min-filter; read
+    /// `formed_walk` for the cost and the grid error.
+    Formed,
 }
 
 /// Slope (degrees from horizontal) above which
@@ -926,13 +945,216 @@ fn compensated_walk(
     Ok((labels, finest_z))
 }
 
+/// One tap of a profile kernel: the grid offset `(rows, cols)` from the
+/// evaluated cell and the tool profile height `h(d)` at that distance.
+struct KernelTap {
+    rows: isize,
+    cols: isize,
+    height_mm: f64,
+}
+
+/// The taps of `cutter`'s profile on a grid of pitch `cell_mm`: every offset
+/// whose distance is inside the cutter radius, with the height from
+/// [`MillingCutter::height_at_radius`]. The cutter radius bounds the window.
+fn profile_kernel(cutter: &dyn MillingCutter, cell_mm: f64) -> Vec<KernelTap> {
+    let radius_mm = cutter.radius();
+    let reach = (radius_mm / cell_mm).floor();
+    if !reach.is_finite() || reach < 0.0 {
+        return vec![KernelTap {
+            rows: 0,
+            cols: 0,
+            height_mm: 0.0,
+        }];
+    }
+    let reach = reach as isize;
+    let mut taps = Vec::new();
+    for rows in -reach..=reach {
+        for cols in -reach..=reach {
+            let d_mm = ((rows * rows + cols * cols) as f64).sqrt() * cell_mm;
+            if d_mm > radius_mm {
+                continue;
+            }
+            if let Some(height_mm) = cutter.height_at_radius(d_mm)
+                && height_mm.is_finite()
+            {
+                taps.push(KernelTap {
+                    rows,
+                    cols,
+                    height_mm,
+                });
+            }
+        }
+    }
+    taps
+}
+
+/// The formed surface at `(row, col)`: the lowest tool surface over the
+/// cell, for the tool at every grid position in the kernel window. A `NaN`
+/// tip (no contact there) leaves the window. `+∞` means no position is
+/// usable.
+fn formed_at(tips: &[f64], grid: &GridSpec, row: usize, col: usize, taps: &[KernelTap]) -> f64 {
+    let mut formed = f64::INFINITY;
+    for tap in taps {
+        let (Some(r), Some(c)) = (
+            row.checked_add_signed(tap.rows),
+            col.checked_add_signed(tap.cols),
+        ) else {
+            continue;
+        };
+        if r >= grid.ny || c >= grid.nx {
+            continue;
+        }
+        let Some(&tip) = tips.get(grid.index_of(r, c)) else {
+            continue;
+        };
+        // NaN fails this test, so an unreached position leaves the min.
+        let surface = tip + tap.height_mm;
+        if surface < formed {
+            formed = surface;
+        }
+    }
+    formed
+}
+
+/// [`ResidualTreatment::Formed`]: two passes over the same grid.
+///
+/// Pass 1 takes one index query per cell and drops every ladder tool on it,
+/// with no early stop. It keeps one tip plane per tool (`8·n` B/cell,
+/// released before the map returns), with `NaN` where the tool has no
+/// contact. A tool that hangs off the part rim still has a tip, and that tip
+/// still forms the rim, so the plane keeps it.
+///
+/// Pass 2 labels each owned cell. It computes `formed_finest`, then
+/// `formed_k` coarse first, and stops at the first tool that passes. The
+/// window of tool `k` is `(radius_k / cell)²` cells.
+///
+/// Limits of the grid form:
+///
+/// * The tool visits grid cells only. Between two positions the true
+///   contact point falls off the grid, so the formed value reads a little
+///   high: up to `cell² / (8·R)` along an axis and `cell² / (4·R)` on a
+///   diagonal, for a tip sphere of radius `R`. At cell 0.25 that is up to
+///   0.016 mm for R 1 and 0.031 mm for R 0.5. The error is largest for the
+///   finest tool, so it errs toward the COARSE tier.
+/// * The grid pad is the finest tool's envelope. A coarse tool position
+///   past the pad is not sampled, so the coarse formed surface reads high on
+///   the outer rim. That rim band already reads false-high (module doc).
+fn formed_walk(
+    mesh: &TriangleMesh,
+    index: &SpatialIndex,
+    ladder: &TierLadder<'_>,
+    params: &TierMapParams,
+    grid: &GridSpec,
+    cancel: &(dyn CancelCheck + Sync),
+) -> Result<(Vec<u8>, Vec<f32>), TierMapError> {
+    let tools = ladder.tools();
+    let tier_count = tools.len();
+    let Some(finest_slot) = tier_count.checked_sub(1) else {
+        return Ok((
+            vec![NO_TIER; grid.cell_count()],
+            vec![f32::NAN; grid.cell_count()],
+        ));
+    };
+
+    // Pass 1: per cell, `tier_count` entries of (tip z, cell is owned).
+    let tip_row = |row: usize| -> (Vec<(f64, bool)>, u64) {
+        let y = grid.y_of(row);
+        let mut drops = 0u64;
+        let mut cells = Vec::with_capacity(grid.nx * tier_count);
+        for col in 0..grid.nx {
+            let x = grid.x_of(col);
+            let candidates = index.query(x, y, ladder.max_envelope_radius_mm());
+            let mut finest_contacted = false;
+            let start = cells.len();
+            for (k, tool) in tools.iter().enumerate() {
+                let cl = drop_against_candidates(x, y, mesh, &candidates, *tool);
+                drops += 1;
+                if k == finest_slot {
+                    finest_contacted = cl.contacted;
+                }
+                cells.push((if cl.contacted { cl.z } else { f64::NAN }, false));
+            }
+            let owned = finest_contacted && point_is_over_mesh_xy(x, y, mesh, index);
+            if let Some(slots) = cells.get_mut(start..) {
+                for slot in slots {
+                    slot.1 = owned;
+                }
+            }
+        }
+        (cells, drops)
+    };
+    let entries = walk_rows(grid, cancel, Some(&DROP_CALLS), tip_row)?;
+
+    // Split into one contiguous plane per tool, so the kernel reads a plane
+    // with unit stride.
+    let mut planes: Vec<Vec<f64>> = (0..tier_count)
+        .map(|_| Vec::with_capacity(grid.cell_count()))
+        .collect();
+    let mut owned = Vec::with_capacity(grid.cell_count());
+    for cell in entries.chunks_exact(tier_count) {
+        for (plane, entry) in planes.iter_mut().zip(cell) {
+            plane.push(entry.0);
+        }
+        owned.push(cell.first().is_some_and(|entry| entry.1));
+    }
+    drop(entries);
+
+    let kernels: Vec<Vec<KernelTap>> = tools
+        .iter()
+        .map(|tool| profile_kernel(*tool, grid.cell_mm))
+        .collect();
+    let (Some(finest_plane), Some(finest_kernel)) =
+        (planes.get(finest_slot), kernels.get(finest_slot))
+    else {
+        return Ok((
+            vec![NO_TIER; grid.cell_count()],
+            vec![f32::NAN; grid.cell_count()],
+        ));
+    };
+
+    // Pass 2: the verdicts. No drops here; the cancel poll is per row.
+    let tier_row = |row: usize| -> (Vec<(u8, f32)>, u64) {
+        let cells = (0..grid.nx)
+            .map(|col| {
+                let cell = grid.index_of(row, col);
+                let tip_finest = finest_plane.get(cell).copied().unwrap_or(f64::NAN);
+                if !owned.get(cell).copied().unwrap_or(false) || !tip_finest.is_finite() {
+                    return (NO_TIER, f32::NAN);
+                }
+                let formed_finest = formed_at(finest_plane, grid, row, col, finest_kernel);
+                for k in 0..finest_slot {
+                    let (Some(plane), Some(kernel)) = (planes.get(k), kernels.get(k)) else {
+                        continue;
+                    };
+                    let formed_k = formed_at(plane, grid, row, col, kernel);
+                    if !formed_k.is_finite() {
+                        continue;
+                    }
+                    if formed_k - formed_finest <= params.tolerance_mm {
+                        return (u8::try_from(k).unwrap_or(NO_TIER), tip_finest as f32);
+                    }
+                }
+                (
+                    u8::try_from(finest_slot).unwrap_or(NO_TIER),
+                    tip_finest as f32,
+                )
+            })
+            .collect();
+        (cells, 0)
+    };
+    Ok(walk_rows(grid, cancel, Some(&DROP_CALLS), tier_row)?
+        .into_iter()
+        .unzip())
+}
+
 /// Walk the grid once and label every cell with the coarsest ladder tool that
 /// holds it.
 ///
 /// [`TierMapParams::treatment`] selects the walk: [`ResidualTreatment::Raw`]
 /// is single-pass, [`ResidualTreatment::SlopeCompensated`] is two-pass. Both
 /// produce the same shape of [`TierMap`] and take the same number of
-/// drop-cutter calls.
+/// drop-cutter calls. [`ResidualTreatment::Formed`] is two-pass too, and it
+/// drops every ladder tool on every cell.
 ///
 /// # Errors
 ///
@@ -951,6 +1173,7 @@ pub fn compute_tier_map(
         ResidualTreatment::SlopeCompensated => {
             compensated_walk(mesh, index, ladder, params, &grid, cancel)?
         }
+        ResidualTreatment::Formed => formed_walk(mesh, index, ladder, params, &grid, cancel)?,
     };
 
     Ok(TierMap {
