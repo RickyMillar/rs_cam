@@ -55,11 +55,18 @@ pub fn merge_linear_runs(annotated: AnnotatedToolpath, tolerance: f64) -> Transf
     // Barriers we must not merge across — same set arc-fit honours. A barrier
     // at index `b` sits before `moves[b]`; a run that included `b` would erase
     // the boundary between `b-1` and `b`.
-    let barriers: BTreeSet<usize> = if annotated.spans_valid {
+    let mut barriers: BTreeSet<usize> = if annotated.spans_valid {
         annotated.rapid_order_barriers().into_iter().collect()
     } else {
         BTreeSet::new()
     };
+    // G-LINKKEEP: a recorded lifted link stays whole (`join_barriers`).
+    barriers.extend(
+        annotated
+            .produced
+            .airborne_links
+            .join_barriers(&annotated.toolpath.moves),
+    );
 
     let AnnotatedToolpath {
         toolpath,
@@ -243,6 +250,46 @@ mod tests {
         // The retained endpoint must still be the true end of the run.
         let last = out.toolpath.moves.last().unwrap();
         assert!((last.target.x - 10.0).abs() < 1e-9);
+    }
+
+    /// G-LINKKEEP: a recorded lifted link keeps both end points through the
+    /// merge, so its record still matches downstream. The same collinear
+    /// run with no record merges.
+    #[test]
+    fn a_recorded_link_keeps_its_end_points_g_linkkeep() {
+        let build = || {
+            let mut tp = Toolpath::new();
+            tp.rapid_to(P3::new(0.0, 0.0, 0.0));
+            for k in 1..=6 {
+                tp.feed_to(P3::new(k as f64, 0.0, 0.0), 1000.0);
+            }
+            tp
+        };
+        let plain = without_provenance(merge_linear_runs(AnnotatedToolpath::new(build()), 0.05));
+        assert!(
+            cut_move_count(&plain.toolpath) < 6,
+            "no record: the run merges"
+        );
+
+        let tp = build();
+        let mut annotated = AnnotatedToolpath::new(tp);
+        // Record the move 2 -> 3 (index 3) as a lifted link.
+        annotated
+            .produced
+            .airborne_links
+            .record(P3::new(2.0, 0.0, 0.0), P3::new(3.0, 0.0, 0.0));
+        let out = without_provenance(merge_linear_runs(annotated, 0.05));
+        let keys = out.produced.airborne_links.keys();
+        let kept = out.toolpath.moves.windows(2).any(|w| {
+            keys.contains(&crate::trace::produced::AirborneLinks::key(
+                w[0].target,
+                w[1].target,
+            ))
+        });
+        assert!(
+            kept,
+            "the recorded link must survive the merge with its key"
+        );
     }
 
     /// A genuine corner is preserved — merging away the vertex would exceed

@@ -173,6 +173,31 @@ impl AirborneLinks {
             end.z.to_bits(),
         ]
     }
+
+    /// The barriers that keep every recorded move whole through a pass that
+    /// joins runs of moves (segment merge, arc fit): for each move `k` whose
+    /// `(moves[k - 1].target, moves[k].target)` is recorded, the barriers
+    /// `k` and `k + 1`. A barrier at `b` sits before `moves[b]`, so the
+    /// recorded move is a run of its own and keeps both end points. Without
+    /// them the merge dropped a link's taut-string vertices, the merged
+    /// chord had no key, and the boundary clip cut the link into retracts
+    /// (wanaka valley rings: 52 lifts where the kernel refused 5).
+    pub(crate) fn join_barriers(&self, moves: &[crate::toolpath::Move]) -> Vec<usize> {
+        if self.segments.is_empty() {
+            return Vec::new();
+        }
+        let keys = self.keys();
+        let mut out = Vec::new();
+        for (k, pair) in moves.windows(2).enumerate() {
+            if let [prev, cur] = pair
+                && keys.contains(&Self::key(prev.target, cur.target))
+            {
+                out.push(k + 1);
+                out.push(k + 2);
+            }
+        }
+        out
+    }
 }
 
 impl Produced {

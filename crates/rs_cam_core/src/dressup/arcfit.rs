@@ -110,7 +110,7 @@ pub(crate) fn fit_arcs_within(
     // `rapid_order_barriers()` — that set is also read by TSP reordering and
     // by `execute`'s barrier-count branch, and widening it there would be a
     // second, unruled output move.
-    let barriers: std::collections::BTreeSet<usize> = if annotated.spans_valid {
+    let mut barriers: std::collections::BTreeSet<usize> = if annotated.spans_valid {
         annotated
             .rapid_order_barriers()
             .into_iter()
@@ -125,6 +125,14 @@ pub(crate) fn fit_arcs_within(
     } else {
         std::collections::BTreeSet::new()
     };
+    // G-LINKKEEP: a recorded lifted link stays whole (`join_barriers`). These
+    // barriers hold with or without valid spans.
+    barriers.extend(
+        annotated
+            .produced
+            .airborne_links
+            .join_barriers(&annotated.toolpath.moves),
+    );
 
     let AnnotatedToolpath {
         toolpath,
@@ -202,11 +210,9 @@ pub(crate) fn fit_arcs_within(
         // "`run_end` is at most that barrier and every move in
         // `i..run_end` is eligible", which `extends_to` answers one index
         // at a time.
-        let barrier_cap = if spans_valid {
-            barriers.range((i + 1)..).next().copied()
-        } else {
-            None
-        };
+        // The set is empty with invalid spans unless it holds link
+        // barriers, so it is read in both cases.
+        let barrier_cap = barriers.range((i + 1)..).next().copied();
         let eligible = |k: usize| -> bool {
             #[cfg(test)]
             RUN_SCAN_READS.with(|c| c.set(c.get() + 1));
