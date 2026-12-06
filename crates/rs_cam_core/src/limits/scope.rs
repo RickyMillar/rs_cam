@@ -99,7 +99,9 @@ pub const fn scope(limit: LimitId, group: CutGroup) -> Scope {
         },
         // P29-7 7c: a chip rule reads the chip of the cut (a slot has the
         // largest chip share), so it is a limit of each cut.
-        LimitId::RubbingFloor | LimitId::VendorDepthTable => match group {
+        // The finish depth gap (2026-12-07): the depth ceiling that the
+        // vendor row prints is a limit of each cut too.
+        LimitId::RubbingFloor | LimitId::VendorDepthTable | LimitId::VendorAxial => match group {
             CutGroup::Body | CutGroup::Entry | CutGroup::Cleanup | CutGroup::Link => Scope::Judged,
             // EXEMPT(P28-20)
             CutGroup::Drill => Scope::NotJudged(NotJudged {
@@ -116,9 +118,7 @@ pub const fn scope(limit: LimitId, group: CutGroup) -> Scope {
             | CutGroup::Link
             | CutGroup::Drill => Scope::Judged,
         },
-        LimitId::FluteGuard | LimitId::CuttingLength | LimitId::VendorAxial => {
-            Scope::NotACutLimit(PlanReason::DepthOnly)
-        }
+        LimitId::FluteGuard | LimitId::CuttingLength => Scope::NotACutLimit(PlanReason::DepthOnly),
         LimitId::CornerCoverage
         | LimitId::ScallopDepth
         | LimitId::ToolDiameter

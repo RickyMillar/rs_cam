@@ -101,6 +101,11 @@ pub enum NoNumberReason {
     /// deflection up to `min(0.95 x stickout, flute)`), and no root lies in
     /// the span: the check does not judge the depth past it.
     PastTheSearchSpan,
+    /// Operator ruling 2026-12-07 (option A): the vendor row depth of a cut
+    /// whose depth the machine force budget sets. That cut keeps the force
+    /// budget as its depth bound; the vendor row depth judges only a cut
+    /// with no force-budget depth (a finish pass, row `P28-02`).
+    ForceBudgetSetsTheDepth,
     /// P29-11 11-3: a limit of each cut (the force budget, the deflection,
     /// the vendor depth table, the power, the chip band, the rubbing floor)
     /// against the stated point on a fixed axis or per point: its stated
@@ -233,6 +238,10 @@ pub fn basis_of_bound(source: &BoundSource) -> Basis {
             law: DRILL_ENVELOPE_LAW,
             from: Vec::new(),
         },
+        // The finish depth gap (2026-12-07): the printed vendor row depth.
+        BoundSource::VendorDepth { row, .. } => {
+            Basis::Printed(crate::feeds::sourced::RowRef(row.clone()))
+        }
         // Check 2a: the floor of the rubbing gate; the law does not gate.
         BoundSource::RubbingFloor { .. } => Basis::Derived {
             law: RUBBING_SAMPLE_FLOOR_LAW,

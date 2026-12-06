@@ -1159,6 +1159,10 @@ fn claim_7c_a_deflection_with_no_chip_or_past_its_span_has_no_number_review_f5()
         material: &material,
         bound: 50.0,
     };
+    let pocket = OperationConfig::new_default(OperationType::Pocket);
+    let facts = pocket
+        .cuts(&ConfiguredEntry::registry_default(&pocket))
+        .body_facts();
     let cut = |width_mm, chip_mm| PlannedCut {
         kind: CutKind::Body,
         group: CutGroup::Body,
@@ -1167,6 +1171,7 @@ fn claim_7c_a_deflection_with_no_chip_or_past_its_span_has_no_number_review_f5()
         chip_mm,
         stored_chip: None,
         presence: Presence::Always,
+        facts,
     };
     assert_eq!(
         DeflectionPlanned::judge(&cut(Ok(2.0), Err(PlannedNoNumber::NoBodyChip)), &env),

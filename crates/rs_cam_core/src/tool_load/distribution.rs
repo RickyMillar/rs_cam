@@ -150,7 +150,8 @@ impl DistributionMetric {
                 | CriterionKind::DrillChipWelding
                 | CriterionKind::DrillPeckAdequacy
                 | CriterionKind::DrillPlungeFeed
-                | CriterionKind::RubbingFloor => MetricText {
+                | CriterionKind::RubbingFloor
+                | CriterionKind::VendorDepth => MetricText {
                     title: kind.label(),
                     unit: kind.unit(),
                     scale: 1.0,
@@ -611,7 +612,9 @@ fn criterion_status(
         | CriterionKind::DrillPeckAdequacy
         | CriterionKind::DrillPlungeFeed
         // Check 2a: report-only, no card.
-        | CriterionKind::RubbingFloor => None,
+        | CriterionKind::RubbingFloor
+        // The vendor row depth: a row in "Other limits", no card.
+        | CriterionKind::VendorDepth => None,
     }
 }
 
@@ -804,7 +807,8 @@ pub fn gate_population(
             | CriterionKind::DrillChipWelding
             | CriterionKind::DrillPeckAdequacy
             | CriterionKind::DrillPlungeFeed
-            | CriterionKind::RubbingFloor,
+            | CriterionKind::RubbingFloor
+            | CriterionKind::VendorDepth,
         ) => Vec::new(),
     }
 }

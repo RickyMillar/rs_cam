@@ -124,6 +124,14 @@ diag_ids! {
     /// machine profile). Its own id, so a reader of ids alone never reads
     /// "within" for a gate that measured nothing (EVIDENCE 5.1-14).
     pub const LOAD_DEPTH_UNMODELED: &str = "load.depth.unmodeled" => warn(Danger::Tool);
+    /// The finish depth gap (2026-12-07): the measured depth is past the
+    /// depth that the vendor row prints for the tool
+    /// (`tool_load::vendor_depth`). The bound is printed, so the export
+    /// warns. On a finish pass it means the pass met stock an earlier pass
+    /// left.
+    pub const LOAD_VENDOR_DEPTH_EXCEEDS: &str = "load.vendor_depth.exceeds" => warn(Danger::Tool);
+    /// The measured depth is inside the depth that the vendor row prints.
+    pub const LOAD_VENDOR_DEPTH_WITHIN: &str = "load.vendor_depth.within" => INFO;
     /// S6 (stock changes, "cut as"): samples of an added material with
     /// `CutAs::OwnMaterial` and no force data. The gates do not judge them;
     /// the finding counts and names them per material.

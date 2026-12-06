@@ -196,6 +196,9 @@ fn verdict_for(t: &SimulationCutTrace) -> ToolpathLoadVerdict {
         rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
             reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
         },
+        vendor_depth: rs_cam_core::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     }
 }
 
@@ -575,6 +578,9 @@ fn the_drill_criteria_and_diagnostics_carry_the_hole_population() {
         material_split: None,
         cut_force: None,
         rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
+        vendor_depth: rs_cam_core::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
             reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
         },
     };

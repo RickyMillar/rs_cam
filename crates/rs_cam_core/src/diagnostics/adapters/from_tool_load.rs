@@ -74,6 +74,9 @@ pub fn diagnostics_from_load_verdict(verdict: &ToolpathLoadVerdict) -> Vec<Diagn
         if let Some(d) = depth_to_diagnostic(verdict.toolpath_id, &verdict.depth) {
             out.push(d);
         }
+        if let Some(d) = vendor_depth_to_diagnostic(verdict.toolpath_id, &verdict.vendor_depth) {
+            out.push(d);
+        }
     }
 
     if let Some(drill) = verdict.drill_gates.as_ref() {
@@ -135,6 +138,15 @@ fn group_diagnostics(verdict: &ToolpathLoadVerdict) -> Vec<Diagnostic> {
         } = groups.depth.get(group)
             && v.is_exceeded()
             && let Some(d) = depth_to_diagnostic(tp_id, v)
+        {
+            rows.push((*samples, d));
+        }
+        if let GroupCell::Judged {
+            samples,
+            verdict: v,
+        } = groups.vendor_depth.get(group)
+            && v.is_exceeded()
+            && let Some(d) = vendor_depth_to_diagnostic(tp_id, v)
         {
             rows.push((*samples, d));
         }
@@ -873,6 +885,101 @@ fn depth_to_diagnostic(tp_id: ToolpathId, v: &DepthVerdict) -> Option<Diagnostic
             Vec::new,
         ),
     }
+}
+
+// ── vendor row depth ────────────────────────────────────────────────
+
+/// The vendor row depth (the finish depth gap, 2026-12-07).
+///
+/// - `Within` → `load.vendor_depth.within`, Info.
+/// - `Exceeds` → `load.vendor_depth.exceeds`. The bound is printed, so the
+///   export warns. On a finish pass (`CutPass::Finish`) the severity is
+///   `Critical`, the deflection gate's: the pass met stock an earlier pass
+///   left, and a finishing tool slots through it. On every other pass it is
+///   `Caution`, the force-budget depth's.
+/// - `Unmodeled` → no finding: the row shows the reason on every surface,
+///   and it is no operator prompt (`tool_load::vendor_depth`).
+fn vendor_depth_to_diagnostic(
+    tp_id: ToolpathId,
+    v: &crate::tool_load::vendor_depth::VendorDepthVerdict,
+) -> Option<Diagnostic> {
+    use crate::tool_load::vendor_depth::{CutPass, VendorDepthVerdict};
+    let (id, severity, peak_mm, ceiling, evidence, confidence, face) = match v {
+        VendorDepthVerdict::Within {
+            peak_mm,
+            ceiling,
+            evidence,
+            confidence,
+            ..
+        } => (
+            ids::LOAD_VENDOR_DEPTH_WITHIN,
+            Severity::Info,
+            *peak_mm,
+            ceiling,
+            evidence,
+            confidence,
+            None,
+        ),
+        VendorDepthVerdict::Exceeds {
+            peak_mm,
+            ceiling,
+            role,
+            evidence,
+            confidence,
+        } => (
+            ids::LOAD_VENDOR_DEPTH_EXCEEDS,
+            match role {
+                CutPass::Finish => Severity::Critical,
+                CutPass::Removal => Severity::Caution,
+            },
+            *peak_mm,
+            ceiling,
+            evidence,
+            confidence,
+            match role {
+                CutPass::Finish => Some(format!(
+                    "Finish cuts {peak_mm:.2} mm deep: stock left upstream"
+                )),
+                CutPass::Removal => None,
+            },
+        ),
+        VendorDepthVerdict::ForceBudgetCut | VendorDepthVerdict::Unmodeled { .. } => return None,
+    };
+    let face = face.unwrap_or_else(|| crate::diagnostics::presentation::face(id));
+    Some(Diagnostic {
+        id: DiagnosticId::from(id),
+        scope: Scope::Toolpath { id: tp_id },
+        category: Category::ToolLoad,
+        severity,
+        confidence: confidence_to_kind(confidence),
+        state: DiagnosticState::Current,
+        source: Source::ToolLoad,
+        face,
+        anchor: crate::diagnostics::presentation::anchor(id),
+        message: format!(
+            "{} (vendor row {}){}",
+            v.sentence(),
+            ceiling.row,
+            vacuity_clause(evidence)
+        ),
+        evidence: Some(DiagnosticEvidence::SampleRange {
+            toolpath_id: tp_id,
+            sample_start: evidence.sample_range.start,
+            sample_end: evidence.sample_range.end,
+            observed: peak_mm,
+            threshold: Some(ceiling.cap_mm),
+            unit: "mm".to_owned(),
+            locality: evidence
+                .locality
+                .clone()
+                .map(EvidenceLocality::new)
+                .unwrap_or_default(),
+        }),
+        fix: None,
+        supersedes: vec![],
+        group: None,
+        suppressed_diagnostics: vec![],
+    })
 }
 
 fn deflection_supersedes() -> Vec<DiagnosticId> {

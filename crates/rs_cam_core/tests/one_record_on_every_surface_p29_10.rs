@@ -228,8 +228,9 @@ fn check_row(name: &str, row: &CheckRow) {
         row.face()
     );
     // Claim 5. Review 2026-11-15 F2: only a row whose value reads the
-    // ramp's own depth states the worst case: the three depth ceilings and
-    // the power. A chip, rubbing-floor or vertical-rate row is exact.
+    // ramp's own depth states the worst case: the three depth ceilings, the
+    // vendor row depth (2026-12-07) and the power. A chip, rubbing-floor or
+    // vertical-rate row is exact.
     let worst = row.caveats().contains(&Caveat::WorstCase);
     let ramp_own = row.cut() == Some(CutKind::Entry(EntryKind::Ramp))
         && row.own_depth_mm().is_some()
@@ -238,6 +239,7 @@ fn check_row(name: &str, row: &CheckRow) {
             LimitId::ForceBudget
                 | LimitId::ToolDeflection
                 | LimitId::VendorDepthTable
+                | LimitId::VendorAxial
                 | LimitId::SpindlePower
         );
     assert_eq!(worst, ramp_own, "{name}: {}: worst case", row.face());
@@ -295,9 +297,14 @@ fn check_row(name: &str, row: &CheckRow) {
         row.subject(),
         Subject::Planned { .. } | Subject::StatedCut { .. }
     ) {
+        // The finish depth gap (2026-12-07): the vendor row depth is a
+        // value check that compares the depth of the cut.
         let depth_ceiling = matches!(
             c.limit,
-            LimitId::ForceBudget | LimitId::ToolDeflection | LimitId::VendorDepthTable
+            LimitId::ForceBudget
+                | LimitId::ToolDeflection
+                | LimitId::VendorDepthTable
+                | LimitId::VendorAxial
         );
         assert_eq!(
             row.compared() == Compared::Depth,
@@ -528,12 +535,13 @@ fn verdict_rows(name: &str, session: &ProjectSession) {
         .as_deref()
         .map_or(0, |s| s.own.len() * 4 + s.not_judged.len());
     let drill = verdict.drill_gates.as_ref().map_or(0, |_| 3);
-    // Five gates (chip, power, deflection, depth and, since check 2a of
-    // 2026-11-24, the rubbing floor) over every group, the gantry row, the
+    // Six gates (chip, power, deflection, depth, since check 2a of
+    // 2026-11-24 the rubbing floor, and since the finish depth gap of
+    // 2026-12-07 the vendor row depth) over every group, the gantry row, the
     // drill gates, the own materials.
     assert_eq!(
         rows.len(),
-        5 * CutGroup::ALL.len() + 1 + drill + own,
+        6 * CutGroup::ALL.len() + 1 + drill + own,
         "{name}: the row count"
     );
     let mut cells = BTreeSet::new();
@@ -818,6 +826,9 @@ fn claim_9_the_drill_feed_row_states_its_floor_as_a_floor() {
         rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
             reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
         },
+        vendor_depth: rs_cam_core::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     };
     let rows = limits::rows_of_verdict(&verdict);
     let feed = rows
@@ -1091,7 +1102,7 @@ fn claim_8_a_disabled_toolpath_and_a_drill_give_their_rows() {
     let rows = session.limit_rows(0, None).expect("the op").verdict();
     assert_eq!(
         rows.len(),
-        5 * CutGroup::ALL.len() + 1,
+        6 * CutGroup::ALL.len() + 1,
         "the no-simulation rows"
     );
     assert!(
@@ -1128,7 +1139,7 @@ fn claim_8_a_disabled_toolpath_and_a_drill_give_their_rows() {
         .verdict();
     assert_eq!(
         rows.len(),
-        5 * CutGroup::ALL.len() + 1 + 3,
+        6 * CutGroup::ALL.len() + 1 + 3,
         "the drill row count"
     );
     let drill: Vec<&CheckRow> = rows

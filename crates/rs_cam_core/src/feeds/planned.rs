@@ -137,6 +137,9 @@ pub struct PlannedCut {
     pub stored_chip: Option<StoredFeedChip>,
     /// Whether the plan always cuts it.
     pub presence: Presence,
+    /// The facts of the declared cut (the vendor row depth reads whether
+    /// the force budget sets its depth, `RigidityProfile::force_budget_of`).
+    pub facts: crate::limits::CutFacts,
 }
 
 /// One width column of the envelope plane: the width and the chip of the
@@ -608,6 +611,7 @@ impl DeclaredCuts {
             chip_mm,
             stored_chip,
             presence: cut.presence,
+            facts: cut.facts,
         }
     }
 }
@@ -1230,6 +1234,70 @@ impl PlannedLimit for RubbingFloorPlanned {
     }
 }
 
+/// What the vendor row depth reads beside the cut: the body depth at the
+/// judged point, the depth ceiling that the matched row prints for the
+/// tool (`cutter_constraints::vendor_ap_ceiling_mm`) and the machine
+/// rigidity (whether the force budget sets the depth of the cut).
+#[derive(Debug, Clone, Copy)]
+pub struct VendorDepthEnv {
+    /// The depth of a cut on the body plane (mm), or `None` with no depth.
+    pub body_depth_mm: Option<f64>,
+    /// The printed depth ceiling (mm).
+    pub ceiling_mm: f64,
+    /// The machine rigidity (`RigidityProfile::force_budget_of`).
+    pub rigidity: crate::machine::RigidityProfile,
+}
+
+/// The answer of [`VendorDepthPlanned`] for one cut.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VendorDepthReading {
+    /// The depth of the cut and the printed ceiling (mm).
+    Value { depth_mm: f64, ceiling_mm: f64 },
+    /// Operator ruling 2026-12-07 (option A): the force budget sets the
+    /// depth of this cut, so the vendor row depth does not judge it.
+    ForceBudgetSetsTheDepth,
+    /// The cut has no depth on the plane (a straight descent, or no body
+    /// depth).
+    NoDepth,
+}
+
+/// The finish depth gap (operator report 2026-12-07): the depth of each cut
+/// against the depth ceiling that the matched vendor row prints
+/// (`LimitId::VendorAxial`). A value check, never a ceiling of the plane:
+/// the drawn line stays the envelope's `LimitKind::VendorAxial` edge (row
+/// `P28-25`), so no proposal moves. A cut on the body plane reads the body
+/// depth, an entry its own depth; a straight descent has no depth on the
+/// plane. Operator ruling 2026-12-07 (option A): it judges only a cut that
+/// has no force-budget depth (a finish pass, row `P28-02`); a cut whose
+/// depth the force budget sets keeps that bound. After the simulation the
+/// gate `tool_load::vendor_depth` judges the removing samples of the same
+/// cuts against the same ceiling.
+pub struct VendorDepthPlanned;
+
+impl PlannedLimit for VendorDepthPlanned {
+    const LIMIT: LimitId = LimitId::VendorAxial;
+    type Env<'e> = VendorDepthEnv;
+    type Answer = VendorDepthReading;
+    fn judge(cut: &PlannedCut, env: &VendorDepthEnv) -> VendorDepthReading {
+        // EXEMPT(VD-ForceBudget)
+        if env.rigidity.force_budget_of(cut.facts).is_ok() {
+            return VendorDepthReading::ForceBudgetSetsTheDepth;
+        }
+        let depth = match cut.depth {
+            PlaneDepth::Body => env.body_depth_mm,
+            PlaneDepth::Own(own) => Some(own.mm),
+            PlaneDepth::Axial => None,
+        };
+        match depth.filter(|d| d.is_finite()) {
+            Some(depth_mm) => VendorDepthReading::Value {
+                depth_mm,
+                ceiling_mm: env.ceiling_mm,
+            },
+            None => VendorDepthReading::NoDepth,
+        }
+    }
+}
+
 /// A limit that draws a depth ceiling on the envelope plane (P29-7 7c).
 /// The declaration order is the draw order of the envelope's boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1290,6 +1358,9 @@ pub enum ValueCheck {
     /// Check 2b (2026-11-24): the axial chip of a cut against the G6 axial
     /// chip, a floor ([`PlungeChipPlanned`]).
     PlungeChip,
+    /// The finish depth gap (2026-12-07): the depth of a cut against the
+    /// depth ceiling of the vendor row ([`VendorDepthPlanned`]).
+    VendorDepth,
 }
 
 impl ValueCheck {
@@ -1302,11 +1373,12 @@ impl ValueCheck {
             Self::RubbingFloor => RubbingFloorPlanned::LIMIT,
             Self::VerticalRate => VerticalRatePlanned::LIMIT,
             Self::PlungeChip => PlungeChipPlanned::LIMIT,
+            Self::VendorDepth => VendorDepthPlanned::LIMIT,
         }
     }
 
-    /// Review 2026-11-15 F2: `false` for every value check: no check reads
-    /// the depth of the cut. The chip band reads the advance per tooth (the
+    /// Review 2026-11-15 F2: `false` for every value check but the vendor
+    /// row depth, which compares the depth of the cut. The chip band reads the advance per tooth (the
     /// stated feed over the speed and the flute count); the rubbing floor
     /// reads that advance and the engagement angle of the width (`fz sin
     /// psi`); the vertical rate reads the vertical feed of the entry rule
@@ -1320,6 +1392,7 @@ impl ValueCheck {
             | Self::RubbingFloor
             | Self::VerticalRate
             | Self::PlungeChip => false,
+            Self::VendorDepth => true,
         }
     }
 
@@ -1327,7 +1400,11 @@ impl ValueCheck {
     #[must_use]
     pub const fn unit(self) -> &'static str {
         match self {
-            Self::ChipMax | Self::ChipMin | Self::RubbingFloor | Self::PlungeChip => "mm",
+            Self::ChipMax
+            | Self::ChipMin
+            | Self::RubbingFloor
+            | Self::PlungeChip
+            | Self::VendorDepth => "mm",
             Self::VerticalRate => "mm/min",
         }
     }
@@ -1661,7 +1738,9 @@ pub const fn planned_limit_of(limit: LimitId) -> PlaneRole {
         LimitId::PlungeRate => PlaneRole::ValueCheck(ValueCheck::VerticalRate),
         // Check 2b (2026-11-24): the axial chip of each cut.
         LimitId::PlungeChip => PlaneRole::ValueCheck(ValueCheck::PlungeChip),
-        LimitId::FluteGuard | LimitId::CuttingLength | LimitId::VendorAxial => {
+        // The finish depth gap (2026-12-07): the vendor row depth of each cut.
+        LimitId::VendorAxial => PlaneRole::ValueCheck(ValueCheck::VendorDepth),
+        LimitId::FluteGuard | LimitId::CuttingLength => {
             PlaneRole::NotACutLimit(PlanReason::DepthOnly)
         }
         LimitId::CornerCoverage

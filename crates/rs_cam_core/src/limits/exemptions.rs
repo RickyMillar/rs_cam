@@ -123,7 +123,7 @@ const R2: ExemptionClass = ExemptionClass::Ruled {
 const NR: ExemptionClass = ExemptionClass::NeedsRuling;
 
 /// Every exemption from a limit today. See the module doc.
-pub static EXEMPTIONS: [Exemption; 36] = [
+pub static EXEMPTIONS: [Exemption; 37] = [
     // P28: the limit audit.
     Exemption {
         id: "P28-02",
@@ -276,12 +276,13 @@ pub static EXEMPTIONS: [Exemption; 36] = [
     },
     Exemption {
         id: "P28-20",
-        what: "the chip band, the rubbing floor and the vendor depth table",
+        what: "the chip band, the rubbing floor, the vendor depth table and the vendor row depth",
         limit: &[
             LimitId::ChipMax,
             LimitId::ChipMin,
             LimitId::RubbingFloor,
             LimitId::VendorDepthTable,
+            LimitId::VendorAxial,
         ],
         who: Who::Kind(DRILL),
         class: ExemptionClass::Physical(Geometry::NoRadialEngagement),
@@ -311,7 +312,7 @@ pub static EXEMPTIONS: [Exemption; 36] = [
     },
     Exemption {
         id: "P28-25",
-        what: "the vendor axial bound",
+        what: "the drawn vendor axial line (the rows of each cut judge every op)",
         limit: &[LimitId::VendorAxial],
         who: Who::Reader("ops whose axial envelope is NotApplied"),
         class: NR,
@@ -445,6 +446,27 @@ pub static EXEMPTIONS: [Exemption; 36] = [
             "src/limits/row.rs",
         ],
         closes_in: "stays, as P28-02",
+    },
+    // The finish depth gap (2026-12-07), operator ruling option A: the
+    // vendor row depth judges only a cut with no force-budget depth.
+    Exemption {
+        id: "VD-ForceBudget",
+        what: "the vendor row depth",
+        limit: &[LimitId::VendorAxial],
+        who: Who::Facts(
+            "a cut whose depth the machine force budget sets (roughing, slots, entries)",
+        ),
+        class: ExemptionClass::Ruled {
+            by: "operator, ruling on the finish depth gap (point 5, option A)",
+            date: "2026-12-07",
+            text: "judge the vendor depth only on cuts that have no force-budget depth limit",
+        },
+        where_: &[
+            "src/feeds/planned.rs",
+            "src/limits/row.rs",
+            "src/tool_load/vendor_depth.rs",
+        ],
+        closes_in: "stays, as a ruling",
     },
     // P29-11 section 13, ruling 1 (2026-11-14): commit 11-8 is not built in
     // P29, so the gap of the sample gates has a row of its own. Check 2a

@@ -68,6 +68,11 @@ pub fn of_criterion(status: &CriterionStatus<'_>) -> Check {
         (Some(_) | None, _) => None,
     };
     let state = match status.state {
+        // Operator ruling 2026-12-07 (option A): the vendor row depth of a
+        // cut whose depth the force budget sets.
+        LoadState::Within if bound.is_none() && status.kind == CriterionKind::VendorDepth => {
+            CheckState::NoNumber(NoNumberReason::ForceBudgetSetsTheDepth)
+        }
         // EXEMPT(S-NoBound)
         LoadState::Within if bound.is_none() => CheckState::NoNumber(NoNumberReason::NoBound),
         LoadState::Within => CheckState::Within,

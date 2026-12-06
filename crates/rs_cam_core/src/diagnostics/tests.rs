@@ -462,6 +462,9 @@ fn tool_load_adapter_drops_milling_na_on_drill_with_drill_gates() {
         rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
             reason: crate::tool_load::UnmodeledReason::SimulationRequired,
         },
+        vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+        },
     };
     let diags = adapters::from_tool_load::diagnostics_from_load_verdict(&verdict);
     assert_eq!(diags.len(), 3, "drill gates only, no milling N/A noise");
@@ -526,6 +529,9 @@ fn tool_load_adapter_emits_chipload_exceeds_with_evidence() {
         rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
             reason: crate::tool_load::UnmodeledReason::SimulationRequired,
         },
+        vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+        },
     };
     let diags = adapters::from_tool_load::diagnostics_from_load_verdict(&verdict);
     let chip = diags
@@ -576,6 +582,9 @@ fn tool_load_adapter_marks_stale_simulation_as_stale_evidence_state() {
         rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
             reason: crate::tool_load::UnmodeledReason::SimulationRequired,
         },
+        vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+        },
     };
     let diags = adapters::from_tool_load::diagnostics_from_load_verdict(&verdict);
     assert!(!diags.is_empty());
@@ -622,6 +631,9 @@ fn tool_load_adapter_marks_sim_required_as_needs_simulation_state() {
         material_split: None,
         cut_force: None,
         rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+            reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+        },
+        vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
             reason: crate::tool_load::UnmodeledReason::SimulationRequired,
         },
     };

@@ -1531,9 +1531,16 @@ fn compared_of_planned(limit: crate::limits::LimitId) -> crate::limits::Compared
     match planned_limit_of(limit) {
         PlaneRole::DepthCeiling(
             CeilingEdge::ForceBudget | CeilingEdge::Deflection | CeilingEdge::VendorDepthTable,
-        ) => Compared::Depth,
+        )
+        | PlaneRole::ValueCheck(ValueCheck::VendorDepth) => Compared::Depth,
         PlaneRole::DepthCeiling(CeilingEdge::Power)
-        | PlaneRole::ValueCheck(_)
+        | PlaneRole::ValueCheck(
+            ValueCheck::ChipMax
+            | ValueCheck::ChipMin
+            | ValueCheck::RubbingFloor
+            | ValueCheck::VerticalRate
+            | ValueCheck::PlungeChip,
+        )
         | PlaneRole::NotACutLimit(_) => Compared::Load,
     }
 }
@@ -3294,7 +3301,7 @@ impl SafeEnvelope {
         }
         if let Some(sp) = jp.speeds.as_ref() {
             for check in self.value_checks.clone() {
-                let (side, kind, rows) = self.value_rows(check, jp.point, sp);
+                let (side, kind, rows) = self.value_rows(check, jp, sp);
                 let basis = kind.and_then(|k| self.limit(k)).map(|l| l.basis.clone());
                 out.extend(
                     rows.iter()
@@ -3990,9 +3997,10 @@ impl SafeEnvelope {
     fn value_rows(
         &self,
         check: ValueCheck,
-        p: CutPoint,
+        jp: &JudgedPoint,
         sp: &PointSpeeds,
     ) -> (BoundSide, Option<LimitKind>, Vec<CutRow>) {
+        let p = jp.point;
         use crate::feeds::planned::{
             ChipEnv, ChipMaxPlanned, ChipMinPlanned, ChipReading, PlannedCell, RubbingFloorPlanned,
         };
@@ -4005,6 +4013,9 @@ impl SafeEnvelope {
             }
             ValueCheck::PlungeChip => {
                 return (BoundSide::Floor, None, self.plunge_chip_rows(p, sp));
+            }
+            ValueCheck::VendorDepth => {
+                return (BoundSide::Ceiling, None, self.vendor_depth_rows(jp, sp));
             }
         };
         let kind = Some(kind);
@@ -4067,7 +4078,9 @@ impl SafeEnvelope {
                 judge_declared_cuts::<RubbingFloorPlanned>(cuts, column, &env(floor))
             }
             // Answered before the chip band (no band needed).
-            ValueCheck::VerticalRate | ValueCheck::PlungeChip => return (side, None, Vec::new()),
+            ValueCheck::VerticalRate | ValueCheck::PlungeChip | ValueCheck::VendorDepth => {
+                return (side, None, Vec::new());
+            }
         };
         let rows = cells
             .iter()
@@ -4140,6 +4153,74 @@ impl SafeEnvelope {
                         row(None, Err(NoNumberReason::NotJudgedHere))
                     }
                 }
+            })
+            .collect()
+    }
+
+    /// The finish depth gap (operator report 2026-12-07): one row per
+    /// declared cut: its depth against the depth ceiling that the matched
+    /// vendor row prints for the tool
+    /// (`cutter_constraints::vendor_ap_ceiling_mm`, the number of the drawn
+    /// `LimitKind::VendorAxial` line). A body cut reads the body depth as the
+    /// depth ceilings do (the lower bound of a Project Curve, the earlier
+    /// op's leave, else the plane depth); an entry its own depth. No rows
+    /// with no matched row or a row that prints no depth.
+    fn vendor_depth_rows(&self, jp: &JudgedPoint, sp: &PointSpeeds) -> Vec<CutRow> {
+        use crate::feeds::planned::{
+            PlannedCell, VendorDepthEnv, VendorDepthPlanned, VendorDepthReading,
+        };
+        let Some(row) = sp.r.matched_lut_row.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(tool) = crate::compute::cutter::build_cutter(&self.inputs.tool) else {
+            return Vec::new();
+        };
+        let Some(ceiling_mm) = crate::feeds::cutter_constraints::vendor_ap_ceiling_mm(row, &tool)
+        else {
+            return Vec::new();
+        };
+        let cuts = &self.inputs.cuts;
+        let (body_depth_mm, lower_bound) = match cuts.body_depth() {
+            BodyDepth::AtLeast(b) => (Some(b), true),
+            BodyDepth::EarlierLeave(leave) => (Some(leave), false),
+            BodyDepth::Plane(_) | BodyDepth::NoEarlierLeave(_) | BodyDepth::None(_) => {
+                (jp.plane_ap, false)
+            }
+        };
+        let column = BodyColumn {
+            ae_mm: jp.point.ae_mm,
+            chip_mm: sp.fz,
+            stored: sp.stored,
+        };
+        let env = VendorDepthEnv {
+            body_depth_mm,
+            ceiling_mm,
+            rigidity: self.inputs.machine.rigidity,
+        };
+        let basis = Some(Basis::Printed(crate::feeds::sourced::RowRef(
+            row.observation_id.clone(),
+        )));
+        judge_declared_cuts::<VendorDepthPlanned>(cuts, column, &env)
+            .iter()
+            .map(|e| {
+                let (value, bound) = match e.value {
+                    PlannedCell::Judged(VendorDepthReading::Value {
+                        depth_mm,
+                        ceiling_mm,
+                    }) => (Some(depth_mm), Ok(Some(ceiling_mm))),
+                    PlannedCell::Judged(VendorDepthReading::ForceBudgetSetsTheDepth) => {
+                        (None, Err(NoNumberReason::ForceBudgetSetsTheDepth))
+                    }
+                    PlannedCell::Judged(VendorDepthReading::NoDepth) => {
+                        (None, Err(NoNumberReason::NotModelled))
+                    }
+                    PlannedCell::NotJudged(_) | PlannedCell::NotACutLimit(_) => {
+                        (None, Err(NoNumberReason::NotJudgedHere))
+                    }
+                };
+                CutRow::of_cell(e.kind, e.presence, e.depth, value, &e.value, bound)
+                    .with_basis(basis.clone())
+                    .at_lower_bound(lower_bound && e.depth == PlaneDepth::Body)
             })
             .collect()
     }

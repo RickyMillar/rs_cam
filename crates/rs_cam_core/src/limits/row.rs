@@ -188,7 +188,7 @@ impl Compared {
     #[must_use]
     pub const fn of_criterion(kind: CriterionKind) -> Self {
         match kind {
-            CriterionKind::DepthOfCut => Self::Depth,
+            CriterionKind::DepthOfCut | CriterionKind::VendorDepth => Self::Depth,
             CriterionKind::Chipload
             | CriterionKind::Power
             | CriterionKind::Deflection
@@ -1107,6 +1107,8 @@ fn exemption_of(check: &Check, caveats: &[Caveat]) -> Option<&'static str> {
     let state_row = match check.state {
         // EXEMPT(S-NoBound)
         CheckState::NoNumber(NoNumberReason::NoBound) => Some("S-NoBound"),
+        // EXEMPT(VD-ForceBudget)
+        CheckState::NoNumber(NoNumberReason::ForceBudgetSetsTheDepth) => Some("VD-ForceBudget"),
         // P29-11 11-3: a not-judged scope cell names its own row (the
         // caller passes it); no stated-point row is `NotJudgedHere` now.
         CheckState::NoNumber(
@@ -1407,7 +1409,8 @@ fn empty_row(
         | CriterionKind::GantryPush
         | CriterionKind::DrillChipWelding
         | CriterionKind::DrillPeckAdequacy
-        | CriterionKind::DrillPlungeFeed => BoundSide::Ceiling,
+        | CriterionKind::DrillPlungeFeed
+        | CriterionKind::VendorDepth => BoundSide::Ceiling,
     };
     let check = Check {
         limit,
@@ -1557,6 +1560,7 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         cut_force: _,
         // Check 2a and 3: the rubbing gate gives one row per group below.
         rubbing,
+        vendor_depth,
         groups,
     } = verdict;
     let crate::tool_load::verdict::GroupVerdicts {
@@ -1568,6 +1572,7 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
         // As `cut_force` above: report-only.
         cut_force: _,
         rubbing: rubbing_cells,
+        vendor_depth: vendor_depth_cells,
         resolution,
     } = groups;
     // The one resolution rule (operator ruling 2026-11-25,
@@ -1647,6 +1652,19 @@ pub fn rows_of_verdict(verdict: &ToolpathLoadVerdict) -> Vec<CheckRow> {
             clauses.extend(notes(g, &[Measure::EngagementWidth]));
             (v.as_criterion_status(), clauses)
         },
+        &mut out,
+    );
+    // The finish depth gap (2026-12-07): the vendor row depth, one row per
+    // group. The detail opens with the plain sentence of the verdict.
+    gate_rows(
+        CriterionKind::VendorDepth,
+        Gate::VendorDepth.limits(),
+        vendor_depth,
+        vendor_depth_cells,
+        h,
+        // The resolution notes stay on the depth row (the one depth note,
+        // `a_measure_below_the_cell_says_so_on_its_row_g_resolution`).
+        |_, v| (v.as_criterion_status(), v.detail_clauses()),
         &mut out,
     );
     // The gantry push: a known absence, on the headline group only.
@@ -1830,6 +1848,7 @@ impl NoNumberReason {
             Self::NoMaterialRemoved
             | Self::NoWidthOrChip
             | Self::PastTheSearchSpan
+            | Self::ForceBudgetSetsTheDepth
             | Self::NotModelled
             | Self::OnlyALowerBound
             | Self::NoBound
@@ -1855,6 +1874,7 @@ impl NoNumberReason {
             Self::NoStatedFeed => "no stated feed",
             Self::NoWidthOrChip => "no width or chip",
             Self::PastTheSearchSpan => "past the search span",
+            Self::ForceBudgetSetsTheDepth => "force budget sets it",
             Self::NoBound => "no limit here",
             Self::NotJudgedHere => "not judged here",
             Self::JudgedPerCut => "judged per cut",
@@ -1881,6 +1901,9 @@ impl NoNumberReason {
             Self::NoWidthOrChip => "the cut has no width or no chip before the simulation",
             Self::PastTheSearchSpan => {
                 "the cut is deeper than the depth span that the solver searched, and no root lies in the span"
+            }
+            Self::ForceBudgetSetsTheDepth => {
+                "the machine force budget sets the depth of this cut, so the vendor row depth does not judge it"
             }
             Self::NoBound => "the limit gives this cut no bound",
             Self::NotJudgedHere => "this limit is not judged on this cut",

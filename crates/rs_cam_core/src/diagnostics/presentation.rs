@@ -243,6 +243,16 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
     ),
     (ids::LOAD_DEPTH_UNMODELED, NOTE, "Depth of cut not measured"),
     (
+        ids::LOAD_VENDOR_DEPTH_EXCEEDS,
+        OP,
+        "Cut deeper than the vendor row allows",
+    ),
+    (
+        ids::LOAD_VENDOR_DEPTH_WITHIN,
+        NOTE,
+        "Depth within the vendor row depth",
+    ),
+    (
         ids::LOAD_MATERIAL_NOT_JUDGED,
         NOTE,
         "Cuts in added material not checked",

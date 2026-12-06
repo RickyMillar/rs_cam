@@ -322,6 +322,9 @@ fn the_shipped_gate_still_warns_on_a_deflection_exceedance() {
             rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
                 reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
             },
+            vendor_depth: rs_cam_core::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+            },
         }],
     };
     let found = load_findings(&report);

@@ -2786,6 +2786,9 @@ mod tests {
                 rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                     reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                 },
+                vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         }
     }

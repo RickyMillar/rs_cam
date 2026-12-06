@@ -562,6 +562,9 @@ fn a_refused_cell_is_not_reported_within_g1() {
         rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
             reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
         },
+        vendor_depth: rs_cam_core::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     };
     let rows = diagnostics_from_load_verdict(&verdict);
     let chip: Vec<&str> = rows

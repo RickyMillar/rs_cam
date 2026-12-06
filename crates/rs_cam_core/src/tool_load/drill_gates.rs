@@ -408,7 +408,8 @@ impl DrillGateOutcome {
                     | CriterionKind::Deflection
                     | CriterionKind::DepthOfCut
                     | CriterionKind::GantryPush
-                    | CriterionKind::RubbingFloor => ExceededCriterion::drill_plunge_feed(),
+                    | CriterionKind::RubbingFloor
+                    | CriterionKind::VendorDepth => ExceededCriterion::drill_plunge_feed(),
                 }),
             ),
         };

@@ -238,7 +238,7 @@ pub fn cutter_axial_constraints(
         deflection_limit_um,
     );
 
-    let max_doc_vendor_mm = lut_row.and_then(|row| max_doc_vendor(row, tool.diameter()));
+    let max_doc_vendor_mm = lut_row.and_then(|row| vendor_ap_ceiling_mm(row, tool));
 
     let geometry = tool.to_geometry_hint();
     let max_doc_scallop_mm = target_finish_um
@@ -439,6 +439,31 @@ pub(crate) fn shallowest_crossing(
         }
     }
     Some(lo)
+}
+
+/// **The depth ceiling that the matched vendor row prints for `tool`**
+/// (operator report 2026-12-07, the finish depth gap): the row's
+/// `ap_max_factor` times the LUT key diameter, or its `ap_max_mm`; the
+/// tighter wins. `None` when the row prints no axial bound.
+///
+/// The factor multiplies the KEY diameter
+/// ([`super::geometry::lut_key_diameter_for_cutter`], ruling A1): the row
+/// prints its depth against the size it is keyed at. On a tapered ball
+/// that is the tip, not `MillingCutter::diameter()` (the shaft). Before
+/// this fix the SpeTool tapered row (`ap_max_factor` 1.0, "a cutting depth
+/// that is equal to or less than the bit's diameter") gave 6 mm on the
+/// R1 x 6 mm tapered ball, which the chart drew as "Vendor DOC 3xD".
+///
+/// One door: the envelope edge (`LimitKind::VendorAxial`), the planned
+/// rows of `LimitId::VendorAxial` and the sample gate
+/// (`tool_load::vendor_depth`) read it.
+#[must_use]
+pub fn vendor_ap_ceiling_mm(
+    row: &LookupResult,
+    tool: &dyn crate::tool::MillingCutter,
+) -> Option<f64> {
+    max_doc_vendor(row, super::geometry::lut_key_diameter_for_cutter(tool, 0.0))
+        .filter(|mm| mm.is_finite() && *mm > 0.0)
 }
 
 /// Combine the LUT row's diameter-scaling `ap_max_factor` with the

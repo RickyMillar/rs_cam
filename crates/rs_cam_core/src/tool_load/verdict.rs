@@ -389,6 +389,11 @@ pub struct ToolpathLoadVerdict {
     /// [`Self::criteria`] nor the export gate. Every group reaches every
     /// surface as a `limits::CheckRow`.
     pub rubbing: super::rubbing::RubbingVerdict,
+    /// The finish depth gap (2026-12-07): the deepest sample of the headline
+    /// group against the depth ceiling that the vendor row prints for the
+    /// tool (`tool_load::vendor_depth`). A criterion when it judged a depth;
+    /// the bound is printed, so an exceedance warns at export.
+    pub vendor_depth: super::vendor_depth::VendorDepthVerdict,
     /// P29-6 6d: every gate over every cut group, one fixed record per gate
     /// (`groups::judge_by_group`). The headline fields above are the
     /// verdicts of the headline group, whose cell here is
@@ -415,6 +420,7 @@ pub struct GroupVerdicts {
     pub depth: ByGroup<GroupCell<DepthVerdict>>,
     pub cut_force: ByGroup<GroupCell<Option<super::cut_force::CutForceReading>>>,
     pub rubbing: ByGroup<GroupCell<super::rubbing::RubbingVerdict>>,
+    pub vendor_depth: ByGroup<GroupCell<super::vendor_depth::VendorDepthVerdict>>,
     /// The one resolution rule (operator ruling 2026-11-25,
     /// `limits::resolution`): per group, the measures that the simulation
     /// cell cannot resolve. Text in the rows only; no state reads it.
@@ -447,6 +453,7 @@ impl GroupVerdicts {
             depth: cells(headline),
             cut_force: cells(headline),
             rubbing: cells(headline),
+            vendor_depth: cells(headline),
             resolution: ByGroup::from_fn(|_| crate::limits::resolution::GroupResolution::default()),
         }
     }
@@ -465,6 +472,7 @@ impl GroupVerdicts {
             cut_force: _,
             // Report-only: the rubbing gate is no criterion.
             rubbing: _,
+            vendor_depth,
             // Text in the rows only: no criterion.
             resolution: _,
         } = self;
@@ -487,6 +495,10 @@ impl GroupVerdicts {
                     .get(group)
                     .verdict()
                     .map(DepthVerdict::as_criterion_status),
+                vendor_depth
+                    .get(group)
+                    .verdict()
+                    .map(super::vendor_depth::VendorDepthVerdict::as_criterion_status),
             ];
             rows.extend(
                 statuses
@@ -510,9 +522,15 @@ impl GroupVerdicts {
             // No `Unmodeled` arm.
             cut_force: _,
             rubbing,
+            vendor_depth,
             // A fact of the cell of the run, not of a simulation's age.
             resolution: _,
         } = self;
+        for (_, cell) in vendor_depth.iter_mut() {
+            if let Some(v) = cell.verdict_mut() {
+                v.mark_stale();
+            }
+        }
         for (_, cell) in rubbing.iter_mut() {
             if let Some(v) = cell.verdict_mut() {
                 v.mark_stale();
@@ -613,10 +631,12 @@ impl ToolpathLoadVerdict {
             // `None` when no trace was read, so a stale trace leaves it.
             cut_force: _,
             rubbing,
+            vendor_depth,
             groups,
         } = self;
         groups.mark_simulation_stale();
         rubbing.mark_stale();
+        vendor_depth.mark_stale();
         stale_chipload(chipload);
         stale_power(power);
         stale_deflection(deflection);
@@ -765,6 +785,13 @@ impl ToolpathLoadVerdict {
             self.deflection.as_criterion_status().in_group(g),
             self.depth.as_criterion_status().in_group(g),
         ];
+        // The finish depth gap (2026-12-07): the vendor row depth joins the
+        // tier only when it judged a depth. With no vendor row, or a row
+        // that prints no depth, it is no operator prompt
+        // (`tool_load::vendor_depth`); its row still shows on every surface.
+        if self.vendor_depth.is_judged() {
+            rows.push(self.vendor_depth.as_criterion_status().in_group(g));
+        }
         // Read the drill answer off the gates that already decided it,
         // not off `drill_gates`: a direct `evaluate_toolpath` call leaves `drill_gates`
         // `None` on a drill toolpath, and the row must still say
@@ -1172,14 +1199,19 @@ pub enum CriterionKind {
     /// (`tool_load::rubbing`). Report-only: no criterion, no export
     /// warning; the bound is [`BoundSource::RubbingFloor`].
     RubbingFloor,
+    /// The finish depth gap (2026-12-07): the deepest engaged depth of a
+    /// group against the depth ceiling that the vendor row prints for the
+    /// tool (`tool_load::vendor_depth`). The bound is
+    /// [`BoundSource::VendorDepth`], printed, so it warns at export.
+    VendorDepth,
 }
 
 impl CriterionKind {
     /// Every variant, in declaration order (P29-2: `limits::LimitId` maps
     /// each one).
-    pub const ALL: [Self; 9] = crate::all_variants!(CriterionKind:
+    pub const ALL: [Self; 10] = crate::all_variants!(CriterionKind:
         Chipload, Power, Deflection, DepthOfCut, GantryPush, DrillChipWelding,
-        DrillPeckAdequacy, DrillPlungeFeed, RubbingFloor,
+        DrillPeckAdequacy, DrillPlungeFeed, RubbingFloor, VendorDepth,
     );
 
     pub fn label(self) -> &'static str {
@@ -1193,6 +1225,7 @@ impl CriterionKind {
             CriterionKind::DrillPeckAdequacy => "peck depth",
             CriterionKind::DrillPlungeFeed => "plunge feed",
             CriterionKind::RubbingFloor => "rubbing floor",
+            CriterionKind::VendorDepth => "vendor depth",
         }
     }
 
@@ -1200,7 +1233,9 @@ impl CriterionKind {
         match self {
             CriterionKind::Chipload | CriterionKind::RubbingFloor => "mm/tooth",
             CriterionKind::Power => "kW",
-            CriterionKind::Deflection | CriterionKind::DepthOfCut => "mm",
+            CriterionKind::Deflection | CriterionKind::DepthOfCut | CriterionKind::VendorDepth => {
+                "mm"
+            }
             CriterionKind::GantryPush => "N",
             CriterionKind::DrillChipWelding | CriterionKind::DrillPeckAdequacy => "D/d",
             CriterionKind::DrillPlungeFeed => "mm/min per mm Ø",
@@ -1302,6 +1337,16 @@ pub enum BoundSource {
         floor_mm_per_tooth: f64,
         source: crate::feeds::RubbingFloorSource,
     },
+    /// The finish depth gap (2026-12-07): the depth ceiling that the matched
+    /// vendor row prints for the tool
+    /// (`feeds::cutter_constraints::vendor_ap_ceiling_mm`): its
+    /// `ap_max_factor` times the LUT key diameter, or its `ap_max_mm`. A
+    /// printed value, so it gates ([`Self::gates_export`]).
+    VendorDepth {
+        cap_mm: f64,
+        row: String,
+        key_diameter_mm: f64,
+    },
 }
 
 impl BoundSource {
@@ -1330,6 +1375,7 @@ impl BoundSource {
             BoundSource::DrillEnvelope => "material",
             // The floor follows the tool's vendor row, or the constant.
             BoundSource::RubbingFloor { .. } => "tool",
+            BoundSource::VendorDepth { .. } => "vendor row",
         }
     }
 
@@ -1394,6 +1440,14 @@ impl BoundSource {
                 "the rubbing floor {floor_mm_per_tooth:.4} mm/tooth, {}; no source states it \
                  as a rubbing floor, so it is a reference",
                 source.describe()
+            ),
+            BoundSource::VendorDepth {
+                cap_mm,
+                row,
+                key_diameter_mm,
+            } => format!(
+                "the depth {cap_mm:.2} mm that the vendor row {row} prints for this tool \
+                 (keyed at {key_diameter_mm:.2} mm)"
             ),
         }
     }
@@ -1612,6 +1666,7 @@ impl CriterionStatus<'_> {
                 CriterionKind::DrillPlungeFeed => Some(ids::DRILL_PLUNGE_FEED),
                 // Report-only: the rubbing gate is no criterion.
                 CriterionKind::RubbingFloor => None,
+                CriterionKind::VendorDepth => Some(ids::LOAD_VENDOR_DEPTH_EXCEEDS),
             },
             LoadState::Unmodeled => match self.kind {
                 CriterionKind::Chipload => Some(ids::LOAD_CHIPLOAD_UNMODELED),
@@ -1623,6 +1678,8 @@ impl CriterionStatus<'_> {
                 CriterionKind::DrillPeckAdequacy => Some(ids::DRILL_PECK_ADEQUACY),
                 CriterionKind::DrillPlungeFeed => Some(ids::DRILL_PLUNGE_FEED),
                 CriterionKind::RubbingFloor => None,
+                // No operator prompt: the row joins the tier only judged.
+                CriterionKind::VendorDepth => None,
             },
         }
     }
@@ -2758,6 +2815,34 @@ impl ExceededCriterion {
     /// S3 (2026-09-18). The remedy says the bound is advisory, because
     /// an operator who reads "exceeded" beside an export that went
     /// ahead is owed the reason in the same place.
+    /// The finish depth gap (2026-12-07): a finish pass cut past the depth
+    /// that the vendor row prints, so it met stock an earlier pass left.
+    pub fn vendor_depth_finishing() -> Self {
+        Self {
+            kind: CriterionKind::VendorDepth,
+            label: "vendor depth",
+            reason_label: "finishing pass met stock an earlier pass left",
+            remedy: "a finishing pass is expected to remove only its allowance, \
+                     and this one cut deeper than the depth that the vendor row \
+                     prints for the tool. It met stock that an earlier pass did \
+                     not cut. Check the pass before it, regenerate it, and run \
+                     the simulation again.",
+        }
+    }
+
+    /// The finish depth gap (2026-12-07): a cut past the depth that the
+    /// vendor row prints for the tool.
+    pub fn vendor_depth() -> Self {
+        Self {
+            kind: CriterionKind::VendorDepth,
+            label: "vendor depth",
+            reason_label: "past the printed depth",
+            remedy: "the measured depth of cut is deeper than the depth that the \
+                     vendor row prints for the tool. Reduce the depth per pass, \
+                     or check that an earlier pass cleared the stock.",
+        }
+    }
+
     pub fn depth_of_cut() -> Self {
         Self {
             kind: CriterionKind::DepthOfCut,
@@ -2919,6 +3004,9 @@ mod tests {
             rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                 reason: crate::tool_load::UnmodeledReason::SimulationRequired,
             },
+            vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         };
         // S3: three, not two. The fixture's chipload and deflection rows
         // were modelled before, and the depth row joined them. The count
@@ -2981,6 +3069,9 @@ mod tests {
                 rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                     reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                 },
+                vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let v = serde_json::to_value(&r).expect("must round-trip");
@@ -3039,6 +3130,9 @@ mod tests {
                     rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                         reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                     },
+                    vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
                 },
                 ToolpathLoadVerdict {
                     toolpath_id: ToolpathId::from_raw(1),
@@ -3083,6 +3177,9 @@ mod tests {
                     material_split: None,
                     cut_force: None,
                     rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
+                    vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                         reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                     },
                 },
@@ -3145,6 +3242,9 @@ mod tests {
             material_split: None,
             cut_force: None,
             rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
+            vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                 reason: crate::tool_load::UnmodeledReason::SimulationRequired,
             },
         };
@@ -3237,6 +3337,9 @@ mod tests {
                     rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                         reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                     },
+                    vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
                 },
                 // Sim wasn't run yet — every gate `SimulationRequired`.
                 // Operator action: run the sim.
@@ -3265,6 +3368,9 @@ mod tests {
                     material_split: None,
                     cut_force: None,
                     rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
+                    vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                         reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                     },
                 },
@@ -3296,6 +3402,9 @@ mod tests {
                     material_split: None,
                     cut_force: None,
                     rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                        reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                    },
+                    vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                         reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                     },
                 },
@@ -3364,6 +3473,9 @@ mod tests {
                 material_split: None,
                 cut_force: None,
                 rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
+                vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                     reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                 },
             }],
@@ -3657,6 +3769,9 @@ mod tests {
                 rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                     reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                 },
+                vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let s = serde_json::to_string(&r).expect("serialize");
@@ -3734,6 +3849,9 @@ mod tests {
                 material_split: None,
                 cut_force: None,
                 rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
+                vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                     reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                 },
             }],
@@ -3821,6 +3939,9 @@ mod tests {
             rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                 reason: crate::tool_load::UnmodeledReason::SimulationRequired,
             },
+            vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         };
         for status in v.criteria() {
             assert_eq!(
@@ -3875,6 +3996,9 @@ mod tests {
             rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                 reason: crate::tool_load::UnmodeledReason::SimulationRequired,
             },
+            vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
         }
     }
 
@@ -3906,6 +4030,9 @@ mod tests {
             material_split: None,
             cut_force: None,
             rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+            },
+            vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                 reason: crate::tool_load::UnmodeledReason::SimulationRequired,
             },
         }
@@ -4001,6 +4128,9 @@ mod tests {
                 rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
                     reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                 },
+                vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
             }],
         };
         let s = r.summary(|id| {
@@ -4064,6 +4194,9 @@ mod tests {
                 material_split: None,
                 cut_force: None,
                 rubbing: crate::tool_load::rubbing::RubbingVerdict::Unmodeled {
+                    reason: crate::tool_load::UnmodeledReason::SimulationRequired,
+                },
+                vendor_depth: crate::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
                     reason: crate::tool_load::UnmodeledReason::SimulationRequired,
                 },
             }],

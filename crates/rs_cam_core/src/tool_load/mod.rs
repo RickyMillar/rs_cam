@@ -41,6 +41,7 @@ pub mod metric_guide;
 pub mod plunge_stress;
 pub mod power;
 pub mod rubbing;
+pub mod vendor_depth;
 pub mod verdict;
 
 use crate::ids::ToolpathId;
@@ -602,6 +603,28 @@ impl MetricEvaluator for CutForceGate {
     }
 }
 
+/// `MetricEvaluator` handle for the vendor row depth gate (the finish
+/// depth gap, 2026-12-07): the deepest sample of each group against the
+/// depth ceiling that the vendor row prints for the tool.
+pub struct VendorDepthGate;
+impl MetricEvaluator for VendorDepthGate {
+    const LIMITS: &'static [crate::limits::LimitId] = &[crate::limits::LimitId::VendorAxial];
+    type Verdict = vendor_depth::VendorDepthVerdict;
+    type Extra = ();
+    fn judge(
+        ctx: &ToolpathLoadContext<'_>,
+        env: &GateEnv<'_>,
+        population: groups::GroupPopulation<'_>,
+    ) -> (vendor_depth::VendorDepthVerdict, ()) {
+        (vendor_depth::judge(ctx, env, population), ())
+    }
+    fn not_judged(cell: crate::limits::NotJudged) -> vendor_depth::VendorDepthVerdict {
+        vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: not_applicable(cell),
+        }
+    }
+}
+
 /// `MetricEvaluator` handle for the rubbing gate (check 2a and 3,
 /// 2026-11-24; report-only): the shares of each group below the rubbing
 /// floor, and the groove reading.
@@ -802,6 +825,8 @@ fn evaluate_population(
     let cut_force = groups::judge_by_group::<CutForceGate>(ctx, &env, &populations);
     // Check 2a and 3: the rubbing floor of the samples, report-only.
     let rubbing = groups::judge_by_group::<RubbingGate>(ctx, &env, &populations);
+    // The finish depth gap (2026-12-07): the depth against the vendor row.
+    let vendor_depth = groups::judge_by_group::<VendorDepthGate>(ctx, &env, &populations);
     // The one resolution rule (operator ruling 2026-11-25): per group, the
     // measures that the cell of the run cannot resolve.
     let resolution = resolution_by_group(ctx, sim_trace, &populations);
@@ -814,6 +839,7 @@ fn evaluate_population(
         depth: depth.headline,
         cut_force: cut_force.headline,
         rubbing: rubbing.headline,
+        vendor_depth: vendor_depth.headline,
         groups: verdict::GroupVerdicts {
             headline: ctx.headline_group(),
             chipload: chipload.groups,
@@ -822,6 +848,7 @@ fn evaluate_population(
             depth: depth.groups,
             cut_force: cut_force.groups,
             rubbing: rubbing.groups,
+            vendor_depth: vendor_depth.groups,
             resolution,
         },
         drill_gates,

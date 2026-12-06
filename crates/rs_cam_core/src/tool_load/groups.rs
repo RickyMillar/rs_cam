@@ -309,12 +309,15 @@ pub enum Gate {
     /// The rubbing floor of the samples and the groove reading
     /// (`super::RubbingGate`, check 2a and 3, 2026-11-24; report-only).
     Rubbing,
+    /// The vendor row depth (`super::VendorDepthGate`, the finish depth
+    /// gap, 2026-12-07).
+    VendorDepth,
 }
 
 impl Gate {
     /// Every gate, in declaration order.
-    pub const ALL: [Self; 6] = crate::all_variants!(Gate:
-        Chipload, Power, Deflection, Depth, CutForce, Rubbing,
+    pub const ALL: [Self; 7] = crate::all_variants!(Gate:
+        Chipload, Power, Deflection, Depth, CutForce, Rubbing, VendorDepth,
     );
 
     /// The name of the gate, as the verdict record names its field.
@@ -327,6 +330,7 @@ impl Gate {
             Self::Depth => "depth",
             Self::CutForce => "cut_force",
             Self::Rubbing => "rubbing",
+            Self::VendorDepth => "vendor_depth",
         }
     }
 
@@ -340,6 +344,7 @@ impl Gate {
             Self::Depth => super::DepthGate::LIMITS,
             Self::CutForce => super::CutForceGate::LIMITS,
             Self::Rubbing => super::RubbingGate::LIMITS,
+            Self::VendorDepth => super::VendorDepthGate::LIMITS,
         }
     }
 }
@@ -366,11 +371,11 @@ pub const fn gate_of(limit: LimitId) -> &'static [Gate] {
         LimitId::ToolDeflection => &[Gate::Deflection],
         LimitId::ForceBudget => &[Gate::Depth, Gate::CutForce],
         LimitId::RubbingFloor => &[Gate::Rubbing],
+        LimitId::VendorAxial => &[Gate::VendorDepth],
         // EXEMPT(S-NoSampleGate)
         LimitId::VendorDepthTable | LimitId::PlungeRate | LimitId::PlungeChip => &[],
         LimitId::FluteGuard
         | LimitId::CuttingLength
-        | LimitId::VendorAxial
         | LimitId::CornerCoverage
         | LimitId::ScallopDepth
         | LimitId::ToolDiameter

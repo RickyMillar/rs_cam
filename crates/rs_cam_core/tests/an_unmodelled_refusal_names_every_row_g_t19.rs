@@ -150,6 +150,9 @@ fn milling_verdict(chipload: ChiploadVerdict, depth: DepthVerdict) -> ToolpathLo
         rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
             reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
         },
+        vendor_depth: rs_cam_core::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
     }
 }
 
@@ -229,6 +232,9 @@ fn drill_verdict() -> ToolpathLoadVerdict {
         material_split: None,
         cut_force: None,
         rubbing: rs_cam_core::tool_load::rubbing::RubbingVerdict::Unmodeled {
+            reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
+        },
+        vendor_depth: rs_cam_core::tool_load::vendor_depth::VendorDepthVerdict::Unmodeled {
             reason: rs_cam_core::tool_load::UnmodeledReason::SimulationRequired,
         },
     }

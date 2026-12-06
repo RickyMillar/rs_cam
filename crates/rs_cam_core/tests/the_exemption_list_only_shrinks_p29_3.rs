@@ -57,12 +57,14 @@ use rs_cam_core::limits::{
 /// grows by that one row. It is not a silent rise. M4-A (2026-11-15) closed
 /// the row `M4`: 36 / 25 / 36.
 const MAX_NEEDS_RULING: usize = 25;
-/// Every row (see [`MAX_NEEDS_RULING`] for the rise of 2026-11-14).
-const ROWS: usize = 36;
+/// Every row (see [`MAX_NEEDS_RULING`] for the rise of 2026-11-14). The
+/// operator ruling of 2026-12-07 (the finish depth gap, option A) added the
+/// ruled row `VD-ForceBudget`: 37 rows, 4 ruled, one more with a file.
+const ROWS: usize = 37;
 /// The rows with a geometry reason.
 const PHYSICAL: usize = 8;
 /// The rows that quote an operator ruling.
-const RULED: usize = 3;
+const RULED: usize = 4;
 /// The rows that name the files of their scope reads. The rows of an
 /// undeclared cut (no reader) name none. Commit C gave the two Q4 rows
 /// their file (`src/limits/sample.rs`), and added the row `C-LeadInApproach`.
@@ -119,7 +121,7 @@ const RULED: usize = 3;
 /// (`src/feeds/engagement.rs`, `src/tool_load/deflection.rs`): one sample
 /// has one depth for every gate and for the feed modulator. ROWS 36, need a
 /// ruling 25.
-const ROWS_WITH_A_FILE: usize = 36;
+const ROWS_WITH_A_FILE: usize = 37;
 
 /// The 34 rows of `phases/P28_limit_audit.md`.
 const P28_IDS: [&str; 34] = [

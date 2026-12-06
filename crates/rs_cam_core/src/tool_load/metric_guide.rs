@@ -122,7 +122,8 @@ impl CriterionKind {
             | CriterionKind::DrillChipWelding
             | CriterionKind::DrillPeckAdequacy
             | CriterionKind::DrillPlungeFeed
-            | CriterionKind::RubbingFloor => None,
+            | CriterionKind::RubbingFloor
+            | CriterionKind::VendorDepth => None,
         }
     }
 }
