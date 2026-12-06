@@ -5,6 +5,23 @@ This file holds the state, the decisions, the open work in priority order and ho
 reproduce each number. Every number here is simulation only. Nothing of this work has
 run on the machine.
 
+## 0. This is product work, not a fix for one job
+
+The goal is a PRODUCT capability: rs_cam's multi-tool finishing (the planner, the tier
+ops, the links, the finish preparation, the safety checks) must give a fast, clean finish
+on ANY relief, by default, without hand edits. The wanaka front is the TEST CASE, not the
+deliverable.
+
+- A change is done when the planner (GUI dialog, MCP, CLI) produces the result by itself.
+  Hand edits to a job file are allowed only as a prototype, to prove an idea before the
+  product change (for example the finish-prep step 0).
+- No wanaka-specific numbers in product code. Every constant is derived or printed in a
+  source in the repo (CLAUDE.md rule).
+- Before a default changes, measure it on a SECOND relief as well (rivmap100 is the
+  roughing benchmark in `planning/fixtures/`; find a second finishing relief, or ask the
+  operator). One relief has already misled this campaign once (scallop vs unified).
+- Every new behaviour gets a sentry test, and the GUI, MCP and CLI give the same answer.
+
 ## 1. Goal and current state
 
 Job: nz-wanaka-21 block, setup "3 Front" (white oak relief, 360 x 443 mm). The operator
