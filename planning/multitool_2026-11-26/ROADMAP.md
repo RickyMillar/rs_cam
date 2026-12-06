@@ -70,24 +70,67 @@ before the finish (section 4, P1).
 
 ## 4. Open work, in priority order
 
-### P0: safety (in flight 2026-12-07; review and commit before anything else)
+### P0: safety (state at 2026-12-07 midday; review and commit before anything else)
 
-1. **G-RINGLIMIT (agent done, uncommitted; follow-up running: Unified band -> iso).** A scallop cascade that reaches `max_rings` with
-   interior left refuses with `OperationError::RingLimit` instead of shipping a partial
-   path. The planner emits a whole-board scallop tier with `iso_field = true`. Sentry
-   `--test a_truncated_scallop_cascade_refuses_g_ringlimit`. Cause, measured: the cascade
-   budget `max_rings = ceil(extent / flat stepover / 2) + 10` (`finish/scallop/research.rs`)
-   is too small on terrain; the planner's whole-board big-ball tier hit it at cusp 0.075
-   and 0.05 and left 4 914 mm² uncut. Every planner big-ball number before 2026-12-07 is
-   void for that reason (the hand-recipe numbers used iso-scallop and stand).
-2. **G-FINISHDEPTH (agent, uncommitted).** A finishing op had no depth bound
-   (`depth no limit here`): the R1 slotted 5.75 mm deep at 141 % width and the gates said
-   "within limits". The agent adds a depth bound for finishing ops (vendor depth ceiling
-   and a role rule derived from sources in the repo) with a loud exceeds row and an export
-   warning. Expect it to flag the big-ball tier too (peak 5.3 to 5.8 mm full width on the
-   18 mm rough's 4.17 mm terraces).
-3. **Review job after P0.** Regenerate, simulate, look at the pictures (section 7), re-time,
-   then the operator runs an air test or a scrap test before the real cut.
+The working tree holds TWO finished-or-finishing agent changes, uncommitted. Check
+`git status` first. Commit them as two commits by explicit path (never a bare
+`git commit`), after the gates below pass on the whole tree.
+
+1. **G-RINGLIMIT + Unified band (agent DONE, uncommitted).** Files: `finish/scallop.rs`,
+   `finish/scallop/{ring_generation,research,tests}.rs`, `finish/composed.rs`,
+   `finish/steep_shallow.rs`, `finish/unified_finish.rs`,
+   `finish/unified_finish/band_kernels.rs`, `compute/execute.rs`,
+   `compute/execute/composed.rs`, `session/multitool.rs`, `finish/CLAUDE.md`, new test
+   `tests/a_truncated_scallop_cascade_refuses_g_ringlimit.rs`, and the scallop-calling tests
+   (`scallop_untouched_standing_h4`, `standing_material_channel_am9`,
+   `finish_resolution_policy_pr3`, the tierburial connector test, `capability_link_moves_safety`,
+   `disconnected_finish_retract_structure_p0`, `param_sweep`, `scallop_is_the_same_in_parallel_perf3`).
+   - A scallop cascade that reaches `max_rings` with interior left refuses with
+     `OperationError::RingLimit` (operator ruling: fail hard). It surfaces as the op's
+     "Operation failed: ..." error in GUI/MCP/CLI.
+   - The planner emits a whole-board scallop tier with `iso_field = true`.
+   - The Unified Finish mid-steep band uses the iso-field rings (operator ruling), so a unified
+     op cannot refuse or leave stock. Measured on wanaka tier 0 unified: 3 078 s against 3 202 s.
+   - Cause of the original defect: the cascade budget `max_rings = ceil(extent / flat stepover / 2)
+     + 10` (`finish/scallop/research.rs`) is too small on terrain; the planner's whole-board
+     big-ball tier hit it (cusp 0.075 and 0.05) and left 4 914 mm² uncut. Every planner
+     big-ball number before 2026-12-07 is void (the hand-recipe numbers used iso-scallop).
+   - Note: on success `uncut_core_mm2` / `untouched_mm2` are now always 0; the
+     `geom.standing_material` diagnostic may be dead code (check before removing).
+2. **G-FINISHDEPTH (agent finishing, uncommitted).** Files under `tool_load/` (new
+   `vendor_depth.rs`), `limits/`, `feeds/{cutter_constraints,planned,envelope}.rs`,
+   `diagnostics/`, `crates/rs_cam_viz/src/ui/sim_diagnostics.rs`, `FEATURE_CATALOG.md`, the
+   three folder CLAUDE.md files, new test
+   `tests/a_finish_that_slots_through_left_stock_exceeds_g_finishdepth.rs`, and limit/verdict
+   fixture tests.
+   - Defects found: a Finish/SemiFinish cut had `NoLimit(FinishPass)`
+     (`compute/catalog/cuts.rs:725`), so depth read "no limit here"; the vendor depth was
+     drawn but never gated; the drawn "Vendor DOC" line used the tapered tool's SHAFT
+     diameter instead of the tip the LUT row is keyed at (`feeds/cutter_constraints.rs:241`).
+   - The fix: one function `cutter_constraints::vendor_ap_ceiling_mm` (the row's
+     `ap_max_factor` x the LUT key diameter, or `ap_max_mm`; R1 = 2 mm from
+     `spetool-tapered-hardwood-parallel-2000-2f`); a sample gate `tool_load/vendor_depth.rs`;
+     finding `load.vendor_depth.exceeds` (Critical on a finish pass) and an export warning.
+   - Operator ruling (option A): judge the vendor depth ONLY on cuts with no force-budget depth
+     (the finishing cells). Roughing, 2D ops and entries keep the force budget. The agent was
+     applying this when the session paused; check its sentry has the "2D roughing deeper
+     than 1xD inside its force budget gets no vendor-depth exceedance" case.
+   - Gates to re-run on the whole tree before the commit: the new sentry, tool_load /
+     limits / diagnostics sentries, `one_record_on_every_surface_p29_10`, the cuthist
+     sentry, FM1 and `wanaka_suggest_integration` (the key-diameter fix can move tapered
+     cells), linkceil golden, viz `--lib`, `mcp_wire_surface_pin`, `rs_cam_mcp`, workspace
+     clippy, `cargo fmt --all -- --check`. The op golden
+     `every_op_keeps_its_toolpath_g_opgolden` had 33 known moved rows before this work; do
+     not re-bless without the operator. `every_op_conforms_w4` check6 (`adaptive3d/schema`
+     `contour_each_level`) was red: find out whether it is pre-existing.
+3. **Review job after P0.** Rebuild the GUI from the committed tree, load
+   `planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml`, generate all, simulate,
+   then: the new check should flag the R1 tier (op 45) as Critical where it cuts deeper than
+   2 mm (about 2.9 mm at the board edge wall, the coastline wall and narrow valley floors;
+   map `$S/deep/r1_deep_wide_map.png`). It may also flag the big-ball tier (peak ~5.3 mm).
+   Look at the simulated stock in the GUI (the uncut centre was found only that way).
+   Re-time at a500 (corrected front: 169.4 min). The operator runs an air or scrap test
+   before any real cut.
 
 ### P1: finish preparation (operator wants it; design first, then build)
 
