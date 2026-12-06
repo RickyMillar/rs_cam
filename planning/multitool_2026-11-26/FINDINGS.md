@@ -219,3 +219,42 @@ tiers were copied into the variant file (`$S/e2e/planner_tail.toml`) and run on 
 Most of the gap is the Suggest feed; the tighter tier tolerance (0.05 against 0.075) adds 18.5 m and the
 better surface. Found and fixed: a re-plan put the chain after "Outline profile with tabs" (be77472b6).
 Open: the planner's feed source (Suggest vs the job's finish op) is an operator decision.
+
+## Addendum 2026-12-06 (agents): export retracts, ring fill, strategy per zone
+
+**Export retracts (fixed, 28a993585 G-LINKKEEP).** Segment merge dropped the taut-string vertices of a
+lifted link; the merged chord had no `airborne_links` key, so the boundary clip cut it into retracts at each
+step of the tier edge. Op 45 of f6400raw: the kernel refused 5 links, the export had 52 lifts; merge off: 5.
+Arc fit had the same hazard. Both passes now keep a recorded link whole. Traces: `$S/agent_retracts/`.
+
+**Ring fill (not committed).** On the current recipe the fill adds 1.4 min and 1.6 m and leaves the over-0.1
+share at 8.10 % (base 8.11 %). The "rings with an empty inside" (`paths_window_links3.png`) were region
+holes from the slope-compensated treatment, not a cascade defect: grey cells > 0.5 mm from any R1 pass,
+compensated 16.4 % against raw 0.04 %. Raw is the default since f15c18842. `ring_fill_wip.patch` stays.
+
+**Strategy per zone (no rule; a clear per-tier result).** Matched batches (territory and prior pass fixed,
+one tier's operation changed; scripts `make_set_zone1.py`, `zone_time.py`, `zone_analysis.py`,
+`zone_tier0.py`; outputs `$S/agent_zone/`):
+
+| R1 tier | Time | Over 0.1 mm |
+|---|---|---|
+| scallop rings 0.075 | 52.0 min | 8.6 % |
+| raster 0.45 | 71.0 | 8.4 % |
+| iso-scallop 0.075 | 76.7 | 7.3 % |
+| scallop rings 0.05 | 62.1 | 5.1 % |
+| unified 0.076 | 103.9 | 5.1 % |
+| scallop rings 0.035 | 73.5 | 3.2 % |
+
+| Big-ball tier (its own ground) | Time | Over 0.1 mm |
+|---|---|---|
+| iso-scallop 0.075 | 32.5 | 5.2 % |
+| raster 1.33 | 21.2 | 5.3 % |
+| scallop 0.075 | 27.2 | 0.8 % |
+| raster 1.00 | 28.3 | 0.9 % |
+
+The filled R1 territory is one region with about 95 % of the moves; a per-island choice can gain under
+1 min, and 40 mm tiles of the big region favour raster in 3 of 46 (7 % at most). In the R1 tier plain
+scallop beats unified by about 40 % at equal quality. The earlier "raster 21 vs rings 32.5" compared raster
+with iso rings at a rougher surface. Not known: the big-ball tier under unified, the planner's own cusp
+0.03 and grid 0.4 / tol 0.05, an unfilled territory, any other relief. An older result on another part
+(`SUPERSEDED_CONCLUSIONS.md` row 2) found scallop 2.94x slower than the band mix.
