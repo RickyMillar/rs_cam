@@ -384,6 +384,12 @@ impl ProjectSession {
         let mut replaced = Vec::new();
         let mut toolpath_ids = Vec::with_capacity(ctx.ladder_tools.len());
         let mut effects = self.try_with_effects(None, |session| {
+            // A re-plan keeps the old chain's place in the setup: the slot
+            // of the first replaced op, counted among the ops that stay.
+            // Without it the new chain went to the end of the setup, after
+            // ops such as an outline profile with tabs that ran after the
+            // old chain (wanaka front, 2026-12-06).
+            let keep_slot = session.first_planned_slot(spec.setup_index);
             replaced = session.remove_planned_toolpaths(spec.setup_index)?;
             for (tier_usize, tool) in ctx.ladder_tools.iter().enumerate() {
                 // Unreachable: `tier_count` converted in
@@ -401,6 +407,9 @@ impl ProjectSession {
                     return Err(SessionError::ToolpathNotFound(index));
                 };
                 toolpath_ids.push(added.id);
+            }
+            if let Some(slot) = keep_slot {
+                session.move_last_into_slot(spec.setup_index, toolpath_ids.len(), slot);
             }
             Ok::<(), SessionError>(())
         })?;
@@ -855,6 +864,47 @@ impl ProjectSession {
     /// what each removal stales; the inner answers are not read. A removal
     /// that refuses stops the plan (F040: it was a `warn` and the plan went
     /// on).
+    /// The slot of the first planner-origin op of a setup, counted among
+    /// the setup's ops that are NOT planner-origin. `None` when the setup
+    /// holds no planner op (a first plan appends).
+    fn first_planned_slot(&self, setup_index: usize) -> Option<usize> {
+        let setup = self.setups.get(setup_index)?;
+        let is_planned = |i: usize| {
+            self.toolpath_configs
+                .get(i)
+                .is_some_and(|tc| tc.planner_origin.is_some())
+        };
+        let first = setup.toolpath_indices.iter().position(|&i| is_planned(i))?;
+        Some(
+            setup
+                .toolpath_indices
+                .iter()
+                .take(first)
+                .filter(|&&i| !is_planned(i))
+                .count(),
+        )
+    }
+
+    /// Move the last `count` ops of a setup's order to `slot`, keeping their
+    /// order, and stale every result downstream of the moved ops.
+    fn move_last_into_slot(&mut self, setup_index: usize, count: usize, slot: usize) {
+        let Some(setup) = self.setups.get_mut(setup_index) else {
+            return;
+        };
+        let len = setup.toolpath_indices.len();
+        if count == 0 || count > len || slot >= len - count {
+            return;
+        }
+        let moved: Vec<usize> = setup.toolpath_indices.split_off(len - count);
+        let first = moved.first().copied();
+        for (k, index) in moved.into_iter().enumerate() {
+            setup.toolpath_indices.insert(slot + k, index);
+        }
+        if let Some(first) = first {
+            self.invalidate_output_dependents(first, true);
+        }
+    }
+
     fn remove_planned_toolpaths(
         &mut self,
         setup_index: usize,

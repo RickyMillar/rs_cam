@@ -252,6 +252,44 @@ fn a_re_plan_leaves_hand_built_ops_alone() {
     assert!(session.toolpath_configs()[0].planner_origin.is_none());
 }
 
+/// A re-plan keeps the old chain's place in the setup order. A hand op
+/// that runs AFTER the chain (an outline profile, say) stays after the new
+/// chain; before 2026-12-06 the new chain went to the end of the setup.
+#[test]
+fn a_re_plan_keeps_the_chain_before_a_later_hand_op() {
+    let (mut session, coarse_id, fine_id, model_id) = session_with_ladder();
+    plan_multitool(&mut session, &spec(vec![coarse_id, fine_id], model_id)).expect("first plan");
+    let profile = common::session::toolpath_config(
+        "Outline profile",
+        OperationConfig::UnifiedFinish(Default::default()),
+        rs_cam_core::ids::ToolId::from_raw(coarse_id),
+        rs_cam_core::ids::ModelId::from_raw(model_id),
+    );
+    let _ = session
+        .apply(Command::AddToolpath(AddToolpathArgs {
+            setup_index: 0,
+            config: Box::new(profile),
+        }))
+        .expect("add the later hand op");
+
+    plan_multitool(&mut session, &spec(vec![coarse_id, fine_id], model_id)).expect("re-plan");
+
+    let order: Vec<&str> = session.list_setups()[0]
+        .toolpath_indices()
+        .iter()
+        .map(|&i| session.toolpath_configs()[i].name.as_str())
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            "Finish tier 0 (R2.0)",
+            "Finish tier 1 (R1.5)",
+            "Outline profile"
+        ],
+        "the re-planned chain takes the old chain's slot"
+    );
+}
+
 /// The equal-cusp derivation, pinned on the pair the T4 probe derived by
 /// hand: tier-A retooled R1.5 → R2.0 at 30 µm moved `raster_stepover`
 /// 0.6 → 0.69 (`ORCHESTRATION_PLAN.md` §0). Both tiers must carry the SAME
