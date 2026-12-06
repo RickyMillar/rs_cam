@@ -771,7 +771,7 @@ impl RsCamApp {
             tolerance_mm: dials.tolerance_mm.unwrap_or(plan_defaults.tolerance_mm),
             margin_mm: dials.margin_mm.unwrap_or(plan_defaults.margin_mm),
             cusp_height_mm: dials.cusp_height_mm.unwrap_or(plan_defaults.cusp_height_mm),
-            // Not a dial: the core plan default (`Raw` since 2026-12-06; the
+            // Not a dial: the core plan default (`Formed` since 2026-12-06; the
             // field doc of `MultitoolPlanSpec::treatment` gives the
             // measurement). The GUI dialog seeds from the same default.
             treatment: plan_defaults.treatment,

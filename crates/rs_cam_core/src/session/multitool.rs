@@ -174,15 +174,17 @@ pub struct MultitoolPlanSpec {
     pub tolerance_mm: f64,
     /// Grid padding (mm) beyond the finest tool's envelope.
     pub margin_mm: f64,
-    /// How the raw residual is treated. Default `Raw` since 2026-12-06
-    /// (operator go-ahead): on the wanaka front relief `SlopeCompensated`
-    /// read the big ball's residual on steep ground as small and gave two
-    /// land areas to it; with `Raw` the R1 tier covered them, 52 min and
-    /// 8.1 % over 0.1 mm against 59 min and 13 %
-    /// (`planning/multitool_2026-11-26/FINDINGS.md`, addendum 2026-12-06).
-    /// The earlier B1 decision (`ORCHESTRATION_PLAN.md` §6) chose
-    /// `SlopeCompensated` on a measure of territory share, not of the
-    /// finished surface.
+    /// How the residual is measured. Default `Formed` since 2026-12-06
+    /// (operator go-ahead): the residual is the difference of the surfaces
+    /// the tools FORM (the grey closing the study's pictures use), so it
+    /// has no slope bias. On the wanaka front `Raw` gave the gentle sea to
+    /// the R1 tier (the tool-centre bias (R_k - R_f)(sec θ - 1)) and
+    /// `SlopeCompensated` gave two steep land areas to the big ball. With
+    /// `Formed` the planner's R1 tier ran 60.3 min against 70.3 (raw), with
+    /// 5.7 % over 0.1 mm against 6.2 %, and at the operator's feed 50.4 min
+    /// against the hand recipe's 51.0 at 8.1 %
+    /// (`planning/multitool_2026-11-26/FINDINGS.md`, addendum 2026-12-06
+    /// evening). Measured on that one relief only.
     pub treatment: ResidualTreatment,
     /// Island close / min-area / overlap / cap dials.
     pub islands: TierIslandParams,
@@ -282,8 +284,8 @@ impl Default for MultitoolPlanSpec {
             cell_mm: DEFAULT_PLAN_CELL_MM,
             tolerance_mm: DEFAULT_PLAN_TOLERANCE_MM,
             margin_mm: DEFAULT_PLAN_MARGIN_MM,
-            // See the field doc (2026-12-06).
-            treatment: ResidualTreatment::Raw,
+            // See the field doc (2026-12-06, evening).
+            treatment: ResidualTreatment::Formed,
             islands: TierIslandParams {
                 fill_holes_below_mm2: DEFAULT_PLAN_FILL_HOLES_MM2,
                 ..TierIslandParams::default()
@@ -2092,13 +2094,13 @@ mod tests {
         assert!(cfg.intra_pass_hookup_mm >= 3.0);
     }
 
-    /// The plan defaults of 2026-12-06 (operator go-ahead): raw treatment,
+    /// The plan defaults of 2026-12-06 (operator go-ahead): formed treatment,
     /// a hole fill, and on a per-island tier no lead arcs and the long
     /// scallop link cap. The whole-board tier keeps its own defaults.
     #[test]
-    fn the_plan_defaults_are_raw_with_a_hole_fill_and_cheap_links_g_plandefaults() {
+    fn the_plan_defaults_are_formed_with_a_hole_fill_and_cheap_links_g_plandefaults() {
         let spec = MultitoolPlanSpec::default();
-        assert_eq!(spec.treatment, ResidualTreatment::Raw);
+        assert_eq!(spec.treatment, ResidualTreatment::Formed);
         assert!((spec.islands.fill_holes_below_mm2 - DEFAULT_PLAN_FILL_HOLES_MM2).abs() < 1e-9);
 
         let OperationConfig::Scallop(fine) =
