@@ -91,18 +91,24 @@ use rs_cam_core::toolpath::{Move, MoveIntent, MoveType, Toolpath};
 // These local helpers keep the harness's call shape and route through that
 // same cancellable form.
 
+#[expect(
+    clippy::expect_used,
+    reason = "test: a panic is how a test reports a failure"
+)]
 fn scallop_toolpath(
     mesh: &rs_cam_core::mesh::TriangleMesh,
     index: &SpatialIndex,
     cutter: &dyn MillingCutter,
     params: &ScallopParams,
 ) -> Toolpath {
-    rs_cam_core::interrupt::run_uncancellable(|cancel| {
+    {
+        let cancel = &rs_cam_core::interrupt::NeverCancel;
         rs_cam_core::finish::scallop::scallop_toolpath_structured_annotated_with_cancel(
             mesh, index, cutter, params, None, None, cancel,
         )
         .map(|(tp, _, _)| tp)
-    })
+        .expect("the scallop run completes inside its ring limit")
+    }
 }
 
 /// The 4 island centres, 30 mm apart on both axes. Copied from

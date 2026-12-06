@@ -23,8 +23,9 @@ pub(super) use crate::surface::chord_refine::ChordRefineCtx as RingLiftCtx;
 pub(super) use crate::surface::chord_refine::refine_track as refine_connector;
 
 use super::{
-    PolygonReduce, RingCascade, RingCascadeMetrics, RingSource, RingStepoverDecision,
-    ScallopReport, ScallopStepoverPolicy, ScallopStepoverTrace, ring_stepover_with_policy,
+    PolygonReduce, RingCascade, RingCascadeMetrics, RingLimitReached, RingLimitSource, RingSource,
+    RingStepoverDecision, ScallopStepoverPolicy, ScallopStepoverTrace, ScallopStop,
+    ring_stepover_with_policy,
 };
 
 /// Whether `(x, y)` sits over real mesh surface, EXACTLY.
@@ -254,7 +255,7 @@ fn refine_ring_chords(ring: Vec<(P3, bool)>, ctx: &RingLiftCtx<'_>) -> Vec<(P3, 
 /// kept ring contributes `0.0` and the owned lengths of every point — kept
 /// or not — sum to exactly the ring's perimeter.
 ///
-/// Feeds [`ScallopReport::standing_mm2`]: multiplied by the stepover that
+/// Feeds [`super::ScallopReport::standing_mm2`]: multiplied by the stepover that
 /// produced the ring, this turns "how much of this ring's length got
 /// excluded from the toolpath" into an area estimate.
 fn dropped_arc_length_mm(ring: &[(P3, bool)]) -> f64 {
@@ -307,6 +308,11 @@ fn dropped_arc_length_mm(ring: &[(P3, bool)]) -> f64 {
 /// external `scallop_untouched_standing_h4` sentry, which cannot see a
 /// private item — can drive the cascade directly without a full mesh or
 /// toolpath generation.
+///
+/// # Errors
+///
+/// [`RingLimitReached`] when the cascade reaches `max_rings` with region
+/// interior left (operator ruling 2026-12-07).
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input that the callers supply"
@@ -324,9 +330,9 @@ pub fn generate_scallop_rings(
     min_z: f64,
     max_rings: usize,
     chord_tolerance: f64,
-) -> RingCascade {
+) -> Result<RingCascade, RingLimitReached> {
     crate::interrupt::run_uncancellable(|cancel| {
-        generate_scallop_rings_with_cancel(
+        let run = generate_scallop_rings_with_cancel(
             boundary,
             mesh,
             index,
@@ -342,7 +348,12 @@ pub fn generate_scallop_rings(
             ScallopStepoverPolicy::SHIPPED,
             None,
             cancel,
-        )
+        );
+        match run {
+            Ok(cascade) => Ok(Ok(cascade)),
+            Err(ScallopStop::RingLimit(refusal)) => Ok(Err(refusal)),
+            Err(ScallopStop::Cancelled) => Err(Cancelled),
+        }
     })
 }
 
@@ -372,7 +383,7 @@ pub(super) fn generate_scallop_rings_with_cancel(
     policy: ScallopStepoverPolicy,
     mut trace: Option<&mut ScallopStepoverTrace>,
     cancel: &dyn CancelCheck,
-) -> Result<RingCascade, Cancelled> {
+) -> Result<RingCascade, ScallopStop> {
     let lift_ctx = RingLiftCtx::from_cell(
         mesh,
         index,
@@ -577,9 +588,13 @@ pub(super) fn generate_scallop_rings_with_cancel(
 
     // The loop's REAL terminator is the cascade collapsing to nothing
     // (`next_polys.is_empty()`); `max_rings` is only a runaway guard. If it
-    // ever binds, the rings stop part-way and the INTERIOR of the region is
-    // left uncut — silently, because the loop simply ends. That is what
-    // this tracks (see the exhaustion warning below).
+    // binds with interior left, the cascade refuses (`ScallopStop::RingLimit`,
+    // operator ruling 2026-12-07): a partial path never ships.
+    //
+    // The loop runs one PROBE iteration after the cap (`iteration ==
+    // max_rings`). The probe offsets the last ring but lifts no ring. When
+    // the probe collapses, the cascade finished exactly at the cap and
+    // succeeds; the rings are the same as before.
     let mut exhausted = true;
 
     // M4 §5b: accumulated regardless of `exhausted` — a cascade that
@@ -589,7 +604,8 @@ pub(super) fn generate_scallop_rings_with_cancel(
     // the cascade was truncated.
     let mut standing_mm2 = 0.0_f64;
 
-    for _ in 0..max_rings {
+    for iteration in 0..=max_rings {
+        let probe = iteration == max_rings;
         check_cancel(cancel)?;
         // Ring stepover from the current rings' slope/curvature — MIN
         // across polygons (matching `ring_stepover`'s min-across-samples)
@@ -621,7 +637,7 @@ pub(super) fn generate_scallop_rings_with_cancel(
             .fold(f64::INFINITY, f64::min);
         let stepover = clamp(ring_so);
 
-        if let Some(t) = trace.as_deref_mut() {
+        if let Some(t) = trace.as_deref_mut().filter(|_| !probe) {
             let lo = decisions
                 .iter()
                 .map(|d| d.sample_min)
@@ -694,6 +710,11 @@ pub(super) fn generate_scallop_rings_with_cancel(
             exhausted = false;
             break; // Collapsed to nothing — the intended exit
         }
+        if probe {
+            // The probe found interior after the cap: `current_polys` (the
+            // last lifted rings) stays as the truncated core.
+            break;
+        }
 
         // Lift each new polygon ring to 3D
         for poly in &next_polys {
@@ -734,20 +755,23 @@ pub(super) fn generate_scallop_rings_with_cancel(
             .sum();
         uncut_core_mm2 = remaining;
         untouched_mm2 = current_polys.iter().map(|p| p.area().max(0.0)).sum();
-        tracing::warn!(
-            max_rings,
-            rings_emitted = rings_3d.len(),
-            uncut_core_mm2 = remaining,
-            untouched_mm2,
-            standing_mm2,
-            // M1 §4.3: state the domain on the line that carries the number.
-            measurement = %ScallopReport::PROVENANCE,
-            "scallop: ring cascade hit max_rings without collapsing — the \
-             INTERIOR of the region is LEFT UNCUT. Known defect: the cap is \
-             budgeted from the flat-ground (widest) stepover, and raising it \
-             is worse until `ring_stepover`'s min-across-ring collapse and \
-             chord refinement are fixed — see the cap's derivation comment."
-        );
+        if untouched_mm2 > 0.0 {
+            // The cap is budgeted from the flat-ground (widest) stepover, and
+            // raising it is worse until `ring_stepover`'s min-across-ring
+            // collapse and chord refinement are fixed (see the cap's
+            // derivation comment in `research.rs`). So the cascade refuses.
+            // `scallop_toolpath_research_with_link` sets the region fields.
+            return Err(ScallopStop::RingLimit(RingLimitReached {
+                source: RingLimitSource::ScallopOp,
+                region_index: 0,
+                region_count: 1,
+                max_rings,
+                rings_emitted: rings_3d.len(),
+                uncut_core_mm2,
+                untouched_mm2,
+                standing_mm2,
+            }));
+        }
     }
 
     Ok((

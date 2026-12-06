@@ -106,7 +106,8 @@ fn collapsing_cascade_reports_zero_untouched_and_standing() {
         mesh.bbox.min.z,
         100,
         0.5,
-    );
+    )
+    .expect("the cascade collapses inside its cap");
 
     assert!(
         rings.len() >= 3,
@@ -138,7 +139,7 @@ fn collapsing_cascade_reports_zero_untouched_and_standing() {
 ///    `untouched_mm2` — and, since this fixture carries no holes, it must equal
 ///    `uncut_core_mm2` exactly: the hole-aware fix changes nothing when there
 ///    is nothing to correct. Same fixture as `scallop.rs`'s internal
-///    `ring_cascade_reports_uncut_core_when_capped` sentry.
+///    `ring_cascade_refuses_when_capped` sentry.
 #[test]
 fn truncated_cascade_without_holes_reports_matching_untouched_area() {
     let mesh = make_test_flat(50.0);
@@ -153,7 +154,9 @@ fn truncated_cascade_without_holes_reports_matching_untouched_area() {
 
     // Three rings on a 50 mm square cannot reach the middle (same budget as
     // the internal sentry this mirrors).
-    let (rings, metrics) = generate_scallop_rings(
+    // Operator ruling 2026-12-07: a truncated cascade refuses; the refusal
+    // carries the measurement.
+    let metrics = generate_scallop_rings(
         &boundary,
         &mesh,
         &si,
@@ -166,11 +169,11 @@ fn truncated_cascade_without_holes_reports_matching_untouched_area() {
         mesh.bbox.min.z,
         3,
         0.5,
-    );
+    )
+    .expect_err("a cascade capped at 3 rings refuses");
 
     assert_eq!(
-        rings.len(),
-        4,
+        metrics.rings_emitted, 4,
         "boundary ring + max_rings offset iterations"
     );
     assert!(
@@ -239,7 +242,7 @@ fn truncated_region_with_a_hole_is_untouched_short_by_the_holes_area() {
         build_finish_surface_with_cell_size_and_cancel(&mesh, &si, &cutter, 1.0, &never_cancel)
             .expect("finish surface");
 
-    let (rings, metrics) = generate_scallop_rings(
+    let metrics = generate_scallop_rings(
         &boundary,
         &mesh,
         &si,
@@ -252,7 +255,8 @@ fn truncated_region_with_a_hole_is_untouched_short_by_the_holes_area() {
         mesh.bbox.min.z,
         1, // exactly one offset iteration
         0.01,
-    );
+    )
+    .expect_err("a cascade capped at one ring refuses");
 
     // Boundary rings + exactly one offset step — confirms the loop ran
     // through its single iteration rather than collapsing early (a
@@ -263,8 +267,7 @@ fn truncated_region_with_a_hole_is_untouched_short_by_the_holes_area() {
     // two more (shrunk exterior + grown hole). It was 2 while the hole
     // rings were never emitted.
     assert_eq!(
-        rings.len(),
-        4,
+        metrics.rings_emitted, 4,
         "(exterior + hole) for the seed and for the one offset iteration"
     );
 

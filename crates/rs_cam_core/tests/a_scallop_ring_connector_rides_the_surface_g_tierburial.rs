@@ -139,7 +139,7 @@ fn a_continuous_scallop_connector_does_not_pass_under_the_surface() {
         continuous: true,
         ..ScallopParams::default()
     };
-    let (tp, anns, _) = rs_cam_core::interrupt::run_uncancellable(|cancel| {
+    let (tp, anns, _) =
         rs_cam_core::finish::scallop::scallop_toolpath_structured_annotated_with_cancel(
             &mesh,
             &index,
@@ -147,9 +147,9 @@ fn a_continuous_scallop_connector_does_not_pass_under_the_surface() {
             &params,
             None,
             Some(&region),
-            cancel,
+            &rs_cam_core::interrupt::NeverCancel,
         )
-    });
+        .unwrap();
     let probe = EntrySurfaceProbe {
         mesh: &mesh,
         index: &index,

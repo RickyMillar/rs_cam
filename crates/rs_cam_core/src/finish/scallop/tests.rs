@@ -131,21 +131,19 @@ fn test_convex_dome_curvature_sign_tightens_stepover() {
     );
 }
 
-/// Regression sentry: a ring cascade that hits `max_rings` before the
-/// offsets collapse must REPORT the interior area it left standing.
+/// Regression sentry (operator ruling 2026-12-07): a ring cascade that hits
+/// `max_rings` before the offsets collapse REFUSES. It never ships a
+/// partial path.
 ///
-/// The value was previously computed only to build a `tracing::warn!`,
-/// which meant nobody saw it: the campaign shipped a 28 mm block of
-/// unmachined material for weeks because no harness run installed a
-/// subscriber, and the live GUI has no diagnostic channel for it at all
-/// (`planning/unified_v3_design.md` §13/§14c). Returning it is what lets
-/// it reach one.
+/// History: the uncut area was first only a `tracing::warn!`, then a report
+/// field. Both let the op report Done: on wanaka a whole-board tier left
+/// about 4 900 mm² uncut and the next op slotted through it. The refusal
+/// carries the measurement, so the area is still read here.
 ///
-/// Paired with `test_scallop_rings_converge`, which asserts the same
-/// fixture reports 0.0 when its cap is adequate — so this cannot pass by
-/// reporting a non-zero area unconditionally.
+/// Paired with `a_cascade_that_collapses_inside_or_at_its_limit_succeeds`,
+/// which runs the same fixture with an adequate cap.
 #[test]
-fn ring_cascade_reports_uncut_core_when_capped() {
+fn ring_cascade_refuses_when_capped() {
     let (mesh, si) = make_flat_mesh();
     let cutter = ball_cutter();
     let tool_radius = cutter.radius();
@@ -169,7 +167,7 @@ fn ring_cascade_reports_uncut_core_when_capped() {
     .unwrap();
 
     // Three rings on a 50 mm square cannot reach the middle.
-    let (rings, metrics) = generate_scallop_rings(
+    let refusal = generate_scallop_rings(
         &boundary,
         &mesh,
         &si,
@@ -182,22 +180,87 @@ fn ring_cascade_reports_uncut_core_when_capped() {
         mesh.bbox.min.z,
         3,
         0.5,
-    );
+    )
+    .unwrap_err();
 
+    assert_eq!(refusal.max_rings, 3);
     // `max_rings` bounds the OFFSET LOOP; the boundary itself is pushed
-    // before it, so a bound cap emits `max_rings + 1` rings. The field
-    // logs say the same thing (`max_rings=504 rings_emitted=505`).
+    // before it, so a bound cap lifts `max_rings + 1` rings.
     assert_eq!(
-        rings.len(),
-        4,
+        refusal.rings_emitted, 4,
         "boundary ring + max_rings offset iterations"
     );
     assert!(
-        metrics.uncut_core_mm2 > 100.0,
-        "a 50 mm square capped at 3 rings leaves a large uncut core, \
-             got {} mm²",
-        metrics.uncut_core_mm2
+        refusal.untouched_mm2 > 100.0 && refusal.uncut_core_mm2 >= refusal.untouched_mm2,
+        "a 50 mm square capped at 3 rings leaves a large uncut core, got {} mm²",
+        refusal.untouched_mm2
     );
+    let text = refusal.to_string();
+    assert!(
+        text.contains("ring limit (3 rings)") && text.contains("iso_field"),
+        "the message names the limit and the way out: {text}"
+    );
+}
+
+/// The control of `ring_cascade_refuses_when_capped`: a cascade that
+/// collapses inside its ring limit succeeds, and so does a cascade that
+/// collapses on the iteration just after the limit (the probe iteration
+/// lifts no ring). One iteration less refuses.
+#[test]
+fn a_cascade_that_collapses_inside_or_at_its_limit_succeeds() {
+    let (mesh, si) = make_flat_mesh();
+    let cutter = ball_cutter();
+    let tool_radius = cutter.radius();
+
+    let bbox = &mesh.bbox;
+    let boundary = Polygon2::new(vec![
+        P2::new(bbox.min.x, bbox.min.y),
+        P2::new(bbox.max.x, bbox.min.y),
+        P2::new(bbox.max.x, bbox.max.y),
+        P2::new(bbox.min.x, bbox.max.y),
+    ]);
+
+    let never_cancel = || false;
+    let surface = crate::finish::finish_setup::build_finish_surface_with_cell_size_and_cancel(
+        &mesh,
+        &si,
+        &cutter,
+        1.0,
+        &never_cancel,
+    )
+    .unwrap();
+    let run = |max_rings: usize| {
+        generate_scallop_rings(
+            &boundary,
+            &mesh,
+            &si,
+            &cutter,
+            &surface.slope_map,
+            &surface.heightmap,
+            tool_radius,
+            0.1,
+            0.0,
+            mesh.bbox.min.z,
+            max_rings,
+            0.5,
+        )
+    };
+
+    let (rings, metrics) = run(500).unwrap();
+    assert_eq!(metrics.untouched_mm2, 0.0, "the cascade collapses");
+    // On the square each offset iteration lifts one ring.
+    let offsets = rings.len() - 1;
+    assert!(offsets >= 3, "the fixture needs several offsets");
+
+    let (at_limit, at_limit_metrics) = run(offsets).unwrap();
+    assert_eq!(
+        at_limit, rings,
+        "a cascade that collapses at its limit keeps every ring"
+    );
+    assert_eq!(at_limit_metrics, metrics);
+
+    let short = run(offsets - 1).unwrap_err();
+    assert!(short.untouched_mm2 > 0.0);
 }
 
 /// G-HOLERING sentry (tier trial T5, 2026-10-02): the ring cascade must cut
@@ -258,7 +321,8 @@ fn scallop_rings_cover_the_ground_around_a_region_hole_g_holering() {
         mesh.bbox.min.z,
         500,
         0.5,
-    );
+    )
+    .unwrap();
     assert!(
         metrics.uncut_core_mm2 == 0.0,
         "the cascade must collapse, not truncate"
@@ -358,7 +422,8 @@ fn test_scallop_rings_converge() {
         bbox.min.z,
         100,
         0.5,
-    );
+    )
+    .unwrap();
 
     assert!(
         rings.len() >= 3,
@@ -367,7 +432,7 @@ fn test_scallop_rings_converge() {
     );
 
     // The cascade collapsed on its own, so nothing was left standing.
-    // This is the control for `ring_cascade_reports_uncut_core_when_capped`
+    // This is the control for `ring_cascade_refuses_when_capped`
     // below: same fixture, adequate cap, zero standing material. M4 §5b:
     // the hole-aware sibling must agree — no truncation, so no residual
     // either way the area is computed.

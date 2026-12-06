@@ -70,6 +70,10 @@ pub enum OperationError {
     /// data). The op stays in the project; it refuses until the operator
     /// sets the value.
     NotSet(crate::compute::not_set::NotSet),
+    /// Operator ruling 2026-12-07: the scallop ring cascade reached its ring
+    /// limit with region interior left. The op refuses; a partial path never
+    /// ships. Boxed for the same reason as [`Self::Selection`].
+    RingLimit(Box<crate::finish::scallop::RingLimitReached>),
 }
 
 impl From<crate::compute::not_set::NotSet> for OperationError {
@@ -338,6 +342,7 @@ impl std::fmt::Display for OperationError {
             ),
             Self::Selection(refusal) => write!(f, "{refusal}"),
             Self::NotSet(not_set) => write!(f, "{not_set}"),
+            Self::RingLimit(refusal) => write!(f, "{refusal}"),
             Self::InvalidParam(s) | Self::Internal(s) => write!(f, "{s}"),
         }
     }
@@ -365,6 +370,19 @@ impl From<crate::budget::StopReason> for OperationError {
 impl From<crate::interrupt::Cancelled> for OperationError {
     fn from(_: crate::interrupt::Cancelled) -> Self {
         Self::Cancelled
+    }
+}
+
+/// A scallop kernel stops on the cancel flag or on the ring limit of its
+/// cascade; each is the matching operation error.
+impl From<crate::finish::scallop::ScallopStop> for OperationError {
+    fn from(stop: crate::finish::scallop::ScallopStop) -> Self {
+        match stop {
+            crate::finish::scallop::ScallopStop::Cancelled => Self::Cancelled,
+            crate::finish::scallop::ScallopStop::RingLimit(refusal) => {
+                Self::RingLimit(Box::new(refusal))
+            }
+        }
     }
 }
 

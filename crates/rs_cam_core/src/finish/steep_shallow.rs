@@ -691,6 +691,7 @@ impl ComposedSurfaceOp for SteepShallowOp<'_> {
     type Memo = ();
     type Annotation = ();
     type Report = SteepShallowReport;
+    type Stop = Cancelled;
 
     fn classify(
         &self,

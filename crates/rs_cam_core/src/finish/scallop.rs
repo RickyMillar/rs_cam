@@ -31,7 +31,8 @@ use crate::trace::debug_trace::ToolpathDebugContext;
 
 pub(crate) use research::{RingLink, scallop_toolpath_research_with_link};
 pub use research::{
-    ScallopRingBudget, scallop_toolpath_iso_field_with_cancel, scallop_toolpath_research,
+    ScallopRingBudget, scallop_iso_field_generation_resolution,
+    scallop_toolpath_iso_field_with_cancel, scallop_toolpath_research,
     scallop_toolpath_structured_annotated_with_resolution_and_ring_budget,
 };
 use ring_generation::decimate_ring_polygon;
@@ -802,6 +803,103 @@ pub struct RingCascadeMetrics {
 /// keep flag.
 pub type RingCascade = (Vec<Vec<(P3, bool)>>, RingCascadeMetrics);
 
+/// The refusal of a ring cascade that reached its ring limit (`max_rings`)
+/// with region interior left (operator ruling 2026-12-07: a truncated
+/// cascade fails the op; it never ships a partial path).
+///
+/// The cap is budgeted from the flat-ground stepover. On terrain the
+/// per-ring stepover shrinks, so a large region can run out of rings. The
+/// iso-field rings (`iso_field = true`) have no cap and cover the region by
+/// construction. The fields keep the measurement, so an instrument can still
+/// read the truncated area from the `Err`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RingLimitReached {
+    /// The op that ran the cascade. It sets the advice of the message.
+    pub source: RingLimitSource,
+    /// The boundary region (0-based) whose cascade stopped.
+    pub region_index: usize,
+    /// The count of boundary regions of the op.
+    pub region_count: usize,
+    /// The ring limit of the cascade.
+    pub max_rings: usize,
+    /// The rings the cascade lifted before it stopped (the seed boundary
+    /// and hole rings included).
+    pub rings_emitted: usize,
+    /// See [`ScallopReport::uncut_core_mm2`] (hole-blind).
+    pub uncut_core_mm2: f64,
+    /// See [`ScallopReport::untouched_mm2`] (hole-aware). Always above zero:
+    /// the cascade refuses only when interior is left.
+    pub untouched_mm2: f64,
+    /// See [`ScallopReport::standing_mm2`].
+    pub standing_mm2: f64,
+}
+
+/// The op that ran a ring cascade (see [`RingLimitReached::source`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingLimitSource {
+    /// A Scallop op with `iso_field = false`.
+    ScallopOp,
+    /// The mid-steep band of a Unified Finish op. That op has no `iso_field`
+    /// dial.
+    UnifiedMidSteep,
+}
+
+impl std::fmt::Display for RingLimitReached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (what, advice) = match self.source {
+            RingLimitSource::ScallopOp => (
+                "The scallop ring cascade",
+                "Turn on iso_field (the iso-scallop rings cover the region by construction), \
+                 or split the region.",
+            ),
+            RingLimitSource::UnifiedMidSteep => (
+                "The ring cascade of the Unified Finish mid-steep band",
+                "Finish this area with a Scallop op with iso_field on (the iso-scallop rings \
+                 cover the region by construction), or split the region with a machining \
+                 boundary.",
+            ),
+        };
+        write!(
+            f,
+            "{what} reached its ring limit ({} rings) before it covered region {} of {}; \
+             {:.0} mm² of the interior would stay uncut. {advice}",
+            self.max_rings,
+            self.region_index + 1,
+            self.region_count.max(1),
+            self.untouched_mm2
+        )
+    }
+}
+
+impl std::error::Error for RingLimitReached {}
+
+/// Why a scallop kernel (or an op that runs the ring cascade) stopped before
+/// it gave a toolpath.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScallopStop {
+    /// The cancel flag stopped the run.
+    Cancelled,
+    /// The ring cascade reached its ring limit with interior left.
+    RingLimit(RingLimitReached),
+}
+
+impl From<Cancelled> for ScallopStop {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
+
+impl std::fmt::Display for ScallopStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => write!(f, "cancelled"),
+            Self::RingLimit(refusal) => write!(f, "{refusal}"),
+        }
+    }
+}
+
+impl std::error::Error for ScallopStop {}
+
 /// What the ring cascade found out about the geometry it just cut.
 ///
 /// Exists so a generation-time finding can reach the diagnostics pipeline
@@ -1022,6 +1120,10 @@ pub fn scallop_generation_resolution(
 /// wrapper only saved the module's own tests a `run_uncancellable` line, so
 /// it is `#[cfg(test)]` and no longer public API.
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "test code: a panic is how a test reports a failure"
+)]
 #[tracing::instrument(skip(mesh, index, cutter, params), fields(scallop_height = params.scallop_height))]
 fn scallop_toolpath(
     mesh: &TriangleMesh,
@@ -1029,12 +1131,17 @@ fn scallop_toolpath(
     cutter: &dyn MillingCutter,
     params: &ScallopParams,
 ) -> Toolpath {
-    crate::interrupt::run_uncancellable(|cancel| {
-        scallop_toolpath_structured_annotated_with_cancel(
-            mesh, index, cutter, params, None, None, cancel,
-        )
-        .map(|(tp, _, _)| tp)
-    })
+    scallop_toolpath_structured_annotated_with_cancel(
+        mesh,
+        index,
+        cutter,
+        params,
+        None,
+        None,
+        &crate::interrupt::NeverCancel,
+    )
+    .map(|(tp, _, _)| tp)
+    .expect("a never-cancel scallop run completes inside its ring limit")
 }
 
 impl crate::compute::spans::RuntimeLabel for ScallopRuntimeAnnotation {
@@ -1067,7 +1174,7 @@ pub fn scallop_toolpath_structured_annotated_with_cancel(
     debug: Option<&ToolpathDebugContext>,
     boundary_regions: Option<&RegionSet<'_>>,
     cancel: &dyn CancelCheck,
-) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), Cancelled> {
+) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), ScallopStop> {
     scallop_toolpath_structured_annotated_with_cancel_and_stage(
         mesh,
         index,
@@ -1121,7 +1228,7 @@ pub fn scallop_toolpath_structured_annotated_with_cancel_and_stage(
         ScallopReport,
         crate::trace::produced::AirborneLinks,
     ),
-    Cancelled,
+    ScallopStop,
 > {
     let (tp, anns, report, _trace, airborne) = scallop_toolpath_research_with_link(
         mesh,
@@ -1164,7 +1271,7 @@ pub fn scallop_toolpath_structured_annotated_with_resolution(
     boundary_regions: Option<&RegionSet<'_>>,
     resolution: FinishResolutionPolicy,
     cancel: &dyn CancelCheck,
-) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), Cancelled> {
+) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), ScallopStop> {
     scallop_toolpath_structured_annotated_with_resolution_and_ring_budget(
         mesh,
         index,

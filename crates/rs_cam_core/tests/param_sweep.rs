@@ -1797,12 +1797,14 @@ fn sweep_scallop_height() {
             if let Some(v) = ov {
                 p.scallop_height = v.as_f64().unwrap();
             }
-            rs_cam_core::interrupt::run_uncancellable(|cancel| {
+            {
+                let cancel = &rs_cam_core::interrupt::NeverCancel;
                 rs_cam_core::finish::scallop::scallop_toolpath_structured_annotated_with_cancel(
                     &mesh, &index, &cutter, &p, None, None, cancel,
                 )
                 .map(|(tp, _, _)| tp)
-            })
+                .expect("the scallop run completes inside its ring limit")
+            }
         },
     );
     for v in &result.variants {
@@ -1827,12 +1829,14 @@ fn sweep_scallop_direction() {
             if ov.is_some() {
                 p.direction = ScallopDirection::InsideOut;
             }
-            rs_cam_core::interrupt::run_uncancellable(|cancel| {
+            {
+                let cancel = &rs_cam_core::interrupt::NeverCancel;
                 rs_cam_core::finish::scallop::scallop_toolpath_structured_annotated_with_cancel(
                     &mesh, &index, &cutter, &p, None, None, cancel,
                 )
                 .map(|(tp, _, _)| tp)
-            })
+                .expect("the scallop run completes inside its ring limit")
+            }
         },
     );
     // On a symmetric hemisphere, OutsideIn vs InsideOut may produce identical

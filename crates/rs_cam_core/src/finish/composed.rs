@@ -67,6 +67,10 @@ pub(crate) trait ComposedSurfaceOp {
     /// The op's report. The classifier makes it; the cuts and the route
     /// add to it.
     type Report;
+    /// Why a region cut stops: the cancel flag, or (Unified Finish) the
+    /// ring limit of the scallop cascade (`ScallopStop`). The classifier and
+    /// the route stop only on the cancel flag.
+    type Stop: From<Cancelled>;
 
     /// Classify the surface into regions.
     fn classify(
@@ -86,7 +90,7 @@ pub(crate) trait ComposedSurfaceOp {
         memo: &mut Self::Memo,
         report: &mut Self::Report,
         cancel: &dyn CancelCheck,
-    ) -> Result<Option<Self::Fragment>, Cancelled>;
+    ) -> Result<Option<Self::Fragment>, Self::Stop>;
 
     /// Order the fragments and stitch them into one toolpath.
     fn route(
@@ -130,7 +134,7 @@ pub(crate) struct Composed<A, R> {
 pub(crate) fn compose<O: ComposedSurfaceOp>(
     op: &O,
     cancel: &dyn CancelCheck,
-) -> Result<Composed<O::Annotation, O::Report>, Cancelled> {
+) -> Result<Composed<O::Annotation, O::Report>, O::Stop> {
     check_cancel(cancel)?;
     let (classified, mut report) = op.classify(cancel)?;
     let mut memo = O::Memo::default();

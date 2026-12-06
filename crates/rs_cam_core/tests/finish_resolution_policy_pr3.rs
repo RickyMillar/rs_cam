@@ -74,12 +74,14 @@ fn scallop_toolpath(
     cutter: &dyn MillingCutter,
     params: &ScallopParams,
 ) -> rs_cam_core::toolpath::Toolpath {
-    rs_cam_core::interrupt::run_uncancellable(|cancel| {
+    {
+        let cancel = &rs_cam_core::interrupt::NeverCancel;
         rs_cam_core::finish::scallop::scallop_toolpath_structured_annotated_with_cancel(
             mesh, index, cutter, params, None, None, cancel,
         )
         .map(|(tp, _, _)| tp)
-    })
+        .expect("the scallop run completes inside its ring limit")
+    }
 }
 
 fn steep_shallow_toolpath(
@@ -543,12 +545,13 @@ fn each_consumer_selects_its_own_policy() {
         false,
     );
     // UnifiedFinish's MidSteep band builds no grid of its own — it inherits
-    // scallop's. Asserting IDENTITY (not just equal numbers) is what makes
-    // H3 step 4 move both together instead of silently splitting them.
+    // the iso-field scallop's (operator ruling 2026-12-07: the band runs the
+    // iso-field rings). Asserting IDENTITY (not just equal numbers) is what
+    // moves both together instead of silently splitting them.
     assert_eq!(
         unified_finish_mid_steep_generation_resolution(&t, tol),
-        scallop_generation_resolution(&t, tol),
-        "UnifiedFinish's MidSteep generation must BE scallop's policy"
+        rs_cam_core::finish::scallop::scallop_iso_field_generation_resolution(&t, tol),
+        "UnifiedFinish's MidSteep generation must BE the iso-field scallop's policy"
     );
 }
 

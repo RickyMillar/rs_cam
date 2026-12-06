@@ -112,12 +112,20 @@ fn scallop_toolpath(
     cutter: &dyn MillingCutter,
     params: &ScallopParams,
 ) -> Toolpath {
-    rs_cam_core::interrupt::run_uncancellable(|cancel| {
+    let Ok((tp, _, _)) =
         rs_cam_core::finish::scallop::scallop_toolpath_structured_annotated_with_cancel(
-            mesh, index, cutter, params, None, None, cancel,
+            mesh,
+            index,
+            cutter,
+            params,
+            None,
+            None,
+            &rs_cam_core::interrupt::NeverCancel,
         )
-        .map(|(tp, _, _)| tp)
-    })
+    else {
+        panic!("the scallop run completes inside its ring limit");
+    };
+    tp
 }
 
 fn radial_finish_toolpath(

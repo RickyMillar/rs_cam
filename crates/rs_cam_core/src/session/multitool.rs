@@ -1211,7 +1211,17 @@ fn plan_tier_operation(
                 slope_from: 0.0,
                 slope_to: 90.0,
                 stock_to_leave: 0.0,
-                iso_field: matches!(strategy, TierStrategy::IsoScallop),
+                // A whole-board scallop tier takes the iso-field rings. The
+                // offset cascade's ring cap (`max_rings`, budgeted from the
+                // flat-ground stepover) truncates on a whole board, and a
+                // truncated cascade refuses the op (operator ruling
+                // 2026-12-07). Measured 2026-12-07 on wanaka: the big ball at
+                // cusp 0.05 and 0.075 both hit the cap, 4 914 mm² uncut. The
+                // iso field has no cap and covers the region by construction.
+                // A per-island tier keeps the cascade: its islands are small.
+                // Same predicate as `continuous` above.
+                iso_field: matches!(strategy, TierStrategy::IsoScallop)
+                    || !tier_is_per_island(tier, spec),
                 ..defaults
             });
         }
@@ -2003,6 +2013,12 @@ mod tests {
                 cfg.continuous,
                 "the whole-board tier keeps the S1 continuous spiral"
             );
+            // Operator ruling 2026-12-07: the cascade's ring cap truncates on
+            // a whole board, so the whole-board tier takes the iso field.
+            assert!(
+                cfg.iso_field,
+                "a whole-board scallop tier takes the iso-field rings"
+            );
             assert!(
                 !tier_boundary(
                     0,
@@ -2024,6 +2040,11 @@ mod tests {
             assert!(
                 !cfg.continuous,
                 "a per-island tier must leave the relink enabled"
+            );
+            assert_eq!(
+                cfg.iso_field,
+                matches!(strategy, TierStrategy::IsoScallop),
+                "a per-island scallop tier keeps the cascade"
             );
             assert!(
                 cfg.intra_pass_hookup_mm >= 3.0,
@@ -2059,6 +2080,10 @@ mod tests {
             "coarse_skips_fine_islands makes tier 0 per-island too"
         );
         assert!(
+            !cfg.iso_field,
+            "a per-island tier 0 keeps the cascade, as the spiral mode does"
+        );
+        assert!(
             tier_boundary(
                 0,
                 &[
@@ -2092,6 +2117,17 @@ mod tests {
         };
         assert!(!cfg.continuous);
         assert!(cfg.intra_pass_hookup_mm >= 3.0);
+
+        // The whole-board tier's iso-field choice survives the funnel too.
+        let planned =
+            plan_tier_operation(0, 2.0, &MultitoolPlanSpec::default(), TierStrategy::Scallop);
+        let mut rebuilt =
+            OperationConfig::Scallop(crate::compute::operation_configs::ScallopConfig::default());
+        restore_planned_geometry(&mut rebuilt, &planned);
+        let OperationConfig::Scallop(cfg) = rebuilt else {
+            panic!("the restore does not change the variant");
+        };
+        assert!(cfg.iso_field, "the restore keeps the whole-board iso field");
     }
 
     /// The plan defaults of 2026-12-06 (operator go-ahead): formed treatment,

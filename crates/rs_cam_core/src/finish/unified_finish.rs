@@ -104,7 +104,7 @@ use crate::finish::finish_setup::{
 };
 use crate::finish::pencil::PencilParams;
 use crate::finish::rest_detector::{RestReferenceChoice, detect_rest};
-use crate::finish::scallop::ScallopRuntimeAnnotation;
+use crate::finish::scallop::{ScallopRuntimeAnnotation, ScallopStop};
 use crate::geo::P2;
 use crate::geometry::region_set::RegionSet;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
@@ -1394,10 +1394,10 @@ pub fn unified_finish_classification_resolution(
 ///
 /// UnifiedFinish does not build a generation grid itself: each band delegates
 /// to an existing strategy generator, and only the MidSteep band's scallop
-/// generator builds one. So UnifiedFinish's generation resolution IS
-/// [`crate::finish::scallop::scallop_generation_resolution`] — this function names
-/// that inheritance rather than re-deriving it, so moving scallop's policy
-/// (H3 step 4) moves UnifiedFinish's MidSteep band with it, by construction.
+/// generator builds one. Since operator ruling 2026-12-07 that band runs the
+/// iso-field rings, so this resolution IS
+/// [`crate::finish::scallop::scallop_iso_field_generation_resolution`] — this
+/// function names that inheritance rather than re-deriving it.
 ///
 /// The other bands have no finish grid: VerySteep runs waterline (contours
 /// straight off the mesh), Shallow runs a drop-cutter grid at its own raster
@@ -1409,7 +1409,7 @@ pub fn unified_finish_mid_steep_generation_resolution(
     cutter: &dyn MillingCutter,
     tolerance: f64,
 ) -> FinishResolutionPolicy {
-    crate::finish::scallop::scallop_generation_resolution(cutter, tolerance)
+    crate::finish::scallop::scallop_iso_field_generation_resolution(cutter, tolerance)
 }
 
 // ── Orchestrator ─────────────────────────────────────────────────────────
@@ -1459,7 +1459,7 @@ pub fn unified_finish_toolpath_with_cancel(
     debug: Option<&ToolpathDebugContext>,
     link_ceiling: Option<crate::finish::surface_link::LinkCeiling<'_>>,
     cancel: &dyn CancelCheck,
-) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, UnifiedFinishReport), Cancelled> {
+) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, UnifiedFinishReport), ScallopStop> {
     let op = UnifiedFinishOp {
         mesh,
         index,
@@ -1831,6 +1831,9 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
     type Memo = Option<DropCutterGrid>;
     type Annotation = ScallopRuntimeAnnotation;
     type Report = UnifiedFinishReport;
+    // The mid-steep band runs the scallop ring cascade, which refuses at
+    // its ring limit (operator ruling 2026-12-07).
+    type Stop = ScallopStop;
 
     /// Steps 1 – 3.5: classify on the true surface, AND the coverage with
     /// the boundary, run the claims detector and the S4 territory clip,
@@ -2061,7 +2064,7 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
         shallow_grid: &mut Option<DropCutterGrid>,
         report: &mut UnifiedFinishReport,
         cancel: &dyn CancelCheck,
-    ) -> Result<Option<RegionPath>, Cancelled> {
+    ) -> Result<Option<RegionPath>, ScallopStop> {
         let params = self.params;
         let (mesh, index, cutter, link_kinematics, link_ceiling) = (
             self.mesh,
@@ -2100,7 +2103,23 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
                     None => return Ok(None),
                 }
             }
-            FinishBand::MidSteep => cut_mid_steep(&b, &region_set, report, cancel)?,
+            // Since operator ruling 2026-12-07 the band runs the iso-field
+            // rings, which have no ring limit, so this refusal does not
+            // occur. The arm stays so that the types hold the rule: if the
+            // band ever runs the cascade again, the refusal names the
+            // planner region and the advice of this op (it has no
+            // `iso_field` dial).
+            FinishBand::MidSteep => {
+                cut_mid_steep(&b, &region_set, report, cancel).map_err(|stop| match stop {
+                    ScallopStop::RingLimit(mut refusal) => {
+                        refusal.source = crate::finish::scallop::RingLimitSource::UnifiedMidSteep;
+                        refusal.region_index = region_index;
+                        refusal.region_count = classified.planned.regions.len();
+                        ScallopStop::RingLimit(refusal)
+                    }
+                    ScallopStop::Cancelled => ScallopStop::Cancelled,
+                })?
+            }
             FinishBand::Shallow => cut_shallow(
                 &b,
                 region_index,

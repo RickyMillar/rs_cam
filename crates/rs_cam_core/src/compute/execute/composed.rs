@@ -92,6 +92,7 @@ where
     B: FnOnce(ComposedInputs<'c>) -> O,
     O: ComposedAnnotate,
     O::Report: RecordFindings,
+    OperationError: From<O::Stop>,
 {
     let op_type = prepared.op_type();
     let territory = prepared.territory();

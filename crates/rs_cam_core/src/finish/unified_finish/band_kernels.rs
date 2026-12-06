@@ -11,8 +11,8 @@ use crate::compute::toolpath_stats::{BandHeightClip, HeightClip};
 use crate::finish::finish_planner::{FinishBand, FinishPlannerParams, PlannedRegion};
 use crate::finish::finish_setup::{FinishSurface, SLOPE_FILTER_MAX_DEG, SLOPE_FILTER_MIN_DEG};
 use crate::finish::scallop::{
-    ScallopDirection, ScallopParams, ScallopRuntimeAnnotation,
-    scallop_toolpath_structured_annotated_with_cancel,
+    ScallopDirection, ScallopParams, ScallopRuntimeAnnotation, ScallopStop,
+    scallop_toolpath_iso_field_with_cancel,
 };
 use crate::geometry::region_set::RegionSet;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
@@ -151,13 +151,20 @@ pub(super) fn cut_very_steep(
     }))
 }
 
-/// MidSteep: scallop-continuous rings inside the region.
+/// MidSteep: scallop-continuous rings inside the region, from the iso field.
+///
+/// Operator ruling 2026-12-07: the band uses the iso-scallop rings (the
+/// iso-field arm), not the offset cascade. The cascade's ring limit is
+/// budgeted from the flat-ground stepover and truncates on terrain; a
+/// truncated cascade refuses (`ScallopStop::RingLimit`). The iso field has no
+/// ring limit and covers the region by construction, so a unified region
+/// never refuses and never leaves stock.
 pub(super) fn cut_mid_steep(
     b: &BandCtx<'_>,
     region_set: &RegionSet<'_>,
     report: &mut UnifiedFinishReport,
     cancel: &dyn CancelCheck,
-) -> Result<BandCut, Cancelled> {
+) -> Result<BandCut, ScallopStop> {
     let params = b.params;
     let sp = ScallopParams {
         scallop_height: params.scallop_height,
@@ -189,24 +196,28 @@ pub(super) fn cut_mid_steep(
         link_kinematics: None,
     };
     // Generation intentionally uses the ball-center OFFSET
-    // surface here (`scallop_toolpath_structured_annotated_
-    // with_cancel` builds its own under
-    // `scallop::scallop_generation_resolution`, mirrored by
-    // `unified_finish_mid_steep_generation_resolution`) — only
-    // classification (the classifier) reads the true surface.
+    // surface here (`scallop_toolpath_iso_field_with_cancel` builds its
+    // own under `scallop::scallop_iso_field_generation_resolution`,
+    // mirrored by `unified_finish_mid_steep_generation_resolution`) —
+    // only classification (the classifier) reads the true surface.
     // This is the P2.b "classify true, generate offset" split
     // from the design doc, not an inconsistency.
-    let (tp, anns, scallop_report) = scallop_toolpath_structured_annotated_with_cancel(
+    //
+    // No link ceiling: the band links its rings in ring order with no
+    // ceiling, as the cascade did here (`link_stage: None`). The region
+    // links one level up read the op's ceiling.
+    let (tp, anns, scallop_report) = scallop_toolpath_iso_field_with_cancel(
         b.mesh,
         b.index,
         b.cutter,
         &sp,
         b.debug,
         Some(region_set),
+        None,
         cancel,
     )?;
-    // Summed across every mid-steep region, so a truncated
-    // cascade in ANY of them reaches the op's report.
+    // Summed across every mid-steep region. The iso field leaves no
+    // truncated core, so the first two stay at zero.
     report.uncut_core_mm2 += scallop_report.uncut_core_mm2;
     // M4 §5b: the hole-aware and estimator siblings, summed the
     // same way.

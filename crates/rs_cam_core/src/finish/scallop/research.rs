@@ -9,7 +9,7 @@ use crate::finish::finish_setup::FinishResolutionPolicy;
 use crate::finish::surface_link::{FinishingLinkStage, LinkCeiling, RelinkParams};
 use crate::geo::{P2, P3};
 use crate::geometry::region_set::RegionSet;
-use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
+use crate::interrupt::{CancelCheck, check_cancel};
 use crate::mesh::{SpatialIndex, TriangleMesh};
 use crate::polygon::Polygon2;
 use crate::tool::MillingCutter;
@@ -24,7 +24,8 @@ use super::ring_generation::{
 };
 use super::{
     RingSource, ScallopDirection, ScallopParams, ScallopReport, ScallopRuntimeAnnotation,
-    ScallopRuntimeEvent, ScallopStepoverPolicy, ScallopStepoverTrace, StepoverGeometry,
+    ScallopRuntimeEvent, ScallopStepoverPolicy, ScallopStepoverTrace, ScallopStop,
+    StepoverGeometry,
 };
 
 /// Which stepover the ring cascade's `max_rings` safety cap is budgeted from.
@@ -61,6 +62,18 @@ pub enum ScallopRingBudget {
     LoopClampFloor,
 }
 
+/// The resolution policy the iso-field rings generate on: the CUSP quarter
+/// (field detail scales with the cusp radius, not the shank). The iso-field
+/// Scallop op and the Unified Finish mid-steep band both read this one
+/// function.
+#[must_use]
+pub fn scallop_iso_field_generation_resolution(
+    cutter: &dyn MillingCutter,
+    tolerance: f64,
+) -> FinishResolutionPolicy {
+    FinishResolutionPolicy::cusp_quarter(cutter, tolerance)
+}
+
 /// The iso-field production entry (M8, 2026-09-03) — the first production
 /// caller outside [`ScallopStepoverPolicy::SHIPPED`].
 ///
@@ -91,7 +104,7 @@ pub fn scallop_toolpath_iso_field_with_cancel(
     boundary_regions: Option<&RegionSet<'_>>,
     link_ceiling: Option<LinkCeiling<'_>>,
     cancel: &dyn CancelCheck,
-) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), Cancelled> {
+) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), ScallopStop> {
     let policy = ScallopStepoverPolicy {
         ring_source: RingSource::IsoField,
         geometry: StepoverGeometry::CosineSlope,
@@ -104,7 +117,7 @@ pub fn scallop_toolpath_iso_field_with_cancel(
         params,
         debug,
         boundary_regions,
-        FinishResolutionPolicy::cusp_quarter(cutter, params.tolerance),
+        scallop_iso_field_generation_resolution(cutter, params.tolerance),
         // Inert for the field (nothing to truncate); the completing choice
         // is stated anyway so a future cascade fallback cannot silently
         // reintroduce the truncation class.
@@ -138,7 +151,7 @@ pub fn scallop_toolpath_structured_annotated_with_resolution_and_ring_budget(
     resolution: FinishResolutionPolicy,
     ring_budget: ScallopRingBudget,
     cancel: &dyn CancelCheck,
-) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), Cancelled> {
+) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), ScallopStop> {
     let (tp, anns, report, _trace) = scallop_toolpath_research(
         mesh,
         index,
@@ -185,7 +198,7 @@ pub fn scallop_toolpath_research(
         ScallopReport,
         ScallopStepoverTrace,
     ),
-    Cancelled,
+    ScallopStop,
 > {
     scallop_toolpath_research_with_link(
         mesh,
@@ -243,7 +256,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
         ScallopStepoverTrace,
         crate::trace::produced::AirborneLinks,
     ),
-    Cancelled,
+    ScallopStop,
 > {
     let mut trace = ScallopStepoverTrace::default();
     check_cancel(cancel)?;
@@ -336,8 +349,9 @@ pub(crate) fn scallop_toolpath_research_with_link(
 
     // Max rings, budgeted from the FLAT-ground stepover — which is the
     // WIDEST spacing the cusp target allows, so this under-counts whenever
-    // the terrain has slope. That is a known, deliberate compromise, and
-    // the warning at the end of the ring loop reports when it bites.
+    // the terrain has slope. That is a known, deliberate compromise. When
+    // it bites with interior left, the cascade refuses
+    // (`ScallopStop::RingLimit`, operator ruling 2026-12-07).
     //
     // Why it is not simply raised (measured, wanaka ×2, 2026-07-28):
     // budgeting instead from the loop's own `cusp_r * 0.05` clamp floor —
@@ -358,9 +372,9 @@ pub(crate) fn scallop_toolpath_research_with_link(
     //
     // So the real fix is in `ring_stepover` (per-segment advance instead
     // of min-across-ring, or a physically sensible floor) plus chord
-    // refinement — not here. Until then this cap stays, and the loop warns
-    // loudly when it truncates so the standing material is a KNOWN defect
-    // rather than a silent one.
+    // refinement — not here. Until then this cap stays, and a truncated
+    // cascade FAILS the op (operator ruling 2026-12-07). The iso-field arm
+    // has no cap and is the operator's way out.
     //
     // PR-8c: which stepover this is budgeted from is now selectable so the
     // Checkpoint B ruling's alternative can be MEASURED. Production passes
@@ -429,7 +443,15 @@ pub(crate) fn scallop_toolpath_research_with_link(
             stepover_policy,
             Some(&mut trace),
             cancel,
-        )?;
+        )
+        .map_err(|stop| match stop {
+            ScallopStop::RingLimit(mut refusal) => {
+                refusal.region_index = region_index;
+                refusal.region_count = region_total;
+                ScallopStop::RingLimit(refusal)
+            }
+            ScallopStop::Cancelled => ScallopStop::Cancelled,
+        })?;
         ring_region.extend(std::iter::repeat_n(region_index, region_rings.len()));
         rings.extend(region_rings);
         uncut_core_mm2 += region_metrics.uncut_core_mm2;

@@ -106,27 +106,31 @@ fn generate(arm: Arm) -> (Toolpath, usize) {
     let cutter = BallEndmill::new(BALL_D, 25.0);
     let params = params();
     let region = region();
-    let (tp, anns, _) = rs_cam_core::interrupt::run_uncancellable(|cancel| match arm {
-        Arm::Cascade => scallop_toolpath_structured_annotated_with_cancel(
-            &mesh,
-            &index,
-            &cutter,
-            &params,
-            None,
-            Some(&region),
-            cancel,
-        ),
-        Arm::IsoField => scallop_toolpath_iso_field_with_cancel(
-            &mesh,
-            &index,
-            &cutter,
-            &params,
-            None,
-            Some(&region),
-            None,
-            cancel,
-        ),
-    });
+    let (tp, anns, _) = {
+        let cancel = &rs_cam_core::interrupt::NeverCancel;
+        match arm {
+            Arm::Cascade => scallop_toolpath_structured_annotated_with_cancel(
+                &mesh,
+                &index,
+                &cutter,
+                &params,
+                None,
+                Some(&region),
+                cancel,
+            ),
+            Arm::IsoField => scallop_toolpath_iso_field_with_cancel(
+                &mesh,
+                &index,
+                &cutter,
+                &params,
+                None,
+                Some(&region),
+                None,
+                cancel,
+            ),
+        }
+        .expect("the scallop run completes inside its ring limit")
+    };
     (tp, anns.len())
 }
 
