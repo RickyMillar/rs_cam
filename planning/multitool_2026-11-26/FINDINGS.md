@@ -258,3 +258,22 @@ scallop beats unified by about 40 % at equal quality. The earlier "raster 21 vs 
 with iso rings at a rougher surface. Not known: the big-ball tier under unified, the planner's own cusp
 0.03 and grid 0.4 / tol 0.05, an unfilled territory, any other relief. An older result on another part
 (`SUPERSEDED_CONCLUSIONS.md` row 2) found scallop 2.94x slower than the band mix.
+
+## Addendum 2026-12-06 (evening): formed residual + clip-edge fix; the planner beats the hand recipe
+
+Fixes: 5ff808a10 G-FORMED (`ResidualTreatment::Formed`, opt-in: the residual from the formed surface, the
+plan-time form of census.py's grey closing) and 51098ca7a G-CLIPEDGE (the boundary clip deleted the seed
+ring's diagonal steps, which lie ON the region edge, and walked a retract for each: 371 lifts where the
+kernel refused 14). Binary at 51098ca7a, same runner, R1 file:
+
+| R1 tier | Time | Fed | Retracts | over 0.05 / 0.1 / 0.2 % |
+|---|---|---|---|---|
+| hand recipe (raw, cell 0.25, tol 0.075, F3657) | 51.0 min | 157.7 m | 7 | 28.0 / 8.1 / 0.9 |
+| planner raw, Suggest F2743 | 70.3 | 175.2 | 9 | 21.9 / 6.2 / 0.7 |
+| planner formed, Suggest F2743 | 60.3 | 149.0 | 16 | 22.4 / 5.7 / 0.7 |
+| **planner formed, Set F3657 S24000** | **50.4** | **149.0** | **16** | **22.4 / 5.7 / 0.7** |
+
+The planner's big-ball tier is 34.5 min (continuous scallop) against the hand 32.5. Total finish with the
+planner, formed and Set feeds: 34.5 + 50.4 = 84.9 min at 5.7 % over 0.1 mm, against today's 116.5 min at
+7.2 %. Picture `$S/clipedge/cmp.png`: the R1 tier covers the land, the lake and the sea go to the big ball.
+Before f15c18842 the planner R1 tier was 74.5 min with 178 retracts. Simulation only.
