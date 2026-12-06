@@ -70,6 +70,9 @@ before the finish (section 4, P1).
 
 ## 4. Open work, in priority order
 
+Operator priority (2026-12-07): a CLEAN, correct cut first; speed later. The campaign
+already gives large speed gains.
+
 ### P0: safety (state at 2026-12-07 midday; review and commit before anything else)
 
 The working tree holds TWO finished-or-finishing agent changes, uncommitted. Check
@@ -143,10 +146,11 @@ The working tree holds TWO finished-or-finishing agent changes, uncommitted. Che
    move (ap 2.41 x ae 2.14 mm, same place): those spots are too tight for a 6 mm. Only the
    big ball's peak fell (ap 5.31 -> 4.30 mm). Front 238.1 min. This supports the same-tool
    finish preparation (section 5).
-6. **Big-ball tier time.** Iso-scallop costs 55.8 min at a500. Test the big ball tier as
-   `unified_finish` (raster on shallow ground, no ring cap) at cusp 0.05, at matched
-   quality. Earlier data: raster 1.00 = 28.3 min ("now" profile) at the quality of
-   scallop 0.075; iso 0.075 = 32.5 min.
+6. **Big-ball tier time: DEFERRED (operator, 2026-12-07).** "We want a clean cut before we
+   re-optimise for speed." Do not tune speed until the review job cuts clean (P0 and the
+   finish preparation done, an air or scrap test run). Data for later: iso-scallop tier 0 =
+   55.8 min at a500; unified tier 0 = 3 078 s on the base profile (not yet timed at a500);
+   raster 1.00 = 28.3 min on the base profile at the quality of scallop 0.075.
 
 ### P2: planner and product
 
