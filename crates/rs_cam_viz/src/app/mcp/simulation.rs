@@ -396,13 +396,11 @@ impl RsCamApp {
             return Err("No simulation result. Run run_simulation first.".to_owned());
         }
 
-        let boundaries = sim.boundaries();
-        let boundary = boundaries.get(index).ok_or_else(|| {
-            format!(
-                "Toolpath index {index} not found in simulation boundaries (have {})",
-                boundaries.len()
-            )
-        })?;
+        let boundary = boundary_for_list_index(
+            self.controller.state().session().toolpath_configs(),
+            sim.boundaries(),
+            index,
+        )?;
 
         let clamped_percent = percent.clamp(0.0, 100.0);
         let start = boundary.start_move;
@@ -1354,5 +1352,28 @@ pub(crate) fn inspect_collisions_json(
         "rapid_collision_count": total_rapid,
         "contact_count": total_contact,
         "by_toolpath": by_toolpath,
+    })
+}
+
+/// The simulation boundary of the toolpath at `list_toolpaths` index
+/// `index`. The boundaries hold only the simulated toolpaths, in run order,
+/// so the lookup goes by the toolpath's id, never by position: a disabled
+/// op or a reorder shifts the position (2026-12-06: index 21, the first
+/// planner tier, jumped to the outline profile).
+pub(crate) fn boundary_for_list_index<'a>(
+    configs: &[rs_cam_core::session::ToolpathConfig],
+    boundaries: &'a [crate::state::simulation::ToolpathBoundary],
+    index: usize,
+) -> Result<&'a crate::state::simulation::ToolpathBoundary, String> {
+    let id = configs
+        .get(index)
+        .map(|tc| tc.id)
+        .ok_or_else(|| format!("Toolpath index {index} does not exist"))?;
+    boundaries.iter().find(|b| b.id == id).ok_or_else(|| {
+        format!(
+            "Toolpath index {index} is not in the simulation (disabled, or not simulated since \
+             its last edit); {} toolpaths were simulated",
+            boundaries.len()
+        )
     })
 }

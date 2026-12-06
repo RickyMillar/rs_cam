@@ -1383,3 +1383,35 @@ fn one_feed_record_on_every_surface_p30_1() {
         rs_cam_core::dressup::feed_modulation::RunModulation::Off
     );
 }
+
+/// The simulation jump reads the `list_toolpaths` index: the boundary is
+/// found by the toolpath's id. The boundaries hold only the simulated ops in
+/// run order, so a positional lookup went to the wrong op when an earlier op
+/// was disabled or reordered (2026-12-06: index 21, the first planner tier,
+/// jumped to the outline profile).
+#[test]
+fn a_sim_jump_finds_the_toolpath_by_id_not_by_position() {
+    use crate::state::simulation::ToolpathBoundary;
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rs_cam_core/tests/fixtures/stock_change_cut_as_s6/project.toml");
+    let session = rs_cam_core::session::ProjectSession::load(&fixture).expect("the fixture loads");
+    let configs = session.toolpath_configs();
+    assert!(configs.len() >= 2, "non-vacuity: two toolpaths");
+    // Toolpath 0 is disabled: only toolpath 1 was simulated, at position 0.
+    let only = ToolpathBoundary {
+        id: configs[1].id,
+        name: configs[1].name.clone(),
+        tool_name: String::new(),
+        start_move: 10,
+        end_move: 20,
+        direction: rs_cam_core::dexel_stock::StockCutDirection::FromTop,
+    };
+    let boundaries = vec![only];
+    let found = super::simulation::boundary_for_list_index(configs, &boundaries, 1)
+        .expect("toolpath 1 was simulated");
+    assert_eq!(found.id, configs[1].id);
+    assert!(
+        super::simulation::boundary_for_list_index(configs, &boundaries, 0).is_err(),
+        "the disabled toolpath is not in the simulation; position 0 is another op"
+    );
+}
