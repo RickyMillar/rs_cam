@@ -308,14 +308,6 @@ impl Polygon2 {
         !self.holes.iter().any(|h| point_in_polygon(p, h))
     }
 
-    /// Like `contains_point`, but also treats points within `eps` of any
-    /// exterior/hole edge as inside.
-    ///
-    /// Marching-squares output sits exactly on grid-aligned edges, where
-    /// the strict ray-cast's inside/outside call is a coin flip. This
-    /// widens the boundary by `eps` so those points read as inside
-    /// consistently. Does not change `contains_point` itself — that stays
-    /// the hot-path check used by adaptive/material_grid.
     /// Unsigned distance (mm) from `p` to the nearest ring edge — the
     /// exterior and every hole.
     ///
@@ -350,6 +342,14 @@ impl Polygon2 {
         if best.is_finite() { best.sqrt() } else { best }
     }
 
+    /// Like `contains_point`, but also treats points within `eps` of any
+    /// exterior/hole edge as inside.
+    ///
+    /// Marching-squares output sits exactly on grid-aligned edges, where
+    /// the strict ray-cast's inside/outside call is a coin flip. This
+    /// widens the boundary by `eps` so those points read as inside
+    /// consistently. Does not change `contains_point` itself — that stays
+    /// the hot-path check used by adaptive/material_grid.
     pub fn contains_point_eps(&self, p: &P2, eps: f64) -> bool {
         if self.contains_point(p) {
             return true;

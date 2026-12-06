@@ -880,6 +880,17 @@ pub(crate) fn clip_walk(
 
 const CLIP_PARAMETER_EPSILON: f64 = 1e-9;
 
+/// A clip sub-interval whose midpoint lies within this distance (mm) of a
+/// boundary edge counts as inside (G-CLIPEDGE). Under Center containment the
+/// tool centre may stand on the boundary, and a scallop tier's seed ring IS
+/// the boundary (`ring_generation.rs`: the first ring is the region's
+/// exterior). The strict ray cast called a point on an edge inside or
+/// outside by rounding, so the clip deleted most diagonal steps of the
+/// marching-squares outline and emitted a retract for each: 371 lifts on
+/// the wanaka planner R1 tier at cell 0.4, where the kernel refused 14.
+/// 1 µm is far below any machining scale and far above the rounding.
+const CLIP_ON_EDGE_MM: f64 = 1e-6;
+
 /// Maximal parameter intervals on the linear `start`→`end` segment whose
 /// midpoint is inside the union of `boundaries`. Every exterior and hole ring
 /// contributes crossings. Arc moves do not use these chord-derived intervals.
@@ -936,7 +947,7 @@ pub(crate) fn maximal_inside_intervals(
         let midpoint_xy = P2::new(a.x + midpoint * (b.x - a.x), a.y + midpoint * (b.y - a.y));
         if !boundaries
             .iter()
-            .any(|boundary| boundary.contains_point(&midpoint_xy))
+            .any(|boundary| boundary.contains_point_eps(&midpoint_xy, CLIP_ON_EDGE_MM))
         {
             continue;
         }
@@ -1328,6 +1339,50 @@ mod tests {
     fn square_boundary(size: f64) -> Polygon2 {
         let h = size / 2.0;
         Polygon2::rectangle(-h, -h, h, h)
+    }
+
+    /// G-CLIPEDGE: a move that lies ON a diagonal boundary edge is inside
+    /// under Center containment. The strict ray cast called its midpoint
+    /// outside by rounding, so the clip deleted the move and the walk
+    /// emitted a retract (marching-squares outlines are full of such steps).
+    #[test]
+    fn a_move_along_a_diagonal_edge_is_kept_g_clipedge() {
+        // A notch with one diagonal step of a half cell (0.2 mm), as
+        // marching squares makes at cell 0.4, placed at many X so the
+        // rounding of the ray cast varies.
+        let mut kept = 0;
+        let n = 60;
+        for k in 0..n {
+            let x0 = 1.0 + 0.4 * f64::from(k) + 0.013 * f64::from(k % 7);
+            let poly = Polygon2::new(vec![
+                P2::new(0.0, 0.0),
+                P2::new(40.0, 0.0),
+                P2::new(40.0, 10.0),
+                P2::new(x0 + 0.2, 10.0),
+                P2::new(x0, 9.8),
+                P2::new(0.0, 9.8),
+            ]);
+            let boundaries = [poly];
+            let a = P3::new(x0, 9.8, 13.0);
+            let b = P3::new(x0 + 0.2, 10.0, 13.0);
+            let iv = maximal_inside_intervals(a, b, &boundaries);
+            if matches!(iv.as_slice(), [(s, e)] if *s <= 1e-9 && *e >= 1.0 - 1e-9) {
+                kept += 1;
+            }
+        }
+        assert_eq!(kept, n, "a move on the edge must be one whole interval");
+        // A move 10 µm outside the edge is still clipped.
+        let poly = Polygon2::new(vec![
+            P2::new(0.0, 0.0),
+            P2::new(40.0, 0.0),
+            P2::new(40.0, 10.0),
+            P2::new(5.2, 10.0),
+            P2::new(5.0, 9.8),
+            P2::new(0.0, 9.8),
+        ]);
+        let a = P3::new(4.99, 9.81, 13.0);
+        let b = P3::new(5.19, 10.01, 13.0);
+        assert!(maximal_inside_intervals(a, b, &[poly]).is_empty());
     }
 
     // --- effective_boundary tests ---
