@@ -14,7 +14,7 @@ use crate::mcp_bridge::{McpResponse, ProgressUpdate, mutation_error_json};
 use crate::state::selection::Selection;
 
 use super::simulation::build_per_depth_pass_summary;
-use super::{MultitoolDials, tier_strategies};
+use super::{MultitoolDials, tier_feeds, tier_strategies};
 
 /// The `basis.force_line` object of `get_suggest_rationale` (plan B6 §6).
 ///
@@ -602,6 +602,7 @@ impl RsCamApp {
                 coarse_skips_fine_islands: spec.coarse_skips_fine_islands,
                 monotone_cell_decomposition: spec.monotone_cell_decomposition,
                 tier_strategies: spec.tier_strategies.clone(),
+                tier_feeds: spec.tier_feeds.clone(),
             },
         ) {
             Ok(plan_spec) => plan_spec,
@@ -784,6 +785,7 @@ impl RsCamApp {
                 .monotone_cell_decomposition
                 .unwrap_or(plan_defaults.monotone_cell_decomposition),
             tier_strategies: tier_strategies(dials.tier_strategies.as_deref()),
+            tier_feeds: tier_feeds(dials.tier_feeds.as_deref()),
         })
     }
 
@@ -835,6 +837,10 @@ impl RsCamApp {
                 // swallowed) for the dial-parity contract, same as the two
                 // emission dials above.
                 tier_strategies: spec.tier_strategies.clone(),
+                // The feeds do not move the island map either; threaded
+                // for the dial-parity contract. The preview does not
+                // check them.
+                tier_feeds: spec.tier_feeds.clone(),
             },
         ) {
             Ok(plan_spec) => plan_spec,

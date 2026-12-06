@@ -243,6 +243,7 @@ fn plan_multitool_finishing_is_registered_with_its_dials() {
         "coarseness",
         "overlap_mm",
         "max_regions_per_tier",
+        "tier_feeds",
     ] {
         assert!(
             schema.pointer(&format!("/properties/{field}")).is_some(),
@@ -285,6 +286,10 @@ fn plan_multitool_finishing_is_registered_with_its_dials() {
     assert!(
         description.contains("preview_tier_map"),
         "the planner must point at its look-before-emit twin: {description}"
+    );
+    assert!(
+        description.contains("`tier_feeds` is REQUIRED"),
+        "the planner must say that the operator states the feeds of each tier: {description}"
     );
 }
 

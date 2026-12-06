@@ -29,7 +29,7 @@ use common::tools::ball_tool_config;
 use rs_cam_core::compute::catalog::{OperationConfig, OperationType};
 use rs_cam_core::compute::config::{ArcFitParams, DressupConfig};
 use rs_cam_core::mesh::TriangleMesh;
-use rs_cam_core::session::multitool::{MultitoolPlanSpec, tier_arc_tolerance_mm};
+use rs_cam_core::session::multitool::{MultitoolPlanSpec, TierFeeds, tier_arc_tolerance_mm};
 use rs_cam_core::session::{
     AddToolpathArgs, Command, ProjectSession, ProjectSessionBuilder, TierStrategy,
 };
@@ -103,6 +103,7 @@ fn a_tier_op_fits_arcs_at_half_the_cusp_and_a_hand_finish_keeps_the_role_default
                     ],
                     cusp_height_mm: cusp_mm,
                     tier_strategies: vec![strategy; 2],
+                    tier_feeds: vec![TierFeeds::Suggest; 2],
                     ..MultitoolPlanSpec::default()
                 },
             )
@@ -166,6 +167,7 @@ fn a_cusp_height_with_no_tolerance_fits_no_arcs() {
                 rs_cam_core::ids::ToolId::from_raw(fine_id),
             ],
             cusp_height_mm: 0.0,
+            tier_feeds: vec![TierFeeds::Suggest; 2],
             ..MultitoolPlanSpec::default()
         },
     )

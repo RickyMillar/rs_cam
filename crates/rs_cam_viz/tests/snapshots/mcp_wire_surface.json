@@ -4957,7 +4957,7 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "Phase O — the machine-readable trigger for the multi-tool island\nfinishing planner. Every dial is optional; unset means the campaign\ndefault named in that field's doc.",
+      "description": "Phase O — the machine-readable trigger for the multi-tool island\nfinishing planner. Every dial is optional; unset means the campaign\ndefault named in that field's doc. `tier_feeds` is not a dial: the plan\nrefuses until it states the feeds of each tier.",
       "properties": {
         "cell_mm": {
           "description": "Planning-grid cell size (mm) for the residual walk. Unset =\n`rs_cam_core::session::DEFAULT_PLAN_CELL_MM` (0.4). Plan in the\n0.3-0.6 band, NEVER 0.15 — the map is O(cells) in both time and\nmemory, and 0.15 mm costs ~125 s per ladder tool on a 200 mm board.",
@@ -5036,6 +5036,55 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "tier_feeds": {
+          "description": "Per-tier feeds, LADDER order (coarse → fine), one entry per tier:\n\"suggest\", or {\"set\": {\"feed_rate_mm_min\": .., \"spindle_rpm\": ..}}.\nREQUIRED to plan: the plan refuses while it is unset or its length\nis not the ladder length, because no answer is pre-selected (operator ruling\n2026-12-06). Ask the operator which tiers take Suggest and which\ntake their own feed and RPM. A set feed and RPM take the stamp of a\nhand edit; Suggest still writes the plunge and ramp rates.",
+          "items": {
+            "description": "The feeds of one tier of the multi-tool plan: a mirror of core\n[`rs_cam_core::session::TierFeeds`]. `\"suggest\"`, or\n`{\"set\": {\"feed_rate_mm_min\": .., \"spindle_rpm\": ..}}`.",
+            "oneOf": [
+              {
+                "const": "suggest",
+                "description": "Suggest writes every feed of the tier.",
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The operator states the cutting feed and the spindle RPM. Suggest\nstill writes the plunge, the ramp and the other rates.",
+                "properties": {
+                  "set": {
+                    "additionalProperties": false,
+                    "description": "The cutting feed and the spindle RPM the operator states for one tier.",
+                    "properties": {
+                      "feed_rate_mm_min": {
+                        "description": "The cutting feed (mm/min). A positive number.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "spindle_rpm": {
+                        "description": "The spindle speed (RPM). A positive whole number.",
+                        "format": "uint32",
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "feed_rate_mm_min",
+                      "spindle_rpm"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "set"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "tier_strategies": {
           "description": "Per-tier operation choice, LADDER order (coarse → fine):\n\"unified_finish\" | \"scallop\" | \"iso_scallop\". Unset or shorter than\nthe ladder = unified_finish for the unnamed tiers (the historical\nplanner). The tier's TERRITORY is identical whichever strategy cuts\nit — regions come from the tier map; this only picks the operation.\nEvidence for the scallop/iso options:\nplanning/metrology_2026-09-02/FINDINGS.md §M7–M8.",
@@ -5179,6 +5228,55 @@
           "description": "Absolute path ending in `.svg` to write the island preview to.\nUnset = numbers only. The parent directory must already exist —\nthe call refuses rather than creating one. Polygons only, so a\n64-island board is tens of KB.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "tier_feeds": {
+          "description": "Accepted for dial parity with `plan_multitool_finishing` and\nIGNORED: the feeds of a tier do not change its territory, so you\ncan preview before you choose them.",
+          "items": {
+            "description": "The feeds of one tier of the multi-tool plan: a mirror of core\n[`rs_cam_core::session::TierFeeds`]. `\"suggest\"`, or\n`{\"set\": {\"feed_rate_mm_min\": .., \"spindle_rpm\": ..}}`.",
+            "oneOf": [
+              {
+                "const": "suggest",
+                "description": "Suggest writes every feed of the tier.",
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The operator states the cutting feed and the spindle RPM. Suggest\nstill writes the plunge, the ramp and the other rates.",
+                "properties": {
+                  "set": {
+                    "additionalProperties": false,
+                    "description": "The cutting feed and the spindle RPM the operator states for one tier.",
+                    "properties": {
+                      "feed_rate_mm_min": {
+                        "description": "The cutting feed (mm/min). A positive number.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "spindle_rpm": {
+                        "description": "The spindle speed (RPM). A positive whole number.",
+                        "format": "uint32",
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "feed_rate_mm_min",
+                      "spindle_rpm"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "set"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

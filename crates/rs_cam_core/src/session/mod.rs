@@ -123,8 +123,8 @@ pub use heights::{HeightOrderRefusal, ToolpathHeights, TopSource};
 pub use limit_rows::{LimitRows, SimulationCover, StatedCutOverLimit};
 pub use load_report::LoadReportStamp;
 pub use multitool::{
-    MultitoolPlanOutcome, MultitoolPlanSpec, MultitoolPreview, PreviewTierMapHandle, TierStrategy,
-    equal_cusp_stepover_mm, execute_preview_tier_map,
+    MultitoolPlanOutcome, MultitoolPlanSpec, MultitoolPreview, PreviewTierMapHandle,
+    TIER_FEEDS_RULE, TierFeeds, TierStrategy, equal_cusp_stepover_mm, execute_preview_tier_map,
 };
 pub use pin_report::{PinPreset, PinSetReport, PinStatus};
 pub use pins::{PinToolBinding, TWIST_DRILL_POINT_DEG};

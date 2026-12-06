@@ -36,7 +36,7 @@ use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::config::{BoundarySource, StockSource};
 use rs_cam_core::maps::tier_map::ResidualTreatment;
 use rs_cam_core::mesh::TriangleMesh;
-use rs_cam_core::session::multitool::MultitoolPlanSpec;
+use rs_cam_core::session::multitool::{MultitoolPlanSpec, TierFeeds};
 use rs_cam_core::session::{
     AddToolpathArgs, Command, ProjectSession, ProjectSessionBuilder, SessionError,
     equal_cusp_stepover_mm,
@@ -70,6 +70,8 @@ fn session_with_ladder() -> (ProjectSession, usize, usize, usize) {
 
 fn spec(tool_ids: Vec<usize>, model_id: usize) -> MultitoolPlanSpec {
     MultitoolPlanSpec {
+        // The operator states the feeds of each tier (G-PLANFEEDS).
+        tier_feeds: vec![TierFeeds::Suggest; tool_ids.len()],
         setup_index: 0,
         model_id: rs_cam_core::ids::ModelId::from_raw(model_id),
         tool_ids: tool_ids

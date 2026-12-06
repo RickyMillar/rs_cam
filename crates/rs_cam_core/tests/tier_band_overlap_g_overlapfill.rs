@@ -511,6 +511,7 @@ fn write_rivmap100_tiered_finish_fixture() {
             .map(rs_cam_core::ids::ToolId::from_raw)
             .to_vec(),
         tolerance_mm: RIVMAP_TOLERANCE_MM,
+        tier_feeds: vec![rs_cam_core::session::TierFeeds::Suggest; RIVMAP_LADDER.len()],
         ..MultitoolPlanSpec::default()
     };
     let outcome = plan_multitool(&mut session, &spec).expect("the ladder plans");

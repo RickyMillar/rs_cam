@@ -102,5 +102,9 @@ run the server; the live server, GUI dispatch and session ownership are in
   carry `feed_modulation` as `off`, `cap_only` or `full`. `emitted_feeds[].feeds` gains `modulation_mode` and `held`
   (`moves`, `power`, `deflection`, `force_budget`); new export warning id `export.feed_held_at_floor`. Tokens
   `feed_modulation_modes`, `feed_held_at_floor_warning`. The snapshot was re-blessed (the break only).
+- G-PLANFEEDS (operator ruling 2026-12-06, a BREAK): `PlanMultitoolFinishingParam.tier_feeds` (`TierFeedsParam`,
+  inline: `"suggest"` or `{"set": {feed_rate_mm_min, spindle_rpm}}`; `From` both ways with core `TierFeeds`), one entry
+  per tier; a plan with no list refuses. `PreviewTierMapParam.tier_feeds` is accepted and ignored. Token
+  `planner_tier_feeds`. The snapshot was re-blessed.
 - Verify with `cargo test -p rs_cam_mcp -q`; when a wire type changes, also run
   the relevant `rs_cam_viz` MCP integration tests.

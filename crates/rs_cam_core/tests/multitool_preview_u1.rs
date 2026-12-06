@@ -42,7 +42,7 @@ use rs_cam_core::maps::tier_map::{
 };
 use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
 use rs_cam_core::session::{
-    AddToolpathArgs, Command, MultitoolPlanSpec, ProjectSession, ProjectSessionBuilder,
+    AddToolpathArgs, Command, MultitoolPlanSpec, ProjectSession, ProjectSessionBuilder, TierFeeds,
 };
 use rs_cam_core::tool::MillingCutter;
 
@@ -316,6 +316,7 @@ fn the_skip_dial_resolves_tier_zero_to_the_complement() {
     let (mut session, coarse_id, fine_id, model_id) = session_with_ladder();
     let plan_spec = MultitoolPlanSpec {
         coarse_skips_fine_islands: true,
+        tier_feeds: vec![TierFeeds::Suggest; 2],
         ..spec(coarse_id, fine_id, model_id)
     };
     let outcome = plan_multitool(&mut session, &plan_spec).expect("skip-dial plan emits");

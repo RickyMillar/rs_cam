@@ -845,6 +845,7 @@ fn configure_arm(
                 tolerance_mm: *tolerance,
                 cusp_height_mm: CUSP_MM,
                 tier_strategies: strategies,
+                tier_feeds: vec![rs_cam_core::session::TierFeeds::Suggest; ids.len()],
                 coarse_skips_fine_islands: *coarse_skips_fine_islands,
                 ..MultitoolPlanSpec::default()
             };
@@ -944,6 +945,7 @@ fn configure_arm(
                 tolerance_mm: *tolerance,
                 cusp_height_mm: CUSP_MM,
                 tier_strategies: vec![TierStrategy::IsoScallop; 2],
+                tier_feeds: vec![rs_cam_core::session::TierFeeds::Suggest; 2],
                 ..MultitoolPlanSpec::default()
             };
             let outcome = plan_multitool(session, &spec).expect("the planner emits the chain");

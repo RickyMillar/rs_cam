@@ -90,6 +90,10 @@ pub(crate) struct MultitoolDials {
     /// Per-tier strategies, LADDER order (coarse → fine). `None` = all
     /// unified (the historical planner).
     pub tier_strategies: Option<Vec<rs_cam_mcp::server::TierStrategyParam>>,
+    /// Per-tier feeds, LADDER order (coarse → fine). `None` = not stated:
+    /// the core plan refuses and names the rule, so the caller is asked.
+    /// The preview ignores it.
+    pub tier_feeds: Option<Vec<rs_cam_mcp::server::TierFeedsParam>>,
 }
 
 /// The core tier strategies of the wire list (F166: the wire takes the
@@ -101,6 +105,19 @@ pub(crate) fn tier_strategies(
         .iter()
         .copied()
         .map(rs_cam_core::session::TierStrategy::from)
+        .collect()
+}
+
+/// The core tier feeds of the wire list (F166: the wire takes the enum).
+/// An unset list stays empty, and the core plan refuses it: no answer is
+/// pre-selected (operator ruling 2026-12-06).
+pub(crate) fn tier_feeds(
+    wire: Option<&[rs_cam_mcp::server::TierFeedsParam]>,
+) -> Vec<rs_cam_core::session::TierFeeds> {
+    wire.unwrap_or_default()
+        .iter()
+        .copied()
+        .map(rs_cam_core::session::TierFeeds::from)
         .collect()
 }
 

@@ -477,6 +477,61 @@ impl From<TierStrategy> for TierStrategyParam {
     }
 }
 
+/// The feeds of one tier of the multi-tool plan: a mirror of core
+/// [`rs_cam_core::session::TierFeeds`]. `"suggest"`, or
+/// `{"set": {"feed_rate_mm_min": .., "spindle_rpm": ..}}`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(inline)]
+pub enum TierFeedsParam {
+    /// Suggest writes every feed of the tier.
+    Suggest,
+    /// The operator states the cutting feed and the spindle RPM. Suggest
+    /// still writes the plunge, the ramp and the other rates.
+    Set(TierSetFeedsParam),
+}
+
+/// The cutting feed and the spindle RPM the operator states for one tier.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct TierSetFeedsParam {
+    /// The cutting feed (mm/min). A positive number.
+    pub feed_rate_mm_min: f64,
+    /// The spindle speed (RPM). A positive whole number.
+    pub spindle_rpm: u32,
+}
+
+impl From<TierFeedsParam> for rs_cam_core::session::TierFeeds {
+    fn from(p: TierFeedsParam) -> Self {
+        match p {
+            TierFeedsParam::Suggest => Self::Suggest,
+            TierFeedsParam::Set(TierSetFeedsParam {
+                feed_rate_mm_min,
+                spindle_rpm,
+            }) => Self::Set {
+                feed_rate_mm_min,
+                spindle_rpm,
+            },
+        }
+    }
+}
+
+impl From<rs_cam_core::session::TierFeeds> for TierFeedsParam {
+    fn from(f: rs_cam_core::session::TierFeeds) -> Self {
+        match f {
+            rs_cam_core::session::TierFeeds::Suggest => Self::Suggest,
+            rs_cam_core::session::TierFeeds::Set {
+                feed_rate_mm_min,
+                spindle_rpm,
+            } => Self::Set(TierSetFeedsParam {
+                feed_rate_mm_min,
+                spindle_rpm,
+            }),
+        }
+    }
+}
+
 /// The GUI workspace `set_ui_view` switches to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -2745,7 +2800,8 @@ pub struct SetRestAnalysisConfigParam {
 
 /// Phase O — the machine-readable trigger for the multi-tool island
 /// finishing planner. Every dial is optional; unset means the campaign
-/// default named in that field's doc.
+/// default named in that field's doc. `tier_feeds` is not a dial: the plan
+/// refuses until it states the feeds of each tier.
 #[derive(Deserialize, schemars::JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct PlanMultitoolFinishingParam {
@@ -2817,6 +2873,15 @@ pub struct PlanMultitoolFinishingParam {
     /// planning/metrology_2026-09-02/FINDINGS.md §M7–M8.
     #[serde(default)]
     pub tier_strategies: Option<Vec<TierStrategyParam>>,
+    /// Per-tier feeds, LADDER order (coarse → fine), one entry per tier:
+    /// "suggest", or {"set": {"feed_rate_mm_min": .., "spindle_rpm": ..}}.
+    /// REQUIRED to plan: the plan refuses while it is unset or its length
+    /// is not the ladder length, because no answer is pre-selected (operator ruling
+    /// 2026-12-06). Ask the operator which tiers take Suggest and which
+    /// take their own feed and RPM. A set feed and RPM take the stamp of a
+    /// hand edit; Suggest still writes the plunge and ramp rates.
+    #[serde(default)]
+    pub tier_feeds: Option<Vec<TierFeedsParam>>,
 }
 
 /// Phase U — the look-before-emit twin of [`PlanMultitoolFinishingParam`].
@@ -2882,6 +2947,11 @@ pub struct PreviewTierMapParam {
     /// so the island preview is identical whichever strategies you pass.
     #[serde(default)]
     pub tier_strategies: Option<Vec<TierStrategyParam>>,
+    /// Accepted for dial parity with `plan_multitool_finishing` and
+    /// IGNORED: the feeds of a tier do not change its territory, so you
+    /// can preview before you choose them.
+    #[serde(default)]
+    pub tier_feeds: Option<Vec<TierFeedsParam>>,
     /// Absolute path ending in `.svg` to write the island preview to.
     /// Unset = numbers only. The parent directory must already exist —
     /// the call refuses rather than creating one. Polygons only, so a
@@ -4175,6 +4245,10 @@ pub fn build_info() -> serde_json::Value {
             // what sets it, the cut) and `outside_cut` (the declared cut
             // that places the stated point outside).
             "envelope_plane_marks",
+            // G-PLANFEEDS (operator ruling 2026-12-06): the multi-tool plan
+            // takes `tier_feeds`, one entry per tier ("suggest" or a set
+            // feed and RPM), and refuses without it.
+            "planner_tier_feeds",
         ],
     })
 }
@@ -4608,6 +4682,51 @@ mod tests {
         assert_eq!(full.coarseness, Some(1.5));
         assert_eq!(full.overlap_mm, Some(3.0));
         assert_eq!(full.max_regions_per_tier, Some(8));
+        assert!(
+            full.tier_feeds.is_none(),
+            "an omitted tier_feeds stays unset; the core plan refuses it"
+        );
+    }
+
+    /// G-PLANFEEDS — the wire takes the tier feeds as `"suggest"` or
+    /// `{"set": {..}}`, and both convert to core and back.
+    #[test]
+    fn plan_multitool_finishing_param_takes_the_tier_feeds() {
+        let param: PlanMultitoolFinishingParam = serde_json::from_value(serde_json::json!({
+            "setup_index": 0,
+            "tool_ids": [1, 2],
+            "tier_feeds": [
+                "suggest",
+                {"set": {"feed_rate_mm_min": 3657.0, "spindle_rpm": 24000}},
+            ],
+        }))
+        .expect("suggest and set must deserialise");
+        let core: Vec<rs_cam_core::session::TierFeeds> = param
+            .tier_feeds
+            .clone()
+            .expect("tier_feeds given")
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        assert_eq!(
+            core,
+            vec![
+                rs_cam_core::session::TierFeeds::Suggest,
+                rs_cam_core::session::TierFeeds::Set {
+                    feed_rate_mm_min: 3657.0,
+                    spindle_rpm: 24_000,
+                },
+            ]
+        );
+        let back: Vec<TierFeedsParam> = core.into_iter().map(Into::into).collect();
+        assert_eq!(Some(back), param.tier_feeds);
+
+        let unknown = serde_json::from_value::<PlanMultitoolFinishingParam>(serde_json::json!({
+            "setup_index": 0,
+            "tool_ids": [1, 2],
+            "tier_feeds": [{"set": {"feed_rate_mm_min": 1.0, "spindle_rpm": 1, "rpm": 2}}],
+        }));
+        assert!(unknown.is_err(), "an unknown key in a set is refused");
     }
 
     /// P5 — an omitted dial must stay `None`, never default to a number.

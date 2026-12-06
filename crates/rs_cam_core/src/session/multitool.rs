@@ -222,7 +222,34 @@ pub struct MultitoolPlanSpec {
     /// tier's TERRITORY is unchanged by this choice — it rides the
     /// boundary (`PlannedTierRegions`), which is op-agnostic.
     pub tier_strategies: Vec<TierStrategy>,
+    /// The feeds of each tier, in LADDER order (coarse -> fine, the order
+    /// of `tier_strategies`). The operator states them (ruling 2026-12-06):
+    /// [`TierFeeds::Suggest`] or [`TierFeeds::Set`] for each tier. No entry
+    /// has a default, so the plan refuses until the list has one entry per
+    /// tier. On the wanaka job Suggest gave the R1 tier 2743 mm/min at
+    /// 18 000 RPM, and the operator's own finish op runs 3657 at 24 000.
+    pub tier_feeds: Vec<TierFeeds>,
 }
+
+/// The feeds of one planner tier, as the operator states them.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TierFeeds {
+    /// Suggest writes every feed of the tier.
+    Suggest,
+    /// Suggest writes the plunge, the ramp and the other rates. The
+    /// operator's cutting feed and spindle RPM then replace Suggest's two
+    /// values, with the `Manual` stamp that a hand edit gets.
+    Set {
+        /// The cutting feed (mm/min).
+        feed_rate_mm_min: f64,
+        /// The spindle speed (RPM).
+        spindle_rpm: u32,
+    },
+}
+
+/// The rule text of a plan whose tier feeds are missing or not valid.
+pub const TIER_FEEDS_RULE: &str = "state the feeds of each tier: suggest, or set a feed and an RPM";
 
 /// The operation family that cuts one planner tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -247,6 +274,8 @@ impl Default for MultitoolPlanSpec {
     fn default() -> Self {
         Self {
             tier_strategies: Vec::new(),
+            // No default: the operator states the feeds of each tier.
+            tier_feeds: Vec::new(),
             setup_index: 0,
             model_id: crate::ids::ModelId::placeholder(),
             tool_ids: Vec::new(),
@@ -368,8 +397,10 @@ impl ProjectSession {
     /// [`SessionError::SetupNotFound`] for an unknown setup;
     /// [`SessionError::ModelNotFound`] when the model is absent;
     /// [`SessionError::MissingGeometry`] when the model carries no 3D mesh; [`SessionError::InvalidParam`] for a ladder under two
-    /// tools, an unknown tool id, or a ladder
-    /// [`TierLadder::new`] refuses.
+    /// tools, an unknown tool id, a ladder
+    /// [`TierLadder::new`] refuses, or tier feeds that
+    /// [`Self::validate_tier_feeds`] refuses (the plan only; the preview
+    /// does not read the feeds).
     pub(crate) fn plan_multitool_finishing(
         &mut self,
         spec: &MultitoolPlanSpec,
@@ -379,6 +410,9 @@ impl ProjectSession {
         // The first two take `&self`, so a refusal there writes nothing.
         self.validate_multitool_spec(spec)?;
         let ctx = self.resolve_multitool_plan(spec)?;
+        // The preview does not read the feeds, so this check is for the
+        // plan only. It reads `&self` and runs before the first write.
+        Self::validate_tier_feeds(&ctx, spec)?;
 
         let plan_id = self.next_plan_id();
         let mut replaced = Vec::new();
@@ -525,7 +559,31 @@ impl ProjectSession {
             spec.cusp_height_mm,
             tier_is_per_island(tier, spec),
         );
-        let feeds_provenance = self.suggest_feeds_for(&mut operation, tool, spec, &dressups);
+        let mut feeds_provenance = self.suggest_feeds_for(&mut operation, tool, spec, &dressups);
+        match spec.tier_feeds.get(tier_usize).copied() {
+            Some(TierFeeds::Set {
+                feed_rate_mm_min,
+                spindle_rpm,
+            }) => {
+                // The operator's two values replace Suggest's. They take
+                // the stamp of a hand edit (`set_toolpath_param`), so the
+                // lineage shows them as stated by the operator. They also
+                // apply when Suggest refused.
+                operation.set_feed_rate(feed_rate_mm_min);
+                operation.set_spindle_rpm(Some(spindle_rpm));
+                feeds_provenance.set(
+                    crate::feeds::FeedsField::FeedRate,
+                    crate::feeds::ValueProvenance::manual(),
+                );
+                feeds_provenance.set(
+                    crate::feeds::FeedsField::SpindleRpm,
+                    crate::feeds::ValueProvenance::manual(),
+                );
+            }
+            // `validate_tier_feeds` holds one entry per tier, so `None`
+            // does not occur on the plan path.
+            Some(TierFeeds::Suggest) | None => {}
+        }
         let strategy_tag = match strategy {
             TierStrategy::UnifiedFinish => "",
             TierStrategy::Scallop => " scallop",
@@ -595,7 +653,9 @@ impl ProjectSession {
     ///
     /// ONE site, because the preview is the operator's veto surface: a
     /// preview that accepted a spec the plan then refused would put the
-    /// refusal after the decision instead of before it.
+    /// refusal after the decision instead of before it. The one exception
+    /// is the tier feeds ([`Self::validate_tier_feeds`]): they do not move
+    /// the territory, so the operator can preview before they choose them.
     ///
     /// # Errors
     ///
@@ -626,6 +686,63 @@ impl ProjectSession {
                  is an ordinary finish pass — use one directly.",
                 spec.tool_ids.len()
             )));
+        }
+        Ok(())
+    }
+
+    /// The plan-only check of [`MultitoolPlanSpec::tier_feeds`]: one entry
+    /// per ladder tier, and each `Set` with a positive finite feed and RPM
+    /// inside the domain of the tier op.
+    ///
+    /// The preview does not call it: the feeds do not change the tier map,
+    /// so the operator can look before they choose.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::InvalidParam`] with [`TIER_FEEDS_RULE`].
+    fn validate_tier_feeds(
+        ctx: &MultitoolPlanContext,
+        spec: &MultitoolPlanSpec,
+    ) -> Result<(), SessionError> {
+        let refuse = |detail: String| {
+            SessionError::InvalidParam(format!("multi-tool finishing: {TIER_FEEDS_RULE}. {detail}"))
+        };
+        let tiers = ctx.ladder_tools.len();
+        if spec.tier_feeds.len() != tiers {
+            return Err(refuse(format!(
+                "The ladder has {tiers} tiers and the plan states the feeds of {}.",
+                spec.tier_feeds.len()
+            )));
+        }
+        for (tier_usize, feeds) in spec.tier_feeds.iter().enumerate() {
+            let (feed, rpm) = match *feeds {
+                TierFeeds::Suggest => continue,
+                TierFeeds::Set {
+                    feed_rate_mm_min,
+                    spindle_rpm,
+                } => (feed_rate_mm_min, spindle_rpm),
+            };
+            if !(feed.is_finite() && feed > 0.0) || rpm == 0 {
+                return Err(refuse(format!(
+                    "Tier {tier_usize} sets feed {feed} mm/min and {rpm} RPM; each must be \
+                     a positive number."
+                )));
+            }
+            // The domain of the tier op, as the hand-edit door checks it.
+            let Ok(tier) = u8::try_from(tier_usize) else {
+                continue;
+            };
+            let cusp = ctx.cusp_radii.get(tier_usize).copied().unwrap_or(0.0);
+            let strategy = spec
+                .tier_strategies
+                .get(tier_usize)
+                .copied()
+                .unwrap_or_default();
+            let operation = plan_tier_operation(tier, cusp, spec, strategy);
+            for (param, value) in [("feed_rate", feed), ("spindle_rpm", f64::from(rpm))] {
+                crate::compute::domain::check_param(&operation, param, value)
+                    .map_err(|refusal| refuse(format!("Tier {tier_usize}: {refusal}")))?;
+            }
         }
         Ok(())
     }

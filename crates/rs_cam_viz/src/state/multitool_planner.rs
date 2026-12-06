@@ -81,6 +81,45 @@ pub struct PlannerToolRow {
     /// Which operation cuts this tool's tier (regions are unchanged by
     /// this — territory comes from the tier map).
     pub strategy: rs_cam_core::session::TierStrategy,
+    /// The feeds of this tool's tier. `None` = not chosen yet: the
+    /// operator chooses for each tier, and no answer is pre-selected
+    /// (operator ruling 2026-12-06). Apply refuses until each ticked row
+    /// has a full choice; Preview does not need one.
+    pub feeds: Option<PlannerRowFeeds>,
+}
+
+/// The feeds choice of one ladder row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlannerRowFeeds {
+    /// Suggest writes every feed of the tier.
+    Suggest,
+    /// The operator states the cutting feed and the spindle RPM. Each is
+    /// `None` until the operator types it; the dialog prefills no number.
+    Set {
+        feed_rate_mm_min: Option<f64>,
+        spindle_rpm: Option<u32>,
+    },
+}
+
+impl PlannerRowFeeds {
+    /// The core value of a full choice, or `None` while a `Set` has an
+    /// untyped or a non-positive value.
+    #[must_use]
+    pub fn to_core(self) -> Option<rs_cam_core::session::TierFeeds> {
+        match self {
+            Self::Suggest => Some(rs_cam_core::session::TierFeeds::Suggest),
+            Self::Set {
+                feed_rate_mm_min: Some(feed_rate_mm_min),
+                spindle_rpm: Some(spindle_rpm),
+            } if feed_rate_mm_min.is_finite() && feed_rate_mm_min > 0.0 && spindle_rpm > 0 => {
+                Some(rs_cam_core::session::TierFeeds::Set {
+                    feed_rate_mm_min,
+                    spindle_rpm,
+                })
+            }
+            Self::Set { .. } => None,
+        }
+    }
 }
 
 /// Lifecycle of one preview run. WP14b moved the preview to the `Job`
@@ -280,6 +319,24 @@ impl MultitoolPlannerState {
         None
     }
 
+    /// Why Apply is refused, in one line for the operator, or `None` when
+    /// the plan can be applied.
+    ///
+    /// [`Self::blocking_reason`] first. Then the feeds: each ticked row,
+    /// in ladder order, must have a full choice (Suggest, or Set with a
+    /// feed and an RPM). Preview does not read the feeds, so only Apply
+    /// asks for them.
+    #[must_use]
+    pub fn apply_blocking_reason(&self) -> Option<String> {
+        if let Some(reason) = self.blocking_reason() {
+            return Some(reason);
+        }
+        self.ladder_rows()
+            .into_iter()
+            .find(|row| row.feeds.and_then(PlannerRowFeeds::to_core).is_none())
+            .map(|row| format!("Choose the feeds of {}: Suggest or Set", row.name))
+    }
+
     /// The dials that decide the tier MAP, as an equality key. See
     /// [`TierMapKeyEcho`].
     #[must_use]
@@ -342,7 +399,29 @@ impl MultitoolPlannerState {
             coarse_skips_fine_islands: self.coarse_skips_fine_islands,
             monotone_cell_decomposition: self.monotone_cell_decomposition,
             tier_strategies: self.ladder_tier_strategies(),
+            tier_feeds: self.ladder_tier_feeds(),
         }
+    }
+
+    /// The ticked rows in LADDER order (coarse → fine, cusp radius
+    /// descending — the same sort the core planner applies).
+    fn ladder_rows(&self) -> Vec<&PlannerToolRow> {
+        let mut rows: Vec<&PlannerToolRow> = self.tools.iter().filter(|t| t.selected).collect();
+        rows.sort_by(|a, b| b.cusp_radius_mm.total_cmp(&a.cusp_radius_mm));
+        rows
+    }
+
+    /// The ticked rows' feeds in LADDER order. While one ticked row has no
+    /// full choice, the list is EMPTY: the dialog never writes a choice the
+    /// operator did not make, and the core plan then refuses and names
+    /// the rule.
+    #[must_use]
+    pub(crate) fn ladder_tier_feeds(&self) -> Vec<rs_cam_core::session::TierFeeds> {
+        self.ladder_rows()
+            .into_iter()
+            .map(|row| row.feeds.and_then(PlannerRowFeeds::to_core))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default()
     }
 
     /// The selected rows' strategies in LADDER order (coarse → fine, cusp
@@ -350,9 +429,7 @@ impl MultitoolPlannerState {
     /// spec's per-tier list lines up with the emitted tiers.
     #[must_use]
     pub(crate) fn ladder_tier_strategies(&self) -> Vec<rs_cam_core::session::TierStrategy> {
-        let mut rows: Vec<&PlannerToolRow> = self.tools.iter().filter(|t| t.selected).collect();
-        rows.sort_by(|a, b| b.cusp_radius_mm.total_cmp(&a.cusp_radius_mm));
-        rows.iter().map(|r| r.strategy).collect()
+        self.ladder_rows().iter().map(|r| r.strategy).collect()
     }
 
     /// The preview the dialog is holding, if any.
@@ -404,6 +481,7 @@ mod tests {
             cusp_radius_mm,
             selected,
             strategy: rs_cam_core::session::TierStrategy::UnifiedFinish,
+            feeds: None,
         }
     }
 
@@ -434,6 +512,12 @@ mod tests {
         s.treatment = ResidualTreatment::Raw;
         s.coarse_skips_fine_islands = true;
         s.monotone_cell_decomposition = true;
+        // Row 9 is the fine tier and row 7 the coarse one.
+        s.tools[1].feeds = Some(PlannerRowFeeds::Set {
+            feed_rate_mm_min: Some(3657.0),
+            spindle_rpm: Some(24_000),
+        });
+        s.tools[0].feeds = Some(PlannerRowFeeds::Suggest);
 
         let spec = s.to_spec();
         assert_eq!(spec.setup_index, 3);
@@ -461,6 +545,45 @@ mod tests {
             spec.monotone_cell_decomposition,
             "C2's dial must reach the emitted plan, not stop at the dialog"
         );
+        assert_eq!(
+            spec.tier_feeds,
+            vec![
+                rs_cam_core::session::TierFeeds::Suggest,
+                rs_cam_core::session::TierFeeds::Set {
+                    feed_rate_mm_min: 3657.0,
+                    spindle_rpm: 24_000,
+                },
+            ],
+            "the feeds land in ladder order, coarse to fine"
+        );
+        assert!(s.apply_blocking_reason().is_none());
+    }
+
+    /// G-PLANFEEDS: Apply refuses a ticked row with no feeds choice, or a
+    /// Set with an untyped value, and names the tool. Preview does not
+    /// need the feeds. The spec carries no tier feeds until every ticked
+    /// row has a full choice, so the core plan refuses too.
+    #[test]
+    fn apply_refuses_a_row_with_no_feeds_choice() {
+        let mut s = state();
+        assert!(s.blocking_reason().is_none(), "Preview needs no feeds");
+        let reason = s.apply_blocking_reason().expect("no row has chosen");
+        assert_eq!(reason, "Choose the feeds of tool 7: Suggest or Set");
+        assert!(s.to_spec().tier_feeds.is_empty());
+
+        s.tools[0].feeds = Some(PlannerRowFeeds::Suggest);
+        s.tools[1].feeds = Some(PlannerRowFeeds::Set {
+            feed_rate_mm_min: Some(3000.0),
+            spindle_rpm: None,
+        });
+        let reason = s.apply_blocking_reason().expect("the Set has no RPM");
+        assert!(reason.contains("tool 9"), "got: {reason}");
+        assert!(s.to_spec().tier_feeds.is_empty());
+
+        // An unticked row is not asked.
+        s.tools[1].feeds = Some(PlannerRowFeeds::Suggest);
+        assert!(s.apply_blocking_reason().is_none());
+        assert_eq!(s.to_spec().tier_feeds.len(), 2);
     }
 
     /// A raw dial left alone stays `None` — which is what keeps the

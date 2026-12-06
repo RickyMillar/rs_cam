@@ -257,6 +257,14 @@ impl<B: ComputeBackend> AppController<B> {
         if planner.ready_preview().is_none() {
             return;
         }
+        // G-PLANFEEDS: each ticked row states its feeds before Apply. The
+        // reason shows in the dialog; the project stays as it was.
+        if let Some(reason) = planner.apply_blocking_reason() {
+            if let Some(planner) = self.state.multitool_planner.as_mut() {
+                planner.apply_error = Some(reason);
+            }
+            return;
+        }
         let spec = planner.to_spec();
         match self.apply_multitool_plan(&spec) {
             Ok(outcome) => {
@@ -336,6 +344,9 @@ impl<B: ComputeBackend> AppController<B> {
                     cusp_radius_mm: build_cutter(tool).ok()?.cusp_radius_mm(),
                     selected: false,
                     strategy: rs_cam_core::session::TierStrategy::UnifiedFinish,
+                    // Not chosen: the operator states the feeds of each
+                    // tier (G-PLANFEEDS, no pre-selected answer).
+                    feeds: None,
                 })
             })
             .collect();
@@ -396,8 +407,9 @@ impl<B: ComputeBackend> AppController<B> {
 }
 
 /// Refresh the tool list against the drawer while keeping the operator's
-/// ticks. Ticks follow the tool **id**, so a tool that was re-dialled stays
-/// ticked with its new radius and one that was removed simply disappears.
+/// ticks and feeds choices. Both follow the tool **id**, so a tool that was
+/// re-dialled stays ticked with its new radius and one that was removed
+/// simply disappears.
 fn merge_tool_ticks(
     previous: &[PlannerToolRow],
     mut fresh: Vec<PlannerToolRow>,
@@ -407,6 +419,10 @@ fn merge_tool_ticks(
             .iter()
             .find(|old| old.tool_id == row.tool_id)
             .is_some_and(|old| old.selected);
+        row.feeds = previous
+            .iter()
+            .find(|old| old.tool_id == row.tool_id)
+            .and_then(|old| old.feeds);
     }
     fresh
 }

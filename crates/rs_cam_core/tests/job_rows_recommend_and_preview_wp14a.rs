@@ -179,6 +179,8 @@ fn preview_session() -> (ProjectSession, MultitoolPlanSpec) {
         coarse_skips_fine_islands: false,
         monotone_cell_decomposition: true,
         tier_strategies: Vec::new(),
+        // The preview does not read the feeds; this file plans nothing.
+        tier_feeds: Vec::new(),
     };
     (session, spec)
 }

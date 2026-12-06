@@ -345,6 +345,7 @@ fn session_with_fine_tier(mesh: TriangleMesh, half: f64) -> (ProjectSession, usi
                 rs_cam_core::ids::ToolId::from_raw(coarse_id),
                 rs_cam_core::ids::ToolId::from_raw(fine_id),
             ],
+            tier_feeds: vec![rs_cam_core::session::TierFeeds::Suggest; 2],
             ..MultitoolPlanSpec::default()
         },
     )

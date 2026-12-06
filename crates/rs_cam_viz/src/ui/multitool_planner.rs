@@ -40,8 +40,9 @@ use super::{AppEvent, theme};
 use crate::state::AppState;
 use crate::state::multitool_planner::{
     MAX_PLAN_CELL_MM, MIN_PLAN_CELL_MM, MultitoolPlannerState, MultitoolPreviewStatus,
-    PREVIEW_DEBOUNCE,
+    PREVIEW_DEBOUNCE, PlannerRowFeeds, PlannerToolRow,
 };
+use crate::ui::components::{NumberSpec, optional_number_field};
 use crate::ui_command::{NoArgs, UiCommand};
 
 /// Draw the planner dialog if it is open.
@@ -139,9 +140,9 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
     );
     ui.add_space(4.0);
 
-    // UI-02: 4 columns and striped, so `param_grid` does not fit.
+    // UI-02: 5 columns and striped, so `param_grid` does not fit.
     egui::Grid::new("multitool_planner_tools")
-        .num_columns(4)
+        .num_columns(5)
         .spacing([crate::ui::tokens::SPACE_3, crate::ui::tokens::SPACE_2])
         .min_row_height(crate::ui::tokens::ROW_DENSE)
         .striped(true)
@@ -160,6 +161,13 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
                      than the band mix at better coverage on ONE large organic \
                      territory; on a tier of many small islands each island gets its \
                      own ring cascade, which costs entry plunges.",
+                );
+            ui.label(egui::RichText::new("feeds").small().strong())
+                .on_hover_text(
+                    "The feeds of this tool's tier. Suggest writes every feed. Set takes \
+                     your cutting feed and spindle RPM; Suggest still writes the plunge \
+                     and ramp rates. Nothing is chosen for you: Apply asks for each \
+                     ticked tool. Preview does not need it.",
                 );
             ui.end_row();
             for row in &mut planner.tools {
@@ -199,14 +207,84 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
                 } else {
                     ui.label(egui::RichText::new("—").small().color(theme::TEXT_MUTED));
                 }
+                if row.selected {
+                    draw_row_feeds(ui, row);
+                } else {
+                    ui.label(egui::RichText::new("—").small().color(theme::TEXT_MUTED));
+                }
                 ui.end_row();
             }
         });
 
-    if let Some(reason) = planner.blocking_reason() {
+    if let Some(reason) = planner.apply_blocking_reason() {
         ui.add_space(4.0);
         ui.label(egui::RichText::new(reason).small().color(theme::WARNING));
     }
+}
+
+/// The feeds cell of one ticked row: a combo (not chosen, Suggest, Set)
+/// and, for Set, the feed and the RPM. Each number starts empty; the
+/// dialog prefills no number (G-PLANFEEDS).
+fn draw_row_feeds(ui: &mut egui::Ui, row: &mut PlannerToolRow) {
+    /// The width of one number well in the row.
+    const FEEDS_WELL_WIDTH: f32 = 84.0;
+    ui.horizontal(|ui| {
+        let label = match row.feeds {
+            None => "Choose feeds…",
+            Some(PlannerRowFeeds::Suggest) => "Suggest",
+            Some(PlannerRowFeeds::Set { .. }) => "Set",
+        };
+        let is_set = matches!(row.feeds, Some(PlannerRowFeeds::Set { .. }));
+        egui::ComboBox::from_id_salt(("tier_feeds", row.tool_id))
+            .selected_text(egui::RichText::new(label).small())
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(row.feeds == Some(PlannerRowFeeds::Suggest), "Suggest")
+                    .clicked()
+                {
+                    row.feeds = Some(PlannerRowFeeds::Suggest);
+                }
+                if ui.selectable_label(is_set, "Set").clicked() && !is_set {
+                    row.feeds = Some(PlannerRowFeeds::Set {
+                        feed_rate_mm_min: None,
+                        spindle_rpm: None,
+                    });
+                }
+            });
+        if let Some(PlannerRowFeeds::Set {
+            feed_rate_mm_min,
+            spindle_rpm,
+        }) = row.feeds.as_mut()
+        {
+            let size = egui::vec2(FEEDS_WELL_WIDTH, ui.spacing().interact_size.y);
+            let feed_spec = NumberSpec::new(10.0)
+                .range(1.0..=f64::from(u32::MAX))
+                .decimals(0)
+                .empty("feed")
+                .unit("mm/min");
+            optional_number_field(ui, feed_rate_mm_min, &feed_spec, size)
+                .0
+                .on_hover_text("The cutting feed of this tier (mm/min).");
+            let rpm_spec = NumberSpec::new(100.0)
+                .range(1.0..=f64::from(u32::MAX))
+                .decimals(0)
+                .empty("RPM")
+                .unit("RPM");
+            let mut rpm = spindle_rpm.map(f64::from);
+            let (response, changed) = optional_number_field(ui, &mut rpm, &rpm_spec, size);
+            response.on_hover_text("The spindle speed of this tier (RPM).");
+            if changed {
+                // A typed fraction rounds to the nearest whole RPM.
+                *spindle_rpm = rpm.and_then(whole_rpm);
+            }
+        }
+    });
+}
+
+/// A typed RPM as the nearest whole number, or `None` for a value that is
+/// not a whole number inside `u32` after the rounding.
+fn whole_rpm(value: f64) -> Option<u32> {
+    format!("{value:.0}").parse::<u32>().ok()
 }
 
 // ── Dials ───────────────────────────────────────────────────────────────
@@ -834,8 +912,9 @@ fn draw_actions(
     events: &mut Vec<AppEvent>,
 ) {
     let blocked = planner.blocking_reason();
+    let apply_blocked = planner.apply_blocking_reason();
     let can_preview = blocked.is_none() && !lane_busy;
-    let can_apply = blocked.is_none() && planner.ready_preview().is_some() && !lane_busy;
+    let can_apply = apply_blocked.is_none() && planner.ready_preview().is_some() && !lane_busy;
 
     ui.horizontal(|ui| {
         let preview_btn = ui.add_enabled(can_preview, egui::Button::new("Preview"));
@@ -851,10 +930,14 @@ fn draw_actions(
         if apply_btn.clicked() {
             events.push(AppEvent::ApplyMultitoolPlan);
         }
-        apply_btn.on_disabled_hover_text(
-            "Preview first — applying a ladder nobody has looked at is what the preview \
-             exists to prevent.",
-        );
+        let apply_hint = match (apply_blocked, planner.ready_preview()) {
+            (Some(reason), _) => reason,
+            (None, None) => "Preview first — applying a ladder nobody has looked at is what \
+                             the preview exists to prevent."
+                .to_owned(),
+            (None, Some(_)) => "A compute lane is already busy.".to_owned(),
+        };
+        apply_btn.on_disabled_hover_text(apply_hint);
 
         let close_btn = ui.button("Close");
         if close_btn.clicked() {
