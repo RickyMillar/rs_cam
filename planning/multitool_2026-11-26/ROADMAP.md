@@ -47,6 +47,8 @@ before the finish (section 4, P1).
 - 2026-12-07: a scallop cascade that cannot cover its region must FAIL, never leave stock.
 - 2026-12-07: prefer clearing thick stock BEFORE the finish, so the final iso-scallop path
   stays clean (section 5).
+- 2026-12-07: the Unified Finish op's scallop band uses the iso-scallop rings (never refuses,
+  never leaves stock); the RingLimit refusal stays for a plain Scallop op with iso_field off.
 - Pencil R0.5 rest finish: dropped for now (no visible gain; see FINDINGS night 2).
 
 ## 3. Committed work (master, not pushed)
@@ -70,7 +72,7 @@ before the finish (section 4, P1).
 
 ### P0: safety (in flight 2026-12-07; review and commit before anything else)
 
-1. **G-RINGLIMIT (agent, uncommitted).** A scallop cascade that reaches `max_rings` with
+1. **G-RINGLIMIT (agent done, uncommitted; follow-up running: Unified band -> iso).** A scallop cascade that reaches `max_rings` with
    interior left refuses with `OperationError::RingLimit` instead of shipping a partial
    path. The planner emits a whole-board scallop tier with `iso_field = true`. Sentry
    `--test a_truncated_scallop_cascade_refuses_g_ringlimit`. Cause, measured: the cascade
@@ -91,11 +93,13 @@ before the finish (section 4, P1).
 
 4. **Finish preparation op.** Design in section 5. Write the design for the operator's
    approval before code. Measure first how many levels this job needs.
-5. **6 mm rest before the big ball (test running 2026-12-07).** Variant
-   `$S/deep/rest6.toml`: op 21 (6 mm 3D adaptive from remaining stock) enabled and confined
-   to the planner tier-1 regions, before the big ball. Output `$S/deep/out_rest6/`. It adds
-   one tool change (the profile must stay last). A 6 mm end mill fits the wall-foot corners
-   but not the narrowest valley floors.
+5. **6 mm rest before the big ball: REJECTED (measured 2026-12-07).** Variant
+   `$S/deep/rest6.toml` (op 21, 6 mm 3D adaptive from remaining stock, confined to the
+   planner tier-1 regions, before the big ball): 69.1 min at a500 (the tier-1 regions cover
+   most of the land; the old full-board 6 mm rough was 53.0). The R1's worst cut did not
+   move (ap 2.41 x ae 2.14 mm, same place): those spots are too tight for a 6 mm. Only the
+   big ball's peak fell (ap 5.31 -> 4.30 mm). Front 238.1 min. This supports the same-tool
+   finish preparation (section 5).
 6. **Big-ball tier time.** Iso-scallop costs 55.8 min at a500. Test the big ball tier as
    `unified_finish` (raster on shallow ground, no ring cap) at cusp 0.05, at matched
    quality. Earlier data: raster 1.00 = 28.3 min ("now" profile) at the quality of
