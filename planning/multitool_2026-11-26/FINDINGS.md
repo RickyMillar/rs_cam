@@ -277,3 +277,24 @@ The planner's big-ball tier is 34.5 min (continuous scallop) against the hand 32
 planner, formed and Set feeds: 34.5 + 50.4 = 84.9 min at 5.7 % over 0.1 mm, against today's 116.5 min at
 7.2 %. Picture `$S/clipedge/cmp.png`: the R1 tier covers the land, the lake and the sea go to the big ball.
 Before f15c18842 the planner R1 tier was 74.5 min with 178 retracts. Simulation only.
+
+## Addendum 2026-12-06 (night): the R0.5 pencil rest finish after the R1 finish
+
+R0.5 tapered ball pencil (`detector = "rest_depth"`, reference R1, mvd 0.1) after the as-cut whole-board R1
+finish; simulation cell 0.1 mm (base `$S/pencil/base_r01.toml`, set16 recipe). Quality against the relief
+(quality.py, 0.1 mm cache `$S/pencil/ref_cache_01.npz`):
+
+| | Pencil time | over MODEL > 0.1 / 0.2 mm | over R1-reach > 0.1 |
+|---|---|---|---|
+| R1 only | - | 18.65 / 5.23 % | 8.05 % |
+| + pencil 1 pass (rest_cell 0.5) | 8.8 min, 5.4 m, 92 retracts | 18.50 / 5.08 % | 7.91 % |
+| + pencil 3 passes (rest_cell 0.5) | 16.9 min, 11.4 m, 104 retracts | 18.46 / 5.06 % | 7.89 % |
+
+About 10.6 % of the surface holds stock the R1 cannot reach (over model minus over R1-reach); the pencil
+removes 0.15 points of it. At `rest_cell_mm = 0.1` the pencil emits 22.5 mm: 19 590 valley branches are
+routed Refused because the reach test subtracts the cutter width twice (the cross-section is measured on the
+pencil's own tool-offset surface, then `solve_reach` subtracts the width again); at a 0.5 mm cell the rim is
+one cell away and the branches pass (agent trace, `$S/agent_pencil/`, picture `rest_mask_skel.png`). The fix
+is in the canonical reach policy (`surface/reach.rs`): needs an operator ruling.
+Trap found: `--deviations` measures against the project's FIRST mesh (here the back target), so its `dev`
+grid is not the relief; quality.py registers top_z against the relief itself and is the instrument to use.
