@@ -298,3 +298,24 @@ one cell away and the branches pass (agent trace, `$S/agent_pencil/`, picture `r
 is in the canonical reach policy (`surface/reach.rs`): needs an operator ruling.
 Trap found: `--deviations` measures against the project's FIRST mesh (here the back target), so its `dev`
 grid is not the relief; quality.py registers top_z against the relief itself and is the instrument to use.
+
+## Addendum 2026-12-06 (night 2): the operator's acceleration (500/500/270), ridges, cusp sweep
+
+The a500 profile in the scratchpad had been rebuilt with the per-axis array unchanged (a multi-line TOML
+array the regex missed), so every "a500" column since the reboot equalled "now". Fixed; numbers below are
+at 500/500/270. Front finish, planner recipe (formed, Set feeds: big ball 3999 / 12000, R1 3657 / 24000):
+
+| Cusp | Big ball | R1 | Total | over 0.1 (R1-reach) | flat (<10 deg) over 0.05 / p90 |
+|---|---|---|---|---|---|
+| as cut 2026-11-25 (6 mm rough + R1 0.075) | 53.0 | 108.6 | 161.6 | 7.2 % | - |
+| 0.075 | 32.2 | 65.0 | 97.2 | 5.7 % | 17.1 % / 0.066 |
+| 0.05 | 39.0 | 79.4 | 118.4 | 3.0 % | 10.3 % / 0.051 |
+| 0.035 | 46.4 | 94.8 | 141.2 | 1.7 % | 6.4 % / 0.041 |
+| big ball 0.03, R1 0.075 | 50.0 | 64.9 | 114.9 | 5.3 % | 12.6 % / 0.058 |
+| big ball 0.03, R1 0.05 | 50.0 | 79.3 | 129.3 | 2.9 % | 8.8 % / 0.046 |
+
+Ridges: the as-cut file steps over ~0.80 mm on the flat sea (target 0.76), so its flat ridges are the
+designed ~0.08 mm cusp; no spacing bug. Ridge height grows with slope (offset rings are spaced in plan, so
+the cusp grows ~1/cos^2): over 0.1 mm 3.6 % on 0-10 deg, 9.7 % on 20-30 deg (planner R1). A finer big ball
+alone does not pay: an equal 0.05 cusp is better for less time. The big ball's peak cut (planner, after the
+18 mm rough at 4.17 mm steps) is ap 5.85 x ae 6.0 mm: a coarser rough makes these deeper.
