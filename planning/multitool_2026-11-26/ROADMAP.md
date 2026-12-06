@@ -1,0 +1,193 @@
+# Multi-tool finishing: roadmap and hand-off (2026-12-07)
+
+Read this file first. `FINDINGS.md` in this folder holds the measurements, in date order.
+This file holds the state, the decisions, the open work in priority order and how to
+reproduce each number. Every number here is simulation only. Nothing of this work has
+run on the machine.
+
+## 1. Goal and current state
+
+Job: nz-wanaka-21 block, setup "3 Front" (white oak relief, 360 x 443 mm). The operator
+runs the machine at 500/500/270 mm/s² (X/Y/Z). The finish time is set by acceleration,
+not by cutting load.
+
+The review job is `planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml`. It is
+the proposal job with these changes:
+
+- Tool 7 added: "R3.175 tapered ball 2F, 6.35 tip (experiment)". Centre cutting is stated
+  (yes). Cutting length and stickout are NOT known: the operator must measure them.
+- The old 6 mm "Front 3D rough" (op 21) and the old R1 "Front scallop finish" (op 23) are
+  disabled, not deleted.
+- Two planner tiers, before the outline profile: tier 0 = big ball over the whole board,
+  iso-scallop (`iso_field = true`), cusp 0.05, F3999 S12000; tier 1 = R1 in the planner
+  regions (residual `formed`, hole fill 6 400 mm²), scallop cascade, cusp 0.05, F3657
+  S24000, link cap 40 mm, no lead arcs.
+- Machine kinematics 500/500/270 inline in the file (the saved machine profile is unchanged).
+
+Measured on this job (binary at 51098ca7a core, 0.2 mm cell, 500/500/270):
+
+| | Front setup | Big ball | R1 | Over 0.1 mm (R1 reach) |
+|---|---|---|---|---|
+| As cut 2026-11-25 (6 mm rough + R1 everywhere, cusp 0.075) | 192.7 min | (6 mm rough 53.0) | 108.6 | 7.2 % |
+| Review job, corrected (big ball iso-scallop) | 169.4 min | 55.8 | 79.4 | not measured yet |
+
+Collisions 0. The R1 still meets thick stock: about 2.9 m of R1 path is deeper than 1 mm
+(maximum 2.92 mm, width about 1.1 mm). About half of it is at the board edge wall and the
+coastline wall (wall-foot corners), half on the floors of valleys narrower than the big
+ball. Map: `$S/deep/r1_deep_wide_map.png`. The operator wants these thick spots cleared
+before the finish (section 4, P1).
+
+## 2. Operator rulings in this campaign
+
+- 2026-11-27: a lifted link clears machined ground by 0.5 mm (`MACHINED_GROUND_CLEARANCE_MM`).
+- 2026-12-06: planner defaults: hole fill, no lead arcs and a 40 mm link cap on per-island
+  tiers; the `formed` residual is the plan default (a860b5ca6).
+- 2026-12-06: the planner ASKS for the feeds of each tier: Suggest, or Set (no preset).
+- 2026-12-06: `reorder_toolpath` is exposed on MCP.
+- 2026-12-07: a scallop cascade that cannot cover its region must FAIL, never leave stock.
+- 2026-12-07: prefer clearing thick stock BEFORE the finish, so the final iso-scallop path
+  stays clean (section 5).
+- Pencil R0.5 rest finish: dropped for now (no visible gain; see FINDINGS night 2).
+
+## 3. Committed work (master, not pushed)
+
+| Commit | What |
+|---|---|
+| c073291da | `rs_cam_cli variants`: N variants of a setup tail on one shared prefix |
+| 226db817b | G-LIVELINK: cheap links (0.5 mm lift over machined ground, taut string) |
+| d19ab812b | G-HOLEFILL: a fine tier fills small enclosed holes |
+| f15c18842 | planner defaults (hole fill, no leads, 40 mm hookup) |
+| be77472b6 | a re-plan keeps the old chain's slot in the setup |
+| 28a993585 | G-LINKKEEP: segment merge and arc fit keep a recorded link whole |
+| 7f0413060 | G-PLANFEEDS: the planner asks Suggest or Set per tier (MCP break) |
+| 5ff808a10 | G-FORMED: `ResidualTreatment::Formed` (formed-surface residual) |
+| 51098ca7a | G-CLIPEDGE: the clip keeps a move that lies on a boundary edge |
+| a860b5ca6 | `formed` is the plan default |
+| e62466d24 | MCP `reorder_toolpath` |
+| 246cbc217 | the simulation jump finds its toolpath by id |
+
+## 4. Open work, in priority order
+
+### P0: safety (in flight 2026-12-07; review and commit before anything else)
+
+1. **G-RINGLIMIT (agent, uncommitted).** A scallop cascade that reaches `max_rings` with
+   interior left refuses with `OperationError::RingLimit` instead of shipping a partial
+   path. The planner emits a whole-board scallop tier with `iso_field = true`. Sentry
+   `--test a_truncated_scallop_cascade_refuses_g_ringlimit`. Cause, measured: the cascade
+   budget `max_rings = ceil(extent / flat stepover / 2) + 10` (`finish/scallop/research.rs`)
+   is too small on terrain; the planner's whole-board big-ball tier hit it at cusp 0.075
+   and 0.05 and left 4 914 mm² uncut. Every planner big-ball number before 2026-12-07 is
+   void for that reason (the hand-recipe numbers used iso-scallop and stand).
+2. **G-FINISHDEPTH (agent, uncommitted).** A finishing op had no depth bound
+   (`depth no limit here`): the R1 slotted 5.75 mm deep at 141 % width and the gates said
+   "within limits". The agent adds a depth bound for finishing ops (vendor depth ceiling
+   and a role rule derived from sources in the repo) with a loud exceeds row and an export
+   warning. Expect it to flag the big-ball tier too (peak 5.3 to 5.8 mm full width on the
+   18 mm rough's 4.17 mm terraces).
+3. **Review job after P0.** Regenerate, simulate, look at the pictures (section 7), re-time,
+   then the operator runs an air test or a scrap test before the real cut.
+
+### P1: finish preparation (operator wants it; design first, then build)
+
+4. **Finish preparation op.** Design in section 5. Write the design for the operator's
+   approval before code. Measure first how many levels this job needs.
+5. **6 mm rest before the big ball (test running 2026-12-07).** Variant
+   `$S/deep/rest6.toml`: op 21 (6 mm 3D adaptive from remaining stock) enabled and confined
+   to the planner tier-1 regions, before the big ball. Output `$S/deep/out_rest6/`. It adds
+   one tool change (the profile must stay last). A 6 mm end mill fits the wall-foot corners
+   but not the narrowest valley floors.
+6. **Big-ball tier time.** Iso-scallop costs 55.8 min at a500. Test the big ball tier as
+   `unified_finish` (raster on shallow ground, no ring cap) at cusp 0.05, at matched
+   quality. Earlier data: raster 1.00 = 28.3 min ("now" profile) at the quality of
+   scallop 0.075; iso 0.075 = 32.5 min.
+
+### P2: planner and product
+
+7. A FIRST plan still appends its tiers at the end of the setup (after an outline profile);
+   only a re-plan keeps the slot. A placement rule is open (`session/multitool.rs`).
+8. Fine-tier default strategy: scallop beat unified by about 40 % in the R1 tier on this
+   relief; an older study on another part found the opposite. Measure a second relief
+   before a default changes.
+9. The new planner feeds row in the GUI dialog has not been seen on screen.
+10. Pencil reach policy: `surface/reach.rs` subtracts the cutter width twice at a fine rest
+    cell (19 590 valley branches refused at 0.1 mm). Needs an operator ruling. Low priority.
+11. The scallop cascade spaces rings in plan, so the cusp grows by about 1/cos²θ on slopes
+    (measured: over 0.1 mm 3.6 % on 0-10°, 9.7 % on 20-30°). Iso-scallop uses the correct law.
+
+### P3: links and instruments
+
+12. Ramp, spiral, radial and horizontal finishes do not use the shared link kernel; pencil
+    has its own link stage. Tidy-up, no gain on this job.
+13. Taut-string hull vertices are not rounded (measured: links are about 4 % of R1 time).
+14. `rs_cam_cli variants --deviations` measures against the project's FIRST mesh (the back
+    target on wanaka), not the relief. Use `quality.py` (it registers `top_z` against the
+    relief STL). Fix or rename the flag.
+15. The a500 machine profile lives in the scratchpad (section 6); move a copy into the repo.
+
+## 5. Design sketch: finish preparation (operator, 2026-12-07)
+
+Problem: a finishing op (scallop, iso-scallop) has no depth steps; every pass cuts to the
+final surface. Where the incoming stock is thick, a finish pass becomes a side cut at full
+depth. Rest-first keeps the final iso-scallop path clean (constant engagement, the path the
+operator reviewed).
+
+Shape: a separate op, derived from a finishing op, placed directly before it, with the SAME
+tool (no tool change). It regenerates when the finish or the upstream stock changes (like the
+planner tiers).
+
+1. Thickness map: the incoming simulated stock minus the finish surface (reuse the rest
+   detector, `finish/rest_detector.rs` / `surface/rest_field.rs`; do not build a second one).
+2. Level step d: derived from the finish tool's vendor depth row (no typed number).
+3. Levels k = K .. 1, deepest first: the finish pattern with `stock_to_leave = k·d`, clipped
+   to the cells thicker than k·d (a boundary source like `PlannedTierRegions`). Links through
+   the shared kernel.
+4. Then the normal finish, unchanged.
+
+Alternatives considered: a separate prep op with a larger tool (faster on much stock, but a
+tool choice and a tool change; a 6 mm cannot reach the narrow valley floors); "max depth,
+then a rest pass" (same result, but needs an in-op re-simulation).
+
+Open questions for the operator: the switch name and default; whether levels use the finish
+pattern or an adaptive pattern in the clipped regions.
+
+## 6. How to reproduce
+
+S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-d5dd5295a423/scratchpad/mt`
+(the scratchpad can be wiped by a reboot; rebuild what you need).
+
+- Build: `scripts/cargo_lane.sh build --release -p rs_cam_cli`; copy the binary out of
+  `target/` before you run it (another agent's build replaces `target/release/rs_cam_cli`).
+- Variants on one shared prefix (base and variant differ only in the tail of the setup):
+  `rs_cam_cli variants --base <base.toml> --setup "3 Front" --keep-through <last prefix op id>
+  --variant name=file.toml --output-dir <dir> --jobs 1 --emit-gcode --deviations --summary
+  --memory-limit 16GiB`. Run it in the background, under `flock $S/variants.lock`. With the
+  review job as the base, use `--keep-through 19`. `--jobs 3` once ran out of memory.
+- Scripts in this folder: `mkvariant.py` (variant files), `score.py <variant dir>` (time per
+  tool file; the last column is the a500 profile), `quality.py <variant dirs>` (share over
+  0.05/0.1/0.2 mm of the R1-reachable surface; its cache `ref_cache.npz` is for the 0.2 mm
+  grid only), `draw_paths.py <gap.npy> <png> x0,x1,y0,y1 label=file.nc ...`, `census.py`.
+- a500 profile: copy `~/.config/rs_cam/machines/shapeoko_pro_xxl_scylla.toml` to
+  `$S/../acceltest/cfg/rs_cam/machines/scylla_a500_j01.toml` and set the multi-line array
+  `acceleration_xyz_mm_s2 = [500.0, 500.0, 270.0]` (a single-line regex misses it; that
+  silently voided every a500 column for a day). Time a file with
+  `XDG_CONFIG_HOME=<cfg dir> rs_cam_cli nc-time --machine scylla_a500_j01 <file.nc>`.
+- `reach_gap.npy` (stock the big ball cannot reach): from `census.py`.
+- Cut samples of one op: run `rs_cam_cli project <file> --setup "3 Front" --summary
+  --sim-artifact`; the artifact is about 2.7 GB of JSON; stream it (see the parser used on
+  2026-12-07 in this session: regex over the `samples` array).
+
+## 7. Traps and lessons (each one cost time in this campaign)
+
+- Look at pictures every round: paths over the reach map, the simulated stock in the GUI.
+  Two defects in this campaign showed only in a picture (the uncut centre, empty rings).
+- Read `untouched_material_mm2` / `truncated_core_mm2` in every summary. 4 914 mm² sat in
+  the report for a night unread.
+- Measure the planner's REAL output, at its own dials (cell 0.4, tol 0.05, overlap 2.0).
+  Two retract defects showed only there.
+- Time and surface quality hid the uncut centre: the R1 cleaned it up. Also check the
+  worst cut of each op (depth and width), not only the totals.
+- A GUI or CLI binary built during another agent's edits holds those edits. Check
+  `git status` before a build you will measure with.
+- The GUI exits when a build replaces its binary; the saved project survives.
+- MCP clients cache tool schemas: a changed tool description shows only after a reconnect.
+- `cp` is aliased to `cp -i`: use `\cp -f`. zsh does not word-split `$VAR`.

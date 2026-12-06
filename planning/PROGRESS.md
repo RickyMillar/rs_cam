@@ -14,6 +14,14 @@
 > with `git show planning-pre-purge-2026-09-17:<path>`, and read
 > `planning/DELETED_INDEX.md` for what each package decided and why it went.
 
+## Update 2026-12-07 — multi-tool finishing (wanaka front): roadmap
+
+`planning/multitool_2026-11-26/ROADMAP.md` is the entry point: state, operator rulings,
+committed work, open work in priority order (P0: G-RINGLIMIT and G-FINISHDEPTH in flight;
+P1: a finish-preparation op), how to reproduce each number, and the traps.
+`FINDINGS.md` in the same folder holds the measurements. The review job is
+`planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml` (not for cutting yet).
+
 ## Update 2026-11-03 — feeds contracts: plan ruled, phase cards
 
 `planning/feeds_blind_review_2026-11-03/` is a blind review of Suggest on
