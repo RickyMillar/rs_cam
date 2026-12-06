@@ -3108,6 +3108,20 @@ pub struct SetFeedModulationParam {
     pub mode: FeedModulationParam,
 }
 
+/// Move one toolpath inside the plan order of the setup that owns it
+/// (2026-12-06). Both indices are toolpath indices (`list_toolpaths`
+/// `index`) of the same setup. Downward, the toolpath lands just after the
+/// target; upward, just before it. The results built on the moved stock
+/// go stale, and the simulation drops.
+#[derive(Deserialize, schemars::JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ReorderToolpathParam {
+    /// The toolpath index to move.
+    pub from_index: usize,
+    /// The toolpath index of the place it moves to.
+    pub to_index: usize,
+}
+
 #[derive(Deserialize, schemars::JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SetToolpathEnabledParam {
@@ -4249,6 +4263,7 @@ pub fn build_info() -> serde_json::Value {
             // takes `tier_feeds`, one entry per tier ("suggest" or a set
             // feed and RPM), and refuses without it.
             "planner_tier_feeds",
+            "reorder_toolpath",
         ],
     })
 }

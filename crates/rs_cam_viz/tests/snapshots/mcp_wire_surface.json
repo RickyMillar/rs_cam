@@ -5520,6 +5520,34 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "description": "Move one toolpath inside the plan order of the setup that owns it\n(2026-12-06). Both indices are toolpath indices (`list_toolpaths`\n`index`) of the same setup. Downward, the toolpath lands just after the\ntarget; upward, just before it. The results built on the moved stock\ngo stale, and the simulation drops.",
+      "properties": {
+        "from_index": {
+          "description": "The toolpath index to move.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to_index": {
+          "description": "The toolpath index of the place it moves to.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from_index",
+        "to_index"
+      ],
+      "title": "ReorderToolpathParam",
+      "type": "object"
+    },
+    "name": "reorder_toolpath"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
         "feed_modulation": {
           "anyOf": [

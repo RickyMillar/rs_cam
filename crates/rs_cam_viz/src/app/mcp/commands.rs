@@ -43,12 +43,12 @@ use rs_cam_core::compute::transform::{FaceUp, ZRotation};
 use rs_cam_core::session::{
     AddAlignmentPinArgs, AddBoreFromDrillArgs, AddModelArgs, AddSetupArgs, AddToolArgs,
     AddToolpathArgs, Command, CommandId, Effects, MoveToolpathToSetupArgs, RemoveAlignmentPinArgs,
-    RemoveToolArgs, RemoveToolpathArgs, SaveProjectArgs, SessionError, SetBoundaryConfigArgs,
-    SetDressupConfigArgs, SetDressupFieldArgs, SetMachineArgs, SetMachineKinematicsArgs,
-    SetPostConfigArgs, SetRestAnalysisConfigArgs, SetSetupFaceArgs, SetSetupRotationArgs,
-    SetSimulationResolutionArgs, SetStockConfigArgs, SetStockSourceArgs, SetToolParamArgs,
-    SetToolpathEnabledArgs, SetToolpathHeightsArgs, SetToolpathModelArgs, SetToolpathParamArgs,
-    SetToolpathToolArgs,
+    RemoveToolArgs, RemoveToolpathArgs, ReorderToolpathArgs, SaveProjectArgs, SessionError,
+    SetBoundaryConfigArgs, SetDressupConfigArgs, SetDressupFieldArgs, SetMachineArgs,
+    SetMachineKinematicsArgs, SetPostConfigArgs, SetRestAnalysisConfigArgs, SetSetupFaceArgs,
+    SetSetupRotationArgs, SetSimulationResolutionArgs, SetStockConfigArgs, SetStockSourceArgs,
+    SetToolParamArgs, SetToolpathEnabledArgs, SetToolpathHeightsArgs, SetToolpathModelArgs,
+    SetToolpathParamArgs, SetToolpathToolArgs,
 };
 
 use rs_cam_mcp::server::{
@@ -765,6 +765,17 @@ impl RsCamApp {
                         index: p.index,
                         key: p.key,
                         value: p.value,
+                    }),
+                    Box::new(before),
+                )
+            }
+            CoreRequest::ReorderToolpath(p) => {
+                before.index = Some(p.from_index);
+                before.extra = serde_json::json!({ "to_index": p.to_index });
+                CorePlan::Apply(
+                    Command::ReorderToolpath(ReorderToolpathArgs {
+                        from_index: p.from_index,
+                        to_index: p.to_index,
                     }),
                     Box::new(before),
                 )
@@ -1768,6 +1779,7 @@ impl RsCamApp {
             | CoreRequest::SetDressupConfig(_)
             | CoreRequest::SetDressupField(_)
             | CoreRequest::SetToolpathEnabled(_)
+            | CoreRequest::ReorderToolpath(_)
             | CoreRequest::EditToolpathSelection(_)
             | CoreRequest::SetSimulationResolution(_)
             | CoreRequest::SetFeedModulation(_) => None,
@@ -1897,6 +1909,7 @@ impl RsCamApp {
             | CommandId::SetDressupConfig
             | CommandId::SetDressupField
             | CommandId::SetToolpathEnabled
+            | CommandId::ReorderToolpath
             | CommandId::SetSimulationResolution
             | CommandId::SetFeedModulation
             | CommandId::ReplaceTool
@@ -1926,7 +1939,6 @@ impl RsCamApp {
             // WP15a rows. Every one declares `mcp: Reach::Skip`, so no
             // wire tool builds one. The GUI dispatches twelve of them;
             // eleven carry no caller at all.
-            | CommandId::ReorderToolpath
             | CommandId::RemoveModel
             | CommandId::AddObstacle
             | CommandId::RemoveObstacle
@@ -2929,6 +2941,22 @@ impl RsCamApp {
                     &before.diagnostics,
                 ))
             }
+            CommandId::ReorderToolpath => {
+                self.controller.state_mut().gui.mark_edited();
+                let stale = self.core_stale(&effects);
+                let from = before.index();
+                let to = before
+                    .extra
+                    .get("to_index")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default();
+                CoreReply::succeeded(self.mcp_mutation_result(
+                    format!("Toolpath {from} moved to the place of toolpath {to}"),
+                    serde_json::json!({ "from_index": from, "to_index": to }),
+                    stale,
+                    &before.diagnostics,
+                ))
+            }
             CommandId::SetToolpathEnabled => {
                 self.controller.state_mut().gui.mark_edited();
                 // The toggle keeps its OWN result: a re-enable must not
@@ -3037,7 +3065,6 @@ impl RsCamApp {
             // WP15a rows. Every one declares `mcp: Reach::Skip`, so
             // `CoreRequest` names no variant for any of them either. The
             // GUI dispatches twelve of them; eleven carry no caller.
-            | CommandId::ReorderToolpath
             | CommandId::RemoveModel
             | CommandId::SetPinPartModels
             | CommandId::AutoEnableRestAnalysis

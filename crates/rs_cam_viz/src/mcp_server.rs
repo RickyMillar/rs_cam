@@ -32,15 +32,16 @@ use rs_cam_mcp::server::{
     LoadMachineFromLibraryParam, LoadProjectParam, ModelIdParam, MoveAlignmentPinsParam,
     OperationSchemaParam, PlaceAlignmentPatternParam, PlanMultitoolFinishingParam,
     PreviewTierMapParam, ReachMapParam, RemoveAlignmentPinParam, RemoveToolParam,
-    RemoveToolpathParam, SaveProjectParam, ScreenshotGuiParam, ScreenshotSimParam,
-    ScreenshotToolpathParam, SelectionStatusParam, SetAlignmentPinsParam, SetBoundaryConfigParam,
-    SetDressupConfigParam, SetDressupFieldParam, SetFeedModulationParam, SetMachineHeadParam,
-    SetMachineKinematicsParam, SetRestAnalysisConfigParam, SetSetupRotationParam,
-    SetSimulationResolutionParam, SetSpindleStrategyParam, SetStockConfigParam,
-    SetStockSourceParam, SetToolParamInput, SetToolpathEnabledParam, SetToolpathFloorParam,
-    SetToolpathHeightsParam, SetToolpathModelParam, SetToolpathParamInput, SetToolpathShoeParam,
-    SetToolpathToolParam, SetUiViewParam, SimJumpToMoveParam, SimJumpToToolpathBoundaryParam,
-    SimScrubToolpathParam, SimulationParam, TabLayoutParam, json_str,
+    RemoveToolpathParam, ReorderToolpathParam, SaveProjectParam, ScreenshotGuiParam,
+    ScreenshotSimParam, ScreenshotToolpathParam, SelectionStatusParam, SetAlignmentPinsParam,
+    SetBoundaryConfigParam, SetDressupConfigParam, SetDressupFieldParam, SetFeedModulationParam,
+    SetMachineHeadParam, SetMachineKinematicsParam, SetRestAnalysisConfigParam,
+    SetSetupRotationParam, SetSimulationResolutionParam, SetSpindleStrategyParam,
+    SetStockConfigParam, SetStockSourceParam, SetToolParamInput, SetToolpathEnabledParam,
+    SetToolpathFloorParam, SetToolpathHeightsParam, SetToolpathModelParam, SetToolpathParamInput,
+    SetToolpathShoeParam, SetToolpathToolParam, SetUiViewParam, SimJumpToMoveParam,
+    SimJumpToToolpathBoundaryParam, SimScrubToolpathParam, SimulationParam, TabLayoutParam,
+    json_str,
 };
 
 /// How long a cheap read waits for the GUI frame loop before falling back to
@@ -1534,6 +1535,20 @@ impl EmbeddedCamServer {
     ) -> String {
         Self::format_result(
             self.send_request(McpRequestKind::Core(CoreRequest::SetToolpathEnabled(param)))
+                .await,
+        )
+    }
+
+    #[tool(
+        name = "reorder_toolpath",
+        description = "Move one toolpath inside the plan order of its setup: the GUI's drag in the toolpath list. Both indices are `list_toolpaths` indices of the same setup. Downward the toolpath lands just after the target, upward just before it. The results built on the moved stock go stale and the simulation drops. Use it to put a planner chain before an outline profile."
+    )]
+    async fn reorder_toolpath(
+        &self,
+        Parameters(param): Parameters<ReorderToolpathParam>,
+    ) -> String {
+        Self::format_result(
+            self.send_request(McpRequestKind::Core(CoreRequest::ReorderToolpath(param)))
                 .await,
         )
     }

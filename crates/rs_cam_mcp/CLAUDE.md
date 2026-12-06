@@ -108,3 +108,6 @@ run the server; the live server, GUI dispatch and session ownership are in
   `planner_tier_feeds`. The snapshot was re-blessed.
 - Verify with `cargo test -p rs_cam_mcp -q`; when a wire type changes, also run
   the relevant `rs_cam_viz` MCP integration tests.
+- 2026-12-06 (operator: "reorder should be exposed"): new tool `reorder_toolpath { from_index, to_index }`
+  (`ReorderToolpathParam`), the GUI's drag; the registry row is `mcp: Reach::Reached`. Token `reorder_toolpath`.
+  The snapshot was re-blessed (addition only).

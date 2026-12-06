@@ -664,9 +664,7 @@ macro_rules! for_each_command {
             (Command, ReorderToolpath, "reorder_toolpath", ReorderToolpathArgs, Effects,
              Surfaces {
                  gui: Reach::Reached,
-                 mcp: Reach::Skip(
-                     "no MCP tool re-orders the plan; the wire has no such mutation",
-                 ),
+                 mcp: Reach::Reached,
                  cli: Reach::Skip(
                      "the batch CLI exposes no such command",
                  ),

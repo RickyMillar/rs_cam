@@ -951,6 +951,8 @@ declare_core_requests! {
             => SetDressupField, None;
         SetToolpathEnabled(rs_cam_mcp::server::SetToolpathEnabledParam)
             => SetToolpathEnabled, None;
+        ReorderToolpath(rs_cam_mcp::server::ReorderToolpathParam)
+            => ReorderToolpath, Some(Workspace::Toolpaths);
         /// Row `EditSelection` (geometry selection P2.7).
         EditToolpathSelection(rs_cam_mcp::server::EditToolpathSelectionParam)
             => EditSelection, Some(Workspace::Toolpaths);
