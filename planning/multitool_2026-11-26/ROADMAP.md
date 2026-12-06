@@ -201,6 +201,25 @@ then a rest pass" (same result, but needs an in-op re-simulation).
 Open questions for the operator: the switch name and default; whether levels use the finish
 pattern or an adaptive pattern in the clipped regions.
 
+Operator goal (2026-12-07): "the final finish happens on a well-prepared surface, without
+millions of links". The preparation and the link programme belong together: the prep cuts
+small, scattered patches, so it MUST be linked through the shared kernel from the start
+(G-LIVELINK: 0.5 mm lift over machined ground, taut string, recorded links kept by merge,
+arc fit and clip). The final finish then meets a uniform skin and runs as long, continuous
+iso-scallop rings.
+
+Acceptance tests (measure on the review job, before and after; draw every result):
+
+1. The final finish: the new finish-depth check is clean (no Critical row), its worst depth
+   is about the skin (the prep's leave), and its width stays near the nominal stepover
+   (no samples near full width).
+2. The final finish: its retract count and its link count are not higher than the finish on
+   the unprepared stock, and its path is not fragmented (count the fed runs).
+3. The prep: retracts per patch, link time share, and its time at a500.
+4. The simulated stock after the prep: no cell thicker than the skin plus one level step on
+   the R1 territory (picture: thickness map before and after).
+5. Collisions 0; surface quality (`quality.py`) not worse than without the prep.
+
 ## 6. How to reproduce
 
 S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-d5dd5295a423/scratchpad/mt`
