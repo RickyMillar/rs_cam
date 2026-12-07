@@ -417,6 +417,26 @@ points refine page section 3.5; the operator has not seen them yet.
   prior stock + cutter + d gives the extra cuts) with synthetic sentries; B2 the wiring, the
   setting, Auto, the diagnostics and the surface sentries.
 
+**Phase B1 DONE (3a8cdac55, 2026-12-08):** the pure kernel `finish/depth_steps.rs`
+(`plan_depth_steps`, `extra_cuts_toolpath`, `push_run`) and the read-only query
+`TriDexelStock::standing_layer_mm` (`dexel_stock/layer_query.rs`: full-coverage cells only,
+the `pre_fresh` of the stamp kernel; it does not read an outer rim of 1.24 cells). Sentry
+`a_finish_through_thick_stock_takes_depth_steps_g_maxdepth` (6 tests; red with
+`ceil(D / d) - 2`). No product path calls the kernel yet.
+Operator, 2026-12-08: the setting is ONE control per toolpath beside the link and dressup
+settings (yes to the lead's plan); the trial for the two red depth sentries may run.
+IN PROGRESS (two Opus agents, disjoint files, nothing committed):
+- B2a, agent `phase-b1-kernel`: prune the query cost (the scan radius is the tool envelope,
+  about 2 800 cells per point for the R1 at 0.1 mm), check the rule on sloped moves and on a
+  relief, the samples between points, the entry of each run. Report:
+  `<scratchpad>/phase_b2a_report.md`.
+- Trial, agent `phase-a-layer`: the radial denominator and the triage bite rules read the
+  per-cell reading; the two red sentries and the FM1 difference. Patch and report:
+  `<scratchpad>/trial_bite.patch`, `trial_bite_report.md`. The edits stay in the working tree
+  until the lead decides.
+NEXT: B2b, the wiring (the stage in `run_stages`, the `DressupConfig` field, the capability
+flag, Auto, the links, the C1 provenance, the surface sentries), then phase C and D.
+
 **Phase A DONE (5594fccad, 2026-12-08):** the reading `axial_layer_mm` beside the contact
 height in the simulation samples (kernels `dexel_stock/stamping.rs`, `swept.rs`), sentry
 `a_skin_on_finished_walls_reads_as_a_thin_layer_g_layer`; no gate reads it. See the
