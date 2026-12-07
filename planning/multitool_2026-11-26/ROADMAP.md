@@ -430,10 +430,27 @@ IN PROGRESS (two Opus agents, disjoint files, nothing committed):
   about 2 800 cells per point for the R1 at 0.1 mm), check the rule on sloped moves and on a
   relief, the samples between points, the entry of each run. Report:
   `<scratchpad>/phase_b2a_report.md`.
-- Trial, agent `phase-a-layer`: the radial denominator and the triage bite rules read the
-  per-cell reading; the two red sentries and the FM1 difference. Patch and report:
-  `<scratchpad>/trial_bite.patch`, `trial_bite_report.md`. The edits stay in the working tree
-  until the lead decides.
+- Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
+  - TRIAGE HALF (the three bite rules of `stock/sim_triage.rs` read `axial_layer_mm`):
+    `a_link_through_stock_is_flagged_g_linkplough` is green (5/5); no other sentry and no FM1
+    value moves. The layer is the old per-cell depth within 5.3 % (`old <= layer <= old /
+    0.95`; equal except on edge cells with coverage 0.95 to 1). The edits are in the working
+    tree (`stock/sim_triage.rs`, one fixture line in `..._g_overcutref.rs`), marked TRIAL.
+    WAITS for the operator's yes (a triage rule then reads the new field).
+  - DENOMINATOR HALF (the radial denominator reads the layer): `engagement_denominator_m3`
+    goes green (with its precondition on `axial_layer_mm`), BUT FM1 moves AWAY from its golden:
+    61 values differ against 59 at HEAD, 0 return, 12 move further (tapered Scallop softwood
+    power 0.0913 blessed / 0.0863 HEAD / 0.1576 kW trial), and the four `with_metrics` hashes
+    of `the_six_cell_loops` move. Cause: power, force and deflection still read the contact
+    height as their depth, so a large depth meets a width read at a small depth. The lead
+    REVERTED this half in the tree. It is not a fix by itself.
+  - OPEN for the operator (feeds stream, not this campaign): which depth do the load models
+    (power, force, deflection, chip, the feed modulator) read: the contact height (today,
+    since G-VDEPTH) or the per-cell bite, with the contact height only on the depth rows? The
+    agent recommends the second; it needs its own trial and an FM1 run. Until that ruling
+    `engagement_denominator_m3:438` stays red.
+  - Patch and report (scratch, may be lost at a reboot): `<scratchpad>/trial_bite.patch`,
+    `trial_bite_report.md`. One FM1 run takes 84 s.
 NEXT: B2b, the wiring (the stage in `run_stages`, the `DressupConfig` field, the capability
 flag, Auto, the links, the C1 provenance, the surface sentries), then phase C and D.
 
