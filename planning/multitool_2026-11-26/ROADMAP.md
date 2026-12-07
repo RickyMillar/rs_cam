@@ -364,6 +364,42 @@ the runs, areas and links, and cuts a virtual stock in order. Two forms:
   its final order, and the stage must hold that order (a sentry). The estimate of 4.8 min at
   d = 1.0 was low for `before`: short runs cost more link time than cut time.
 
+**Phase B plan (lead, 2026-12-08; from the code facts of agent `prep-design-facts`).** These
+points refine page section 3.5; the operator has not seen them yet.
+- PLACE: one stage in `JobPhases::run_stages` (`session/compute.rs`), AFTER the dressups and
+  the boundary clip / entry split, BEFORE `cap_feeds_at_axis_rates`. Reason: Drop Cutter and
+  discrete Scallop let the rapid-order pass reorder the finish, and the `live` rule needs the
+  final order. At this place the finish of "option on" is the toolpath of "option off", move
+  for move; the stage only puts moves before it. GUI, MCP and CLI all go through
+  `run_stages`, so they agree by construction.
+- MEASURE: no new stock query. The stage cuts the final finish on a copy of the prior stock
+  with the simulation kernel and reads `axial_layer_mm` (phase A) per sample: one definition
+  of the layer in the code base. A move with a sample over d gets an extra cut (the same move
+  lifted d). The stage then cuts the level-1 runs alone on a fresh copy and flags again for
+  level 2, and so on until no flag ("peel by simulation"). This is `live` at every level,
+  so it needs fewer cuts than the prototype (which took the count from D before the op). A
+  lead point that meets stock over d is promoted the same way (the "repair" by construction).
+  A descent reads the engaged depth, not the layer (a plunge sample has layer 0).
+- ORDER: areas; in an area all levels top-down; a `RapidOrderBarrier` span at each run start.
+  Links through `relink_fragments_reading` with `reorder: false` and the `Snapshot` read (the
+  prior stock is never lower than the live stock, so the link height is safe).
+- INSERT: through the C1 `Transformed` door (`trace/transform_provenance.rs`), because moves
+  before the finish shift every move index that the generator bound.
+- SETTING: ONE field on `DressupConfig` (per toolpath, shared by every op), not nine fields on
+  nine configs. Type after the template of `feeds::entry_rule::EntryAngle` (hand serde, hand
+  `ParamType`): `Off` (default) / `Auto` / a value in mm. A capability flag on the nine
+  finishing rows gates it. MCP `set_dressup_field`, the project TOML and the CLI follow.
+- AUTO: `tool_load::chip_envelope_row` then `feeds::cutter_constraints::vendor_ap_ceiling_mm`
+  (both public, the same row as the vendor depth gate). No row or `Material::Custom`: the
+  option warns and does nothing.
+- FRESH STOCK: `prior_stock` is `None` for an op that does not read the remaining stock. The
+  option then warns and the op cuts as today (decision 3).
+- GUARD for "off = no change": G-OPGOLDEN (`every_op_keeps_its_toolpath_g_opgolden`; 46 rows
+  are known red, diff against `planning/feeds_contract_2026-11-03/opgolden_known_46_rows.txt`).
+- Two steps, one Opus implementer: B1 the pure kernel (`finish/` module: final toolpath +
+  prior stock + cutter + d gives the extra cuts) with synthetic sentries; B2 the wiring, the
+  setting, Auto, the diagnostics and the surface sentries.
+
 **Phase A IN PROGRESS (2026-12-08):** the layer reading `axial_layer_mm` beside the contact
 height in the simulation samples (kernels `dexel_stock/stamping.rs`, `swept.rs`), with a
 sentry `*_g_layer`; no gate reads it. OPEN RULING: the new f64 field moves the size pin
