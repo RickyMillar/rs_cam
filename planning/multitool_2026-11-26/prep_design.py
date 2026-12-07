@@ -128,6 +128,32 @@ def check(out):
     return claims
 
 
+def points_fill(out):
+    """The phase 0b numbers (prep_points.py) for the page: the table and the claims that prep_points.check asserts."""
+    import html, prep_points
+    P = json.load(open(os.path.join(out, 'points.json'))); B = P['by_depth']; claims = prep_points.check(out)
+    rows = []
+    for k in sorted(B, key=float):
+        b, l, e = B[k]['before'], B[k]['live'], P['estimate'][k]
+        vc = l['virtual_cut']
+        rows.append(f"<tr><td class=n>{float(k):.2f}</td><td class=n>{b['flagged_points']}</td><td class=n>{l['flagged_points']}</td>"
+                    f"<td class=n>{b['areas']}</td><td class=n>{l['areas']}</td><td class=n>{b['fed_m']:.2f}</td><td class=n>{l['fed_m']:.2f}</td>"
+                    f"<td class='n est'>{e['est_total_min']:.1f}</td><td class=n>{b['time_min']['total_C']:.1f}</td><td class=n><b>{l['time_min']['total_C']:.2f}</b></td>"
+                    f"<td class=n>{vc['extra_max_layer_mm']:.2f}</td><td class=n>{vc['finish_max_layer_mm']:.2f}</td></tr>")
+    c, l1 = P['control'], B['1.00']['live']
+    return {
+        '@@P0B_TABLE@@': ''.join(rows),
+        '@@P0B_CLAIMS@@': ''.join(f'<li>{html.escape(t)}</li>' for t, _ in claims),
+        '@@P0B_CONTROL_MAX@@': f"{c['finish_max_layer_mm']:.2f}",
+        '@@P0B_OVER_1@@': str(c['finish_stamps_over']['1.00']), '@@P0B_OVER_2@@': str(c['finish_stamps_over']['2.00']),
+        '@@P0B_D_MAX@@': f"{P['D']['max']:.2f}",
+        '@@P0B_RIM_LIVE@@': f"{100 * l1['rim_share_of_flagged']['5mm']:.0f}",
+        '@@P0B_RIM_BEFORE@@': f"{100 * B['1.00']['before']['rim_share_of_flagged']['5mm']:.0f}",
+        '@@P0B_LIFT_BEFORE@@': f"{B['1.00']['before']['in_area_link_extra_lift_max_mm']:.2f}",
+        '@@P0B_LIFT_05@@': f"{B['0.50']['before']['in_area_link_extra_lift_max_mm']:.2f}",
+    }
+
+
 def page(out):
     import html
     d = json.load(open(os.path.join(out, 'design.json'))); claims = check(out)
@@ -145,6 +171,7 @@ def page(out):
         '@@MEDIAN_LAYER@@': f"{f['median_layer_mm_unprepared']:.3f}", '@@VENDOR@@': f"{d['vendor_depth_mm']:.1f}",
         '@@TERR@@': f"{d['territory_mm2'] / 100:.0f}",
     }
+    fill.update(points_fill(out))
     for k, v in fill.items():
         assert k in text, k
         text = text.replace(k, v)

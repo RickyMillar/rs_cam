@@ -1,0 +1,1451 @@
+{
+ "source": "step 0 run: samples/base.npz op 45, variants/base_pre (stock before), variants/base (stock after)",
+ "variants": {
+  "before": "flag and count from the stock before the op: n = ceil(D/d) - 1",
+  "live": "flag where the control finish stamp (finish alone, own order) is over d; count from the stock before the op: n = max(ceil(D/d) - 1, 1); then the repair (see by_depth[d].live.repair)"
+ },
+ "model": {
+  "cell_mm": 0.2,
+  "reach_over_tip_mm": 4.0,
+  "reach_radius_mm": 1.3049879370620363,
+  "lead_mm": 1.0,
+  "area_join_mm": 2.408111058509496,
+  "allowance_mm": 0.2,
+  "link_lift_mm": 0.5,
+  "safe_z_mm": 30.377187728881836,
+  "vendor_depth_mm": 2.0,
+  "link_C_neighbour_mm": 0.6121665877642437,
+  "rim_bands_mm": [
+   5.0,
+   10.0
+  ],
+  "tool_type": "tapered_ball_nose",
+  "radius_mm": 1.0,
+  "taper_half_angle_deg": 5.7106,
+  "feed_mm_min": 3657.0,
+  "plunge_mm_min": 240.0,
+  "acc_xyz": [
+   500.0,
+   500.0,
+   270.0
+  ],
+  "rate_xyz_mm_min": [
+   15000.0,
+   15000.0,
+   2500.0
+  ],
+  "mirror": {
+   "x": false,
+   "y": true
+  },
+  "time_models": {
+   "cut_one_move": "each run one rest-to-rest move along its length (lower bound for curved runs)",
+   "cut_const_feed": "run length / feed (no acceleration)",
+   "cut_stop_each_sample": "each sample step rest-to-rest (upper bound)",
+   "A": "in-area link: lift 0.5 mm, rapid traverse, down 0.5 mm; hop: safe plane, rapid, plunge rate over the last 2 mm",
+   "B": "in-area link as A; hop: lift to 0.5 mm over the highest live stock on the line, traverse at the feed, down",
+   "C": "as B, but an in-area link whose ends are within 1.5 x the effective stepover is one fed straight move with no lift, when that line meets no live stock over d (else model A for that link); the move is not stamped"
+  }
+ },
+ "D": {
+  "median": 0.05952262878417969,
+  "p90": 0.3904914855957031,
+  "p99": 0.9978222846984863,
+  "max": 2.823047637939453,
+  "max_on_territory_points": 2.370340347290039,
+  "stock_map_max": 2.4013185501098633,
+  "before_minus_after_max_in_reach": 2.849750518798828,
+  "share_over": {
+   "0.50": 0.06629641028510674,
+   "0.60": 0.04572641202841813,
+   "0.80": 0.021134960280479433,
+   "1.00": 0.009912124192642365,
+   "1.25": 0.003688932985818915,
+   "1.50": 0.0012859611779619613,
+   "2.00": 0.0002593444718735002
+  }
+ },
+ "control": {
+  "finish_max_layer_mm": 2.0590133666992188,
+  "link_samples_max_layer_mm": 0.2598686218261719,
+  "finish_stamps_over_2mm": 1,
+  "vs_base_run_abs_diff_mm": {
+   "median": 0.0042514801025390625,
+   "p99": 0.05661201477050781,
+   "max": 0.4714193344116211
+  },
+  "median_tip_to_stock_mm": 0.14717483520507812,
+  "finish_stamps_over": {
+   "0.50": 6813,
+   "0.60": 4080,
+   "0.80": 1362,
+   "1.00": 391,
+   "1.25": 84,
+   "1.50": 5,
+   "2.00": 1
+  }
+ },
+ "by_depth": {
+  "0.50": {
+   "before": {
+    "d_mm": 0.5,
+    "points_n_ge_1": 61607,
+    "max_extra_cuts_at_a_point": 5,
+    "runs_per_cut": {
+     "1": 6891,
+     "2": 1112,
+     "3": 136,
+     "4": 26,
+     "5": 5
+    },
+    "areas": 325,
+    "areas_by_highest_cut": {
+     "1": 280,
+     "2": 39,
+     "3+": 6
+    },
+    "fed_m": 27.115660727584526,
+    "links": 7845,
+    "hops": 325,
+    "in_area_link_xy_mm": {
+     "p10": 0.980517551763581,
+     "p50": 5.16400912581656,
+     "p90": 24.405693194767817
+    },
+    "links_C_fed": 449,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 7396,
+    "time_min": {
+     "cut_one_move": 21.450998534633648,
+     "cut_const_feed": 7.414728118015978,
+     "cut_stop_each_sample": 92.97721550411391,
+     "in_area_links_A": 61.266480528844355,
+     "in_area_links_C": 59.91244619229972,
+     "hops_A": 8.519034902789658,
+     "hops_B": 3.254881505439667,
+     "links_A": 69.78551543163401,
+     "links_B": 64.52136203428402,
+     "links_C": 63.16732769773939,
+     "total_A": 91.23651396626767,
+     "total_B": 85.97236056891767,
+     "total_C": 84.61832623237302
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.5000009536743164,
+     "finish_max_layer_mm": 0.5,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2595195770263672,
+     "worst_extra_grid_uvz_k": [
+      350.2159118652346,
+      34.7985115051218,
+      15.12817096710205,
+      2
+     ],
+     "worst_extra_xyz": [
+      350.2159118652344,
+      34.79851150512695,
+      15.12817096710205
+     ],
+     "worst_finish_index": 25295,
+     "worst_finish_D_mm": 0.9242525100708008
+    },
+    "in_area_links_that_meet_stock": 1651,
+    "in_area_link_extra_lift_max_mm": 3.9292259216308594,
+    "flagged_points": 61607,
+    "rim_share_of_flagged": {
+     "5mm": 0.22885386400896002,
+     "10mm": 0.28373399126722615
+    }
+   },
+   "live": {
+    "d_mm": 0.5,
+    "points_n_ge_1": 6817,
+    "max_extra_cuts_at_a_point": 5,
+    "runs_per_cut": {
+     "1": 909,
+     "2": 566,
+     "3": 91,
+     "4": 17,
+     "5": 4
+    },
+    "areas": 237,
+    "areas_by_highest_cut": {
+     "1": 101,
+     "2": 107,
+     "3+": 29
+    },
+    "fed_m": 5.169400977100261,
+    "links": 1350,
+    "hops": 237,
+    "in_area_link_xy_mm": {
+     "p10": 0.5237881048726958,
+     "p50": 2.8811175976757744,
+     "p90": 18.37247797078927
+    },
+    "links_C_fed": 182,
+    "links_C_meet_stock_over_d": 3,
+    "links_C_not_neighbours": 1165,
+    "time_min": {
+     "cut_one_move": 4.08615250929054,
+     "cut_const_feed": 1.413563296992142,
+     "cut_stop_each_sample": 17.681527820116937,
+     "in_area_links_A": 9.013731649256052,
+     "in_area_links_C": 8.467589059668398,
+     "hops_A": 6.369926404663941,
+     "hops_B": 2.771245636454113,
+     "links_A": 15.383658053919993,
+     "links_B": 11.784977285710166,
+     "links_C": 11.238834696122513,
+     "total_A": 19.469810563210537,
+     "total_B": 15.871129795000707,
+     "total_C": 15.324987205413054
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.5,
+     "finish_max_layer_mm": 0.5,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      60.862262725830476,
+      33.34378051757366,
+      19.3957576751709,
+      1
+     ],
+     "worst_extra_xyz": [
+      60.86226272583008,
+      33.343780517578125,
+      19.3957576751709
+     ],
+     "worst_finish_index": 21735,
+     "worst_finish_D_mm": 0.6631622314453125
+    },
+    "in_area_links_that_meet_stock": 137,
+    "in_area_link_extra_lift_max_mm": 2.241231918334961,
+    "flagged_points": 6817,
+    "flagged_points_before_repair": 6813,
+    "rim_share_of_flagged": {
+     "5mm": 0.5631509461640017,
+     "10mm": 0.618160481150066
+    },
+    "repair": {
+     "rounds": 1,
+     "points_added": 4,
+     "fed_m_added": 0.009274458668893537,
+     "total_C_min_added": 0.012777692908215954,
+     "unrepaired": {
+      "flagged_points": 6813,
+      "fed_m": 5.160126518431367,
+      "total_C_min": 15.312209512504838,
+      "extra_max_layer_mm": 0.8842811584472656,
+      "finish_max_layer_mm": 0.5,
+      "extra_stamps_over_d": 4,
+      "finish_stamps_over_d": 0,
+      "extra_stamps_over_d_plus_cell": 1,
+      "finish_stamps_over_d_plus_cell": 0,
+      "worst_extra_xyz": [
+       328.27593994140625,
+       341.6495056152344,
+       19.463403701782227
+      ]
+     },
+     "history": [
+      {
+       "flagged_points": 6813,
+       "fed_m": 5.160126518431367,
+       "total_C_min": 15.312209512504838,
+       "extra_max_layer_mm": 0.8842811584472656,
+       "finish_max_layer_mm": 0.5,
+       "extra_stamps_over_d": 4,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 1,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        328.27593994140625,
+        341.6495056152344,
+        19.463403701782227
+       ]
+      },
+      {
+       "flagged_points": 6817,
+       "fed_m": 5.169400977100261,
+       "total_C_min": 15.324987205413054,
+       "extra_max_layer_mm": 0.5,
+       "finish_max_layer_mm": 0.5,
+       "extra_stamps_over_d": 0,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        60.86226272583008,
+        33.343780517578125,
+        19.3957576751709
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "0.60": {
+   "before": {
+    "d_mm": 0.6,
+    "points_n_ge_1": 42492,
+    "max_extra_cuts_at_a_point": 4,
+    "runs_per_cut": {
+     "1": 5069,
+     "2": 502,
+     "3": 52,
+     "4": 7
+    },
+    "areas": 335,
+    "areas_by_highest_cut": {
+     "1": 300,
+     "2": 29,
+     "3+": 6
+    },
+    "fed_m": 18.116045941562707,
+    "links": 5295,
+    "hops": 335,
+    "in_area_link_xy_mm": {
+     "p10": 0.7346986226280136,
+     "p50": 4.386631914355283,
+     "p90": 21.22938622332339
+    },
+    "links_C_fed": 423,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 4872,
+    "time_min": {
+     "cut_one_move": 14.547532278548811,
+     "cut_const_feed": 4.953799819951505,
+     "cut_stop_each_sample": 62.187139116709325,
+     "in_area_links_A": 38.88747527257508,
+     "in_area_links_C": 37.60614462185057,
+     "hops_A": 8.759894635388934,
+     "hops_B": 3.435021419936798,
+     "links_A": 47.64736990796401,
+     "links_B": 42.322496692511876,
+     "links_C": 41.04116604178736,
+     "total_A": 62.19490218651283,
+     "total_B": 56.87002897106069,
+     "total_C": 55.58869832033618
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.6000003814697266,
+     "finish_max_layer_mm": 0.6000003814697266,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      263.03118896484403,
+      34.22811126708496,
+      16.26057243347168,
+      1
+     ],
+     "worst_extra_xyz": [
+      263.03118896484375,
+      34.228111267089844,
+      16.26057243347168
+     ],
+     "worst_finish_index": 56445,
+     "worst_finish_D_mm": 0.8445644378662109
+    },
+    "in_area_links_that_meet_stock": 844,
+    "in_area_link_extra_lift_max_mm": 3.2374038696289062,
+    "flagged_points": 42492,
+    "rim_share_of_flagged": {
+     "5mm": 0.2755577520474442,
+     "10mm": 0.3309564153252377
+    }
+   },
+   "live": {
+    "d_mm": 0.6,
+    "points_n_ge_1": 4088,
+    "max_extra_cuts_at_a_point": 4,
+    "runs_per_cut": {
+     "1": 582,
+     "2": 274,
+     "3": 36,
+     "4": 5
+    },
+    "areas": 189,
+    "areas_by_highest_cut": {
+     "1": 97,
+     "2": 76,
+     "3+": 16
+    },
+    "fed_m": 2.8327356342620065,
+    "links": 708,
+    "hops": 189,
+    "in_area_link_xy_mm": {
+     "p10": 0.5097881192134532,
+     "p50": 2.544068290690127,
+     "p90": 16.137729956887057
+    },
+    "links_C_fed": 110,
+    "links_C_meet_stock_over_d": 2,
+    "links_C_not_neighbours": 596,
+    "time_min": {
+     "cut_one_move": 2.283720968589813,
+     "cut_const_feed": 0.7746064080563337,
+     "cut_stop_each_sample": 9.677444467011886,
+     "in_area_links_A": 4.603147480236559,
+     "in_area_links_C": 4.275515669191064,
+     "hops_A": 5.157280206885953,
+     "hops_B": 2.216473539835326,
+     "links_A": 9.760427687122512,
+     "links_B": 6.819621020071884,
+     "links_C": 6.491989209026389,
+     "total_A": 12.044148655712323,
+     "total_B": 9.103341988661699,
+     "total_C": 8.775710177616201
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.6000003814697266,
+     "finish_max_layer_mm": 0.6000003814697266,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      43.729766845703544,
+      34.25798416137206,
+      18.73531150817871,
+      1
+     ],
+     "worst_extra_xyz": [
+      43.729766845703125,
+      34.25798416137695,
+      18.73531150817871
+     ],
+     "worst_finish_index": 56445,
+     "worst_finish_D_mm": 0.8445644378662109
+    },
+    "in_area_links_that_meet_stock": 71,
+    "in_area_link_extra_lift_max_mm": 2.598052978515625,
+    "flagged_points": 4088,
+    "flagged_points_before_repair": 4080,
+    "rim_share_of_flagged": {
+     "5mm": 0.6240215264187867,
+     "10mm": 0.6790606653620352
+    },
+    "repair": {
+     "rounds": 1,
+     "points_added": 8,
+     "fed_m_added": 0.015283536410119147,
+     "total_C_min_added": 0.0075895915114969625,
+     "unrepaired": {
+      "flagged_points": 4080,
+      "fed_m": 2.8174520978518873,
+      "total_C_min": 8.768120586104704,
+      "extra_max_layer_mm": 0.7866687774658203,
+      "finish_max_layer_mm": 0.6000003814697266,
+      "extra_stamps_over_d": 8,
+      "finish_stamps_over_d": 0,
+      "extra_stamps_over_d_plus_cell": 0,
+      "finish_stamps_over_d_plus_cell": 0,
+      "worst_extra_xyz": [
+       337.10919189453125,
+       341.5402526855469,
+       19.025381088256836
+      ]
+     },
+     "history": [
+      {
+       "flagged_points": 4080,
+       "fed_m": 2.8174520978518873,
+       "total_C_min": 8.768120586104704,
+       "extra_max_layer_mm": 0.7866687774658203,
+       "finish_max_layer_mm": 0.6000003814697266,
+       "extra_stamps_over_d": 8,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        337.10919189453125,
+        341.5402526855469,
+        19.025381088256836
+       ]
+      },
+      {
+       "flagged_points": 4088,
+       "fed_m": 2.8327356342620065,
+       "total_C_min": 8.775710177616201,
+       "extra_max_layer_mm": 0.6000003814697266,
+       "finish_max_layer_mm": 0.6000003814697266,
+       "extra_stamps_over_d": 0,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        43.729766845703125,
+        34.25798416137695,
+        18.73531150817871
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "0.80": {
+   "before": {
+    "d_mm": 0.8,
+    "points_n_ge_1": 19640,
+    "max_extra_cuts_at_a_point": 3,
+    "runs_per_cut": {
+     "1": 2462,
+     "2": 91,
+     "3": 7
+    },
+    "areas": 340,
+    "areas_by_highest_cut": {
+     "1": 320,
+     "2": 19,
+     "3+": 1
+    },
+    "fed_m": 8.052154004318657,
+    "links": 2220,
+    "hops": 340,
+    "in_area_link_xy_mm": {
+     "p10": 0.5212749228371925,
+     "p50": 2.982558313407063,
+     "p90": 12.840006920841308
+    },
+    "links_C_fed": 332,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 1888,
+    "time_min": {
+     "cut_one_move": 6.53105407240692,
+     "cut_const_feed": 2.20184687019925,
+     "cut_stop_each_sample": 27.665582935044405,
+     "in_area_links_A": 14.434979767606121,
+     "in_area_links_C": 13.430047730341327,
+     "hops_A": 8.859548770292754,
+     "hops_B": 3.3374092421089268,
+     "links_A": 23.294528537898877,
+     "links_B": 17.77238900971505,
+     "links_C": 16.767456972450255,
+     "total_A": 29.825582610305798,
+     "total_B": 24.303443082121973,
+     "total_C": 23.298511044857175
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.8000011444091797,
+     "finish_max_layer_mm": 0.8000001907348633,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.0196533203127,
+      273.52209472644284,
+      19.747278213500977,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.0196533203125,
+      273.5220947265625,
+      19.747278213500977
+     ],
+     "worst_finish_index": 533339,
+     "worst_finish_D_mm": 1.549220085144043
+    },
+    "in_area_links_that_meet_stock": 180,
+    "in_area_link_extra_lift_max_mm": 2.3262386322021484,
+    "flagged_points": 19640,
+    "rim_share_of_flagged": {
+     "5mm": 0.38029531568228103,
+     "10mm": 0.43920570264765785
+    }
+   },
+   "live": {
+    "d_mm": 0.8,
+    "points_n_ge_1": 1362,
+    "max_extra_cuts_at_a_point": 3,
+    "runs_per_cut": {
+     "1": 224,
+     "2": 49,
+     "3": 4
+    },
+    "areas": 104,
+    "areas_by_highest_cut": {
+     "1": 77,
+     "2": 25,
+     "3+": 2
+    },
+    "fed_m": 0.8667368616158051,
+    "links": 173,
+    "hops": 104,
+    "in_area_link_xy_mm": {
+     "p10": 0.649081151564147,
+     "p50": 2.399993896484375,
+     "p90": 8.901600129043477
+    },
+    "links_C_fed": 16,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 157,
+    "time_min": {
+     "cut_one_move": 0.7058767691169952,
+     "cut_const_feed": 0.23700761870817727,
+     "cut_stop_each_sample": 2.9437138456616085,
+     "in_area_links_A": 1.061449381424427,
+     "in_area_links_C": 1.014071393530766,
+     "hops_A": 2.972660022800819,
+     "hops_B": 1.3296731000190296,
+     "links_A": 4.034109404225246,
+     "links_B": 2.3911224814434564,
+     "links_C": 2.3437444935497953,
+     "total_A": 4.739986173342241,
+     "total_B": 3.0969992505604518,
+     "total_C": 3.0496212626667907
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.8000011444091797,
+     "finish_max_layer_mm": 0.8000001907348633,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.4280395507815,
+      294.96435546862006,
+      19.434768676757812,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.42803955078125,
+      294.96435546875,
+      19.434768676757812
+     ],
+     "worst_finish_index": 533339,
+     "worst_finish_D_mm": 1.549220085144043
+    },
+    "in_area_links_that_meet_stock": 11,
+    "in_area_link_extra_lift_max_mm": 1.5739364624023438,
+    "flagged_points": 1362,
+    "flagged_points_before_repair": 1362,
+    "rim_share_of_flagged": {
+     "5mm": 0.7099853157121879,
+     "10mm": 0.7635829662261381
+    },
+    "repair": {
+     "rounds": 0,
+     "points_added": 0,
+     "fed_m_added": 0.0,
+     "total_C_min_added": 0.0,
+     "unrepaired": {
+      "flagged_points": 1362,
+      "fed_m": 0.8667368616158051,
+      "total_C_min": 3.0496212626667907,
+      "extra_max_layer_mm": 0.8000011444091797,
+      "finish_max_layer_mm": 0.8000001907348633,
+      "extra_stamps_over_d": 0,
+      "finish_stamps_over_d": 0,
+      "extra_stamps_over_d_plus_cell": 0,
+      "finish_stamps_over_d_plus_cell": 0,
+      "worst_extra_xyz": [
+       351.42803955078125,
+       294.96435546875,
+       19.434768676757812
+      ]
+     },
+     "history": [
+      {
+       "flagged_points": 1362,
+       "fed_m": 0.8667368616158051,
+       "total_C_min": 3.0496212626667907,
+       "extra_max_layer_mm": 0.8000011444091797,
+       "finish_max_layer_mm": 0.8000001907348633,
+       "extra_stamps_over_d": 0,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        351.42803955078125,
+        294.96435546875,
+        19.434768676757812
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "1.00": {
+   "before": {
+    "d_mm": 1.0,
+    "points_n_ge_1": 9211,
+    "max_extra_cuts_at_a_point": 2,
+    "runs_per_cut": {
+     "1": 1112,
+     "2": 26
+    },
+    "areas": 222,
+    "areas_by_highest_cut": {
+     "1": 214,
+     "2": 8,
+     "3+": 0
+    },
+    "fed_m": 3.6632828181419477,
+    "links": 916,
+    "hops": 222,
+    "in_area_link_xy_mm": {
+     "p10": 0.501717751386952,
+     "p50": 2.475171746686984,
+     "p90": 10.13219645374002
+    },
+    "links_C_fed": 174,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 742,
+    "time_min": {
+     "cut_one_move": 2.9372715035471684,
+     "cut_const_feed": 1.001718025196048,
+     "cut_stop_each_sample": 12.588276781626606,
+     "in_area_links_A": 5.6379688979048925,
+     "in_area_links_C": 5.111317488098458,
+     "hops_A": 5.941645471528817,
+     "hops_B": 2.377311128866215,
+     "links_A": 11.579614369433708,
+     "links_B": 8.015280026771107,
+     "links_C": 7.4886286169646725,
+     "total_A": 14.516885872980879,
+     "total_B": 10.952551530318276,
+     "total_C": 10.425900120511841
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.9560403823852539,
+     "finish_max_layer_mm": 0.9824943542480469,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      293.4628906250003,
+      133.16320800776015,
+      14.307193756103516,
+      1
+     ],
+     "worst_extra_xyz": [
+      293.462890625,
+      133.1632080078125,
+      14.307193756103516
+     ],
+     "worst_finish_index": 60238,
+     "worst_finish_D_mm": 1.815866470336914
+    },
+    "in_area_links_that_meet_stock": 43,
+    "in_area_link_extra_lift_max_mm": 1.6581573486328125,
+    "flagged_points": 9211,
+    "rim_share_of_flagged": {
+     "5mm": 0.49560308327000324,
+     "10mm": 0.565736619259581
+    }
+   },
+   "live": {
+    "d_mm": 1.0,
+    "points_n_ge_1": 391,
+    "max_extra_cuts_at_a_point": 2,
+    "runs_per_cut": {
+     "1": 77,
+     "2": 13
+    },
+    "areas": 53,
+    "areas_by_highest_cut": {
+     "1": 46,
+     "2": 7,
+     "3+": 0
+    },
+    "fed_m": 0.2562870526184094,
+    "links": 37,
+    "hops": 53,
+    "in_area_link_xy_mm": {
+     "p10": 0.4434814453124318,
+     "p50": 1.5245064350637976,
+     "p90": 7.212521691754251
+    },
+    "links_C_fed": 7,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 30,
+    "time_min": {
+     "cut_one_move": 0.22067849712569151,
+     "cut_const_feed": 0.07008122849833455,
+     "cut_stop_each_sample": 0.8707817241548244,
+     "in_area_links_A": 0.2105712807240116,
+     "in_area_links_C": 0.18865283701733512,
+     "hops_A": 1.5237477193515592,
+     "hops_B": 0.7811871629803021,
+     "links_A": 1.734319000075571,
+     "links_B": 0.9917584437043137,
+     "links_C": 0.9698399999976371,
+     "total_A": 1.9549974972012625,
+     "total_B": 1.2124369408300053,
+     "total_C": 1.1905184971233287
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 1.0,
+     "finish_max_layer_mm": 0.9940061569213867,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.4280395507815,
+      293.75292968737057,
+      19.012147903442383,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.42803955078125,
+      293.7529296875,
+      19.012147903442383
+     ],
+     "worst_finish_index": 558546,
+     "worst_finish_D_mm": 1.3637094497680664
+    },
+    "in_area_links_that_meet_stock": 4,
+    "in_area_link_extra_lift_max_mm": 0.12327194213867188,
+    "flagged_points": 391,
+    "flagged_points_before_repair": 391,
+    "rim_share_of_flagged": {
+     "5mm": 0.8465473145780051,
+     "10mm": 0.8721227621483376
+    },
+    "repair": {
+     "rounds": 0,
+     "points_added": 0,
+     "fed_m_added": 0.0,
+     "total_C_min_added": 0.0,
+     "unrepaired": {
+      "flagged_points": 391,
+      "fed_m": 0.2562870526184094,
+      "total_C_min": 1.1905184971233287,
+      "extra_max_layer_mm": 1.0,
+      "finish_max_layer_mm": 0.9940061569213867,
+      "extra_stamps_over_d": 0,
+      "finish_stamps_over_d": 0,
+      "extra_stamps_over_d_plus_cell": 0,
+      "finish_stamps_over_d_plus_cell": 0,
+      "worst_extra_xyz": [
+       351.42803955078125,
+       293.7529296875,
+       19.012147903442383
+      ]
+     },
+     "history": [
+      {
+       "flagged_points": 391,
+       "fed_m": 0.2562870526184094,
+       "total_C_min": 1.1905184971233287,
+       "extra_max_layer_mm": 1.0,
+       "finish_max_layer_mm": 0.9940061569213867,
+       "extra_stamps_over_d": 0,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        351.42803955078125,
+        293.7529296875,
+        19.012147903442383
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "1.25": {
+   "before": {
+    "d_mm": 1.25,
+    "points_n_ge_1": 3428,
+    "max_extra_cuts_at_a_point": 2,
+    "runs_per_cut": {
+     "1": 424,
+     "2": 5
+    },
+    "areas": 121,
+    "areas_by_highest_cut": {
+     "1": 119,
+     "2": 2,
+     "3+": 0
+    },
+    "fed_m": 1.372658641022939,
+    "links": 308,
+    "hops": 121,
+    "in_area_link_xy_mm": {
+     "p10": 0.5063902720899739,
+     "p50": 2.4903530675389485,
+     "p90": 11.071176465395736
+    },
+    "links_C_fed": 64,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 244,
+    "time_min": {
+     "cut_one_move": 1.1082640149903054,
+     "cut_const_feed": 0.3753510093035104,
+     "cut_stop_each_sample": 4.701101239330907,
+     "in_area_links_A": 1.9349204141039074,
+     "in_area_links_C": 1.7395570409038923,
+     "hops_A": 3.3540237180179577,
+     "hops_B": 1.404440801706269,
+     "links_A": 5.288944132121865,
+     "links_B": 3.3393612158101766,
+     "links_C": 3.1439978426101614,
+     "total_A": 6.3972081471121705,
+     "total_B": 4.447625230800482,
+     "total_C": 4.252261857600467
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.9704074859619141,
+     "finish_max_layer_mm": 1.1519355773925781,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.4280395507815,
+      293.53259277330824,
+      19.261472702026367,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.42803955078125,
+      293.5325927734375,
+      19.261472702026367
+     ],
+     "worst_finish_index": 60370,
+     "worst_finish_D_mm": 1.8576164245605469
+    },
+    "in_area_links_that_meet_stock": 15,
+    "in_area_link_extra_lift_max_mm": 0.902435302734375,
+    "flagged_points": 3428,
+    "rim_share_of_flagged": {
+     "5mm": 0.6455659276546091,
+     "10mm": 0.7330805134189031
+    }
+   },
+   "live": {
+    "d_mm": 1.25,
+    "points_n_ge_1": 84,
+    "max_extra_cuts_at_a_point": 2,
+    "runs_per_cut": {
+     "1": 18,
+     "2": 2
+    },
+    "areas": 10,
+    "areas_by_highest_cut": {
+     "1": 8,
+     "2": 2,
+     "3+": 0
+    },
+    "fed_m": 0.0564165641545692,
+    "links": 10,
+    "hops": 10,
+    "in_area_link_xy_mm": {
+     "p10": 1.458866695482589,
+     "p50": 3.164242924505371,
+     "p90": 6.011834540116763
+    },
+    "links_C_fed": 0,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 10,
+    "time_min": {
+     "cut_one_move": 0.049210128428899595,
+     "cut_const_feed": 0.015427006878471206,
+     "cut_stop_each_sample": 0.1919252072840724,
+     "in_area_links_A": 0.062281068272293676,
+     "in_area_links_C": 0.062281068272293676,
+     "hops_A": 0.34512668023428794,
+     "hops_B": 0.3657192264420303,
+     "links_A": 0.40740774850658157,
+     "links_B": 0.428000294714324,
+     "links_C": 0.428000294714324,
+     "total_A": 0.4566178769354812,
+     "total_B": 0.47721042314322365,
+     "total_C": 0.47721042314322365
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 1.0760478973388672,
+     "finish_max_layer_mm": 1.2239360809326172,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.0196533203127,
+      293.0773925779959,
+      19.049392700195312,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.0196533203125,
+      293.077392578125,
+      19.049392700195312
+     ],
+     "worst_finish_index": 60068,
+     "worst_finish_D_mm": 1.6999969482421875
+    },
+    "in_area_links_that_meet_stock": 0,
+    "in_area_link_extra_lift_max_mm": 0.0,
+    "flagged_points": 84,
+    "flagged_points_before_repair": 84,
+    "rim_share_of_flagged": {
+     "5mm": 0.9166666666666666,
+     "10mm": 0.9523809523809523
+    },
+    "repair": {
+     "rounds": 0,
+     "points_added": 0,
+     "fed_m_added": 0.0,
+     "total_C_min_added": 0.0,
+     "unrepaired": {
+      "flagged_points": 84,
+      "fed_m": 0.0564165641545692,
+      "total_C_min": 0.47721042314322365,
+      "extra_max_layer_mm": 1.0760478973388672,
+      "finish_max_layer_mm": 1.2239360809326172,
+      "extra_stamps_over_d": 0,
+      "finish_stamps_over_d": 0,
+      "extra_stamps_over_d_plus_cell": 0,
+      "finish_stamps_over_d_plus_cell": 0,
+      "worst_extra_xyz": [
+       351.0196533203125,
+       293.077392578125,
+       19.049392700195312
+      ]
+     },
+     "history": [
+      {
+       "flagged_points": 84,
+       "fed_m": 0.0564165641545692,
+       "total_C_min": 0.47721042314322365,
+       "extra_max_layer_mm": 1.0760478973388672,
+       "finish_max_layer_mm": 1.2239360809326172,
+       "extra_stamps_over_d": 0,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        351.0196533203125,
+        293.077392578125,
+        19.049392700195312
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "1.50": {
+   "before": {
+    "d_mm": 1.5,
+    "points_n_ge_1": 1195,
+    "max_extra_cuts_at_a_point": 1,
+    "runs_per_cut": {
+     "1": 136
+    },
+    "areas": 67,
+    "areas_by_highest_cut": {
+     "1": 67,
+     "2": 0,
+     "3+": 0
+    },
+    "fed_m": 0.4595431658862836,
+    "links": 69,
+    "hops": 67,
+    "in_area_link_xy_mm": {
+     "p10": 0.5050877065714583,
+     "p50": 1.5450105364371693,
+     "p90": 8.299552732981276
+    },
+    "links_C_fed": 16,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 53,
+    "time_min": {
+     "cut_one_move": 0.3606589676782321,
+     "cut_const_feed": 0.12566124306433787,
+     "cut_stop_each_sample": 1.5595397942761386,
+     "in_area_links_A": 0.38595783326129124,
+     "in_area_links_C": 0.33617384632619274,
+     "hops_A": 1.9140646891711646,
+     "hops_B": 0.9505684255460384,
+     "links_A": 2.3000225224324558,
+     "links_B": 1.3365262588073297,
+     "links_C": 1.2867422718722312,
+     "total_A": 2.660681490110688,
+     "total_B": 1.6971852264855618,
+     "total_C": 1.6474012395504631
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.9237518310546875,
+     "finish_max_layer_mm": 1.3787288665771484,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.4280395507815,
+      292.897460937371,
+      19.511425018310547,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.42803955078125,
+      292.8974609375,
+      19.511425018310547
+     ],
+     "worst_finish_index": 546174,
+     "worst_finish_D_mm": 2.1811161041259766
+    },
+    "in_area_links_that_meet_stock": 0,
+    "in_area_link_extra_lift_max_mm": 0.0,
+    "flagged_points": 1195,
+    "rim_share_of_flagged": {
+     "5mm": 0.8117154811715481,
+     "10mm": 0.891213389121339
+    }
+   },
+   "live": {
+    "d_mm": 1.5,
+    "points_n_ge_1": 5,
+    "max_extra_cuts_at_a_point": 1,
+    "runs_per_cut": {
+     "1": 2
+    },
+    "areas": 2,
+    "areas_by_highest_cut": {
+     "1": 2,
+     "2": 0,
+     "3+": 0
+    },
+    "fed_m": 0.004018214448250746,
+    "links": 0,
+    "hops": 2,
+    "in_area_link_xy_mm": {},
+    "links_C_fed": 0,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 0,
+    "time_min": {
+     "cut_one_move": 0.004213369947599706,
+     "cut_const_feed": 0.00109877343403083,
+     "cut_stop_each_sample": 0.013664448571202597,
+     "in_area_links_A": 0.0,
+     "in_area_links_C": 0.0,
+     "hops_A": 0.09646520405100809,
+     "hops_B": 0.1767118355671809,
+     "links_A": 0.09646520405100809,
+     "links_B": 0.1767118355671809,
+     "links_C": 0.1767118355671809,
+     "total_A": 0.10067857399860779,
+     "total_B": 0.1809252055147806,
+     "total_C": 0.1809252055147806
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.9104747772216797,
+     "finish_max_layer_mm": 1.4672088623046875,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.0196533203127,
+      292.84329223619915,
+      19.322189331054688,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.0196533203125,
+      292.8432922363281,
+      19.322189331054688
+     ],
+     "worst_finish_index": 73955,
+     "worst_finish_D_mm": 1.8975238800048828
+    },
+    "in_area_links_that_meet_stock": 0,
+    "in_area_link_extra_lift_max_mm": 0.0,
+    "flagged_points": 5,
+    "flagged_points_before_repair": 5,
+    "rim_share_of_flagged": {
+     "5mm": 0.8,
+     "10mm": 0.8
+    },
+    "repair": {
+     "rounds": 0,
+     "points_added": 0,
+     "fed_m_added": 0.0,
+     "total_C_min_added": 0.0,
+     "unrepaired": {
+      "flagged_points": 5,
+      "fed_m": 0.004018214448250746,
+      "total_C_min": 0.1809252055147806,
+      "extra_max_layer_mm": 0.9104747772216797,
+      "finish_max_layer_mm": 1.4672088623046875,
+      "extra_stamps_over_d": 0,
+      "finish_stamps_over_d": 0,
+      "extra_stamps_over_d_plus_cell": 0,
+      "finish_stamps_over_d_plus_cell": 0,
+      "worst_extra_xyz": [
+       351.0196533203125,
+       292.8432922363281,
+       19.322189331054688
+      ]
+     },
+     "history": [
+      {
+       "flagged_points": 5,
+       "fed_m": 0.004018214448250746,
+       "total_C_min": 0.1809252055147806,
+       "extra_max_layer_mm": 0.9104747772216797,
+       "finish_max_layer_mm": 1.4672088623046875,
+       "extra_stamps_over_d": 0,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        351.0196533203125,
+        292.8432922363281,
+        19.322189331054688
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "2.00": {
+   "before": {
+    "d_mm": 2.0,
+    "points_n_ge_1": 241,
+    "max_extra_cuts_at_a_point": 1,
+    "runs_per_cut": {
+     "1": 26
+    },
+    "areas": 11,
+    "areas_by_highest_cut": {
+     "1": 11,
+     "2": 0,
+     "3+": 0
+    },
+    "fed_m": 0.08860264132395584,
+    "links": 15,
+    "hops": 11,
+    "in_area_link_xy_mm": {
+     "p10": 0.4541249033054171,
+     "p50": 1.6829643942919035,
+     "p90": 5.231897406806982
+    },
+    "links_C_fed": 3,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 12,
+    "time_min": {
+     "cut_one_move": 0.07018039171632408,
+     "cut_const_feed": 0.024228231152298562,
+     "cut_stop_each_sample": 0.3028832341746085,
+     "in_area_links_A": 0.08362428796535193,
+     "in_area_links_C": 0.07427518117318899,
+     "hops_A": 0.365060375464651,
+     "hops_B": 0.366406712583248,
+     "links_A": 0.4486846634300029,
+     "links_B": 0.45003100054859985,
+     "links_C": 0.4406818937564369,
+     "total_A": 0.518865055146327,
+     "total_B": 0.520211392264924,
+     "total_C": 0.510862285472761
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.6984939575195312,
+     "finish_max_layer_mm": 1.6307125091552734,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.4280395507815,
+      293.98623657213614,
+      20.01349449157715,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.42803955078125,
+      293.9862365722656,
+      20.01349449157715
+     ],
+     "worst_finish_index": 534706,
+     "worst_finish_D_mm": 2.697652816772461
+    },
+    "in_area_links_that_meet_stock": 0,
+    "in_area_link_extra_lift_max_mm": 0.0,
+    "flagged_points": 241,
+    "rim_share_of_flagged": {
+     "5mm": 0.8838174273858921,
+     "10mm": 0.9377593360995851
+    }
+   },
+   "live": {
+    "d_mm": 2.0,
+    "points_n_ge_1": 1,
+    "max_extra_cuts_at_a_point": 1,
+    "runs_per_cut": {
+     "1": 1
+    },
+    "areas": 1,
+    "areas_by_highest_cut": {
+     "1": 1,
+     "2": 0,
+     "3+": 0
+    },
+    "fed_m": 0.0017743262688192298,
+    "links": 0,
+    "hops": 1,
+    "in_area_link_xy_mm": {},
+    "links_C_fed": 0,
+    "links_C_meet_stock_over_d": 0,
+    "links_C_not_neighbours": 0,
+    "time_min": {
+     "cut_one_move": 0.0019856855904303514,
+     "cut_const_feed": 0.00048518629171977846,
+     "cut_stop_each_sample": 0.005934701213591629,
+     "in_area_links_A": 0.0,
+     "in_area_links_C": 0.0,
+     "hops_A": 0.053964515180104554,
+     "hops_B": 0.1185623745532443,
+     "links_A": 0.053964515180104554,
+     "links_B": 0.1185623745532443,
+     "links_C": 0.1185623745532443,
+     "total_A": 0.055950200770534905,
+     "total_B": 0.12054806014367464,
+     "total_C": 0.12054806014367464
+    },
+    "virtual_cut": {
+     "extra_max_layer_mm": 0.5219497680664062,
+     "finish_max_layer_mm": 1.6307125091552734,
+     "extra_stamps_over_d": 0,
+     "finish_stamps_over_d": 0,
+     "extra_stamps_over_d_plus_cell": 0,
+     "finish_stamps_over_d_plus_cell": 0,
+     "link_samples_max_layer_mm": 0.2598686218261719,
+     "worst_extra_grid_uvz_k": [
+      351.0196533203127,
+      292.84329223619915,
+      19.822189331054688,
+      1
+     ],
+     "worst_extra_xyz": [
+      351.0196533203125,
+      292.8432922363281,
+      19.822189331054688
+     ],
+     "worst_finish_index": 534706,
+     "worst_finish_D_mm": 2.697652816772461
+    },
+    "in_area_links_that_meet_stock": 0,
+    "in_area_link_extra_lift_max_mm": 0.0,
+    "flagged_points": 1,
+    "flagged_points_before_repair": 1,
+    "rim_share_of_flagged": {
+     "5mm": 1.0,
+     "10mm": 1.0
+    },
+    "repair": {
+     "rounds": 0,
+     "points_added": 0,
+     "fed_m_added": 0.0,
+     "total_C_min_added": 0.0,
+     "unrepaired": {
+      "flagged_points": 1,
+      "fed_m": 0.0017743262688192298,
+      "total_C_min": 0.12054806014367464,
+      "extra_max_layer_mm": 0.5219497680664062,
+      "finish_max_layer_mm": 1.6307125091552734,
+      "extra_stamps_over_d": 0,
+      "finish_stamps_over_d": 0,
+      "extra_stamps_over_d_plus_cell": 0,
+      "finish_stamps_over_d_plus_cell": 0,
+      "worst_extra_xyz": [
+       351.0196533203125,
+       292.8432922363281,
+       19.822189331054688
+      ]
+     },
+     "history": [
+      {
+       "flagged_points": 1,
+       "fed_m": 0.0017743262688192298,
+       "total_C_min": 0.12054806014367464,
+       "extra_max_layer_mm": 0.5219497680664062,
+       "finish_max_layer_mm": 1.6307125091552734,
+       "extra_stamps_over_d": 0,
+       "finish_stamps_over_d": 0,
+       "extra_stamps_over_d_plus_cell": 0,
+       "finish_stamps_over_d_plus_cell": 0,
+       "worst_extra_xyz": [
+        351.0196533203125,
+        292.8432922363281,
+        19.822189331054688
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ "estimate": {
+  "0.50": {
+   "est_total_min": 45.12808200859541,
+   "est_fed_m": 92.05004181264036,
+   "regions": 664,
+   "regions_1_level": 586
+  },
+  "0.60": {
+   "est_total_min": 27.0444423568571,
+   "est_fed_m": 51.58291979855818,
+   "regions": 602,
+   "regions_1_level": 559
+  },
+  "0.80": {
+   "est_total_min": 11.505651185165243,
+   "est_fed_m": 18.73597845627133,
+   "regions": 439,
+   "regions_1_level": 429
+  },
+  "1.00": {
+   "est_total_min": 4.799763489327894,
+   "est_fed_m": 7.098950002925712,
+   "regions": 224,
+   "regions_1_level": 221
+  },
+  "1.25": {
+   "est_total_min": 1.5674250569915082,
+   "est_fed_m": 2.0401309463184454,
+   "regions": 89,
+   "regions_1_level": 89
+  },
+  "1.50": {
+   "est_total_min": 0.40067170943908753,
+   "est_fed_m": 0.4293929222109589,
+   "regions": 28,
+   "regions_1_level": 28
+  },
+  "2.00": {
+   "est_total_min": 0.04871308345596109,
+   "est_fed_m": 0.059297584555496496,
+   "regions": 3,
+   "regions_1_level": 3
+  }
+ },
+ "run": {
+  "seconds": 115.46418380737305,
+  "peak_rss_mb": 441.4609375
+ }
+}

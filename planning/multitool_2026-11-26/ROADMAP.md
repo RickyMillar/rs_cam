@@ -278,9 +278,10 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
      levels on each slope before the R1 tier; `prepA_final_close.png` shows the same place
      smooth after it; `prepA_stock_before_r1_top.png` is the full board. The review job
      pictures of step 2 are in `~/.cache/rs_cam_mt/step2/`.
-   - Found on the way (not fixed): `summary.json` `per_toolpath` of a `variants` run lists the
-     new ops last, not in run order (the cut file order is right); a variant with a failed op
-     reports `status: ok`; `cavalier_contours panicked tidying a ring` (caught, one warning).
+   - Found on the way: `summary.json` `per_toolpath` of a `variants` run listed the new ops
+     last, not in run order; a variant with a failed op reported `status: ok`. Both FIXED by
+     G-FAILEDOP (b9a0eaa1f; sentry `a_failed_operation_is_listed_not_dropped_g_failedop`).
+     Not fixed: `cavalier_contours panicked tidying a ring` (caught, one warning).
 5. **6 mm rest before the big ball: REJECTED (measured 2026-12-07).** Variant
    `$S/deep/rest6.toml` (op 21, 6 mm 3D adaptive from remaining stock, confined to the
    planner tier-1 regions, before the big ball): 69.1 min at a500 (the tier-1 regions cover
@@ -335,8 +336,38 @@ for the operator (page section 5): the default (off at first), what "Auto" means
 depth), fresh-stock ops, the depth-check reading (add the per-cell layer beside the contact
 height; G-VDEPTH stays), Project Curve, the name. APPROVED by the operator 2026-12-08 ("your decisions look good!"): the design and the six
 recommendations. No product code exists yet.
-Next step when approved: phase 0b, an offline Python prototype of the per-point rule on the
-files of the step 0 run (real runs, areas, lifts and time in place of the estimate).
+
+**Phase 0b DONE (2026-12-08): the rule on the real finish path, offline** (page section 3b;
+`prep_points.py build <root> prep_design`, then `check prep_design`: 13 claims; about 2 min,
+under 1 GB). The script takes the 929 266 stamps of the R1 tier and the stock before it, makes
+the runs, areas and links, and cuts a virtual stock in order. Two forms:
+- `before`: a point gets extra cuts when its layer D(p) on the stock BEFORE the op is over d.
+  Order-free. At d = 1.0: 9 211 points, 222 areas, 3.66 m, +10.4 min.
+- `live` ("at the time of the cut", the operator's reading): a point gets extra cuts only
+  where the finish, in its own order, would remove a layer over d; the count still comes from
+  D(p). At d = 1.0: 391 points, 53 areas, 0.26 m, +1.19 min. It costs 4 to 10 times less at
+  every d (0.5 mm: +15.3 min against +84.6).
+- The rule holds in both forms at every d (no extra cut and no finish stamp over d). `live`
+  needs one repair round at d = 0.5 and 0.6 (a lead point with no flag met thick stock; it
+  then gets the full count of `before`; 4 and 8 points).
+- The finish alone peaks at a 2.06 mm layer; 391 stamps are over 1.0 mm and ONE is over the
+  vendor depth (2.0 mm). So at "Auto" the R1 tier of this job needs one extra cut at one
+  place. The product's "Critical 2.92 mm" is the contact height; phase A gives the layer.
+- At d = 1.0, 85 % of the `live` points lie in a 5 mm band at the rim of the board (the foot
+  of the frame wall). OPEN ITEM: examine why the ops before the R1 tier leave thick stock at
+  the rim; a better rim removes most of the extra cuts.
+- Links: a 0.5 mm lift over cut ground is not always sufficient (up to 1.66 mm more at
+  d = 1.0, 3.93 mm at d = 0.5 in `before`); the stage must read the live stock on each link.
+  A fed no-lift link between neighbour runs helps little.
+- LEAD DECISION for phase B: build the `live` form. Its price: the stage runs after the op has
+  its final order, and the stage must hold that order (a sentry). The estimate of 4.8 min at
+  d = 1.0 was low for `before`: short runs cost more link time than cut time.
+
+**Phase A IN PROGRESS (2026-12-08):** the layer reading `axial_layer_mm` beside the contact
+height in the simulation samples (kernels `dexel_stock/stamping.rs`, `swept.rs`), with a
+sentry `*_g_layer`; no gate reads it. OPEN RULING: the new f64 field moves the size pin
+`material_per_segment_s1.rs:302` (`SimulationCutSample` 280 to 288 bytes, about 40 MB on
+5.04 M samples). The lead recommends yes; the pin does not change without the operator.
 
 Problem: a finishing op (scallop, iso-scallop) has no depth steps; every pass cuts to the
 final surface. Where the incoming stock is thick, a finish pass becomes a side cut at full

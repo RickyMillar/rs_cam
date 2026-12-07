@@ -13,9 +13,11 @@ ol.claims li::marker{content:"PASS  ";color:#197a19;font-weight:bold}ol.claims{p
 svg text{font:12px system-ui,sans-serif}
 </style>
 <h1>Max depth of cut for 3D finishing ops</h1>
-<p>Design for the operator's approval. 2026-12-08. No product code exists for this design.</p>
+<p>Design approved by the operator on 2026-12-08. Section 3b gives the result of the offline prototype (phase 0b).
+No product code exists for the stage yet.</p>
 <p class="warn">CAUTION: nothing on this page ran on the machine. The times marked <span class="est">estimate</span> come from
-measured rates of the step 0 run; no path of the new form exists yet.</p>
+measured rates of the step 0 run. The times in section 3b come from the paths of the offline prototype and a time model;
+they are not product times.</p>
 
 <h2>1. The ruling this design follows</h2>
 <p>Operator, 2026-12-08, after step 0 in the GUI:</p>
@@ -77,6 +79,8 @@ of the op itself.</li>
 <li>Consecutive points with the same extra cut are one run. Each run gets a short lead at both ends, where the lifted
 cutter is in air, so the cutter enters from cut ground.</li>
 </ol>
+<p>Phase 0b (section 3b) found a cheaper form, <code>live</code>: step 3 gives extra cuts only to a point where the
+finish, in its own order, would remove a layer over d. The count n(p) stays as written here.</p>
 <p>Why this holds: at extra cut k the cells under the cutter are at most (k + 1) x d over the cutter surface, because
 cut k + 1 was at this same point, or the stock was never thicker. So no cut removes more than d. The proof does not
 depend on the order of the other points.</p>
@@ -118,7 +122,65 @@ and the depth check and the option use the same door.</li>
 <li>The air-cut filter stays. The extra cuts exist only where stock is, so the filter has little to drop.</li>
 </ul>
 
+<h2 id="p0b">3b. Phase 0b result: the rule on the real finish path (offline prototype)</h2>
+<p>The script <code>prep_points.py</code> does sections 3.2 and 3.3 in Python on the files of the step 0 run: the 929 266
+stamps of the R1 tier and the stock map before it. It then cuts a virtual stock with the extra cuts and the finish, in
+order, and reads the layer of every stamp. It compares two forms of the rule.</p>
+<table>
+<tr><th>Form</th><th>Which points get extra cuts</th><th>Depends on the finish order</th></tr>
+<tr><td><code>before</code> (section 3.2)</td><td>Each point whose layer D(p) on the stock before the op is over d.</td><td>no</td></tr>
+<tr><td><code>live</code> ("at the time of the cut")</td><td>Each point where the finish, in its own order, would remove a
+layer over d. The number of extra cuts at that point still comes from D(p).</td><td>yes</td></tr>
+</table>
+<p>The difference: most thick places are cut down by the neighbour passes of the finish, each within d, before the finish
+arrives at the thick point. <code>before</code> gives those places extra cuts; <code>live</code> does not. The finish
+alone, with no extra cuts, has a largest layer of @@P0B_CONTROL_MAX@@ mm (D(p) is as much as @@P0B_D_MAX@@ mm);
+@@P0B_OVER_1@@ of its stamps are over 1.0 mm and @@P0B_OVER_2@@ is over the vendor depth.</p>
+<table>
+<tr><th class=n rowspan=2>d (mm)</th><th colspan=2>flagged points</th><th colspan=2>areas</th><th colspan=2>extra cuts (m)</th>
+<th colspan=3>added time (min)</th><th colspan=2>largest layer, <code>live</code> (mm)</th></tr>
+<tr><th class=n>before</th><th class=n>live</th><th class=n>before</th><th class=n>live</th><th class=n>before</th><th class=n>live</th>
+<th class="n est">estimate (sec. 4)</th><th class=n>before</th><th class=n>live</th><th class=n>extra cut</th><th class=n>finish</th></tr>
+@@P0B_TABLE@@
+</table>
+<p>Time model: the 500/500/270 profile; a link in an area lifts 0.5 mm over the live stock; a hop between areas goes at the
+feed, 0.5 mm over the highest stock on its line. The finish itself (79.4 min) is not in these numbers.</p>
+<p><b>Findings.</b></p>
+<ul>
+<li>The rule holds in both forms at every d: no extra cut and no finish stamp removes more than d.</li>
+<li><code>live</code> needs one small repair at d = 0.5 and 0.6. A lead point with no flag can meet thick stock on its
+lifted cut. The repair gives such a point the full count of <code>before</code>; one round was sufficient.</li>
+<li><code>live</code> costs 4 to 10 times less than <code>before</code>. <span class="rec">Recommendation:</span>
+the product stage uses the <code>live</code> form. It is the reading that the operator asked for ("what is there at the
+time of the cut"). Its price: the stage must run after the op has its final order, and a later reorder of the finish
+makes the result invalid. The stage must hold the order (a sentry).</li>
+<li>The estimate of section 4 was low for <code>before</code> (4.8 min against 10.4 min at d = 1.0): the short runs cost
+more link time than cut time.</li>
+<li>At the vendor depth of the R1 (2.0 mm, "Auto") this job needs one extra cut at one place. The R1 tier is not too
+deep on this job when the layer is the measure; phase A gives the product that measure.</li>
+<li>At d = 1.0, @@P0B_RIM_LIVE@@ % of the <code>live</code> points lie in a 5 mm band at the rim of the board, at the
+foot of the frame wall (<code>before</code>: @@P0B_RIM_BEFORE@@ %). The thick stock there is left by the ops before the
+R1 tier. This is a separate item to examine: a better rim after the big ball removes most of the extra cuts.</li>
+<li>Links: a lift of 0.5 mm over the cut ground is not always sufficient. In <code>before</code> some links in an area
+needed @@P0B_LIFT_BEFORE@@ mm more at d = 1.0 and @@P0B_LIFT_05@@ mm more at d = 0.5. The stage must read the live stock
+on each link, as the shared link code does.</li>
+<li>A fed link between neighbour runs with no lift (model C) helps little: few links are short enough.</li>
+</ul>
+<p>The board at d = 1.0, both forms (orange and red = extra cuts, grey lines = hops between areas in visit order):</p>
+<img src="points_board_1.00.png" alt="extra cuts on the board, before and live" style="max-width:100%;border:1px solid #ccc">
+<p>A 24 mm window on the largest layer, <code>live</code> form. Left: the runs. Right: the layer of each finish stamp
+with no extra cuts.</p>
+<img src="points_window_live_1.00.png" alt="window, live form" style="max-width:100%;border:1px solid #ccc">
+<p>The same window, <code>before</code> form. Right: D(p) on the stock before the op.</p>
+<img src="points_window_1.00.png" alt="window, before form" style="max-width:100%;border:1px solid #ccc">
+<p>The layer of every finish stamp, with and without the extra cuts (d = 1.0):</p>
+<img src="points_layers.png" alt="histogram of the finish stamp layers" style="max-width:70%;border:1px solid #ccc">
+<p>The script asserts these claims on <code>points.json</code> (<code>python3 prep_points.py check prep_design</code>):</p>
+<ol class="claims">@@P0B_CLAIMS@@</ol>
+
 <h2>4. Choose the max depth: what it costs on this job</h2>
+<p class="warn">The times in this section are the first estimate from the stock map. Section 3b replaces them with the
+numbers of the offline prototype.</p>
 <p>The maps use the layer that the unprepared R1 tier removes (stock before minus stock after, per 0.2 mm cell). A region
 is the thick cells grown by one tool radius. Times are an <span class="est">estimate</span>: area x cuts at the measured rate
 of the finish, plus one measured safe-plane lift per region.</p>
@@ -188,7 +250,7 @@ extra cuts over the thickness map.</li>
 <h2>8. Phases</h2>
 <table>
 <tr><th>Phase</th><th>Content</th><th>Product code</th></tr>
-<tr><td>0b</td><td>Offline prototype of sections 3.2 and 3.3 in Python, on the files of the step 0 run (the cut file of the R1 tier,
+<tr><td>0b</td><td><b>Done (section 3b).</b> Offline prototype of sections 3.2 and 3.3 in Python, on the files of the step 0 run (the cut file of the R1 tier,
 the stock map before it). It gives the real runs, areas, lifts and time in place of the estimate, and a picture.</td><td>none</td></tr>
 <tr><td>A</td><td>The layer reading beside the contact height, in the samples and the limit rows. Measure on two reliefs.</td><td>core simulation</td></tr>
 <tr><td>B</td><td>The depth-step stage, the setting on the finishing configs, the public vendor-depth door, the sentries of 7.1.</td><td>core</td></tr>
