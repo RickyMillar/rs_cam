@@ -45,7 +45,7 @@ mod tile_mip;
 mod whole_path;
 
 pub use cut_direction::StockCutDirection;
-pub use layer_query::unread_rim_mm;
+pub use layer_query::{LayerProbe, unread_rim_mm};
 pub use playback::{PlaybackDispatch, PlaybackDispatchStats};
 pub use simulation::{
     ChipThicknessStats, chip_thickness_stats, effective_chip_thickness_mm, peak_chip_thickness_mm,

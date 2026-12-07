@@ -1,0 +1,725 @@
+//! G-MAXDEPTH B2a (2026-12-08): the depth-step kernel on a slope and on a
+//! real relief, and the pruned layer query.
+//!
+//! The fixtures:
+//!
+//! - the slope: a fresh block, top at Z 0; the finish is straight sloped
+//!   lines (zigzag, so both up and down the slope) under the top;
+//! - the relief: a 20 x 20 mm window of `tests/fixtures/terrain.stl`. A
+//!   ball of 6 mm makes a drop-cutter raster (step 1 mm) 0.4 mm over the
+//!   surface; the R1 tapered ball then finishes the inner 14 x 14 mm with a
+//!   drop-cutter raster (step 0.3 mm). The finish stays 3 mm inside the
+//!   window, so no move drops off the edge of the mesh.
+//!
+//! The rule check cuts the plan run by run on a stock copy. Before each run
+//! and before the finish, it reads the layer at every point of a lattice of
+//! finish parameters: four points per stock cell along each finish move.
+//! Every fourth lattice point is a sample point of the kernel. The check
+//! cuts in one of two ways:
+//!
+//! - `Points`: a point stamp at each lattice point of each run. Each stamp
+//!   is exact at its point, and the stamps of level `k + 1` stand at the XY
+//!   of the checks of level `k`. The stamps are a subset of the true swept
+//!   volume, so this cut leaves at least the material that the machine
+//!   leaves.
+//! - `Swept`: the simulation (`simulate_toolpath`). Its swept stamp cuts a
+//!   cell at the tip depth of the point of the move that is nearest to the
+//!   cell in XY, not at the lowest cutter surface over the cell. On a slope
+//!   that leaves more than the true swept volume. [`swept_excess_bound`]
+//!   gives the bound.
+//!
+//! The claims:
+//!
+//! - P-SAME: `LayerProbe::layer_mm` (pruned) gives the same bits as
+//!   `TriDexelStock::standing_layer_mm` (unpruned).
+//! - S-SLOPE: on slopes of 0.25, 0.577 and 1.0 (14, 30 and 45 deg), for a
+//!   ball of 3 mm and the R1 tapered ball: the `Points` cut meets at most
+//!   `d + eps` everywhere and at each run start; the `Swept` cut at most
+//!   `d + r (sec theta - 1) + eps`. Slope 1.0 goes under the stock bottom,
+//!   the case that needs the ray TOP in the query (a material length reads
+//!   at most 12 mm there, under a top that is 20 mm higher).
+//! - S-RELIEF: on the relief with the R1 tapered ball, the `Points` cut
+//!   meets at most `d + eps` at every lattice point and at each run start.
+//!
+//! `cargo test -p rs_cam_core -q --test a_finish_on_a_slope_and_a_relief_keeps_its_depth_steps_g_maxdepth`
+
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use rs_cam_core::dexel_stock::{LayerProbe, StockCutDirection, TriDexelStock, unread_rim_mm};
+use rs_cam_core::finish::depth_steps::{
+    DepthStepParams, DepthStepPlan, extra_cut_count, finish_point_at, level_epsilon_mm,
+    plan_depth_steps, push_run,
+};
+use rs_cam_core::geo::{BoundingBox3, P3};
+use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
+use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
+use rs_cam_core::surface::dropcutter::batch_drop_cutter;
+use rs_cam_core::tool::{BallEndmill, FlatEndmill, MillingCutter, TaperedBallEndmill};
+use rs_cam_core::toolpath::{MoveIntent, MoveType, Toolpath, raster_toolpath_from_grid};
+
+const SAFE_Z: f64 = 20.0;
+/// The max depth `d`, mm.
+const D_MM: f64 = 0.5;
+
+fn lut(cutter: &dyn MillingCutter) -> RadialProfileLUT {
+    rs_cam_core::tool::body::cut_table(cutter, LUT_SAMPLES)
+}
+
+/// The R1 tapered ball of the wanaka job (2.0 mm tip, 5.7106 deg, 6 mm
+/// shaft).
+fn tapered_ball() -> TaperedBallEndmill {
+    TaperedBallEndmill::new(2.0, 5.7106, 6.0, 20.0).expect("a valid tapered ball")
+}
+
+fn params(join: f64) -> DepthStepParams {
+    DepthStepParams {
+        max_depth_mm: D_MM,
+        area_join_mm: join,
+        safe_z: SAFE_Z,
+        feed_rate: 1000.0,
+        plunge_rate: 300.0,
+    }
+}
+
+fn plan(finish: &Toolpath, prior: &TriDexelStock, tool: &dyn MillingCutter) -> DepthStepPlan {
+    plan_depth_steps(finish, prior, tool, &params(tool.diameter() + 0.3), &|| {
+        false
+    })
+    .expect("not cancelled")
+}
+
+// ── The relief fixture ──────────────────────────────────────────────────
+
+/// The relief window (X and Y, mm) and the stock top.
+const WINDOW: (f64, f64) = (35.0, 55.0);
+const RELIEF_TOP: f64 = 8.5;
+/// The stock left by the coarse pass, mm.
+const COARSE_LEAVE: f64 = 0.4;
+/// The finish stays this far inside the window, mm.
+const FINISH_INSET: f64 = 3.0;
+
+fn terrain_window() -> TriangleMesh {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/terrain.stl");
+    assert!(path.exists(), "fixture {} is missing", path.display());
+    let mesh = TriangleMesh::from_stl_scaled(&path, 1.0).expect("stl loads");
+    let inside =
+        |p: &P3| (WINDOW.0..=WINDOW.1).contains(&p.x) && (WINDOW.0..=WINDOW.1).contains(&p.y);
+    let mut remap = vec![u32::MAX; mesh.vertices.len()];
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    for tri in &mesh.triangles {
+        if !tri.iter().all(|&v| inside(&mesh.vertices[v as usize])) {
+            continue;
+        }
+        let mut out = [0_u32; 3];
+        for (k, &v) in tri.iter().enumerate() {
+            if remap[v as usize] == u32::MAX {
+                remap[v as usize] = vertices.len() as u32;
+                vertices.push(mesh.vertices[v as usize]);
+            }
+            out[k] = remap[v as usize];
+        }
+        triangles.push(out);
+    }
+    TriangleMesh::from_raw(vertices, triangles)
+}
+
+struct Relief {
+    prior: TriDexelStock,
+    finish: Toolpath,
+}
+
+fn relief(cell: f64) -> Relief {
+    let mesh = terrain_window();
+    let index = SpatialIndex::build_auto(&mesh);
+    let bbox = BoundingBox3 {
+        min: P3::new(WINDOW.0, WINDOW.0, 0.0),
+        max: P3::new(WINDOW.1, WINDOW.1, RELIEF_TOP),
+    };
+    let mut prior = TriDexelStock::from_bounds(&bbox, cell);
+
+    // The coarse pass: a ball of 6 mm, 0.4 mm over the surface.
+    let coarse_ball = BallEndmill::new(6.0, 30.0);
+    let grid = batch_drop_cutter(&mesh, &index, &coarse_ball, 1.0, 0.0, 0.0);
+    let mut coarse = raster_toolpath_from_grid(&grid, 1000.0, 300.0, SAFE_Z, None, None);
+    for mv in &mut coarse.moves {
+        if mv.target.z < SAFE_Z - 1.0 {
+            mv.target.z += COARSE_LEAVE;
+        }
+    }
+    prior.simulate_toolpath(&coarse, &coarse_ball, StockCutDirection::FromTop);
+
+    // The finish: the R1 tapered ball, rows along X, inside the inset.
+    let grid = batch_drop_cutter(&mesh, &index, &tapered_ball(), 0.3, 0.0, 0.0);
+    let (lo, hi) = (WINDOW.0 + FINISH_INSET, WINDOW.1 - FINISH_INSET);
+    let mut finish = Toolpath::new();
+    for row in 0..grid.rows {
+        let pts: Vec<P3> = (0..grid.cols)
+            .map(|col| grid.get(row, col))
+            .filter(|c| c.contacted)
+            .map(|c| P3::new(c.x, c.y, c.z))
+            .filter(|p| (lo..=hi).contains(&p.x) && (lo..=hi).contains(&p.y))
+            .collect();
+        if pts.len() < 2 {
+            continue;
+        }
+        let first = pts[0];
+        let last = pts[pts.len() - 1];
+        finish.rapid_to_with_intent(P3::new(first.x, first.y, SAFE_Z), MoveIntent::Linking);
+        finish.feed_to_with_intent(first, 300.0, MoveIntent::EntryPlunge);
+        for p in &pts[1..] {
+            finish.feed_to_with_intent(*p, 1000.0, MoveIntent::FinishingCut);
+        }
+        finish.rapid_to_with_intent(P3::new(last.x, last.y, SAFE_Z), MoveIntent::Retract);
+    }
+    Relief { prior, finish }
+}
+
+// ── The slope fixture ───────────────────────────────────────────────────
+
+/// A fresh block of `cell` cells, X 0..30, Y 0..20, Z -12..0.
+fn block(cell: f64) -> TriDexelStock {
+    let bbox = BoundingBox3 {
+        min: P3::new(0.0, 0.0, -12.0),
+        max: P3::new(30.0, 20.0, 0.0),
+    };
+    TriDexelStock::from_bounds(&bbox, cell)
+}
+
+/// Straight sloped finish lines along X at `slope` (dZ / dX), Y 4..6 at a
+/// stepover of 1 mm, zigzag (three lines keep the debug run short). Z is -0.2 at X 2 and falls toward X 22.
+fn slope_finish(slope: f64) -> Toolpath {
+    let z = |x: f64| -0.2 - slope * (x - 2.0);
+    let mut tp = Toolpath::new();
+    let mut y = 4.0;
+    let mut forward = true;
+    while y <= 6.0 + 1e-9 {
+        let (a, b) = if forward { (2.0, 22.0) } else { (22.0, 2.0) };
+        tp.rapid_to_with_intent(P3::new(a, y, SAFE_Z), MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(a, y, z(a)), 300.0, MoveIntent::EntryPlunge);
+        tp.feed_to_with_intent(P3::new(b, y, z(b)), 1000.0, MoveIntent::FinishingCut);
+        tp.rapid_to_with_intent(P3::new(b, y, SAFE_Z), MoveIntent::Retract);
+        forward = !forward;
+        y += 1.0;
+    }
+    tp
+}
+
+// ── The swept-stamp bound ───────────────────────────────────────────────
+
+/// The bound of the swept stamp's excess on a move of slope `slope` (dZ per
+/// mm of XY), for a tip sphere of radius `r_tip`: `r (sec theta - 1)`.
+///
+/// Derivation. Take a cell `c`, a point `p` of the move at XY distance
+/// `rho_p` from `c`, and the point `p*` of the move nearest to `c` in XY,
+/// at distance `rho*` and at XY distance `s` from `p` along the move
+/// (`rho_p^2 = rho*^2 + s^2`). The swept stamp cuts `c` down to
+/// `z(p*) + h(rho*)`; the point stamp at `p` cuts it down to
+/// `z(p) + h(rho_p)`. The first is higher by at most
+/// `g s - (h(sqrt(rho*^2 + s^2)) - h(rho*))`, `g = tan theta`. On a sphere
+/// `phi(u) = h(sqrt u)` is convex with `phi(0) = 0`, so
+/// `phi(rho*^2 + s^2) - phi(rho*^2) >= phi(s^2)`, and the excess is at most
+/// `max_s (g s - h(s))`. With `s = r sin a`, `h = r (1 - cos a)`; the
+/// maximum is at `a = theta`, and its value is `r (sec theta - 1)`.
+///
+/// The tapered ball is a sphere up to its tangent radius and a cone outside
+/// it, so `phi` is not convex everywhere. [`numeric_excess`] evaluates the
+/// same maximum on the real profile; S-SLOPE asserts that it is under this
+/// bound at each slope of the fixture.
+fn swept_excess_bound(r_tip: f64, slope: f64) -> f64 {
+    r_tip * (slope.hypot(1.0) - 1.0)
+}
+
+/// `max over rho*, s of g s - (h(sqrt(rho*^2 + s^2)) - h(rho*))` on a grid
+/// of 0.005 mm over the radius of the cutter.
+fn numeric_excess(cutter: &dyn MillingCutter, slope: f64) -> f64 {
+    let r = cutter.radius();
+    let step = 0.005;
+    let n = (r / step) as usize;
+    let mut best = 0.0_f64;
+    for i in 0..=n {
+        let a = i as f64 * step;
+        let Some(ha) = cutter.height_at_radius(a) else {
+            continue;
+        };
+        for j in 0..=n {
+            let s = j as f64 * step;
+            let Some(hb) = cutter.height_at_radius(a.hypot(s)) else {
+                break;
+            };
+            best = best.max(slope * s - (hb - ha));
+        }
+    }
+    best
+}
+
+// ── The rule check ──────────────────────────────────────────────────────
+
+/// The lattice size of a finish move of length `len`: four points per
+/// stock cell, on the sample points of the kernel (`ceil(len / cell)`).
+fn lattice(len: f64, cell: f64) -> usize {
+    4 * ((len / cell).ceil().max(1.0) as usize)
+}
+
+fn move_len(finish: &Toolpath, index: usize) -> f64 {
+    let a = finish_point_at(finish, index, 0.0).expect("on the finish");
+    let b = finish_point_at(finish, index, 1.0).expect("on the finish");
+    (b - a).norm()
+}
+
+/// The lattice points of finish move `index` in `[t0, t1]`, lifted by
+/// `lift`: `(point, finish parameter, at a kernel sample point)`.
+fn lattice_points(
+    finish: &Toolpath,
+    index: usize,
+    t0: f64,
+    t1: f64,
+    lift: f64,
+    cell: f64,
+) -> Vec<(P3, f64, bool)> {
+    let m = lattice(move_len(finish, index), cell);
+    let j0 = (t0 * m as f64 - 1e-9).ceil().max(0.0) as usize;
+    let j1 = ((t1 * m as f64 + 1e-9).floor().max(0.0) as usize).min(m);
+    (j0..=j1)
+        .map(|j| {
+            let t = j as f64 / m as f64;
+            let p = finish_point_at(finish, index, t).expect("on the finish");
+            (P3::new(p.x, p.y, p.z + lift), t, j % 4 == 0)
+        })
+        .collect()
+}
+
+/// The fed lines of the finish (the moves that the kernel reads).
+fn fed_moves(finish: &Toolpath) -> Vec<usize> {
+    (1..finish.moves.len())
+        .filter(|&i| {
+            let mv = &finish.moves[i];
+            matches!(mv.move_type, MoveType::Linear { .. })
+                && matches!(
+                    mv.intent,
+                    MoveIntent::FinishingCut | MoveIntent::ClearingCut
+                )
+        })
+        .collect()
+}
+
+/// How the extra cuts are cut in the rule check.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Cut {
+    Swept,
+    Points,
+}
+
+/// The worst readings of a rule check, as `layer - d`, mm.
+#[derive(Debug, Clone, Copy)]
+struct Worst {
+    /// The largest reading over `d` at a kernel sample point.
+    at_sample: f64,
+    /// The largest reading over `d` between two kernel sample points.
+    between: f64,
+    /// Where the larger of the two is: the point and the run level (0 =
+    /// the finish).
+    at: Option<(P3, u32)>,
+    /// The largest layer at a run start (the entry), mm.
+    entry: f64,
+    runs: usize,
+}
+
+impl Worst {
+    fn note(&mut self, layer: f64, p: P3, level: u32, sample: bool) {
+        let e = layer - D_MM;
+        let top = self.at_sample.max(self.between);
+        if sample {
+            self.at_sample = self.at_sample.max(e);
+        } else {
+            self.between = self.between.max(e);
+        }
+        if e > top {
+            self.at = Some((p, level));
+        }
+    }
+
+    fn worst(&self) -> f64 {
+        self.at_sample.max(self.between)
+    }
+}
+
+fn rule_check(
+    prior: &TriDexelStock,
+    finish: &Toolpath,
+    plan: &DepthStepPlan,
+    cutter: &dyn MillingCutter,
+    cut: Cut,
+) -> Worst {
+    let table = lut(cutter);
+    let cell = prior.z_grid.cell_size;
+    let radius = cutter.radius();
+    let mut stock = prior.clone();
+    let mut worst = Worst {
+        at_sample: f64::NEG_INFINITY,
+        between: f64::NEG_INFINITY,
+        at: None,
+        entry: 0.0,
+        runs: 0,
+    };
+    for run in &plan.runs {
+        let points: Vec<(P3, f64, bool)> = run
+            .moves
+            .iter()
+            .flat_map(|m| {
+                lattice_points(finish, m.finish_move, m.t_start, m.t_end, run.lift_mm, cell)
+            })
+            .collect();
+        {
+            let probe = LayerProbe::new(&stock, &table);
+            if let Some(first) = run.moves.first() {
+                worst.entry = worst.entry.max(probe.layer_mm(first.start));
+            }
+            for &(p, _, sample) in &points {
+                worst.note(probe.layer_mm(p), p, run.level, sample);
+            }
+        }
+        match cut {
+            Cut::Swept => {
+                let mut tp = Toolpath::new();
+                push_run(&mut tp, run, &params(0.0));
+                stock.simulate_toolpath(&tp, cutter, StockCutDirection::FromTop);
+            }
+            Cut::Points => {
+                for &(p, _, _) in &points {
+                    stock.stamp_tool_at(&table, radius, p.x, p.y, p.z, StockCutDirection::FromTop);
+                }
+            }
+        }
+        worst.runs += 1;
+    }
+    let probe = LayerProbe::new(&stock, &table);
+    for index in fed_moves(finish) {
+        for (p, _, sample) in lattice_points(finish, index, 0.0, 1.0, 0.0, cell) {
+            worst.note(probe.layer_mm(p), p, 0, sample);
+        }
+    }
+    worst
+}
+
+// ── Instruments ─────────────────────────────────────────────────────────
+
+#[test]
+#[ignore = "instrument: prints the rule check on the slope and the relief (B2a)"]
+#[expect(
+    clippy::print_stderr,
+    reason = "instrument: the numbers are the output"
+)]
+fn instrument_rule_on_slope_and_relief() {
+    let taper = tapered_ball();
+    let ball = BallEndmill::new(3.0, 20.0);
+    for slope in [0.25_f64, 0.577, 1.0] {
+        for (name, tool, r_tip) in [
+            ("ball 3", &ball as &dyn MillingCutter, 1.5),
+            ("tapered R1", &taper, 1.0),
+        ] {
+            let prior = block(0.1);
+            let finish = slope_finish(slope);
+            let p = plan(&finish, &prior, tool);
+            eprintln!(
+                "slope {slope} {name}: highest {} runs {} fed {:.1} bound {:.4} numeric {:.4}",
+                p.report.highest_level,
+                p.report.runs,
+                p.report.fed_length_mm,
+                swept_excess_bound(r_tip, slope),
+                numeric_excess(tool, slope)
+            );
+            for cut in [Cut::Swept, Cut::Points] {
+                let w = rule_check(&prior, &finish, &p, tool, cut);
+                eprintln!("    {cut:?}: {w:?}");
+            }
+        }
+    }
+    let t0 = std::time::Instant::now();
+    let r = relief(0.1);
+    eprintln!(
+        "relief built in {:.1} s, {} finish moves",
+        t0.elapsed().as_secs_f64(),
+        fed_moves(&r.finish).len()
+    );
+    let t0 = std::time::Instant::now();
+    let p = plan(&r.finish, &r.prior, &taper);
+    eprintln!(
+        "relief plan in {:.1} s: {:?}",
+        t0.elapsed().as_secs_f64(),
+        p.report
+    );
+    for cut in [Cut::Swept, Cut::Points] {
+        let t0 = std::time::Instant::now();
+        let w = rule_check(&r.prior, &r.finish, &p, &taper, cut);
+        eprintln!(
+            "relief {cut:?} ({:.1} s): {w:?}",
+            t0.elapsed().as_secs_f64()
+        );
+    }
+}
+
+/// The largest height of a ray top over the cutter surface in the ring
+/// that the query does not read (centre distance from `R - rim` to `R`),
+/// read at the cell centre with the cutter profile.
+fn rim_layer(stock: &TriDexelStock, cutter: &dyn MillingCutter, p: P3) -> f64 {
+    let grid = &stock.z_grid;
+    let cs = grid.cell_size;
+    let r = cutter.radius();
+    let inner = r - unread_rim_mm(cs);
+    let mut best = 0.0_f64;
+    let c0 = ((p.x - r - grid.origin_u) / cs).floor().max(0.0) as usize;
+    let c1 = (((p.x + r - grid.origin_u) / cs).ceil().max(0.0) as usize).min(grid.cols - 1);
+    let r0 = ((p.y - r - grid.origin_v) / cs).floor().max(0.0) as usize;
+    let r1 = (((p.y + r - grid.origin_v) / cs).ceil().max(0.0) as usize).min(grid.rows - 1);
+    for row in r0..=r1 {
+        for col in c0..=c1 {
+            let (x, y) = grid.cell_to_world(row, col);
+            let dist = (x - p.x).hypot(y - p.y);
+            if dist < inner || dist > r {
+                continue;
+            }
+            let (Some(top), Some(h)) = (grid.top_z_at(row, col), cutter.height_at_radius(dist))
+            else {
+                continue;
+            };
+            best = best.max(f64::from(top) - (p.z + h));
+        }
+    }
+    best
+}
+
+#[test]
+#[ignore = "instrument: prints the between-sample and the rim exposure on the relief (B2a)"]
+#[expect(
+    clippy::print_stderr,
+    reason = "instrument: the numbers are the output"
+)]
+fn instrument_between_samples_and_rim() {
+    let taper = tapered_ball();
+    let ball = BallEndmill::new(3.0, 20.0);
+    let r = relief(0.1);
+    let cell = r.prior.z_grid.cell_size;
+    let eps = level_epsilon_mm(&r.prior);
+    for (name, tool) in [
+        ("tapered R1", &taper as &dyn MillingCutter),
+        ("ball 3", &ball),
+    ] {
+        let table = lut(tool);
+        let probe = LayerProbe::new(&r.prior, &table);
+        let p = plan(&r.finish, &r.prior, tool);
+        // The level that the plan gives each part of each finish move.
+        let mut cover: BTreeMap<usize, Vec<(f64, f64, u32)>> = BTreeMap::new();
+        for run in &p.runs {
+            for m in &run.moves {
+                cover
+                    .entry(m.finish_move)
+                    .or_default()
+                    .push((m.t_start, m.t_end, run.level));
+            }
+        }
+        let (mut points, mut under, mut worst_under) = (0_usize, 0_usize, 0.0_f64);
+        let (mut rim_more, mut rim_worst, mut rim_max) = (0_usize, 0.0_f64, 0.0_f64);
+        for index in fed_moves(&r.finish) {
+            for (q, t, _) in lattice_points(&r.finish, index, 0.0, 1.0, 0.0, cell) {
+                points += 1;
+                let layer = probe.layer_mm(q);
+                let need = extra_cut_count(layer, D_MM, eps);
+                let have = cover.get(&index).map_or(0, |v| {
+                    v.iter()
+                        .filter(|(a, b, _)| *a - 1e-12 <= t && t <= *b + 1e-12)
+                        .map(|(_, _, k)| *k)
+                        .max()
+                        .unwrap_or(0)
+                });
+                if need > have {
+                    under += 1;
+                    worst_under = worst_under.max(layer - f64::from(have + 1) * D_MM);
+                }
+                let rim = rim_layer(&r.prior, tool, q);
+                rim_max = rim_max.max(rim);
+                if extra_cut_count(rim, D_MM, eps) > have {
+                    rim_more += 1;
+                    rim_worst = rim_worst.max(rim - f64::from(have + 1) * D_MM);
+                }
+            }
+        }
+        eprintln!(
+            "{name}: {points} lattice points; under-planned between samples {under} (worst {worst_under:.4} mm over the cover); rim max {rim_max:.4} mm, rim needs more {rim_more} (worst {rim_worst:.4} mm over the cover); plan fed {:.1} mm, flagged {}, highest {}",
+            p.report.fed_length_mm, p.report.flagged_points, p.report.highest_level
+        );
+    }
+}
+
+#[test]
+#[ignore = "instrument: prints the cells and the time of the layer query, unpruned and pruned (B2a)"]
+#[expect(
+    clippy::print_stderr,
+    reason = "instrument: the numbers are the output"
+)]
+fn instrument_layer_query_cost() {
+    let taper = tapered_ball();
+    let table = lut(&taper);
+    let r = relief(0.2);
+    let cell = r.prior.z_grid.cell_size;
+    let all: Vec<P3> = fed_moves(&r.finish)
+        .into_iter()
+        .flat_map(|i| lattice_points(&r.finish, i, 0.0, 1.0, 0.0, cell))
+        .map(|(p, _, _)| p)
+        .collect();
+    let points: Vec<P3> = all.iter().cycle().take(100_000).copied().collect();
+    let probe = LayerProbe::new(&r.prior, &table);
+    let (mut pruned, mut full) = (0_usize, 0_usize);
+    for &p in &points {
+        let (a, b) = probe.scan_cells(p);
+        pruned += a;
+        full += b;
+    }
+    let t0 = std::time::Instant::now();
+    let mut s0 = 0.0;
+    for &p in &points {
+        s0 += r.prior.standing_layer_mm(p, &table);
+    }
+    let unpruned_s = t0.elapsed().as_secs_f64();
+    let t0 = std::time::Instant::now();
+    let mut s1 = 0.0;
+    for &p in &points {
+        s1 += probe.layer_mm(p);
+    }
+    let pruned_s = t0.elapsed().as_secs_f64();
+    eprintln!(
+        "100000 points, R1 tapered, cell 0.2: cells/point unpruned {:.0}, pruned {:.0}; time unpruned {unpruned_s:.3} s, pruned {pruned_s:.3} s; sums {s0} {s1}",
+        full as f64 / points.len() as f64,
+        pruned as f64 / points.len() as f64
+    );
+}
+
+// ── Sentries ────────────────────────────────────────────────────────────
+
+/// P-SAME: the pruned query gives the same bits as the unpruned one, for
+/// the flat end mill, the ball and the R1 tapered ball, at every kernel
+/// sample point of the relief finish and 2 mm over and under it, at a
+/// point in air, a point deep in the stock, a point off the grid and a
+/// point in part on the grid.
+#[test]
+fn p_same_the_pruned_query_gives_the_same_bits() {
+    let r = relief(0.2);
+    let flat = FlatEndmill::new(6.0, 20.0);
+    let ball = BallEndmill::new(3.0, 20.0);
+    let taper = tapered_ball();
+    let cell = r.prior.z_grid.cell_size;
+    let mut points: Vec<P3> = Vec::new();
+    for index in fed_moves(&r.finish) {
+        for (p, _, sample) in lattice_points(&r.finish, index, 0.0, 1.0, 0.0, cell) {
+            if !sample {
+                continue;
+            }
+            for dz in [-2.0, 0.0, 2.0] {
+                points.push(P3::new(p.x, p.y, p.z + dz));
+            }
+        }
+    }
+    points.push(P3::new(45.0, 45.0, 30.0)); // in air
+    points.push(P3::new(45.0, 45.0, 1.0)); // deep in the stock
+    points.push(P3::new(-40.0, 45.0, 4.0)); // off the grid
+    points.push(P3::new(WINDOW.0 - 1.0, 45.0, 4.0)); // in part on the grid
+    let mut nonzero = 0_usize;
+    let (mut pruned_cells, mut full_cells) = (0_usize, 0_usize);
+    for (name, tool) in [
+        ("flat 6", &flat as &dyn MillingCutter),
+        ("ball 3", &ball),
+        ("tapered R1", &taper),
+    ] {
+        let table = lut(tool);
+        let probe = LayerProbe::new(&r.prior, &table);
+        for &p in &points {
+            let a = r.prior.standing_layer_mm(p, &table);
+            let b = probe.layer_mm(p);
+            assert_eq!(a.to_bits(), b.to_bits(), "{name} at {p:?}: {a} against {b}");
+            if a > 0.0 {
+                nonzero += 1;
+            }
+            let (pc, fc) = probe.scan_cells(p);
+            pruned_cells += pc;
+            full_cells += fc;
+        }
+    }
+    assert!(nonzero > points.len(), "the set must hold real readings");
+    assert!(
+        pruned_cells < full_cells,
+        "the prune must remove work: {pruned_cells} of {full_cells} cells"
+    );
+}
+
+/// S-SLOPE: see the module docs.
+#[test]
+fn s_slope_the_rule_holds_on_a_slope() {
+    let taper = tapered_ball();
+    let ball = BallEndmill::new(3.0, 20.0);
+    for slope in [0.25_f64, 0.577, 1.0] {
+        for (name, tool, r_tip) in [
+            ("ball 3", &ball as &dyn MillingCutter, 1.5),
+            ("tapered R1", &taper, 1.0),
+        ] {
+            let prior = block(0.1);
+            let eps = level_epsilon_mm(&prior);
+            let finish = slope_finish(slope);
+            let p = plan(&finish, &prior, tool);
+            assert!(
+                p.report.highest_level >= 1,
+                "{name} slope {slope}: no extra cut"
+            );
+            let bound = swept_excess_bound(r_tip, slope);
+            let numeric = numeric_excess(tool, slope);
+            assert!(
+                numeric <= bound + 1e-3,
+                "{name} slope {slope}: the profile gives {numeric} over the bound {bound}"
+            );
+            let w = rule_check(&prior, &finish, &p, tool, Cut::Points);
+            assert!(
+                w.worst() <= eps && w.entry <= D_MM + eps,
+                "{name} slope {slope}, point stamps: {w:?}"
+            );
+            let w = rule_check(&prior, &finish, &p, tool, Cut::Swept);
+            assert!(
+                w.worst() <= bound + eps && w.entry <= D_MM + bound + eps,
+                "{name} slope {slope}, swept stamps (bound {bound}): {w:?}"
+            );
+        }
+    }
+}
+
+/// S-RELIEF: see the module docs. The lifted run ends stay on the finish.
+#[test]
+fn s_relief_the_rule_holds_on_a_real_relief() {
+    let r = relief(0.1);
+    let taper = tapered_ball();
+    let eps = level_epsilon_mm(&r.prior);
+    let p = plan(&r.finish, &r.prior, &taper);
+    assert!(
+        p.report.highest_level >= 2,
+        "the relief must need levels: {:?}",
+        p.report
+    );
+    for run in &p.runs {
+        for m in &run.moves {
+            for (t, lifted) in [(m.t_start, m.start), (m.t_end, m.end)] {
+                let q = finish_point_at(&r.finish, m.finish_move, t).expect("on the finish");
+                assert_eq!((lifted.x, lifted.y), (q.x, q.y));
+                assert!((lifted.z - (q.z + run.lift_mm)).abs() < 1e-9);
+            }
+        }
+    }
+    let w = rule_check(&r.prior, &r.finish, &p, &taper, Cut::Points);
+    assert!(
+        w.worst() <= eps && w.entry <= D_MM + eps,
+        "the relief, point stamps: {w:?}"
+    );
+}

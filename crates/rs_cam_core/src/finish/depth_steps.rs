@@ -24,10 +24,10 @@
 //! shared link code (`finish::surface_link`). [`extra_cuts_toolpath`] is
 //! the plain form for tests.
 
-use crate::dexel_stock::TriDexelStock;
+use crate::dexel_stock::{LayerProbe, TriDexelStock};
 use crate::geo::P3;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
-use crate::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
+use crate::stock::radial_profile::LUT_SAMPLES;
 use crate::tool::MillingCutter;
 use crate::toolpath::{MoveIntent, MoveType, Toolpath};
 
@@ -274,14 +274,14 @@ struct Piece {
     shape: ExtraShape,
     intent: MoveIntent,
     level: u32,
-    /// The finish points of the piece that the area test reads.
-    points: Vec<P3>,
+    /// The pieces of the area-test samples along the piece: 1 for a line
+    /// part (its two ends), the arc sample count for an arc.
+    area_steps: usize,
 }
 
 /// The reading at one point.
 struct Reader<'a> {
-    prior: &'a TriDexelStock,
-    lut: &'a RadialProfileLUT,
+    probe: LayerProbe<'a>,
     max_depth_mm: f64,
     eps_mm: f64,
     report: DepthStepReport,
@@ -289,7 +289,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn count_at(&mut self, p: P3) -> u32 {
-        let layer = self.prior.standing_layer_mm(p, self.lut);
+        let layer = self.probe.layer_mm(p);
         self.report.sampled_points += 1;
         if layer > self.report.thickest_mm {
             self.report.thickest_mm = layer;
@@ -331,20 +331,21 @@ fn pieces_of_move(
             let ts: Vec<f64> = (0..=m)
                 .map(|i| if i == m { 1.0 } else { i as f64 / m as f64 })
                 .collect();
-            let points: Vec<P3> = ts.iter().map(|&t| lerp(start, end, t)).collect();
-            let counts: Vec<u32> = points.iter().map(|&p| reader.count_at(p)).collect();
+            let counts: Vec<u32> = ts
+                .iter()
+                .map(|&t| reader.count_at(lerp(start, end, t)))
+                .collect();
             ts.windows(2)
-                .zip(points.windows(2))
                 .zip(counts.windows(2))
-                .filter_map(|((t, p), n)| match (t, p, n) {
-                    ([t0, t1], [p0, p1], [n0, n1]) => Some(Piece {
+                .filter_map(|(t, n)| match (t, n) {
+                    ([t0, t1], [n0, n1]) => Some(Piece {
                         finish_move: index,
                         t_start: *t0,
                         t_end: *t1,
                         shape: ExtraShape::Line,
                         intent: mv.intent,
                         level: (*n0).max(*n1),
-                        points: vec![*p0, *p1],
+                        area_steps: 1,
                     }),
                     _ => None,
                 })
@@ -372,7 +373,7 @@ fn pieces_of_move(
                 shape,
                 intent: mv.intent,
                 level,
-                points,
+                area_steps: m,
             }]
         }
     }
@@ -408,7 +409,17 @@ fn runs_of_chain(finish: &Toolpath, chain: &[Piece], max_depth_mm: f64, out: &mu
                 points: Vec::new(),
                 first_meet: (piece.finish_move, piece.t_start),
             });
-            run.points.extend_from_slice(&piece.points);
+            for k in 0..=piece.area_steps {
+                let t = if k == piece.area_steps {
+                    piece.t_end
+                } else {
+                    piece.t_start
+                        + (piece.t_end - piece.t_start) * (k as f64 / piece.area_steps as f64)
+                };
+                if let Some(p) = finish_point_at(finish, piece.finish_move, t) {
+                    run.points.push(p);
+                }
+            }
             // A line piece that continues the last line part of the same
             // finish move extends it: the lifted points stay on the move.
             if let Some(last) = run.moves.last_mut()
@@ -589,8 +600,7 @@ pub fn plan_depth_steps(
     }
     let lut = crate::tool::body::cut_table(cutter, LUT_SAMPLES);
     let mut reader = Reader {
-        prior,
-        lut: &lut,
+        probe: LayerProbe::new(prior, &lut),
         max_depth_mm: d,
         eps_mm,
         report: plan.report,
