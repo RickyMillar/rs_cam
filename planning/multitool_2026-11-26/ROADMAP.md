@@ -188,7 +188,7 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
 14. `rs_cam_cli variants --deviations` measures against the project's FIRST mesh (the back
     target on wanaka), not the relief. Use `quality.py` (it registers `top_z` against the
     relief STL). Fix or rename the flag.
-15. The a500 machine profile lives in the scratchpad (section 6); move a copy into the repo.
+15. DONE 2026-12-07: the a500 machine profile is in the repo (section 6).
 
 ## 5. Design sketch: finish preparation (operator, 2026-12-07)
 
@@ -251,11 +251,11 @@ S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-
   tool file; the last column is the a500 profile), `quality.py <variant dirs>` (share over
   0.05/0.1/0.2 mm of the R1-reachable surface; its cache `ref_cache.npz` is for the 0.2 mm
   grid only), `draw_paths.py <gap.npy> <png> x0,x1,y0,y1 label=file.nc ...`, `census.py`.
-- a500 profile: copy `~/.config/rs_cam/machines/shapeoko_pro_xxl_scylla.toml` to
-  `$S/../acceltest/cfg/rs_cam/machines/scylla_a500_j01.toml` and set the multi-line array
-  `acceleration_xyz_mm_s2 = [500.0, 500.0, 270.0]` (a single-line regex misses it; that
-  silently voided every a500 column for a day). Time a file with
-  `XDG_CONFIG_HOME=<cfg dir> rs_cam_cli nc-time --machine scylla_a500_j01 <file.nc>`.
+- a500 profile: `a500_cfg/rs_cam/machines/scylla_a500_j01.toml` in this folder (in the repo since
+  2026-12-07). `make_a500_profile.py` rebuilds it from the saved profile and checks the parsed
+  array (a single-line regex once missed the multi-line array and voided every a500 column for
+  a day). `score.py` reads it. Time a file with
+  `XDG_CONFIG_HOME=planning/multitool_2026-11-26/a500_cfg rs_cam_cli nc-time --machine scylla_a500_j01 <file.nc>`.
 - `reach_gap.npy` (stock the big ball cannot reach): from `census.py`.
 - Cut samples of one op: run `rs_cam_cli project <file> --setup "3 Front" --summary
   --sim-artifact`; the artifact is about 2.7 GB of JSON; stream it (see the parser used on

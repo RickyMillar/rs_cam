@@ -1,0 +1,51 @@
+
+name = "Shapeoko Pro XXL (Scylla grblHAL, H100 1.5 kW VFD, $$ 2026-10-15)"
+max_feed_mm_min = 15000.0
+max_cutting_feed_mm_min = 4000.0
+max_shank_mm = 7.0
+class = "hobby"
+
+[spindle.Variable]
+min_rpm = 6000.0
+max_rpm = 24000.0
+
+[power.VfdConstantTorque]
+rated_power_kw = 1.5
+rated_rpm = 24000.0
+
+[chip_load]
+k0 = 0.024
+p = 0.61
+q = 1.26
+
+[rigidity]
+# Operator 2026-11-02: an adaptive cut aims at about 20 % of D.
+adaptive_woc_factor = 0.2
+
+[kinematics]
+acceleration_mm_s2 = 423.33
+acceleration_xyz_mm_s2 = [
+    500.0,
+    500.0,
+    270.0,
+]
+max_rate_xyz_mm_min = [
+    15000.0,
+    15000.0,
+    2500.0,
+]
+junction_deviation_mm = 0.1
+
+[controller]
+firmware = "grbl_hal"
+rpm_max = 1000.0
+rpm_min = 0.0
+mode = 0
+spindle_at_speed_tolerance_pct = 5.0
+tool_change_mode = 3
+tool_change_probing_distance_mm = 40.0
+spindle_on_delay_s = 0.0
+
+[controller.spindle_drive]
+plugin = "H-100 VFD"
+

@@ -3,7 +3,7 @@ and the predicted time under two machine profiles (today's, and acceleration 500
 Use: score.py <run dir with *_by_tool/> [first tool file index to count from]"""
 import sys, re, glob, math, os, subprocess, json
 CLI = os.environ.get('RS_CAM_CLI', '/home/ricky/personal_repos/rs_cam/target/release/rs_cam_cli')
-ACCEL_CFG = '/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-d5dd5295a423/scratchpad/acceltest/cfg'
+ACCEL_CFG = os.environ.get('RS_CAM_A500_CFG', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'a500_cfg'))   # make_a500_profile.py
 def nc_stats(path):
     x = y = z = 0.0; F = 0.0; g = 0; fed = rapid = t = full = 0.0; retracts = 0; fmax = 0.0; segs = []
     for line in open(path):
