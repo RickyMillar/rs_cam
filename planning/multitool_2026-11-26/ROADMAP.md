@@ -24,6 +24,15 @@ deliverable.
 
 ## 1. Goal and current state
 
+**End goal (operator, 2026-12-08):** "prove the system with a r3>r1>r0.5 sequence of bits. Where
+the bits only hit the things they really need to, and never cut too deep." Expected shape: the R3
+does most of the work; the R1 pre-digs a few small places; the R0.5 makes small rest cuts in some
+tiny lake areas. It must come from GENERIC parts (the max depth of cut option, the planner
+regions, the shared links), so that it is "one generic tool that lets us optimise finishing".
+Note: the review job has no R0.5 tool and the R0.5 pencil rest finish was dropped on 2026-12-07
+for no visible gain; the three-tier proof needs an R0.5 tool with a vendor row, as a planner
+tier (not a pencil op).
+
 Job: nz-wanaka-21 block, setup "3 Front" (white oak relief, 360 x 443 mm). The operator
 runs the machine at 500/500/270 mm/s² (X/Y/Z). The finish time is set by acceleration,
 not by cutting load.
@@ -76,7 +85,12 @@ before the finish (section 4, P1).
   operator asked for the most logical reading). Lead recommendation: the layer removed per
   cell, beside the contact height; a gate changes only after a measurement on two reliefs.
 - 2026-12-08: gates and tests run in batches, not after each small change.
-- Pencil R0.5 rest finish: dropped for now (no visible gain; see FINDINGS night 2).
+- 2026-12-08: the design `prep_design/index.html` and its six recommendations are approved: the
+  option is off by default at first; "Auto" is the vendor depth; a fresh-stock op warns in
+  phase 1; the layer reading goes beside the contact height; Project Curve is not in phase 1;
+  the name is "Max depth of cut".
+- Pencil R0.5 rest finish: dropped for now (no visible gain; see FINDINGS night 2). The
+  R0.5 returns as the third PLANNER TIER of the end goal (section 1).
 
 ## 3. Committed work (master, not pushed)
 
@@ -319,7 +333,8 @@ the layer is over 1.0 mm on 0.97 % of the R1 territory (224 regions, 221 of them
 cut; estimate 4.8 min) and over the vendor depth 2.0 mm on 4 mm2 (3 regions). Six decisions wait
 for the operator (page section 5): the default (off at first), what "Auto" means (the vendor
 depth), fresh-stock ops, the depth-check reading (add the per-cell layer beside the contact
-height; G-VDEPTH stays), Project Curve, the name. NOT APPROVED YET; no product code exists.
+height; G-VDEPTH stays), Project Curve, the name. APPROVED by the operator 2026-12-08 ("your decisions look good!"): the design and the six
+recommendations. No product code exists yet.
 Next step when approved: phase 0b, an offline Python prototype of the per-point rule on the
 files of the step 0 run (real runs, areas, lifts and time in place of the estimate).
 
