@@ -179,6 +179,22 @@ pub struct SimulationCutSample {
     /// load caps of the feed modulator.
     #[serde(default)]
     pub axial_engagement_mm: f64,
+    /// G-LAYER: the thickest layer of material under the cutter at this
+    /// sample, mm. For one stamp it is the largest material over ONE cell
+    /// that the stamp cuts (`dexel_stock::stamping::EngagedSpan::material_of`:
+    /// the material on the cut side of the cutter surface before the stamp,
+    /// else what the cell lost). A sample takes the largest over its stamps,
+    /// as `axial_engagement_mm` does, and a plunge sample reads `0.0`.
+    ///
+    /// `axial_engagement_mm` is the height of the CONTACT: its top and its
+    /// low point can be two different cells. A ball between two finished
+    /// walls touches both walls and reads a tall contact, while it removes
+    /// only the skin that is left. This field reads that skin. So
+    /// `axial_layer_mm <= axial_engagement_mm` on every sample.
+    ///
+    /// A reading only: no gate, limit, feed decision or verdict reads it.
+    #[serde(default)]
+    pub axial_layer_mm: f64,
     /// Z descent represented by a pure-vertical plunge sample. Lateral/arc
     /// samples leave this at zero so DOC and plunge distance do not share one
     /// scalar.
@@ -343,6 +359,7 @@ impl SimulationCutSample {
             flute_count: 0,
             axial_doc_mm: 0.0,
             axial_engagement_mm: 0.0,
+            axial_layer_mm: 0.0,
             plunge_descent_mm: 0.0,
             arc_engagement_radians: None,
             chipload_mm_per_tooth: 0.0,

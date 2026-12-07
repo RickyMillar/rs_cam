@@ -36,7 +36,8 @@
 //!   2026-11-15): the mean `axial_doc_mm` has no other reader; every gate and
 //!   every load cap reads the maximum `axial_engagement_mm`.
 //! * **Maxima** — `axial_engagement_mm` ("maximum material height engaged at
-//!   this sample"), `plunge_descent_mm`, the arc and the chip thicknesses: the
+//!   this sample"), `axial_layer_mm` (G-LAYER, a reading that no gate
+//!   reads), `plunge_descent_mm`, the arc and the chip thicknesses: the
 //!   peaks the depth, deflection, chipload and power gates read. P20g, M4-A:
 //!   the modulator's power, deflection and force-budget caps read the same
 //!   peaks per sample (`dressup::feed_modulation::SampleEngagement`; the
@@ -221,6 +222,7 @@ fn merge_into_first(samples: &mut [SimulationCutSample], first: usize, end: usiz
     let mut axial_frac_w = 0.0;
     let mut position_t = [0.0_f64; 3];
     let mut axial_engagement = f64::NEG_INFINITY;
+    let mut axial_layer = f64::NEG_INFINITY;
     let mut plunge = f64::NEG_INFINITY;
     let mut arc: Option<f64> = None;
     let mut effective_chip: Option<f64> = None;
@@ -247,6 +249,7 @@ fn merge_into_first(samples: &mut [SimulationCutSample], first: usize, end: usiz
             *acc += p * t;
         }
         axial_engagement = axial_engagement.max(sample.axial_engagement_mm);
+        axial_layer = axial_layer.max(sample.axial_layer_mm);
         plunge = plunge.max(sample.plunge_descent_mm);
         arc = max_opt(arc, sample.arc_engagement_radians);
         effective_chip = max_opt(effective_chip, sample.effective_chip_thickness_mm);
@@ -272,6 +275,7 @@ fn merge_into_first(samples: &mut [SimulationCutSample], first: usize, end: usiz
     head.removed_volume_est_mm3 = removed;
     head.mrr_mm3_s = if t_sum <= 1e-9 { 0.0 } else { removed / t_sum };
     head.axial_engagement_mm = axial_engagement;
+    head.axial_layer_mm = axial_layer;
     head.plunge_descent_mm = plunge;
     head.arc_engagement_radians = arc;
     head.effective_chip_thickness_mm = effective_chip;

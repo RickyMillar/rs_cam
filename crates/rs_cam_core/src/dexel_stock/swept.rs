@@ -330,7 +330,8 @@ fn stamp_plunge_chunk(
     // Chunk-level diagnostics, carried on bin 0 — this band walked its slice of
     // the bounding box ONCE, not once per bin, and `TileMaxTop::absorb` charges
     // its refresh budget from exactly this field.
-    out[0].bbox_cells = ((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)) as u64;
+    out[0].bbox_cells =
+        u32::try_from((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)).unwrap_or(u32::MAX);
 
     let r_sq = lut.radius_sq();
     let ring = BladeRing::of(lut);
@@ -489,7 +490,8 @@ fn stamp_swept_chunk(
         return;
     }
     // Chunk-level; see the note in `stamp_plunge_chunk`.
-    out[0].bbox_cells = ((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)) as u64;
+    out[0].bbox_cells =
+        u32::try_from((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)).unwrap_or(u32::MAX);
     for slot in out.iter_mut() {
         slot.stamp_skipped = false;
     }
@@ -1024,7 +1026,7 @@ impl SweptDispatch {
         capture_arc_engagement: bool,
         air_mip: &mut Option<TileMaxTop>,
         cancel: &dyn CancelCheck,
-        mut patch: impl FnMut(usize, (f64, f64, Option<f64>, f64), MaterialCut),
+        mut patch: impl FnMut(usize, (f64, f64, Option<f64>, f64), f64, MaterialCut),
     ) -> Result<(), Cancelled> {
         if self.jobs.is_empty() {
             return Ok(());
@@ -1149,6 +1151,7 @@ impl SweptDispatch {
                 patch(
                     job.first_slot + b,
                     r.finish(cutter, capture_arc_engagement),
+                    r.layer_mm(),
                     r.material_cut(),
                 );
             }

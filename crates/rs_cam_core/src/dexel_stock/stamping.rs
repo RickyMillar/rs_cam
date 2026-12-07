@@ -1613,6 +1613,11 @@ pub(super) struct StampPartial {
     /// G-VDEPTH: the lowest cutter surface over a cell that this stamp cuts,
     /// on the cut side ([`EngagedSpan`]).
     pub(super) engaged_low: f32,
+    /// G-LAYER: the largest material of ONE cut cell, on the cut side
+    /// ([`EngagedSpan::material_of`], stored as `top - low` of that cell's
+    /// [`EngagedSpan`]). It never combines two cells, so it is at most
+    /// `engaged_top - engaged_low`. See [`Self::layer_mm`].
+    pub(super) layer: f32,
     pub(super) perp_min: f64,
     pub(super) perp_max: f64,
     /// The pure-vertical branch, which has one running sum instead of a
@@ -1622,9 +1627,11 @@ pub(super) struct StampPartial {
     pub(super) descent: f64,
     pub(super) removed_volume: f64,
     /// Cells inside this band's clipped bounding box. Diagnostics for the S2
-    /// sentries and the delta doc; no production reader.
-    pub(super) bbox_cells: u64,
-    pub(super) cells_skipped: u64,
+    /// sentries and the delta doc; no production reader. G-LAYER: `u32`
+    /// (saturating), so that [`Self::layer`] fits and the partial stays at
+    /// 80 B; one stamp band holds far fewer than `u32::MAX` cells.
+    pub(super) bbox_cells: u32,
+    pub(super) cells_skipped: u32,
     pub(super) stamp_skipped: bool,
     /// S1: what material this stamp removed. Filled only on a grid with
     /// [`crate::stock::dexel::DexelGrid::has_added_material`]; empty on a
@@ -1641,6 +1648,7 @@ impl StampPartial {
             post_volume: 0.0,
             engaged_top: f32::NEG_INFINITY,
             engaged_low: f32::INFINITY,
+            layer: 0.0,
             perp_min: f64::INFINITY,
             perp_max: f64::NEG_INFINITY,
             degenerate: false,
@@ -1683,6 +1691,9 @@ impl StampPartial {
         if other.engaged_low < self.engaged_low {
             self.engaged_low = other.engaged_low;
         }
+        if other.layer > self.layer {
+            self.layer = other.layer;
+        }
         if other.perp_min < self.perp_min {
             self.perp_min = other.perp_min;
         }
@@ -1693,12 +1704,13 @@ impl StampPartial {
         if other.descent > self.descent {
             self.descent = other.descent;
         }
-        self.bbox_cells += other.bbox_cells;
-        self.cells_skipped += other.cells_skipped;
+        self.bbox_cells = self.bbox_cells.saturating_add(other.bbox_cells);
+        self.cells_skipped = self.cells_skipped.saturating_add(other.cells_skipped);
         self.stamp_skipped &= other.stamp_skipped;
     }
 
-    /// Add one cut cell to the engaged span ([`EngagedSpan`]).
+    /// Add one cut cell to the engaged span ([`EngagedSpan`]) and to the
+    /// layer (G-LAYER: the material of this one cell, `top - low`).
     #[inline]
     pub(super) fn record_engaged_cell(&mut self, cell: EngagedSpan) {
         if cell.top > self.engaged_top {
@@ -1707,6 +1719,36 @@ impl StampPartial {
         if cell.low < self.engaged_low {
             self.engaged_low = cell.low;
         }
+        let layer = cell.top - cell.low;
+        if layer > self.layer {
+            self.layer = layer;
+        }
+    }
+
+    /// G-LAYER: the layer of the stamp, mm: the largest material over ONE
+    /// cell that the stamp cuts ([`EngagedSpan::material_of`]). It is what
+    /// is under the cutter at the time of the cut. The engaged depth
+    /// ([`Self::engaged_depth_mm`]) is the height of the contact: its top
+    /// and its low point can be two different cells. A ball between two
+    /// finished walls with a 0.5 mm skin has a tall contact and a 0.5 mm
+    /// layer. `0.0` when the stamp cuts no cell. A pure-vertical stamp
+    /// gives its descent, as [`Self::finish`] does for the depth.
+    ///
+    /// Always `<= engaged_depth_mm()`: every cell's top is at most the
+    /// highest top and its low point at least the lowest low point. The
+    /// only difference is the `f32` rounding of `top - low`, which the
+    /// final `min` removes.
+    pub(super) fn layer_mm(&self) -> f64 {
+        if self.degenerate {
+            return self.descent;
+        }
+        let engaged = self.engaged_depth_mm();
+        let layer = f64::from(self.layer);
+        debug_assert!(
+            layer <= engaged + 1e-6 * engaged.max(1.0),
+            "G-LAYER: layer {layer} mm above the engaged depth {engaged} mm"
+        );
+        layer.min(engaged)
     }
 
     /// G-VDEPTH: the engaged depth of the stamp, mm: the highest material
@@ -1981,7 +2023,8 @@ pub(super) fn stamp_segment_with_metrics(
         if row_lo > row_hi || col_lo > col_hi {
             return out;
         }
-        out.bbox_cells = ((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)) as u64;
+        out.bbox_cells =
+            u32::try_from((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)).unwrap_or(u32::MAX);
         out.stamp_skipped = false;
 
         let scan = CellScan {
@@ -2111,7 +2154,8 @@ pub(super) fn stamp_segment_with_metrics(
     if row_lo > row_hi || col_lo > col_hi {
         return out;
     }
-    out.bbox_cells = ((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)) as u64;
+    out.bbox_cells =
+        u32::try_from((row_hi + 1 - row_lo) * (col_hi + 1 - col_lo)).unwrap_or(u32::MAX);
     out.stamp_skipped = false;
 
     // Per-stamp setup, deliberately placed AFTER every early return.
@@ -2353,6 +2397,7 @@ pub(super) fn sample_segment_runtime(
             flute_count: params.flute_count,
             axial_doc_mm: 0.0,
             axial_engagement_mm: 0.0,
+            axial_layer_mm: 0.0,
             plunge_descent_mm: 0.0,
             arc_engagement_radians: None,
             chipload_mm_per_tooth: 0.0,

@@ -1071,6 +1071,7 @@ fn synthetic_samples(n_samples: usize, toolpath_count: usize) -> Vec<SimulationC
                 flute_count: 2,
                 axial_doc_mm: 1.5,
                 axial_engagement_mm: 1.5,
+                axial_layer_mm: 0.0,
                 plunge_descent_mm: 0.0,
                 arc_engagement_radians: Some(std::f64::consts::FRAC_PI_2),
                 chipload_mm_per_tooth: 1200.0 / 18_000.0 / 2.0,

@@ -164,13 +164,13 @@ impl TileMaxTop {
     /// Fold one stamp's band-reduced diagnostics in (S3 path).
     #[inline]
     pub(super) fn absorb(&mut self, partial: &super::stamping::StampPartial) {
-        self.charge(partial.bbox_cells);
+        self.charge(u64::from(partial.bbox_cells));
         if partial.stamp_skipped {
             self.stats.stamps_skipped += 1;
         } else {
             self.stats.stamps_run += 1;
-            self.stats.cells_in_bbox += partial.bbox_cells;
-            self.stats.cells_skipped += partial.cells_skipped;
+            self.stats.cells_in_bbox += u64::from(partial.bbox_cells);
+            self.stats.cells_skipped += u64::from(partial.cells_skipped);
         }
     }
 

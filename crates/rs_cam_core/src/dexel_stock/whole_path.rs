@@ -343,7 +343,7 @@ impl BandDispatch {
         capture_arc_engagement: bool,
         air_mip: &mut Option<TileMaxTop>,
         cancel: &dyn CancelCheck,
-        mut patch: impl FnMut(usize, (f64, f64, Option<f64>, f64), MaterialCut),
+        mut patch: impl FnMut(usize, (f64, f64, Option<f64>, f64), f64, MaterialCut),
     ) -> Result<(), Cancelled> {
         self.run(
             grid,
@@ -366,6 +366,7 @@ impl BandDispatch {
                 patch(
                     job.sample_slot,
                     r.finish(cutter, capture_arc_engagement),
+                    r.layer_mm(),
                     r.material_cut(),
                 );
             },

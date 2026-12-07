@@ -1135,7 +1135,7 @@ impl TriDexelStock {
             match dispatch.as_mut() {
                 // Per-stamp dispatch (wave 2): stamp now, patch now.
                 None => {
-                    let (metrics, material) = self.estimate_and_stamp_cutting_subsegment(
+                    let (metrics, layer_mm, material) = self.estimate_and_stamp_cutting_subsegment(
                         lut,
                         cutter,
                         radius,
@@ -1148,7 +1148,14 @@ impl TriDexelStock {
                         band_scratch,
                     );
                     if let Some(sample) = samples.slice_mut().get_mut(slot) {
-                        apply_subsegment_metrics(sample, cutter, flute_length, metrics, material);
+                        apply_subsegment_metrics(
+                            sample,
+                            cutter,
+                            flute_length,
+                            metrics,
+                            layer_mm,
+                            material,
+                        );
                     }
                 }
                 // Whole-toolpath dispatch (wave 4): queue, and run the batch
@@ -1225,6 +1232,7 @@ fn push_cutting_sample(
         // before the run returns; none of these placeholders can be observed.
         axial_doc_mm: 0.0,
         axial_engagement_mm: 0.0,
+        axial_layer_mm: 0.0,
         plunge_descent_mm: 0.0,
         arc_engagement_radians: None,
         chipload_mm_per_tooth,
@@ -1346,16 +1354,19 @@ fn apply_subsegment_metrics(
     cutter: &dyn MillingCutter,
     flute_length: f64,
     metrics: (f64, f64, Option<f64>, f64),
+    layer_mm: f64,
     material: MaterialCut,
 ) {
     let (measured_axial_mm, radial_engagement, arc_engagement_radians, removed_volume_est_mm3) =
         metrics;
-    let (axial_engagement_mm, plunge_descent_mm) = if sample.cut_kinematics == CutKinematics::Plunge
-    {
-        (0.0, measured_axial_mm)
-    } else {
-        (measured_axial_mm, 0.0)
-    };
+    // G-LAYER: the layer follows the plunge rule of the engaged depth: a
+    // pure-vertical plunge sample reads zero on the lateral axis.
+    let (axial_engagement_mm, axial_layer_mm, plunge_descent_mm) =
+        if sample.cut_kinematics == CutKinematics::Plunge {
+            (0.0, 0.0, measured_axial_mm)
+        } else {
+            (measured_axial_mm, layer_mm, 0.0)
+        };
     // F-4: one chip-model evaluation, both statistics off it. The arc-MEAN is
     // what the chipload gate reads as `effective_chip_thickness_mm`; the
     // arc-PEAK is what the `Engagement` vector's `peak_chip_thickness_mm` is
@@ -1370,6 +1381,7 @@ fn apply_subsegment_metrics(
     );
     sample.axial_doc_mm = axial_engagement_mm;
     sample.axial_engagement_mm = axial_engagement_mm;
+    sample.axial_layer_mm = axial_layer_mm;
     sample.plunge_descent_mm = plunge_descent_mm;
     sample.arc_engagement_radians = arc_engagement_radians;
     sample.effective_chip_thickness_mm = chip_stats.map(|stats| stats.mean_mm);
@@ -1431,9 +1443,9 @@ fn run_batch_into_samples(
         capture_arc_engagement,
         air_mip,
         cancel,
-        |slot, metrics, material| {
+        |slot, metrics, layer_mm, material| {
             if let Some(sample) = samples.get_mut(slot) {
-                apply_subsegment_metrics(sample, cutter, flute_length, metrics, material);
+                apply_subsegment_metrics(sample, cutter, flute_length, metrics, layer_mm, material);
             }
         },
     )
@@ -1469,9 +1481,9 @@ fn run_swept_batch_into_samples(
         capture_arc_engagement,
         air_mip,
         cancel,
-        |slot, metrics, material| {
+        |slot, metrics, layer_mm, material| {
             if let Some(sample) = samples.get_mut(slot) {
-                apply_subsegment_metrics(sample, cutter, flute_length, metrics, material);
+                apply_subsegment_metrics(sample, cutter, flute_length, metrics, layer_mm, material);
             }
         },
     )
@@ -1694,7 +1706,7 @@ impl TriDexelStock {
         capture_arc_engagement: bool,
         air_mip: &mut Option<TileMaxTop>,
         band_scratch: &mut Vec<StampPartial>,
-    ) -> ((f64, f64, Option<f64>, f64), MaterialCut) {
+    ) -> ((f64, f64, Option<f64>, f64), f64, MaterialCut) {
         let (su, sv, sd) = direction.decompose(seg_start.x, seg_start.y, seg_start.z);
         let (eu, ev, ed) = direction.decompose(seg_end.x, seg_end.y, seg_end.z);
         let (mu, mv, _md) = direction.decompose(midpoint.x, midpoint.y, midpoint.z);
@@ -1753,6 +1765,7 @@ impl TriDexelStock {
         }
         (
             reduced.finish(cutter, capture_arc_engagement),
+            reduced.layer_mm(),
             reduced.material_cut(),
         )
     }
