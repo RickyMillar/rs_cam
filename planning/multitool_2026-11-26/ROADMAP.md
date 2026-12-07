@@ -443,8 +443,8 @@ IN PROGRESS: B2b, agent `phase-b1-kernel`: the wiring in `rs_cam_core` (the `Dre
 field Off / Auto / value, the capability on nine rows, the stage in `run_stages` after the
 clip, the links through `surface_link`, the C1 door, the entry contract, the diagnostics,
 seven surface sentries). Report: `<scratchpad>/phase_b2b_report.md`.
-UNCOMMITTED in the tree: `tests/engagement_denominator_m3.rs` (the restated censoring
-fixture; green; it waits for the operator's yes).
+COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
+restated censoring fixture (the R1 tapered ball between two rims of a 0.10 mm skim); green.
 - Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
   - TRIAGE HALF (the three bite rules of `stock/sim_triage.rs` read `axial_layer_mm`):
     `a_link_through_stock_is_flagged_g_linkplough` is green (5/5); no other sentry and no FM1
