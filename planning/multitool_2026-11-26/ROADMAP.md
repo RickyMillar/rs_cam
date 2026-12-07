@@ -433,12 +433,45 @@ slope was planned 8.2 mm short; the query now reads the stock top over the cutte
 with point stamps no cut meets more than d on slopes 0.25 / 0.577 / 1.0 and on `terrain.stl`;
 each run entry meets at most d; 0 of 40 870 check points need more levels (between samples,
 at the rim).
-FOUND (not fixed, being measured): on ONE long sloped move the swept stamp of the simulation
-leaves `r_tip (sec theta - 1)` more stock than the true swept volume (R1 at 34 deg: 0.21 mm;
-ball 3 at 45 deg: 0.62 mm). Agent `phase-a-layer` measures the product simulation route, the
-effect of the move length and the effect on a relief (`<scratchpad>/swept_slope_report.md`,
-instrument `a_sloped_move_cuts_to_its_swept_envelope_g_sweptslope`). If the product route
-shows it, the stock before an op and the deviation maps read high on slopes.
+FOUND AND MEASURED (not fixed; the fix is the operator's call): G-SWEPTSLOPE. The product
+simulation leaves stock on slopes that the real tool removes. Report by agent `phase-a-layer`;
+the lead ran the instrument again and read the same numbers (2026-12-08). Instrument:
+`tests/a_sloped_move_cuts_to_its_swept_envelope_g_sweptslope.rs` (two `#[ignore]` tests,
+82 s and 105 s debug; the reference is point stamps, and the test asserts that the reference
+meets the analytic envelope).
+  - CAUSE: each stamp kernel reads the tip depth of a cell at the XY projection of the cell on
+    the move (`depth = sd + t_center * seg_dd`: `stamping.rs:1214`, `:1505`, `:2260`,
+    `swept.rs:632`). The lowest cutter surface over the cell is ahead of that point on a
+    descent. The 0.02 mm Z cap (`fb1185f2c`, 2026-07-09) bounded the error. The swept kernel
+    stamps a whole ramp chunk with the rule, and `StampDispatch::Auto` resolves to `Swept`
+    since `34d8917ae` (2026-08-21). The playback route never had the cap. The doc at
+    `swept.rs:38-41` ("more accurate") is false.
+  - SIZE: one 20 mm move leaves `r (sec theta - 1)` for a ball and `slope * r` for a flat end
+    mill. At 45 deg: 0.621 mm (ball D3), 0.414 mm (R1), 3.000 mm (flat D6). Short moves reduce
+    it: a round tip leaves about `sec^3(theta) L^2 / (8 r)`, a flat about `0.87 slope L`.
+    At 0.2 mm moves and 45 deg: 0.010, 0.015 and 0.173 mm. `PerStamp` and `WholeToolpath`
+    leave at most 0.015 mm.
+  - RELIEF (terrain window, R1 finish, 0.3 mm moves, against point stamps): max 0.211 mm on a
+    68 deg wall, p99 0.063 mm, median 0; 288 of 14 641 cells over 0.05 mm. With 3 mm moves:
+    max 0.340 mm, p99 0.311 mm, 36 % of the cells over 0.05 mm.
+  - WANAKA (an ESTIMATE from the step 0 samples with the two formulas, not a simulation): about
+    11 % of the R3.2 finish length and 23 % of the R1 finish length leave over 0.05 mm at the
+    centre line; 3 % and 8 % leave over 0.10 mm.
+  - WHO READS IT: every `FromRemainingStock` reader of `prior_stocks` (rest territory, pencil
+    rest depth, `regions_per_level`, the entry replay, the air-cut filter, the links, the
+    G-MAXDEPTH plan), the deviation map (phantom under-cut on steep walls), the playback
+    stock, and the cut trace of the NEXT op (depth, width and volume read high). The cut
+    trace of the op ITSELF reads low on a descent. The direction for a rest plan is the safe
+    one (more stock than real), but the pictures and the worst-cut numbers of this roadmap
+    read high on steep walls.
+  - FIX PROPOSAL (not built): the per-cell surface is the minimum of `sd + t seg_dd + h(d(t))`
+    along the (sub)segment; convex for every profile with `h` convex, so one stationary
+    point, from a small table per segment; a level move is bit-identical. It moves: the 18
+    hashes of `the_six_cell_loops_write_the_bits_they_wrote_before_the_driver`, the rest rows
+    of G-OPGOLDEN, FM1 (so bless FM1 ONCE, after this fix), and the wanaka rest chains. It
+    makes the slope allowance of the G-MAXDEPTH S-SLOPE sentry stale.
+  - LEAD RECOMMENDATION: fix it, as its own package in `dexel_stock/`, after B2b is committed
+    (B2b needs G-OPGOLDEN unmoved to prove "off = no change"). It waits for the operator.
 IN PROGRESS: B2b, agent `phase-b1-kernel`: the wiring in `rs_cam_core` (the `DressupConfig`
 field Off / Auto / value, the capability on nine rows, the stage in `run_stages` after the
 clip, the links through `surface_link`, the C1 door, the entry contract, the diagnostics,
