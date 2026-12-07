@@ -108,12 +108,27 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
    finish entry plunging into thick stock is the signal the operator wants; ask the
    operator if it is too noisy). The drawn depth line now uses the LUT key diameter (the
    tip), not a tapered tool's shaft.
-   - **OPEN: FM1.** Its simulated subset differs in 59 values: 18 are the new
-     `load.vendor_depth.*` findings (intended); 41 numeric changes (Adaptive and Pocket bull
-     nose, DropCutter, Scallop) are NOT attributed. First task: run FM1 at 71afc3a93 (before
-     both changes) and at 3f56065c9 and dc3ae5cfb, and attribute each value. Do not re-bless
-     before that. The op golden `every_op_keeps_its_toolpath_g_opgolden` had 33 known moved
-     rows before this work (not re-blessed either).
+   - **FM1: ATTRIBUTED (2026-12-07 night), NOT re-blessed; the re-bless needs the operator.**
+     The simulated subset differs from the blessed file in 59 values. Every value has a
+     source commit (`fm1_attribution/ATTRIBUTION.md`, one row per value; the outputs per
+     commit are beside it):
+     - bd7769144 (P48, the cycle-time walk plans the junction speeds, 2026-11-22): 5 values
+       (EndMill Profile mdf `depth_cap_mm`; four Scallop peaks, 1 to 4 %).
+     - 73b6142d8 (the engaged depth is the wood over the cutter, 2026-11-25): 40 values
+       (`depth_peak_mm` and the power, force and deflection peaks that follow it; bull nose
+       Pocket and Adaptive, ball and tapered Scallop, ball DropCutter). 4 of them are the
+       Scallop values of bd7769144 again, so 41 numeric cells differ.
+     - 3f56065c9 (G-RINGLIMIT): 0 values.
+     - dc3ae5cfb (G-FINISHDEPTH): 18 values, all `diagnostic_ids_after_sim` /
+       `diagnostic_severities_after_sim` (the new `load.vendor_depth.*` rows; intended).
+     Neither P0 commit moved a number. Both source commits of the 41 are older than this
+     campaign and did not re-bless FM1. The pre-simulation matrix (1000 cells) equals the
+     blessed file at every commit. To read before a re-bless: each Scallop cell gets THREE
+     `load.vendor_depth.exceeds` Critical rows (`from_tool_load.rs`: one for the op and one
+     for each cut group that exceeds; the operator can rule that this is noise),
+     and at 73b6142d8 the tapered Scallop power peak falls while its force peak rises.
+     The op golden `every_op_keeps_its_toolpath_g_opgolden` had 33 known moved rows before
+     this work (not re-blessed either).
    - A peer session ran `cargo test --workspace` on this machine during the work: use
      `scripts/cargo_lane.sh` and expect contention.
 3. **Review job after P0.** Rebuild the GUI from the committed tree, load
