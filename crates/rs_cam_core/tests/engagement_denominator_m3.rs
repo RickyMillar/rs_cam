@@ -380,29 +380,51 @@ fn the_engaged_radius_never_exceeds_the_envelope_on_any_shipped_shape() {
 /// that 80,656 were already censored before the fix. Changing the censoring
 /// would confound the magnitude evidence M2 is collecting.
 ///
-/// The fixture is a finish pass re-tracking its own flank — the regime M1's
-/// ops 7/8 live in. The stock surface is the tool's own profile raised by
-/// 0.10 mm inside a ±1.0 mm band and cut well clear of the tool outside it, so
-/// every engaged cell removes 0.10 mm:
+/// # The fixture (restated 2026-12-08, after G-VDEPTH)
 ///
-/// * `max_penetration` = 0.10 → denominator `2 · sqrt(0.2 − 0.01)` =
-///   **0.8718 mm**;
-/// * the perpendicular extent runs the width of the band, **1.90–2.00 mm**
-///   (cell-quantised);
-/// * uncensored that is **2.18–2.29**, so the reading must be exactly `1.0`.
+/// Since G-VDEPTH the denominator is the width at the CONTACT height: the
+/// highest material top over a cut cell minus the lowest cutter surface over
+/// a cut cell (`EngagedSpan`). When the cell on the axis is cut, the contact
+/// reaches the outermost cut cell, so the width at the contact always covers
+/// the perpendicular extent and the fraction stays at or under 1. Past full
+/// immersion needs a cut whose low point is OFF the axis: a ball between two
+/// rims, with no material over its tip.
 ///
-/// **Red against the pre-fix code by ~6.7×:** the same extent over the 6.0 mm
-/// shank is 0.317–0.333, nowhere near saturation.
+/// So the stock is the tool's own profile raised by 0.10 mm in two rims,
+/// `0.70 <= |dy| <= 0.80` mm from the path, and cut clear below the tip
+/// everywhere else (the centre and outside). The pass re-tracks its own
+/// profile, so it cuts the 0.10 mm skim off both rims and nothing on the
+/// axis. On the R1.0 ball tip, `h(d) = 1 - sqrt(1 - d^2)` (the ball holds to
+/// `d = cos 5.7 deg = 0.995`):
+///
+/// * `h(0.70) = 0.2859`, `h(0.80) = 0.4000`;
+/// * the contact height is at most `h(0.80) - h(0.70) + 0.10` = **0.2141 mm**
+///   (the low point is the inner rim, the top is the outer rim; the cell
+///   centres sit inside the rims, which can only lower it);
+/// * the denominator at that contact is `2 sqrt(1 - (1 - 0.2141)^2)` =
+///   **1.2368 mm**;
+/// * the perpendicular extent spans both outer rims, `2 d_out` with the
+///   outermost cell centre `d_out` in `(0.75, 0.80]`: **1.50–1.60 mm**;
+/// * uncensored that is **1.21–1.29**, so the reading must be exactly `1.0`.
+///
+/// **Red against the pre-fix code:** the same extent over the 6.0 mm shank
+/// is at most `1.60 / 6.0 = 0.267`, nowhere near saturation.
 #[test]
 fn a_corrected_fraction_past_full_immersion_is_censored_at_one() {
     // Coarser than the other fixtures because this one shapes every cell, and
-    // the clamp has 2.2× of headroom rather than 3 %.
+    // the clamp has 1.2x of headroom rather than 3 %.
     const SHAPE_CELL: f64 = 0.05;
     const TIP_Z: f64 = -1.2;
     const STANDING_MM: f64 = 0.10;
-    const BAND_HALF_WIDTH: f64 = 1.0;
+    const RIM_IN: f64 = 0.70;
+    const RIM_OUT: f64 = 0.80;
 
     let cutter = shipped_taper();
+    let h = |d: f64| {
+        cutter
+            .height_at_radius(d)
+            .expect("inside the envelope radius")
+    };
     let mut stock = fresh_block(SHAPE_CELL);
     {
         let rows = stock.z_grid.rows;
@@ -411,14 +433,11 @@ fn a_corrected_fraction_past_full_immersion_is_censored_at_one() {
         let cs = stock.z_grid.cell_size;
         for row in 0..rows {
             let dy = (origin_v + row as f64 * cs - PATH_Y).abs();
-            // Inside the band: the cutter's own flank, plus the standing skim.
-            // Outside: below the tip, so the pass cannot reach it and it
-            // contributes neither perpendicular extent nor penetration.
-            let top = if dy <= BAND_HALF_WIDTH {
-                let h = cutter
-                    .height_at_radius(dy)
-                    .expect("inside the envelope radius");
-                TIP_Z + h + STANDING_MM
+            // In a rim: the cutter's own flank, plus the standing skim.
+            // Elsewhere: below the tip, so the pass cannot reach it and it
+            // contributes neither perpendicular extent nor depth.
+            let top = if (RIM_IN..=RIM_OUT).contains(&dy) {
+                TIP_Z + h(dy) + STANDING_MM
             } else {
                 TIP_Z - 0.5
             };
@@ -432,13 +451,26 @@ fn a_corrected_fraction_past_full_immersion_is_censored_at_one() {
     let samples = linear_cut_samples(&mut stock, &cutter, TIP_Z);
     let mid = steady(&samples);
 
-    // The DOC that sets the denominator really is the thin skim, not the
-    // 1.2 mm the tip sits below the original block top.
+    // The contact height that sets the denominator runs from the inner rim to
+    // the outer rim (at most 0.2141 mm), not to the 1.2 mm the tip sits below
+    // the original block top, and not from the tip to the outer rim
+    // (`h(0.80) + 0.10 = 0.50` mm). The tolerance is the LUT and f32 error.
+    let contact_max = h(RIM_OUT) - h(RIM_IN) + STANDING_MM;
     let axial = mid.iter().map(|s| s.axial_doc_mm).fold(0.0_f64, f64::max);
     assert!(
-        axial < 0.2,
-        "measured axial DOC {axial} is not the {STANDING_MM} mm skim this \
-         fixture builds; the clamp claim below would be about a different cut"
+        axial > 0.0 && axial <= contact_max + 0.01,
+        "measured contact height {axial} is not the rim-to-rim span (at most \
+         {contact_max:.4} mm) this fixture builds; the clamp claim below would \
+         be about a different cut"
+    );
+    // Non-vacuity: at the measured contact, the smallest extent the rims can
+    // give is over full immersion.
+    let uncensored_floor =
+        2.0 * (RIM_OUT - SHAPE_CELL) / (2.0 * cutter.engagement_radius_mm(axial));
+    assert!(
+        uncensored_floor > 1.1,
+        "at the contact {axial} mm the uncensored fraction is only {uncensored_floor}; \
+         the fixture does not reach past full immersion"
     );
 
     let saturated = mid
