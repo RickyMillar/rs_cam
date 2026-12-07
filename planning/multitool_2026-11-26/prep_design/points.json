@@ -1460,5 +1460,27 @@
    "max": 3.5580615997314453
   },
   "points_where_it_stays_over_1mm": 330
+ },
+ "live_soundness": {
+  "d_mm": 1.0,
+  "width_over": 0.2,
+  "live_flagged": 391,
+  "only_before": 8820,
+  "only_before_deep_and_wide": 3599,
+  "only_before_contact_mm": {
+   "p50": 0.8688046038150787,
+   "p90": 1.732889747619629
+  },
+  "only_before_width": {
+   "p50": 0.4311521053314209,
+   "p90": 0.8291101336479187
+  },
+  "stamp_layer_over_D_where_thick": {
+   "p10": 0.08375665545463562,
+   "p50": 0.3610632121562958,
+   "p90": 0.6760168671607971
+  },
+  "finish_deep_and_wide_over_vendor": 452,
+  "finish_contact_over_vendor": 459
  }
 }

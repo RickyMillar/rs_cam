@@ -79,8 +79,8 @@ of the op itself.</li>
 <li>Consecutive points with the same extra cut are one run. Each run gets a short lead at both ends, where the lifted
 cutter is in air, so the cutter enters from cut ground.</li>
 </ol>
-<p>Phase 0b (section 3b) found a cheaper form, <code>live</code>: step 3 gives extra cuts only to a point where the
-finish, in its own order, would remove a layer over d. The count n(p) stays as written here.</p>
+<p>Phase 0b (section 3b) measured a cheaper form, <code>live</code>, and found that its flag is not safe. The form of
+this section (<code>before</code>) stays the design.</p>
 <p>Why this holds: at extra cut k the cells under the cutter are at most (k + 1) x d over the cutter surface, because
 cut k + 1 was at this same point, or the stock was never thicker. So no cut removes more than d. The proof does not
 depend on the order of the other points.</p>
@@ -150,14 +150,12 @@ feed, 0.5 mm over the highest stock on its line. The finish itself (79.4 min) is
 <li>The rule holds in both forms at every d: no extra cut and no finish stamp removes more than d.</li>
 <li><code>live</code> needs one small repair at d = 0.5 and 0.6. A lead point with no flag can meet thick stock on its
 lifted cut. The repair gives such a point the full count of <code>before</code>; one round was sufficient.</li>
-<li><code>live</code> costs 4 to 10 times less than <code>before</code>. <span class="rec">Recommendation:</span>
-the product stage uses the <code>live</code> form. It is the reading that the operator asked for ("what is there at the
-time of the cut"). Its price: the stage must run after the op has its final order, and a later reorder of the finish
-makes the result invalid. The stage must hold the order (a sentry).</li>
+<li><code>live</code> costs 4 to 10 times less than <code>before</code>, but its flag is NOT safe (see "Correction"
+below). <span class="rec">Recommendation:</span> the product stage uses the <code>before</code> form.</li>
 <li>The estimate of section 4 was low for <code>before</code> (4.8 min against 10.4 min at d = 1.0): the short runs cost
 more link time than cut time.</li>
-<li>At the vendor depth of the R1 (2.0 mm, "Auto") this job needs one extra cut at one place. The R1 tier is not too
-deep on this job when the layer is the measure; phase A gives the product that measure.</li>
+<li>At the vendor depth of the R1 (2.0 mm, "Auto") the <code>before</code> form needs extra cuts at 241 points in 11
+areas: 0.09 m of cut and about 0.5 min.</li>
 <li>At d = 1.0, 85 % of the <code>live</code> points lie in a 5 mm band at the rim of the board, at the
 foot of the frame wall (<code>before</code>: 50 %). This is geometry, not a fault of the ops before: the model has a narrow groove at the foot of the frame wall. The big
 ball passed within 1 mm of all 330 of these points, and its tip stayed 2.1 mm (median) over the
@@ -167,6 +165,24 @@ needed 1.66 mm more at d = 1.0 and 3.93 mm more at d = 0.5. The stage must read 
 on each link, as the shared link code does.</li>
 <li>A fed link between neighbour runs with no lift (model C) helps little: few links are short enough.</li>
 </ul>
+<div class="warn"><b>Correction (2026-12-08, later the same day).</b> An earlier version of this section recommended the
+<code>live</code> form and said that the R1 tier is not too deep on this job. Both statements were wrong. The data:
+<ul>
+<li>The <code>live</code> flag reads what ONE stamp removes from one cell. The finish moves are short (median 0.18 mm),
+so a ball that goes forward or sideways into thick stock removes each column in many small steps. Where the stock over
+the cutter surface D is over 1.0 mm, the stamp layer is 0.36 of D (median).</li>
+<li>A side pass in stock of thickness T, with a small stepover, has a depth of cut of T. The vendor depth is a limit on
+that depth. The <code>live</code> flag gives such a pass no extra cut.</li>
+<li>Of the 8820 points that only <code>before</code> flags at d = 1.0, 3599 have a product depth
+reading over 1.0 mm together with a width reading over 20 % of the diameter (median depth 0.87 mm, median width
+0.43 of the diameter). These are real cuts, not a skim on a finished wall.</li>
+<li>On the finish with no extra cuts, 452 samples read a depth over the vendor depth (2.0 mm) together with a
+width over 20 % of the diameter. The groove at the rim is 2.6 mm deep at the section that was examined; the R1 digs it.</li>
+</ul>
+<code>before</code> uses D: the stock over the cutter surface, on the stock before the op. D has no stamp length and no
+order in it, and the rule then holds by construction. It is conservative: it gives extra cuts to some places that the
+neighbour passes of the finish cut with a small width. The table gives the price: +10.4 min at d = 1.0 on a 79.4 min
+finish; +0.5 min at the vendor depth.</div>
 <p>The board at d = 1.0, both forms (orange and red = extra cuts, grey lines = hops between areas in visit order):</p>
 <img src="points_board_1.00.png" alt="extra cuts on the board, before and live" style="max-width:100%;border:1px solid #ccc">
 <p>A 24 mm window on the largest layer, <code>live</code> form. Left: the runs. Right: the layer of each finish stamp
@@ -177,7 +193,7 @@ with no extra cuts.</p>
 <p>The layer of every finish stamp, with and without the extra cuts (d = 1.0):</p>
 <img src="points_layers.png" alt="histogram of the finish stamp layers" style="max-width:70%;border:1px solid #ccc">
 <p>The script asserts these claims on <code>points.json</code> (<code>python3 prep_points.py check prep_design</code>):</p>
-<ol class="claims"><li>(a) For every max depth d and both variants, no extra-cut stamp and no finish stamp removes more than d + 0.2 mm</li><li>(b) The control finish (no extra cuts) removes more than 2.0 mm somewhere</li><li>(c) At d = 1.0 more than 90 % of the areas of `before` need one extra cut</li><li>(d) The fed length of the `before` extra cuts falls as d rises</li><li>(e) At d = 2.0 the `before` extra cuts are under 1 m</li><li>(f) At every d, `live` has fewer flagged points than `before`</li><li>(g) The control finish has at most 5 stamps over the vendor depth (2.0 mm)</li><li>(h) For every max depth d and both variants, no extra-cut stamp and no finish stamp removes more than d</li><li>(i) Before its repair, `live` has extra-cut stamps over d only at d = 0.5 and d = 0.6, and no finish stamp over d at any d</li><li>(j) The repair of `live` ends in one round or less and adds under 20 mm of cut at every d</li><li>(k) At every d, the total time of `live` is under a third of the total time of `before` (link model C)</li><li>(l) At d = 1.0 more than 80 % of the `live` flagged points lie in the 5 mm rim band of the board</li><li>(n) At d = 1.0 the big ball passed within 1 mm of more than 90 % of the `live` rim points, and at more than 90 % of those its tip stayed more than 1 mm over the R1 tip: a groove that the big ball does not enter</li><li>(m) At the vendor depth (2.0 mm) `live` flags one point and its total time is under 0.2 min</li></ol>
+<ol class="claims"><li>(a) For every max depth d and both variants, no extra-cut stamp and no finish stamp removes more than d + 0.2 mm</li><li>(b) The control finish (no extra cuts) removes more than 2.0 mm somewhere</li><li>(c) At d = 1.0 more than 90 % of the areas of `before` need one extra cut</li><li>(d) The fed length of the `before` extra cuts falls as d rises</li><li>(e) At d = 2.0 the `before` extra cuts are under 1 m</li><li>(f) At every d, `live` has fewer flagged points than `before`</li><li>(g) The control finish has at most 5 stamps over the vendor depth (2.0 mm)</li><li>(h) For every max depth d and both variants, no extra-cut stamp and no finish stamp removes more than d</li><li>(i) Before its repair, `live` has extra-cut stamps over d only at d = 0.5 and d = 0.6, and no finish stamp over d at any d</li><li>(j) The repair of `live` ends in one round or less and adds under 20 mm of cut at every d</li><li>(k) At every d, the total time of `live` is under a third of the total time of `before` (link model C)</li><li>(l) At d = 1.0 more than 80 % of the `live` flagged points lie in the 5 mm rim band of the board</li><li>(n) At d = 1.0 the big ball passed within 1 mm of more than 90 % of the `live` rim points, and at more than 90 % of those its tip stayed more than 1 mm over the R1 tip: a groove that the big ball does not enter</li><li>(o) The `live` flag reads low: where the stock over the cutter surface D is over 1.0 mm, the median stamp layer is under half of D</li><li>(p) The `live` flag is not safe: of the points that only `before` flags at d = 1.0, more than a third have a product depth reading over 1.0 mm together with a width reading over 20 % of the diameter</li><li>(m) At the vendor depth (2.0 mm) `live` flags one point and its total time is under 0.2 min</li></ol>
 
 <h2>4. Choose the max depth: what it costs on this job</h2>
 <p class="warn">The times in this section are the first estimate from the stock map. Section 3b replaces them with the

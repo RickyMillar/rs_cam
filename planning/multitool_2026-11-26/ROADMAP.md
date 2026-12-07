@@ -350,9 +350,9 @@ the runs, areas and links, and cuts a virtual stock in order. Two forms:
 - The rule holds in both forms at every d (no extra cut and no finish stamp over d). `live`
   needs one repair round at d = 0.5 and 0.6 (a lead point with no flag met thick stock; it
   then gets the full count of `before`; 4 and 8 points).
-- The finish alone peaks at a 2.06 mm layer; 391 stamps are over 1.0 mm and ONE is over the
-  vendor depth (2.0 mm). So at "Auto" the R1 tier of this job needs one extra cut at one
-  place. The product's "Critical 2.92 mm" is the contact height; phase A gives the layer.
+- The finish alone peaks at a 2.06 mm STAMP layer; 391 stamps are over 1.0 mm and one is over
+  the vendor depth (2.0 mm). CORRECTED the same day: the stamp layer reads low (next block), so
+  these counts are not the number of deep cuts.
 - At d = 1.0, 85 % of the `live` points lie in a 5 mm band at the rim of the board. This is
   geometry: a narrow groove at the foot of the frame wall. The big ball passed within 1 mm of
   all 330 of these points and its tip stayed 2.1 mm (median) over the R1 tip (claim (n),
@@ -360,26 +360,43 @@ the runs, areas and links, and cuts a virtual stock in order. Two forms:
 - Links: a 0.5 mm lift over cut ground is not always sufficient (up to 1.66 mm more at
   d = 1.0, 3.93 mm at d = 0.5 in `before`); the stage must read the live stock on each link.
   A fed no-lift link between neighbour runs helps little.
-- LEAD DECISION for phase B: build the `live` form. Its price: the stage runs after the op has
-  its final order, and the stage must hold that order (a sentry). The estimate of 4.8 min at
-  d = 1.0 was low for `before`: short runs cost more link time than cut time.
+- The estimate of 4.8 min at d = 1.0 was low for `before`: short runs cost more link time
+  than cut time.
+
+**CORRECTION (2026-12-08, lead): the `live` flag is NOT safe; phase B builds `before`.** The
+lead first chose `live` and told the operator that the R1 tier is not too deep at "Auto". Both
+were wrong. Measured (`prep_points.py sound`, claims (o) and (p), page section 3b):
+- The `live` flag is what ONE stamp removes from one cell. The finish moves are 0.18 mm
+  (median), so a ball that goes forward or sideways into thick stock removes each column in
+  many small steps. Where D (the stock over the cutter surface, before the op) is over 1.0 mm,
+  the stamp layer is 0.36 of D (median). This is the fault that G-VDEPTH removed from the
+  depth gate (the V-bit that read 2.24 mm in 6.4 mm of wood).
+- A side pass in stock of thickness T has a depth of cut of T, whatever its stepover. The
+  vendor depth limits that depth. `live` gives such a pass no extra cut.
+- Of the 8 820 points that only `before` flags at d = 1.0, 3 599 read a product depth over
+  1.0 mm together with a width over 20 % of the diameter. On the finish with no extra cuts,
+  452 samples read a depth over 2.0 mm with that width. The rim groove is 2.6 mm deep at the
+  examined section. So the "Critical 2.92 mm" of the product is not only a skim on walls.
+- `before` uses D: no stamp length, no order. The rule holds by construction. Price on this
+  job: +0.5 min at 2.0 mm ("Auto": 241 points, 11 areas), +10.4 min at 1.0 mm, +84.6 min at
+  0.5 mm (finish 79.4 min).
+- CONSEQUENCE for the phase A field `axial_layer_mm` (5594fccad): it is a per-stamp reading
+  and depends on the stamp length for a ball or a cone. It is not a candidate for the depth
+  gate as it is. The question "which reading does the depth gate use" stays open; D on the
+  stock at the time the cutter arrives is the candidate to examine (not started).
 
 **Phase B plan (lead, 2026-12-08; from the code facts of agent `prep-design-facts`).** These
 points refine page section 3.5; the operator has not seen them yet.
 - PLACE: one stage in `JobPhases::run_stages` (`session/compute.rs`), AFTER the dressups and
-  the boundary clip / entry split, BEFORE `cap_feeds_at_axis_rates`. Reason: Drop Cutter and
-  discrete Scallop let the rapid-order pass reorder the finish, and the `live` rule needs the
-  final order. At this place the finish of "option on" is the toolpath of "option off", move
-  for move; the stage only puts moves before it. GUI, MCP and CLI all go through
-  `run_stages`, so they agree by construction.
-- MEASURE: no new stock query. The stage cuts the final finish on a copy of the prior stock
-  with the simulation kernel and reads `axial_layer_mm` (phase A) per sample: one definition
-  of the layer in the code base. A move with a sample over d gets an extra cut (the same move
-  lifted d). The stage then cuts the level-1 runs alone on a fresh copy and flags again for
-  level 2, and so on until no flag ("peel by simulation"). This is `live` at every level,
-  so it needs fewer cuts than the prototype (which took the count from D before the op). A
-  lead point that meets stock over d is promoted the same way (the "repair" by construction).
-  A descent reads the engaged depth, not the layer (a plunge sample has layer 0).
+  the boundary clip / entry split, BEFORE `cap_feeds_at_axis_rates`. At this place the finish
+  of "option on" is the toolpath of "option off", move for move; the stage only puts moves
+  before it. GUI, MCP and CLI all go through `run_stages`, so they agree by construction.
+- MEASURE (after the correction above): the `before` form. D(p) = the stock over the cutter
+  surface at a path point, on the prior stock. The query exists:
+  `TriDexelStock::max_clearance_tip_z_for_profile` gives the lowest tip Z that clears the
+  stock; D = that Z minus the tip Z of the point. The link code uses the same query. A point
+  with D over d gets n = ceil(D / d) - 1 extra cuts; extra cut k is the point lifted k x d.
+  No simulation runs at generation. A descent onto a run start is at most d deep by the rule.
 - ORDER: areas; in an area all levels top-down; a `RapidOrderBarrier` span at each run start.
   Links through `relink_fragments_reading` with `reorder: false` and the `Snapshot` read (the
   prior stock is never lower than the live stock, so the link height is safe).
@@ -400,11 +417,23 @@ points refine page section 3.5; the operator has not seen them yet.
   prior stock + cutter + d gives the extra cuts) with synthetic sentries; B2 the wiring, the
   setting, Auto, the diagnostics and the surface sentries.
 
-**Phase A IN PROGRESS (2026-12-08):** the layer reading `axial_layer_mm` beside the contact
-height in the simulation samples (kernels `dexel_stock/stamping.rs`, `swept.rs`), with a
-sentry `*_g_layer`; no gate reads it. OPEN RULING: the new f64 field moves the size pin
-`material_per_segment_s1.rs:302` (`SimulationCutSample` 280 to 288 bytes, about 40 MB on
-5.04 M samples). The lead recommends yes; the pin does not change without the operator.
+**Phase A DONE (5594fccad, 2026-12-08):** the reading `axial_layer_mm` beside the contact
+height in the simulation samples (kernels `dexel_stock/stamping.rs`, `swept.rs`), sentry
+`a_skin_on_finished_walls_reads_as_a_thin_layer_g_layer`; no gate reads it. See the
+correction above for its limit. Gates: format, the new sentry, G-VDEPTH, G-FINISHDEPTH, the
+core lib tests (2919 pass; `the_envelope_meets_its_time_budget` fails only under load and
+passes alone), workspace clippy.
+
+**FOUND RED ON MASTER (2026-12-08), not from phase A:**
+- `material_per_segment_s1:300` and `memory_budget_core_b1_b2_b3:44`: a dexel cell is 29
+  bytes, the pins say 28 (G-LIVELINK 226db817b added the `machined` byte). The sample pin at
+  `:302` is 280 against 288 now. The operator approved the three pin changes (2026-12-08).
+- `engagement_denominator_m3:438` ("measured axial DOC 1.05 is not the 0.1 mm skim") and
+  `a_link_through_stock_is_flagged_g_linkplough:413` (pass bar 6.76 mm over the 5.70 mm link
+  peak): both read the depth that G-VDEPTH (73b6142d8) changed to the contact height. The
+  lead examines both and proposes a fix to the operator; not changed yet.
+- Lesson: the focused gates of this campaign did not run these four. Run the folder sentries
+  of `stock/` and `dexel_stock/` after a change to the simulation readings.
 
 Problem: a finishing op (scallop, iso-scallop) has no depth steps; every pass cuts to the
 final surface. Where the incoming stock is thick, a finish pass becomes a side cut at full

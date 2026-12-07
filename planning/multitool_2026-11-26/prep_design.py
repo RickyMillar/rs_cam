@@ -140,7 +140,7 @@ def points_fill(out):
                     f"<td class=n>{b['areas']}</td><td class=n>{l['areas']}</td><td class=n>{b['fed_m']:.2f}</td><td class=n>{l['fed_m']:.2f}</td>"
                     f"<td class='n est'>{e['est_total_min']:.1f}</td><td class=n>{b['time_min']['total_C']:.1f}</td><td class=n><b>{l['time_min']['total_C']:.2f}</b></td>"
                     f"<td class=n>{vc['extra_max_layer_mm']:.2f}</td><td class=n>{vc['finish_max_layer_mm']:.2f}</td></tr>")
-    c, l1 = P['control'], B['1.00']['live']
+    c, l1 = P['control'], B['1.00']['live']; snd = P['live_soundness']
     return {
         '@@P0B_TABLE@@': ''.join(rows),
         '@@P0B_CLAIMS@@': ''.join(f'<li>{html.escape(t)}</li>' for t, _ in claims),
@@ -150,6 +150,9 @@ def points_fill(out):
         '@@P0B_RIM_LIVE@@': f"{100 * l1['rim_share_of_flagged']['5mm']:.0f}",
         '@@P0B_RIM_BEFORE@@': f"{100 * B['1.00']['before']['rim_share_of_flagged']['5mm']:.0f}",
         '@@P0B_RIM_N@@': str(P['rim_probe']['points']), '@@P0B_RIM_STAY@@': f"{P['rim_probe']['tip_stays_over_r1_tip_mm']['p50']:.1f}",
+        '@@SND_RATIO@@': f"{snd['stamp_layer_over_D_where_thick']['p50']:.2f}", '@@SND_ONLY@@': str(snd['only_before']),
+        '@@SND_DEEP@@': str(snd['only_before_deep_and_wide']), '@@SND_AP50@@': f"{snd['only_before_contact_mm']['p50']:.2f}",
+        '@@SND_AE50@@': f"{snd['only_before_width']['p50']:.2f}", '@@SND_VENDOR@@': str(snd['finish_deep_and_wide_over_vendor']),
         '@@P0B_LIFT_BEFORE@@': f"{B['1.00']['before']['in_area_link_extra_lift_max_mm']:.2f}",
         '@@P0B_LIFT_05@@': f"{B['0.50']['before']['in_area_link_extra_lift_max_mm']:.2f}",
     }

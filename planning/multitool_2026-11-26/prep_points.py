@@ -81,6 +81,30 @@ def rim_probe(root, d=1.0, band=RIM_BANDS_MM[0]):
             'points_where_it_stays_over_1mm': int((stay > 1.0).sum())}
 
 
+# ---------------------------------------------------------------- is the `live` flag sound?
+
+def live_soundness(root, D, lay, d=1.0):
+    """Compare three depth measures on the finish points of the R1 tier (the control run, no extra cuts):
+      D    the stock over the cutter surface at the point, on the stock before the op (static; no stamp length in it)
+      lay  the layer of the stamp at the point (what ONE stamp removes from one cell; the `live` flag)
+      ap, ae  the product's readings of the step 0 run: the contact height and the width (fraction of the diameter)
+    A point that only `before` flags (D over d, stamp layer not over d) is safe only if the cut there is in fact
+    shallow or narrow. The product readings say if it is."""
+    S = np.load(os.path.join(root, 'samples', 'base.npz')); names = list(S['intents'])
+    m = (S['tp'] == R1_TIER) & (S['intent'] == names.index('finishing_cut'))
+    ap = np.nan_to_num(S['ap'][m].astype(float)); ae = np.nan_to_num(S['ae'][m].astype(float))
+    assert len(ap) == len(D) == len(lay), (len(ap), len(D), len(lay))
+    live = lay > d; only_before = (D > d) & ~live; deep_wide = (ap > d) & (ae > 0.2); thick = D > d
+    return {'d_mm': d, 'width_over': 0.2, 'live_flagged': int(live.sum()), 'only_before': int(only_before.sum()),
+            'only_before_deep_and_wide': int((only_before & deep_wide).sum()),
+            'only_before_contact_mm': {'p50': float(np.median(ap[only_before])), 'p90': float(np.percentile(ap[only_before], 90))},
+            'only_before_width': {'p50': float(np.median(ae[only_before])), 'p90': float(np.percentile(ae[only_before], 90))},
+            'stamp_layer_over_D_where_thick': {'p10': float(np.percentile(lay[thick] / D[thick], 10)),
+                                               'p50': float(np.median(lay[thick] / D[thick])),
+                                               'p90': float(np.percentile(lay[thick] / D[thick], 90))},
+            'finish_deep_and_wide_over_vendor': int(((ap > 2.0) & (ae > 0.2)).sum()), 'finish_contact_over_vendor': int((ap > 2.0).sum())}
+
+
 # ---------------------------------------------------------------- inputs
 
 def job_facts(root):
@@ -322,7 +346,8 @@ def build(root, out):
                'vs_base_run_abs_diff_mm': {'median': float(np.median(dd)), 'p99': float(np.percentile(dd, 99)), 'max': float(dd.max())},
                'median_tip_to_stock_mm': err}
     print('control:', control)
-    np.save(os.path.join(SCRATCH, 'layers_control.npy'), lay_ctrl[fin])
+    np.save(os.path.join(SCRATCH, 'layers_control.npy'), lay_ctrl[fin]); np.save(os.path.join(SCRATCH, 'D_finish.npy'), Df)
+    sound = live_soundness(root, Df, np.maximum(lay_ctrl[fin], 0))
     del top, ctrl_stock
     lay_ctrl = np.where(fin, lay_ctrl, 0.0)
 
@@ -404,7 +429,7 @@ def build(root, out):
                           'B': 'in-area link as A; hop: lift to 0.5 mm over the highest live stock on the line, traverse at the feed, down',
                           'C': 'as B, but an in-area link whose ends are within 1.5 x the effective stepover is one fed straight move with '
                                'no lift, when that line meets no live stock over d (else model A for that link); the move is not stamped'}},
-            'D': Dstat, 'control': control, 'by_depth': res, 'estimate': est, 'rim_probe': rim_probe(root),
+            'D': Dstat, 'control': control, 'by_depth': res, 'estimate': est, 'rim_probe': rim_probe(root), 'live_soundness': sound,
             'run': {'seconds': time.time() - t0, 'peak_rss_mb': peak_mb}}
     json.dump(outj, open(os.path.join(out, 'points.json'), 'w'), indent=1)
     print('wrote', os.path.join(out, 'points.json'))
@@ -632,6 +657,12 @@ def check(out):
          'those its tip stayed more than 1 mm over the R1 tip: a groove that the big ball does not enter',
          P['rim_probe']['big_ball_passed'] > 0.9 * P['rim_probe']['points']
          and P['rim_probe']['points_where_it_stays_over_1mm'] > 0.9 * P['rim_probe']['big_ball_passed']),
+        ('(o) The `live` flag reads low: where the stock over the cutter surface D is over 1.0 mm, the median stamp layer is '
+         'under half of D',
+         P['live_soundness']['stamp_layer_over_D_where_thick']['p50'] < 0.5),
+        ('(p) The `live` flag is not safe: of the points that only `before` flags at d = 1.0, more than a third have a product '
+         'depth reading over 1.0 mm together with a width reading over 20 % of the diameter',
+         P['live_soundness']['only_before_deep_and_wide'] > P['live_soundness']['only_before'] / 3),
         ('(m) At the vendor depth (2.0 mm) `live` flags one point and its total time is under 0.2 min',
          B['2.00']['live']['flagged_points'] == 1 and B['2.00']['live']['time_min']['total_C'] < 0.2),
     ]
@@ -645,6 +676,11 @@ def check(out):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'build': build(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == 'sound':                     # add the soundness record to an existing points.json (no full build)
+        f = os.path.join(sys.argv[3], 'points.json'); P = json.load(open(f))
+        P['live_soundness'] = live_soundness(sys.argv[2], np.load(os.path.join(SCRATCH, 'D_finish.npy')),
+                                             np.maximum(np.load(os.path.join(SCRATCH, 'layers_control.npy')), 0))
+        json.dump(P, open(f, 'w'), indent=1); print(json.dumps(P['live_soundness'], indent=1))
     elif sys.argv[1] == 'rim':                       # add the rim probe to an existing points.json (no full build)
         f = os.path.join(sys.argv[3], 'points.json'); P = json.load(open(f)); P['rim_probe'] = rim_probe(sys.argv[2])
         json.dump(P, open(f, 'w'), indent=1); print(json.dumps(P['rim_probe'], indent=1))
