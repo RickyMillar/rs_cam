@@ -47,8 +47,9 @@ use rs_cam_core::toolpath::{MoveIntent, MoveType};
 
 use crate::command::apply_command;
 use crate::project::{
-    FeedModulationUsed, PlanWalkOptions, ReportOptions, ReportRow, ResolutionUsed,
-    prepare_project_session, report_session, run_generation_plan_under, skip_ids_with_setup_filter,
+    BlockedEntry, FeedModulationUsed, GenerationErrorEntry, PlanWalkOptions, ReportOptions,
+    ReportRow, ResolutionUsed, prepare_project_session, report_session, run_generation_plan_under,
+    skip_ids_with_setup_filter,
 };
 
 /// The arguments of one `variants` run.
@@ -118,6 +119,10 @@ pub(crate) fn parse_variant_flag(token: &str) -> Result<(String, PathBuf), Strin
 #[serde(rename_all = "snake_case", tag = "status")]
 enum VariantStatus {
     Ok,
+    /// G-FAILEDOP: the variant ran to the report, and at least one enabled
+    /// tail operation did not generate. The record lists each one under
+    /// `generation_errors` or `awaiting_prior_stock`.
+    Incomplete,
     /// The variant file is not the base with another tail, or a session
     /// command could not make the tail. Nothing ran.
     Refused {
@@ -174,6 +179,14 @@ struct VariantRecord {
     sim_memo_lookups: u64,
     sim_memo_hits: u64,
     tail: Vec<TailRow>,
+    /// G-FAILEDOP: the tail operations whose generation failed, each with
+    /// the core error text (the rows of `summary.json`
+    /// `generation_errors`). They have no `tail` row.
+    generation_errors: Vec<GenerationErrorEntry>,
+    /// The tail operations that did not generate because an upstream
+    /// simulated stock was missing, each with its blocking id (the rows of
+    /// `summary.json` `awaiting_prior_stock`). They have no `tail` row.
+    awaiting_prior_stock: Vec<BlockedEntry>,
     output_dir: String,
 }
 
@@ -955,6 +968,8 @@ fn run_variant(shared: &Shared<'_>, name: &str, project: &Path) -> VariantRecord
         sim_memo_lookups: 0,
         sim_memo_hits: 0,
         tail: Vec::new(),
+        generation_errors: Vec::new(),
+        awaiting_prior_stock: Vec::new(),
         output_dir: out_dir.display().to_string(),
     };
     let outcome = variant_steps(shared, name, project, &out_dir, &mut record);
@@ -1075,6 +1090,27 @@ fn variant_steps(
     record.simulations = walk.simulations;
     record.sim_memo_lookups = walk.sim_memo.lookups;
     record.sim_memo_hits = walk.sim_memo.hits;
+    // G-FAILEDOP: the tail operations that did not generate. The walk
+    // generates no operation outside the tail, so the filter keeps all.
+    let tail_ids: Vec<ToolpathId> = setup_ids(&session, shared.setup_index)
+        .into_iter()
+        .skip(prefix_len)
+        .collect();
+    record.generation_errors = walk
+        .failed
+        .iter()
+        .filter(|entry| tail_ids.contains(&entry.toolpath_id))
+        .cloned()
+        .collect();
+    record.awaiting_prior_stock = walk
+        .blocked
+        .iter()
+        .filter(|entry| tail_ids.contains(&entry.toolpath_id))
+        .cloned()
+        .collect();
+    if !record.generation_errors.is_empty() || !record.awaiting_prior_stock.is_empty() {
+        record.status = VariantStatus::Incomplete;
+    }
 
     // 4. The report of `project`, in the folder of the variant.
     let report_started = Instant::now();
@@ -1099,10 +1135,6 @@ fn variant_steps(
     if args.deviations {
         write_deviations(&session, shared.setup_index, out_dir)?;
     }
-    let tail_ids: Vec<ToolpathId> = setup_ids(&session, shared.setup_index)
-        .into_iter()
-        .skip(prefix_len)
-        .collect();
     record.tail = rows
         .into_iter()
         .filter(|row| tail_ids.contains(&row.id))
@@ -1160,6 +1192,11 @@ fn print_table(file: &VariantsFile) {
     for variant in &file.variants {
         let status = match &variant.status {
             VariantStatus::Ok => "ok".to_owned(),
+            VariantStatus::Incomplete => format!(
+                "INCOMPLETE: {} tail operations failed, {} wait on prior stock",
+                variant.generation_errors.len(),
+                variant.awaiting_prior_stock.len()
+            ),
             VariantStatus::Refused { reason } => format!("REFUSED: {reason}"),
             VariantStatus::Failed { error } => format!("FAILED: {error}"),
         };
@@ -1188,6 +1225,25 @@ fn print_table(file: &VariantsFile) {
                 tail.row.rapid_distance_mm,
                 tail.retract_moves,
                 tail.rapid_lifts,
+            );
+        }
+        for failed in &variant.generation_errors {
+            eprintln!(
+                "  #{} {}: generation FAILED: {}",
+                failed.toolpath_id.raw(),
+                failed.name,
+                failed.error
+            );
+        }
+        for waiting in &variant.awaiting_prior_stock {
+            eprintln!(
+                "  #{} {}: NOT GENERATED, waits on #{}",
+                waiting.toolpath_id.raw(),
+                waiting.name,
+                waiting
+                    .block
+                    .blocking_toolpath_id
+                    .map_or_else(|| "?".to_owned(), |id| id.raw().to_string())
             );
         }
     }
@@ -1350,10 +1406,12 @@ pub(crate) fn run_variants_command(args: &VariantsArgs) -> Result<()> {
     info!(path = %path.display(), "Wrote the variants record");
     print_table(&file);
 
+    // An `incomplete` variant ran to the end, so it does not end the
+    // command with an error; `variants.json` and the table name it.
     let not_ok = file
         .variants
         .iter()
-        .filter(|v| !matches!(v.status, VariantStatus::Ok))
+        .filter(|v| !matches!(v.status, VariantStatus::Ok | VariantStatus::Incomplete))
         .count();
     anyhow::ensure!(
         not_ok == 0 && file.variants.len() == args.variants.len(),

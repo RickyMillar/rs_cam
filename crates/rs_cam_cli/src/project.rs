@@ -264,13 +264,31 @@ struct ToolpathSummaryEntry {
 /// appeared NOWHERE in `summary.json` — the core builds a diagnostic only for
 /// an operation that has a result, and both per-toolpath loops skip the same
 /// set. An absent row cannot say "waiting".
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct BlockedEntry {
-    toolpath_id: rs_cam_core::ToolpathId,
-    toolpath_index: usize,
-    name: String,
+    pub toolpath_id: rs_cam_core::ToolpathId,
+    pub toolpath_index: usize,
+    pub name: String,
     #[serde(flatten)]
-    block: AwaitingPriorStock,
+    pub block: AwaitingPriorStock,
+}
+
+/// One enabled operation whose generation failed in a walk, and that does
+/// not wait on upstream stock (G-FAILEDOP).
+///
+/// The core builds no diagnostic for an operation with no result, so
+/// `per_toolpath` holds no row for it. This row keeps the failure on
+/// record: a missing row is absent evidence, not a clean verdict.
+/// `summary.json` writes it under `generation_errors`; `variants.json`
+/// writes it under `generation_errors` of each variant.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct GenerationErrorEntry {
+    pub toolpath_id: rs_cam_core::ToolpathId,
+    pub toolpath_index: usize,
+    pub name: String,
+    /// The `Display` text of the core `SessionError`. MCP `generate_all`
+    /// gives the same text in `errors[].message`.
+    pub error: String,
 }
 
 /// Was this generation failure a WAIT on upstream simulated stock, or a fault?
@@ -482,6 +500,10 @@ pub(crate) struct PlanWalk {
     /// Operations that never generated because an upstream simulated stock
     /// was missing. An EMPTY list means none were blocked.
     pub blocked: Vec<BlockedEntry>,
+    /// Operations whose generation failed for a reason that is not a
+    /// wait on upstream stock (G-FAILEDOP). An EMPTY list means none
+    /// failed.
+    pub failed: Vec<GenerationErrorEntry>,
     /// The number of operations the walk generated (refused runs included).
     pub generated: usize,
     /// The number of Generate steps the walk did not run because the
@@ -587,6 +609,7 @@ pub(crate) fn run_generation_plan_under(
     let mut sim_cache = rs_cam_core::compute::sim_prefix::SimPrefixCache::new();
     let mut simulations = 0usize;
     let mut blocked: Vec<BlockedEntry> = Vec::new();
+    let mut failed: Vec<GenerationErrorEntry> = Vec::new();
     let mut generated = 0usize;
     let mut already_current = 0usize;
     let mut generate_s = 0.0_f64;
@@ -666,7 +689,18 @@ pub(crate) fn run_generation_plan_under(
                             );
                             blocked.push(entry);
                         }
-                        None => warn!(index, error = %error, "toolpath generation failed"),
+                        None => {
+                            warn!(index, error = %error, "toolpath generation failed");
+                            failed.push(GenerationErrorEntry {
+                                toolpath_id: toolpath,
+                                toolpath_index: index,
+                                name: session.find_toolpath_config_by_id(toolpath).map_or_else(
+                                    || format!("toolpath {index}"),
+                                    |(_, tc)| tc.name.clone(),
+                                ),
+                                error: error.to_string(),
+                            });
+                        }
                     }
                 }
             }
@@ -700,6 +734,7 @@ pub(crate) fn run_generation_plan_under(
         steps = steps.len(),
         simulations,
         blocked = blocked.len(),
+        failed = failed.len(),
         "generation plan finished"
     );
     debug!(
@@ -719,6 +754,7 @@ pub(crate) fn run_generation_plan_under(
         feed_modulation,
         simulations,
         blocked,
+        failed,
         generated,
         already_current,
         generate_s,
@@ -774,6 +810,10 @@ struct ProjectSummary {
     /// W5 item (f): operations that never generated because an upstream
     /// simulated stock was missing. An EMPTY list means none were blocked.
     awaiting_prior_stock: Vec<BlockedEntry>,
+    /// G-FAILEDOP: the enabled operations whose generation failed, each
+    /// with the core error text. They have no `per_toolpath` row. An EMPTY
+    /// list means no generation failed.
+    generation_errors: Vec<GenerationErrorEntry>,
     /// G-RESTRES: the ONE cell every simulation of the run used, its mode,
     /// and whether it is the project file's value or `--resolution`.
     simulation_resolution: ResolutionUsed,
@@ -1277,6 +1317,7 @@ pub(crate) fn report_session(
     let feed_modulation_used = walk.feed_modulation;
     let adaptive_feed_modulation = feed_modulation_used.state.mode().is_some();
     let blocked = walk.blocked;
+    let generation_errors = walk.failed;
     let cancel = AtomicBool::new(false);
 
     // 5. Run collision checks per toolpath and collect results
@@ -1462,8 +1503,29 @@ pub(crate) fn report_session(
         let time = rs_cam_core::session::toolpath_cycle_time(trace, id, 0.0, 0.0);
         time.basis.map(|basis| (time.seconds, basis.qualifier()))
     };
-    let rows: Vec<ReportRow> = diag
-        .per_toolpath
+    // The run order of the session: the setup order, then the toolpath
+    // order of each setup (`toolpath_indices`). `generation_plan::plan`
+    // and the G-code export use this order. The core diagnostics hold the
+    // order of the stored toolpath list, where `AddToolpath` puts a new
+    // operation at the end and `ReorderToolpath` changes only the setup
+    // order. A row with no setup goes last.
+    let run_position: std::collections::HashMap<rs_cam_core::ToolpathId, usize> = session
+        .list_setups()
+        .iter()
+        .flat_map(|setup| setup.toolpath_indices().iter())
+        .filter_map(|&index| session.toolpath_config_at(index).map(|tc| tc.id))
+        .enumerate()
+        .map(|(position, id)| (id, position))
+        .collect();
+    let mut in_run_order: Vec<&rs_cam_core::session::ToolpathDiagnostic> =
+        diag.per_toolpath.iter().collect();
+    in_run_order.sort_by_key(|d| {
+        run_position
+            .get(&d.toolpath_id)
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    let rows: Vec<ReportRow> = in_run_order
         .iter()
         .map(|d| ReportRow {
             id: d.toolpath_id,
@@ -1477,8 +1539,7 @@ pub(crate) fn report_session(
         })
         .collect();
 
-    let per_toolpath: Vec<ToolpathSummaryEntry> = diag
-        .per_toolpath
+    let per_toolpath: Vec<ToolpathSummaryEntry> = in_run_order
         .iter()
         .map(|d| {
             // Three states, not two. A failed check is neither clear nor
@@ -1642,6 +1703,7 @@ pub(crate) fn report_session(
         rapid_collision_count: diag.rapid_collision_count,
         default_findings,
         awaiting_prior_stock: blocked,
+        generation_errors,
         simulation_resolution: resolution_used,
         per_toolpath,
         verdict,
@@ -1751,6 +1813,15 @@ pub(crate) fn report_session(
             if let Some(warning) = entry.emitted_feeds_warning.as_ref() {
                 eprintln!("      WARNING {warning}");
             }
+        }
+        // G-FAILEDOP: an operation that did not generate has no row above.
+        for failed in &project_summary.generation_errors {
+            eprintln!(
+                "  [!] #{} {} — generation FAILED: {}",
+                failed.toolpath_id.raw(),
+                failed.name,
+                failed.error
+            );
         }
         eprintln!("Adaptive feed modulation: {modulation_state}");
         // F113: the exhaustive match gives the mark of each arm, the same

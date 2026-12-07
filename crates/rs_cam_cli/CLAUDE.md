@@ -22,7 +22,11 @@ parameter-sweep entry points. Read root `CLAUDE.md` first and
   `the_cli_export_writes_the_run_book_runbook`.
 - Treat a missing diagnostic row as absent evidence, not a clean verdict.
   A blocked operation is LISTED in `summary.json` under
-  `awaiting_prior_stock`, never left absent.
+  `awaiting_prior_stock`, never left absent. G-FAILEDOP: an operation whose
+  generation fails for another reason is LISTED under `generation_errors`
+  (id, index, name, core error text), and `--summary` prints it.
+  `per_toolpath` and the report rows come in the run order (setup order,
+  then `toolpath_indices`), not in the order of the stored list.
 - Generation order is core's: walk `session::generation_plan::plan`. Do not
   hold a CLI ladder or a cap.
 - The simulation cell size is the project file's stored value
@@ -77,7 +81,7 @@ parameter-sweep entry points. Read root `CLAUDE.md` first and
   `cargo run -p rs_cam_cli -- sweep job.toml --param X --values "..." --output-dir out/`.
 - `variants --base <p> --setup <s> --keep-through <id> --variant <name>=<p> ..` (`variants.rs`): the prefix generates
   ONCE, each variant runs on a CLONE, the tail changes through session commands only (a new id must be the next free
-  id), and the walk and report are those of `project` (parity). G-DEVMODEL: `--deviations` compares with the ONE mesh model that the simulated toolpaths of the setup name (never the first mesh of the project); none or more than one writes `written: false` with the reason. Sentries: `--test variants_share_one_prefix`, `--bin rs_cam_cli variants`; core `--test checkpoint_deviations_use_the_stated_model_g_devmodel`.
+  id), and the walk and report are those of `project` (parity). G-DEVMODEL: `--deviations` compares with the ONE mesh model that the simulated toolpaths of the setup name (never the first mesh of the project); none or more than one writes `written: false` with the reason. G-FAILEDOP: a variant with a tail operation that did not generate has `status: incomplete` and lists it under `generation_errors` or `awaiting_prior_stock`; `incomplete` does not end the command with an error (`refused` and `failed` do). Sentries: `--test variants_share_one_prefix`, `--test a_failed_operation_is_listed_not_dropped_g_failedop`, `--bin rs_cam_cli variants`; core `--test checkpoint_deviations_use_the_stated_model_g_devmodel`.
 - Sweep mechanics/fingerprints are implemented in core; keep CLI output and
   core fingerprints aligned. See `toolpath_stress_test/agents/` for existing
   analysis tooling.
