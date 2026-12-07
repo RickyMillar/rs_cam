@@ -34,6 +34,7 @@
 mod band;
 mod band_batch;
 mod cut_direction;
+mod layer_query;
 mod playback;
 mod sample_coalesce;
 mod simulation;
@@ -44,6 +45,7 @@ mod tile_mip;
 mod whole_path;
 
 pub use cut_direction::StockCutDirection;
+pub use layer_query::unread_rim_mm;
 pub use playback::{PlaybackDispatch, PlaybackDispatchStats};
 pub use simulation::{
     ChipThicknessStats, chip_thickness_stats, effective_chip_thickness_mm, peak_chip_thickness_mm,

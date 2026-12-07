@@ -17,6 +17,7 @@ pub(crate) mod composed;
 pub mod conformal_spiral;
 pub mod crease_paths;
 pub mod crest_lines;
+pub mod depth_steps;
 #[cfg(feature = "research")]
 pub mod direction_field;
 pub mod finish_planner;

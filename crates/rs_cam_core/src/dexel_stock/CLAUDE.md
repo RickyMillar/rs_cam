@@ -10,7 +10,7 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry point:
 - `band.rs`, `band_batch.rs`, `tile_mip.rs` — row bands, the ONE batch
   dispatcher, the coarse mip. `cut_direction.rs` — `StockCutDirection`.
 - `whole_path.rs`, `playback.rs` — each route's caps, job shape and serial tail.
-- `sample_coalesce.rs` — the trace sample step (G-SIMMEM). `stock_edit.rs` — S3 scans.
+- `sample_coalesce.rs` — the trace sample step (G-SIMMEM). `stock_edit.rs` — S3 scans. `layer_query.rs` — G-MAXDEPTH `standing_layer_mm`: read-only, the stamp's `pre_fresh` over full-coverage cells only.
 
 ## Invariants
 
