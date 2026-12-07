@@ -244,6 +244,16 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
      8. The vendor depth of the R1 is 2.0 mm; the thickest layer is 2.40 mm (17 979 cells of
         1.86 million are over 1.0 mm). The prototype's 0.5 mm step is far below the vendor
         row; a product rule (section 5: step from the vendor row) needs fewer levels.
+   - **Shown in the GUI (2026-12-08 morning, GUI from b1eaf66a6).** The GUI holds the prep A job
+     (`$R/jobs/prep_a.toml`, R = `~/.cache/rs_cam_mt/prep`): 25 ops generated, simulated at
+     0.2 mm, collisions 0. The GUI and the CLI agree: the R1 tier depth row is 2.92 mm
+     "exceeds" (same sample); level 1 reads 1.74 mm and level 2 reads 1.97 mm (within 2.00);
+     level 3 (leave 0.5 mm) reads 2.46 mm "exceeds", so the chip says "exceeds 7/25" (the
+     review job: 6/22). A level has the contact-height reading of the finish, less its lift.
+     Pictures (looked at): `$R/gui/prepA_before_r1_close.png` shows the 0.5 mm terraces of the
+     levels on each slope before the R1 tier; `prepA_final_close.png` shows the same place
+     smooth after it; `prepA_stock_before_r1_top.png` is the full board. The review job
+     pictures of step 2 are in `~/.cache/rs_cam_mt/step2/`.
    - Found on the way (not fixed): `summary.json` `per_toolpath` of a `variants` run lists the
      new ops last, not in run order (the cut file order is right); a variant with a failed op
      reports `status: ok`; `cavalier_contours panicked tidying a ring` (caught, one warning).
@@ -387,3 +397,8 @@ S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-
 - The GUI exits when a build replaces its binary; the saved project survives.
 - MCP clients cache tool schemas: a changed tool description shows only after a reconnect.
 - `cp` is aliased to `cp -i`: use `\cp -f`. zsh does not word-split `$VAR`.
+- No cargo job while the GUI generates or simulates a large job. On 2026-12-08 00:36
+  `systemd-oomd` killed the tmux scope (session, agent, GUI) on memory pressure: the GUI
+  generated the prep A job (11.7 GB) and an agent started one `cargo build -p rs_cam_cli`.
+  `/tmp` is a tmpfs that holds about 17 GB of RAM, and other sessions build too. Put the jobs
+  in sequence. An agent that works during a GUI run writes code only; the lead runs the gates.
