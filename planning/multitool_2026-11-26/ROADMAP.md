@@ -430,8 +430,21 @@ passes alone), workspace clippy.
   `:302` is 280 against 288 now. The operator approved the three pin changes (2026-12-08).
 - `engagement_denominator_m3:438` ("measured axial DOC 1.05 is not the 0.1 mm skim") and
   `a_link_through_stock_is_flagged_g_linkplough:413` (pass bar 6.76 mm over the 5.70 mm link
-  peak): both read the depth that G-VDEPTH (73b6142d8) changed to the contact height. The
-  lead examines both and proposes a fix to the operator; not changed yet.
+  peak): both read the depth that G-VDEPTH (73b6142d8) changed to the contact height. Not
+  changed yet. Examined (read only, 2026-12-08): G-VDEPTH changed the input of more than the
+  depth gate. (1) The radial fraction denominator in `StampPartial::finish`
+  (`cutter.engagement_radius_mm(engaged_depth_mm)`) was defined by M3 on the per-cell
+  penetration (a 0.10 mm skim gives 0.87 mm); it now gets the contact height (1.05 mm).
+  (2) The three "bite" rules of `stock/sim_triage.rs` (standing material, entry load, link
+  cut) read `axial_engagement_mm` as what a pass removes; their bars (3 x the own median
+  bite) now come from contact heights, so the link rule is silent where its control expects
+  it to fire. PROPOSAL for the operator: give these consumers the per-cell reading back
+  (`axial_layer_mm` / `StampPartial::layer_mm`, which is the reading they were calibrated
+  on); the vendor depth gate keeps the contact height. First a trial by one implementer:
+  the two sentries, then the FM1 diff (FM1 moved with G-VDEPTH and was not re-blessed; the
+  trial shows if it moves back). This makes a gate read the new field, so it needs the
+  operator's yes.
+- DONE (62773ce71): the three size pins (cell 29, sample 288), approved by the operator.
 - Lesson: the focused gates of this campaign did not run these four. Run the folder sentries
   of `stock/` and `dexel_stock/` after a change to the simulation readings.
 
