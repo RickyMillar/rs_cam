@@ -66,6 +66,16 @@ before the finish (section 4, P1).
   stays clean (section 5).
 - 2026-12-07: the Unified Finish op's scallop band uses the iso-scallop rings (never refuses,
   never leaves stock); the RingLimit refusal stays for a plain Scallop op with iso_field off.
+- 2026-12-08 (after step 0 in the GUI): finish preparation is an OPTION ON EVERY 3D FINISHING
+  OP, not a separate op and not three lifted copies. The op has a "max depth" of cut and
+  makes as many cuts as the stock needs to get down ("the multi tool finish could even be a
+  3r with 2 steps and a 1r with 4 steps"). It is "not a simple offset like some software":
+  it clears only the places that need it, from the stock that is there. The cuts are linked
+  "by area instead of by layer": all levels of one place, then the next place.
+- 2026-12-08: the finish-depth check should read "what is there at the time of the cut" (the
+  operator asked for the most logical reading). Lead recommendation: the layer removed per
+  cell, beside the contact height; a gate changes only after a measurement on two reliefs.
+- 2026-12-08: gates and tests run in batches, not after each small change.
 - Pencil R0.5 rest finish: dropped for now (no visible gain; see FINDINGS night 2).
 
 ## 3. Committed work (master, not pushed)
@@ -296,6 +306,22 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
 15. DONE 2026-12-07: the a500 machine profile is in the repo (section 6).
 
 ## 5. Design sketch: finish preparation (operator, 2026-12-07)
+
+**DESIGN FOR APPROVAL (2026-12-08): `prep_design/index.html`** ("Max depth of cut for 3D finishing
+ops"). It follows the operator ruling of 2026-12-08 (section 2) and REPLACES the shape of the
+sketch below (a separate derived op with lifted copies on region boundaries). In short: one
+option on every 3D finishing op; for each point of the finish path the op measures the layer on
+the stock before the op, and cuts the same point higher first where the layer is over the max
+depth; all cuts of one area run before the next area; links through `finish/surface_link.rs`;
+the finish path does not change. The numbers behind it (`prep_design.py build / check / page`,
+12 claims): the three lifted copies of step 0 removed 1.57 cm3 from 8 % of the cells in 133 min;
+the layer is over 1.0 mm on 0.97 % of the R1 territory (224 regions, 221 of them need one extra
+cut; estimate 4.8 min) and over the vendor depth 2.0 mm on 4 mm2 (3 regions). Six decisions wait
+for the operator (page section 5): the default (off at first), what "Auto" means (the vendor
+depth), fresh-stock ops, the depth-check reading (add the per-cell layer beside the contact
+height; G-VDEPTH stays), Project Curve, the name. NOT APPROVED YET; no product code exists.
+Next step when approved: phase 0b, an offline Python prototype of the per-point rule on the
+files of the step 0 run (real runs, areas, lifts and time in place of the estimate).
 
 Problem: a finishing op (scallop, iso-scallop) has no depth steps; every pass cuts to the
 final surface. Where the incoming stock is thick, a finish pass becomes a side cut at full

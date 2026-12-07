@@ -1,0 +1,238 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Max depth of cut for 3D finishing ops: design for approval</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;max-width:1180px;margin:2em auto;padding:0 1em;color:#222}
+h1{margin-bottom:.2em}h2{margin-top:2.2em;border-bottom:1px solid #ccc;padding-bottom:.2em}h3{margin-top:1.4em}
+table{border-collapse:collapse;margin:.8em 0}td,th{border:1px solid #bbb;padding:4px 9px;text-align:left;vertical-align:top}
+td.n,th.n{text-align:right}code{background:#f2f2f2;padding:0 3px;border-radius:3px;font-size:13px}
+.warn{background:#fff4d6;border-left:5px solid #e0a100;padding:.6em 1em}.ask{background:#e8f1ff;border-left:5px solid #2f6fd0;padding:.6em 1em;margin:.8em 0}
+.rec{color:#197a19;font-weight:600}.est{color:#a04a00}
+#explorer{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:1.2em;align-items:start}
+#explorer img{max-width:100%;border:1px solid #ccc}#pick button{font:inherit;padding:4px 10px;margin:0 4px 4px 0;border:1px solid #888;background:#fff;border-radius:4px;cursor:pointer}
+#pick button.on{background:#2f6fd0;color:#fff;border-color:#2f6fd0}#nums td:first-child{color:#555}
+ol.claims li::marker{content:"PASS  ";color:#197a19;font-weight:bold}ol.claims{padding-left:4em}
+svg text{font:12px system-ui,sans-serif}
+</style>
+<h1>Max depth of cut for 3D finishing ops</h1>
+<p>Design for the operator's approval. 2026-12-08. No product code exists for this design.</p>
+<p class="warn">CAUTION: nothing on this page ran on the machine. The times marked <span class="est">estimate</span> come from
+measured rates of the step 0 run; no path of the new form exists yet.</p>
+
+<h2>1. The ruling this design follows</h2>
+<p>Operator, 2026-12-08, after step 0 in the GUI:</p>
+<ul>
+<li>The feature is an option on every 3D finishing op, not a separate op.</li>
+<li>The op has a "max depth" of cut. It makes as many cuts as the stock needs to get down.</li>
+<li>It is "not a simple offset like some software". It clears only the places that need it.</li>
+<li>The cuts are linked "by area instead of by layer".</li>
+<li>The planner can then give each tier its own value ("a 3r with 2 steps and a 1r with 4 steps").</li>
+</ul>
+
+<h2>2. What step 0 showed</h2>
+<p>Step 0 put three lifted copies of the R1 finish before the finish (prep A). Job: the review job, setup "3 Front",
+R1 territory @@TERR@@ cm2.</p>
+<ul>
+<li>The idea works on the stock: the thickest layer that the final finish removes falls from @@MAX_LAYER@@ mm to 0.50 mm.</li>
+<li>The form is wasteful: @@PREP_A_MIN@@ min and @@PREP_A_LIFTS@@ lifts to remove @@PREP_A_VOL@@ cm3 from @@PREP_A_CELLS@@ % of the cells.
+The unprepared finish removes @@FIN_VOL@@ cm3 in @@FIN_MIN@@ min.</li>
+<li>The leave-0.5 copy feeds @@L3_FED@@ m of the @@FIN_FED@@ m finish path. It is almost a second finish pass.</li>
+<li>The stock after the big ball is thin almost everywhere: the median layer is @@MEDIAN_LAYER@@ mm.</li>
+<li>The depth row of the product reads @@DEPTH_ROW@@ mm with and without preparation. It reads the height of the contact, and
+the finished walls of a narrow valley set that height (section 6).</li>
+</ul>
+<ol class="claims">@@CLAIMS@@</ol>
+<p>The script <code>prep_design.py check</code> asserts each line above against <code>design.json</code>.</p>
+
+<h2>3. The design</h2>
+<h3>3.1 The rule</h3>
+<p><b>At every point of the finish path, the cutter never removes a layer thicker than the max depth d.</b>
+Where the stock is thicker, the op cuts the same point higher first.</p>
+<svg viewBox="0 0 760 270" width="760" height="270" role="img" aria-label="Schematic cross-section of a valley with two extra cuts">
+<rect width="760" height="270" fill="#fafafa" stroke="#ddd"/>
+<path d="M20,120 L150,120 L270,230 L390,120 L520,120 L520,255 L20,255 Z" fill="#d9b38c"/>
+<path d="M20,108 L150,108 L270,150 L390,108 L520,108 L520,120 L390,120 L270,230 L150,120 L20,120 Z" fill="#f3e3cf"/>
+<path d="M20,108 L150,108 L270,150 L390,108 L520,108" fill="none" stroke="#8a5a2b" stroke-width="1.5" stroke-dasharray="5 4"/>
+<path d="M181.8,119.1 L270,200 L358.2,119.1" fill="none" stroke="#ff7f0e" stroke-width="3"/>
+<path d="M234.7,137.6 L270,170 L305.3,137.6" fill="none" stroke="#d62728" stroke-width="3"/>
+<path d="M20,120 L150,120 L270,230 L390,120 L520,120" fill="none" stroke="#1f77b4" stroke-width="3"/>
+<text x="26" y="98">thin layer: no extra cut</text>
+<text x="400" y="98">thin layer: no extra cut</text>
+<text x="238" y="72">thick layer in the valley</text>
+<line x1="270" y1="78" x2="270" y2="146" stroke="#555" stroke-dasharray="2 3"/>
+<line x1="545" y1="60" x2="585" y2="60" stroke="#8a5a2b" stroke-width="1.5" stroke-dasharray="5 4"/><text x="593" y="64">stock before the op</text>
+<line x1="545" y1="92" x2="585" y2="92" stroke="#d62728" stroke-width="3"/><text x="593" y="90">extra cut 2 (first):</text><text x="593" y="105">the path lifted 2 d</text>
+<line x1="545" y1="134" x2="585" y2="134" stroke="#ff7f0e" stroke-width="3"/><text x="593" y="132">extra cut 1:</text><text x="593" y="147">the path lifted 1 d</text>
+<line x1="545" y1="176" x2="585" y2="176" stroke="#1f77b4" stroke-width="3"/><text x="593" y="174">the finish path of today,</text><text x="593" y="189">not changed (last)</text>
+<text x="26" y="248">Each extra cut exists only where stock stands above it.</text>
+</svg>
+<p>Schematic, not to scale. Every cut removes d or less. All cuts of this valley run before the op moves to the next place.</p>
+<h3>3.2 How the op finds the places (no grid limit, no region polygons)</h3>
+<ol>
+<li>The op generates its finish path as today.</li>
+<li>For each point p of that path it measures the layer D(p) on the stock that is there before the op: the largest
+height of stock over the cutter surface, over the cells under the cutter. This is the reading of the simulation,
+taken before the cut. The cost is small (about one million points times about 100 cells for the R1 tier).</li>
+<li>A point with D(p) over d gets n(p) = ceil(D(p) / d) - 1 extra cuts. Extra cut k is the same point lifted k x d.
+Every stock-to-leave in this code base is a lift along Z (code fact 1), so a lifted copy of the path is the pattern
+of the op itself.</li>
+<li>Consecutive points with the same extra cut are one run. Each run gets a short lead at both ends, where the lifted
+cutter is in air, so the cutter enters from cut ground.</li>
+</ol>
+<p>Why this holds: at extra cut k the cells under the cutter are at most (k + 1) x d over the cutter surface, because
+cut k + 1 was at this same point, or the stock was never thicker. So no cut removes more than d. The proof does not
+depend on the order of the other points.</p>
+<h3>3.3 The order: by area</h3>
+<ol>
+<li>Runs that are near to each other (within one stepover plus the tool diameter) are one area.</li>
+<li>For each area: all runs of the highest cut, then the next cut down, to cut 1. Within one cut the runs keep the
+order of the finish path.</li>
+<li>Then the next area, nearest first. A rapid-order barrier between areas stops a later stage from mixing them
+(the Layered runner does the same for <code>RegionOrdering::ByArea</code>).</li>
+<li>Then the finish path of today. Its moves are identical to the moves of the op with the option off.</li>
+</ol>
+<h3>3.4 The links: the shared link code</h3>
+<ul>
+<li>All links between runs go through <code>finish/surface_link.rs</code> (<code>relink_fragments_reading</code>, the 0.5 mm lift
+over machined ground). No new link rule.</li>
+<li>The link code reads stock through <code>LinkStockRead</code>. The depth-step stage gives it a live height map: the stock
+before the op, lowered by each run that the stage has emitted. So a link at cut k sees what cut k + 1 removed.</li>
+<li>A hop between two areas uses the same kernel. It lifts to the safe plane only when that is faster.</li>
+</ul>
+<h3>3.5 Where it lives</h3>
+<ul>
+<li>One generic stage in <code>compute/execute</code>, after the op has its path and before the dressups. It needs the path,
+the cutter and the prior stock. It does not call the generator of the op again.</li>
+<li>It applies to nine of the ten 3D finishing rows of the registry: Drop Cutter, Pencil, Scallop, Unified Finish, Steep and
+Shallow, Ramp, Spiral, Radial, Horizontal. The tenth row, Project Curve, is open (decision 5). Waterline (semi-finish) can follow.</li>
+<li>The setting is one field on each finishing config, with the <code>OpParams</code> derive. The schema, MCP
+<code>set_toolpath_param</code>, the project file and the CLI then agree by construction. The GUI editor gets one control
+per family.</li>
+<li>"Auto" takes the depth that the vendor row of the tool prints (<code>feeds::cutter_constraints::vendor_ap_ceiling_mm</code>;
+@@VENDOR@@ mm for the R1). Today the row lookup is <code>pub(crate)</code> in <code>tool_load</code>; the design adds one public door,
+and the depth check and the option use the same door.</li>
+<li>The op reports one line: the number of areas, the extra cuts and the added time.</li>
+</ul>
+<h3>3.6 What does not change</h3>
+<ul>
+<li>With the option off, every op gives the toolpath of today. Off is the default at first.</li>
+<li>The finish path, its links and its time do not change with the option on.</li>
+<li>The air-cut filter stays. The extra cuts exist only where stock is, so the filter has little to drop.</li>
+</ul>
+
+<h2>4. Choose the max depth: what it costs on this job</h2>
+<p>The maps use the layer that the unprepared R1 tier removes (stock before minus stock after, per 0.2 mm cell). A region
+is the thick cells grown by one tool radius. Times are an <span class="est">estimate</span>: area x cuts at the measured rate
+of the finish, plus one measured safe-plane lift per region.</p>
+<div id="pick"></div>
+<div id="explorer"><img id="map" alt="regions over the limit"><table id="nums"></table></div>
+<table id="all"></table>
+
+<h2>5. Decisions for the operator</h2>
+<div class="ask"><b>1. The default.</b> <span class="rec">Recommendation:</span> off by default at first, so no existing job
+changes. "Auto" (the vendor depth) is a choice the operator or the planner makes. A default changes only after the
+second-relief measurement (section 7) and your go-ahead.</div>
+<div class="ask"><b>2. What "Auto" means.</b> <span class="rec">Recommendation:</span> the vendor depth of the tool. It needs no typed
+number. On this job that is @@VENDOR@@ mm for the R1: 3 regions. A thinner layer for surface quality is a number you set on
+the op (the slider above shows the cost).</div>
+<div class="ask"><b>3. An op that starts from fresh stock.</b> A fresh op has no simulated stock today. <span class="rec">Recommendation:</span>
+phase 1 applies the option to ops from remaining stock; a fresh op with the option on gives a warning and cuts as
+today. Phase 2 uses the stock block.</div>
+<div class="ask"><b>4. The depth check.</b> See section 6. <span class="rec">Recommendation:</span> add the layer reading beside the contact
+height, measure both on two reliefs, then you rule which one the vendor depth row uses.</div>
+<div class="ask"><b>5. Project Curve.</b> It is a 3D finishing row but it follows curves. <span class="rec">Recommendation:</span> leave it
+out of phase 1 and name it in the op list as "not yet".</div>
+<div class="ask"><b>6. The name.</b> <span class="rec">Recommendation:</span> "Max depth of cut" with the choices Off / Auto / a value in mm.
+One control, no extra text.</div>
+
+<h2>6. The depth check must agree with the option</h2>
+<ul>
+<li>Today the depth of a sample is the height of the contact: the highest stock top over a cut cell minus the lowest
+cutter surface over a cut cell (G-VDEPTH, 2026-11-25).</li>
+<li>That reading replaced "the largest height one cell lost in one stamp", which read 2.2 mm for a V-bit under 6.4 mm of
+wood. The contact height is right for that case and must stay.</li>
+<li>In a narrow valley the finish touches both finished walls. The contact height is @@DEPTH_ROW@@ mm; the layer is
+@@MAX_LAYER@@ mm without preparation and 0.50 mm with it. The contact height cannot see a preparation.</li>
+<li>The design adds a second reading, the layer: for each cell that the cutter covers fully, the stock over the cutter
+surface before the stamp; the sample keeps the largest. The values are in scope in the cell loop; the cost is one more
+field. It is the same quantity as D(p) of section 3.2.</li>
+<li>Both readings then show in the limit rows. Nothing gates on the new one until you rule. The V-bit sentry stays green.</li>
+</ul>
+
+<h2>7. Tests</h2>
+<h3>7.1 Sentries (small, synthetic, no external file)</h3>
+<table>
+<tr><th>Sentry</th><th>It holds</th></tr>
+<tr><td>the rule</td><td>On a plate with a terrace (the fixture of <code>g_finishdepth</code>): with the option on, no body sample of the
+simulation removes a layer over d plus the one-cell allowance of <code>limits/resolution.rs</code>.</td></tr>
+<tr><td>the finish is not changed</td><td>The last part of the toolpath equals, move for move, the toolpath of the op with the option off.</td></tr>
+<tr><td>only what is needed</td><td>Thin stock everywhere gives zero extra moves. With one terrace, every extra move lies within the
+terrace plus the lead.</td></tr>
+<tr><td>by area</td><td>Two terraces: every extra cut of the first terrace comes before any extra cut of the second; the lifts to
+the safe plane are not more than the areas.</td></tr>
+<tr><td>generic</td><td>A walk over the registry: every 3D finishing row has the setting, and the rule holds for each row on the
+same plate. A new finishing op cannot miss the option.</td></tr>
+<tr><td>one answer</td><td>The same project through the CLI and through the session API gives the same moves; the MCP schema lists
+the setting for each row.</td></tr>
+</table>
+<h3>7.2 Measurements (pictures and numbers, each on two reliefs)</h3>
+<ul>
+<li>Relief 1: the review job (wanaka 21 front). Relief 2: <code>planning/fixtures/rivmap100/rivmap100_tiered_finish.toml</code>
+(a 100 mm terrain in the repo, a planner chain with the ladder 12 / 6).</li>
+<li>Each job: option off, Auto, and one smaller value.</li>
+<li>Read for each: the worst layer and the worst contact height of every op, the added time at the 500/500/270 profile,
+the lifts per area, the link time share, collisions, <code>untouched_material_mm2</code>, surface quality, and a map of the
+extra cuts over the thickness map.</li>
+<li>The five acceptance tests of ROADMAP section 5 stay, with two changes: test 1 reads the layer, and test 2 becomes
+"the finish path is identical".</li>
+</ul>
+
+<h2>8. Phases</h2>
+<table>
+<tr><th>Phase</th><th>Content</th><th>Product code</th></tr>
+<tr><td>0b</td><td>Offline prototype of sections 3.2 and 3.3 in Python, on the files of the step 0 run (the cut file of the R1 tier,
+the stock map before it). It gives the real runs, areas, lifts and time in place of the estimate, and a picture.</td><td>none</td></tr>
+<tr><td>A</td><td>The layer reading beside the contact height, in the samples and the limit rows. Measure on two reliefs.</td><td>core simulation</td></tr>
+<tr><td>B</td><td>The depth-step stage, the setting on the finishing configs, the public vendor-depth door, the sentries of 7.1.</td><td>core</td></tr>
+<tr><td>C</td><td>GUI control, MCP schema check, CLI parity sentry, <code>FEATURE_CATALOG.md</code>.</td><td>viz, mcp, cli</td></tr>
+<tr><td>D</td><td>The measurements of 7.2. Then your rulings: the default, the planner value per tier, the depth-check reading.</td><td>none</td></tr>
+</table>
+
+<h2>9. Risks found in the code</h2>
+<ul>
+<li>The scallop op links inside its plan, and nearest-first over all fragments. The extra cuts need their own group and
+barrier so that the kernel does not mix them with the finish rings.</li>
+<li>An op with a boundary clip reads a stock snapshot for its links, not the live chain. The stage gives its own live
+height map to the kernel for the extra cuts; the links of the finish stay as today.</li>
+<li>The boundary clip of a planner tier runs after generation. The extra cuts must pass the same clip as the finish.</li>
+<li>The generic rest regions (64 at most, a rim band with no value) are not used here. Step 0 showed that they miss valleys.</li>
+<li>A fresh op has no prior stock (decision 3).</li>
+<li>A short move can read a depth low by up to one cell; the sentries use the allowance that the product already has.</li>
+</ul>
+
+<script>
+const D = @@DATA@@;
+const pick = document.getElementById('pick'), map = document.getElementById('map'), nums = document.getElementById('nums');
+const f1 = (x, n = 1) => x.toFixed(n);
+function show(i) {
+  const r = D.limits[i];
+  [...pick.children].forEach((b, j) => b.classList.toggle('on', i === j));
+  map.src = 'region_' + r.limit_mm.toFixed(2) + '.png';
+  const vendor = r.limit_mm === D.vendor_depth_mm ? ' (the vendor depth of the R1)' : '';
+  nums.innerHTML = [
+    ['Max depth d', r.limit_mm + ' mm' + vendor],
+    ['Cells with a thicker layer', f1(r.thick_share_pct, 2) + ' % of the R1 territory (' + f1(r.thick_mm2, 0) + ' mm2)'],
+    ['Regions', r.regions],
+    ['Area with extra cuts', f1(r.region_mm2, 0) + ' mm2 (' + f1(r.region_share_pct, 2) + ' %)'],
+    ['Regions with 1 / 2 / 3 or more extra cuts', r.regions_1_level + ' / ' + r.regions_2_levels + ' / ' + r.regions_3_or_more],
+    ['Median region', f1(r.median_region_mm2) + ' mm2; largest ' + f1(r.largest_region_mm2, 0) + ' mm2'],
+    ['Estimate: fed length', f1(r.est_fed_m) + ' m'],
+    ['Estimate: time', f1(r.est_cut_min) + ' min cut + ' + f1(r.est_hop_min) + ' min hops = ' + f1(r.est_total_min) + ' min'],
+    ['For comparison', 'prep A (three full lifted copies): ' + f1(D.prep_a.levels.reduce((a, x) => a + x.runtime_min, 0)) + ' min; the finish: ' + f1(D.finish.runtime_min) + ' min'],
+  ].map(([a, b]) => '<tr><td>' + a + '</td><td>' + b + '</td></tr>').join('');
+}
+D.limits.forEach((r, i) => { const b = document.createElement('button'); b.textContent = r.limit_mm + ' mm'; b.onclick = () => show(i); pick.appendChild(b); });
+document.getElementById('all').innerHTML = '<tr><th class="n">Max depth (mm)</th><th class="n">Regions</th><th class="n">Area (mm2)</th><th class="n">1 / 2 / 3+ extra cuts</th><th class="n">Estimate (min)</th></tr>' +
+  D.limits.map(r => '<tr><td class="n">' + r.limit_mm + '</td><td class="n">' + r.regions + '</td><td class="n">' + f1(r.region_mm2, 0) + '</td><td class="n">' +
+    r.regions_1_level + ' / ' + r.regions_2_levels + ' / ' + r.regions_3_or_more + '</td><td class="n">' + f1(r.est_total_min) + '</td></tr>').join('');
+show(D.limits.findIndex(r => r.limit_mm === 1.0));
+</script>
+</html>
