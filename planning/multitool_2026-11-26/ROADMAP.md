@@ -436,7 +436,7 @@ IN PROGRESS (two Opus agents, disjoint files, nothing committed):
     value moves. The layer is the old per-cell depth within 5.3 % (`old <= layer <= old /
     0.95`; equal except on edge cells with coverage 0.95 to 1). The edits are in the working
     tree (`stock/sim_triage.rs`, one fixture line in `..._g_overcutref.rs`), marked TRIAL.
-    WAITS for the operator's yes (a triage rule then reads the new field).
+    COMMITTED 6446397a0 (operator: "you can commit", 2026-12-08).
   - DENOMINATOR HALF (the radial denominator reads the layer): `engagement_denominator_m3`
     goes green (with its precondition on `axial_layer_mm`), BUT FM1 moves AWAY from its golden:
     61 values differ against 59 at HEAD, 0 return, 12 move further (tapered Scallop softwood
@@ -444,11 +444,22 @@ IN PROGRESS (two Opus agents, disjoint files, nothing committed):
     of `the_six_cell_loops` move. Cause: power, force and deflection still read the contact
     height as their depth, so a large depth meets a width read at a small depth. The lead
     REVERTED this half in the tree. It is not a fix by itself.
-  - OPEN for the operator (feeds stream, not this campaign): which depth do the load models
-    (power, force, deflection, chip, the feed modulator) read: the contact height (today,
-    since G-VDEPTH) or the per-cell bite, with the contact height only on the depth rows? The
-    agent recommends the second; it needs its own trial and an FM1 run. Until that ruling
-    `engagement_denominator_m3:438` stays red.
+  - RULED (lead, 2026-12-08; the operator left it to the lead: "if you think it's an
+    improvement, run it ... could spiral ... I want shared code as much as possible"): the
+    load models (power, force, deflection, chip, the feed modulator) and the radial
+    denominator KEEP the contact height. No second trial. Reason: the per-cell bite depends
+    on the stamp length for a ball or a cone (0.36 of the stock thickness on the R1 finish
+    with 0.18 mm moves), so a load from it depends on the simulation resolution; the switch
+    would only move numbers back to an old golden. One stamp kernel gives both readings; a
+    consumer takes "depth" (contact height: limits and load) or "bite" (per cell: only the
+    self-relative triage rules, through `sim_triage::bite_mm`). No code path is double.
+    A sound later improvement (feeds stream, not started): take the load from the removed
+    cross-section (volume per path length), which has no stamp length in it.
+  - CONSEQUENCE: FM1 stays 59 values off its golden by G-VDEPTH. The re-bless is the
+    operator's call (attribution: `fm1_attribution/ATTRIBUTION.md`). The lead recommends the
+    re-bless, because the cause is known and accepted.
+  - `engagement_denominator_m3`: agent `phase-a-layer` restates the fixture of the censoring
+    claim under the contact-height denominator (test only, red-on-injection proof).
   - Patch and report (scratch, may be lost at a reboot): `<scratchpad>/trial_bite.patch`,
     `trial_bite_report.md`. One FM1 run takes 84 s.
 NEXT: B2b, the wiring (the stage in `run_stages`, the `DressupConfig` field, the capability
