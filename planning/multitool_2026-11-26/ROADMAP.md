@@ -425,11 +425,26 @@ the `pre_fresh` of the stamp kernel; it does not read an outer rim of 1.24 cells
 `ceil(D / d) - 2`). No product path calls the kernel yet.
 Operator, 2026-12-08: the setting is ONE control per toolpath beside the link and dressup
 settings (yes to the lead's plan); the trial for the two red depth sentries may run.
-IN PROGRESS (two Opus agents, disjoint files, nothing committed):
-- B2a, agent `phase-b1-kernel`: prune the query cost (the scan radius is the tool envelope,
-  about 2 800 cells per point for the R1 at 0.1 mm), check the rule on sloped moves and on a
-  relief, the samples between points, the entry of each run. Report:
-  `<scratchpad>/phase_b2a_report.md`.
+**Phase B2a DONE (2c7cec918, 2026-12-08):** `LayerProbe` (the pruned query, same bits; the
+R1 at a 0.2 mm cell reads 198 cells per point, not 1 090; 100 000 points in 1.9 s debug).
+A B1 defect fixed: under the stock bottom the query read the material length, so a 45 deg
+slope was planned 8.2 mm short; the query now reads the stock top over the cutter surface
+(safe side). Sentry `a_finish_on_a_slope_and_a_relief_keeps_its_depth_steps_g_maxdepth`:
+with point stamps no cut meets more than d on slopes 0.25 / 0.577 / 1.0 and on `terrain.stl`;
+each run entry meets at most d; 0 of 40 870 check points need more levels (between samples,
+at the rim).
+FOUND (not fixed, being measured): on ONE long sloped move the swept stamp of the simulation
+leaves `r_tip (sec theta - 1)` more stock than the true swept volume (R1 at 34 deg: 0.21 mm;
+ball 3 at 45 deg: 0.62 mm). Agent `phase-a-layer` measures the product simulation route, the
+effect of the move length and the effect on a relief (`<scratchpad>/swept_slope_report.md`,
+instrument `a_sloped_move_cuts_to_its_swept_envelope_g_sweptslope`). If the product route
+shows it, the stock before an op and the deviation maps read high on slopes.
+IN PROGRESS: B2b, agent `phase-b1-kernel`: the wiring in `rs_cam_core` (the `DressupConfig`
+field Off / Auto / value, the capability on nine rows, the stage in `run_stages` after the
+clip, the links through `surface_link`, the C1 door, the entry contract, the diagnostics,
+seven surface sentries). Report: `<scratchpad>/phase_b2b_report.md`.
+UNCOMMITTED in the tree: `tests/engagement_denominator_m3.rs` (the restated censoring
+fixture; green; it waits for the operator's yes).
 - Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
   - TRIAGE HALF (the three bite rules of `stock/sim_triage.rs` read `axial_layer_mm`):
     `a_link_through_stock_is_flagged_g_linkplough` is green (5/5); no other sentry and no FM1
