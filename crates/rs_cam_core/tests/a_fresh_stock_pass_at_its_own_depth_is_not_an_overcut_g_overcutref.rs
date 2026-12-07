@@ -67,6 +67,8 @@ fn trace(rows: &[(usize, f64, MoveIntent)]) -> SimulationCutTrace {
                 is_cutting: true,
                 position: [i as f64 * 0.1, 0.0, -bite_mm],
                 axial_engagement_mm: bite_mm,
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: bite_mm,
                 engagement: Engagement::with_radial_woc(0.4),
                 source_intent: Some(intent),
                 removed_volume_est_mm3: 1.0,

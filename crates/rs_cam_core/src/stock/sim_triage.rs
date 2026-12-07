@@ -911,7 +911,7 @@ fn standing_material_population(
         .filter(|s| {
             s.toolpath_id == toolpath_id
                 && s.is_cutting
-                && s.axial_engagement_mm > 0.0
+                && bite_mm(s) > 0.0
                 && crate::tool_load::locality::is_body_without_spans(s)
         })
         .collect();
@@ -939,7 +939,7 @@ fn bite_reference(
             tolerance_mm: commanded_tolerance_mm(cell_mm),
         }),
         None => {
-            let mut bites: Vec<f64> = population.iter().map(|s| s.axial_engagement_mm).collect();
+            let mut bites: Vec<f64> = population.iter().map(|s| bite_mm(s)).collect();
             bites.sort_by(f64::total_cmp);
             bites
                 .get(bites.len() / 2)
@@ -1019,10 +1019,7 @@ fn standing_material_finding(
     let reference = reference?;
 
     let bar = reference.bar_mm();
-    let over = population
-        .iter()
-        .filter(|s| s.axial_engagement_mm > bar)
-        .count();
+    let over = population.iter().filter(|s| bite_mm(s) > bar).count();
     let fraction = over as f64 / population.len() as f64;
     if fraction < STANDING_MATERIAL_SAMPLE_FRACTION {
         return None;
@@ -1030,8 +1027,8 @@ fn standing_material_finding(
     let worst_sample = population
         .iter()
         .copied()
-        .max_by(|a, b| a.axial_engagement_mm.total_cmp(&b.axial_engagement_mm))?;
-    let peak = worst_sample.axial_engagement_mm;
+        .max_by(|a, b| bite_mm(a).total_cmp(&bite_mm(b)))?;
+    let peak = bite_mm(worst_sample);
 
     let message = match reference {
         BiteReference::Commanded {
@@ -1360,7 +1357,19 @@ impl EntryLoadObservation {
 /// as the descent of a 3D Rough stay-down link, carries its removal on the
 /// plunge axis.
 fn removed_height_mm(s: &crate::stock::simulation_cut::SimulationCutSample) -> f64 {
-    s.axial_engagement_mm.max(s.plunge_descent_mm).max(0.0)
+    bite_mm(s).max(s.plunge_descent_mm).max(0.0)
+}
+
+/// G-LAYER (2026-12-08): the lateral bite of one sample, the material that
+/// the pass removes from one cell (`axial_layer_mm`). The three bite rules
+/// (standing material, entry load, link cut) compare a bite with the pass's
+/// own median bite. They were built on the per-cell reading; G-VDEPTH made
+/// `axial_engagement_mm` the contact height, which is a depth, not a bite
+/// (the link rule then went silent on its control). The layer is the old
+/// reading to within `1 / PERP_COVERAGE_GATE` (5.3 %).
+/// `--test a_link_through_stock_is_flagged_g_linkplough`.
+fn bite_mm(s: &crate::stock::simulation_cut::SimulationCutSample) -> f64 {
+    s.axial_layer_mm
 }
 
 /// True when the generator tagged this sample's move as an entry.
@@ -1409,8 +1418,8 @@ pub fn entry_load_observation(
                 peak = Some(bite);
                 worst = Some(s);
             }
-        } else if s.axial_engagement_mm > 0.0 {
-            body.push(s.axial_engagement_mm);
+        } else if bite_mm(s) > 0.0 {
+            body.push(bite_mm(s));
         }
     }
 
@@ -1685,9 +1694,7 @@ pub fn link_cut_observation(
     {
         if is_link_intent(s) {
             links.push(s);
-        } else if s.axial_engagement_mm > 0.0
-            && crate::tool_load::locality::is_body_without_spans(s)
-        {
+        } else if bite_mm(s) > 0.0 && crate::tool_load::locality::is_body_without_spans(s) {
             body.push(s);
         }
     }
@@ -2564,6 +2571,8 @@ mod tests {
                 segment_time_s: 0.01,
                 is_cutting: true,
                 axial_engagement_mm: if deep { 4.0 } else { 0.2 },
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: if deep { 4.0 } else { 0.2 },
                 engagement: Engagement::with_radial_woc(0.3),
                 removed_volume_est_mm3: 1.0,
                 ..SimulationCutSample::test_fixture()
@@ -2599,6 +2608,8 @@ mod tests {
                 segment_time_s: 0.01,
                 is_cutting: true,
                 axial_engagement_mm: 0.2,
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: 0.2,
                 engagement: Engagement::with_radial_woc(0.3),
                 removed_volume_est_mm3: 1.0,
                 ..SimulationCutSample::test_fixture()
@@ -2640,6 +2651,8 @@ mod tests {
                 segment_time_s: 0.01,
                 is_cutting: true,
                 axial_engagement_mm: if i < n_odd { odd } else { STEP_MM },
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: if i < n_odd { odd } else { STEP_MM },
                 in_transit_span: transit && i < n_odd,
                 engagement: Engagement::with_radial_woc(0.3),
                 removed_volume_est_mm3: 1.0,
@@ -2794,6 +2807,8 @@ mod tests {
                 segment_time_s: 0.01,
                 is_cutting: true,
                 axial_engagement_mm: 0.2,
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: 0.2,
                 engagement: Engagement::with_radial_woc(0.3),
                 source_intent: Some(crate::toolpath::MoveIntent::FinishingCut),
                 removed_volume_est_mm3: 1.0,
@@ -2819,6 +2834,8 @@ mod tests {
                 is_cutting: true,
                 // The axis the crosses-standing rule reads: silent.
                 axial_engagement_mm: 0.0,
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: 0.0,
                 // The axis that actually carried it.
                 plunge_descent_mm: 3.72,
                 position: [44.5, 92.1, 1.64],
@@ -2902,6 +2919,8 @@ mod tests {
                 is_cutting: true,
                 // 0.25 mm laps against a 0.20 mm median = 1.25x, inside k.
                 axial_engagement_mm: 0.25,
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: 0.25,
                 engagement: Engagement::with_radial_woc(0.3),
                 source_intent: Some(crate::toolpath::MoveIntent::EntryRamp),
                 ..SimulationCutSample::test_fixture()
@@ -2947,6 +2966,8 @@ mod tests {
                 segment_time_s: 0.01,
                 is_cutting: true,
                 axial_engagement_mm: 0.02,
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: 0.02,
                 engagement: Engagement::with_radial_woc(0.3),
                 source_intent: Some(crate::toolpath::MoveIntent::FinishingCut),
                 ..SimulationCutSample::test_fixture()
@@ -3018,6 +3039,8 @@ mod tests {
                 segment_time_s: 0.01,
                 is_cutting: true,
                 axial_engagement_mm: 3.0,
+                // G-LAYER: the bite rules read the layer.
+                axial_layer_mm: 3.0,
                 engagement: Engagement::with_radial_woc(0.3),
                 source_intent: Some(crate::toolpath::MoveIntent::EntryRamp),
                 ..SimulationCutSample::test_fixture()

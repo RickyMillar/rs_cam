@@ -199,7 +199,9 @@ pub struct SimulationCutSample {
     /// with 0.18 mm moves: 0.36 of the thickness, median). Do not use it as
     /// a depth of cut.
     ///
-    /// A reading only: no gate, limit, feed decision or verdict reads it.
+    /// Readers: the three bite rules of `stock::sim_triage` (standing
+    /// material, entry load, link cut), which compare it with the pass's own
+    /// median. No limit row, load model or feed decision reads it.
     #[serde(default)]
     pub axial_layer_mm: f64,
     /// Z descent represented by a pure-vertical plunge sample. Lateral/arc

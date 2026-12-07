@@ -36,8 +36,8 @@
 //!   2026-11-15): the mean `axial_doc_mm` has no other reader; every gate and
 //!   every load cap reads the maximum `axial_engagement_mm`.
 //! * **Maxima** — `axial_engagement_mm` ("maximum material height engaged at
-//!   this sample"), `axial_layer_mm` (G-LAYER, a reading that no gate
-//!   reads), `plunge_descent_mm`, the arc and the chip thicknesses: the
+//!   this sample"), `axial_layer_mm` (G-LAYER, the bite of the triage
+//!   rules), `plunge_descent_mm`, the arc and the chip thicknesses: the
 //!   peaks the depth, deflection, chipload and power gates read. P20g, M4-A:
 //!   the modulator's power, deflection and force-budget caps read the same
 //!   peaks per sample (`dressup::feed_modulation::SampleEngagement`; the
