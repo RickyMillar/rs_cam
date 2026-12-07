@@ -12,25 +12,15 @@ use tracing::instrument;
 use crate::compute::sim_prefix::SimMemo;
 use crate::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationRequest, entry_metrics_not_applicable,
-    entry_tool_fields, group_stock_cut_direction, run_simulation_memoized,
+    entry_tool_fields, group_stock_cut_direction, run_simulation_memoized, translate_mesh,
 };
 use crate::compute::tool_config::ToolConfig;
-use crate::geo::{BoundingBox3, P3};
+use crate::geo::BoundingBox3;
 use crate::ids::ToolpathId;
 use crate::mesh::TriangleMesh;
 use crate::session::{ProjectSession, SessionError, SimulationOptions};
 
 use super::{FeedContext, SimRequestContext, build_sim_request, modulate_annotated_against_trace};
-
-/// Translate a triangle mesh by (dx, dy, dz) and rebuild bbox/faces.
-fn translate_mesh(mesh: &TriangleMesh, dx: f64, dy: f64, dz: f64) -> TriangleMesh {
-    let verts: Vec<P3> = mesh
-        .vertices
-        .iter()
-        .map(|v| P3::new(v.x + dx, v.y + dy, v.z + dz))
-        .collect();
-    TriangleMesh::from_raw(verts, mesh.triangles.clone())
-}
 
 impl ProjectSession {
     /// Shared `SimulationRequest` assembly for [`run_simulation`](Self::run_simulation)

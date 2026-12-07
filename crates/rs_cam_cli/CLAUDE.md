@@ -77,7 +77,7 @@ parameter-sweep entry points. Read root `CLAUDE.md` first and
   `cargo run -p rs_cam_cli -- sweep job.toml --param X --values "..." --output-dir out/`.
 - `variants --base <p> --setup <s> --keep-through <id> --variant <name>=<p> ..` (`variants.rs`): the prefix generates
   ONCE, each variant runs on a CLONE, the tail changes through session commands only (a new id must be the next free
-  id), and the walk and report are those of `project` (parity). Sentries: `--test variants_share_one_prefix`, `--bin rs_cam_cli variants`.
+  id), and the walk and report are those of `project` (parity). G-DEVMODEL: `--deviations` compares with the ONE mesh model that the simulated toolpaths of the setup name (never the first mesh of the project); none or more than one writes `written: false` with the reason. Sentries: `--test variants_share_one_prefix`, `--bin rs_cam_cli variants`; core `--test checkpoint_deviations_use_the_stated_model_g_devmodel`.
 - Sweep mechanics/fingerprints are implemented in core; keep CLI output and
   core fingerprints aligned. See `toolpath_stress_test/agents/` for existing
   analysis tooling.

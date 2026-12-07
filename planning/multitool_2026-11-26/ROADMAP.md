@@ -99,8 +99,9 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
    Unified Finish mid-steep band use the iso-field rings (they cannot refuse or leave stock).
    Cause of the original defect: the cascade budget in `finish/scallop/research.rs` is too
    small on terrain; every planner big-ball number before 2026-12-07 is void. Note: on
-   success the cascade's `untouched_mm2` is now always 0; `geom.standing_material` may be
-   dead code (check before removing).
+   success the cascade's `untouched_mm2` is now always 0. `geom.standing_material` is NOT
+   dead code (checked 2026-12-07): the adaptive, layered, 2D clearing and composed paths
+   still produce it.
 2. **G-FINISHDEPTH, dc3ae5cfb.** A finishing pass is judged on the vendor depth ceiling
    (`cutter_constraints::vendor_ap_ceiling_mm`; R1 = 2 mm). Critical finding
    `load.vendor_depth.exceeds` and an export warning. Only cuts with no force-budget depth
@@ -185,9 +186,11 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
 12. Ramp, spiral, radial and horizontal finishes do not use the shared link kernel; pencil
     has its own link stage. Tidy-up, no gain on this job.
 13. Taut-string hull vertices are not rounded (measured: links are about 4 % of R1 time).
-14. `rs_cam_cli variants --deviations` measures against the project's FIRST mesh (the back
-    target on wanaka), not the relief. Use `quality.py` (it registers `top_z` against the
-    relief STL). Fix or rename the flag.
+14. DONE 2026-12-07 (G-DEVMODEL): `rs_cam_cli variants --deviations` compares with the one mesh
+    model that the simulated toolpaths of the setup name (on wanaka front: the relief). It
+    writes `written: false` with the reason when they name no mesh model or more than one.
+    Before, it compared with the project's FIRST mesh (the back target). `quality.py` still
+    works: it reads only the `top_z` grid.
 15. DONE 2026-12-07: the a500 machine profile is in the repo (section 6).
 
 ## 5. Design sketch: finish preparation (operator, 2026-12-07)

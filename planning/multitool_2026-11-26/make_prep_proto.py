@@ -23,7 +23,7 @@ import mkvariant as mk
 
 REVIEW = pathlib.Path(__file__).resolve().parent.parent / 'rivmap_block_job' / 'nz_wanaka_21_front_planner_review.toml'
 R1_TIER, BIG_BALL = 45, 44
-LEVELS = ((61, 1.5), (62, 1.0), (63, 0.5))      # op id, stock to leave (mm), deepest first
+LEVELS = ((46, 1.5), (47, 1.0), (48, 0.5))      # op id (`variants` wants the next free ids), stock to leave (mm), deepest first
 REST_CELL_MM = 0.4                               # the planner's cell (the tier map of the R1 tier)
 
 

@@ -1068,6 +1068,7 @@ mod tests {
         let mut with_cp = state;
         with_cp.checkpoints = vec![Arc::new(SimCheckpointMesh {
             boundary_index: 0,
+            group_ordinal: 0,
             mesh_stock: Arc::new(stock.clone()),
             mesh_drill_ops: Vec::new(),
             mesh_frame: None,

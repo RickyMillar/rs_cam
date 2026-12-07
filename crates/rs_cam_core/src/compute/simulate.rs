@@ -583,6 +583,8 @@ impl SimBoundary {
 #[derive(Clone)]
 pub struct SimCheckpointMesh {
     pub boundary_index: usize,
+    /// Ordinal of the simulation group that produced this checkpoint.
+    pub group_ordinal: usize,
     /// The per-setup **local** stock after this toolpath carved: the source
     /// of the display mesh. Frame: setup-local (world for an identity group,
     /// F-024). It is NOT [`Self::stock`], which for a Z-axis group is the
@@ -2142,6 +2144,10 @@ fn stamp_playback_stock(
 /// Returns the `Arc` of the local stock snapshot. The caller gives it to the
 /// next toolpath of the same group as that toolpath's prior stock (M3), so
 /// the one state is held once.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is a separate input that the callers supply"
+)]
 fn push_checkpoint(
     run: &mut PrefixState,
     group_stock: &TriDexelStock,
@@ -2150,6 +2156,7 @@ fn push_checkpoint(
     request: &SimulationRequest,
     lateral_playback: bool,
     checkpoint_frame: Option<SetupTransformInfo>,
+    group_ordinal: usize,
 ) -> Arc<TriDexelStock> {
     let mesh_stock = Arc::new(group_stock.clone());
     let checkpoint_stock = if lateral_playback {
@@ -2159,6 +2166,7 @@ fn push_checkpoint(
     };
     run.checkpoints.push(Arc::new(SimCheckpointMesh {
         boundary_index: run.boundary_index,
+        group_ordinal,
         mesh_stock: Arc::clone(&mesh_stock),
         mesh_drill_ops: group_drill_ops.to_vec(),
         mesh_frame: group.local_to_global.clone(),
@@ -2730,6 +2738,7 @@ where
                 request,
                 lateral_playback,
                 checkpoint_frame.clone(),
+                group_ordinal,
             ));
 
             // S5: the snapshot point is this request's last entry, taken here
@@ -3070,6 +3079,50 @@ fn apply_kinematics_cycle_time(
     if ctx.use_predicted_feed_in_gates && !predicted_feeds.is_empty() {
         trace.predicted_feeds = predicted_feeds;
     }
+}
+
+/// Collect the column deviations of the stock of one checkpoint against
+/// `world_model`, a mesh in the world frame.
+///
+/// The simulation compares with a stock-relative model
+/// (`SimulationRequest::model_mesh`). This function moves `world_model` by
+/// `-mesh_stock_min` (the request's `stock_bbox.min`) into that frame. Then
+/// it runs `collect_column_deviations` as `finish_group` does. When
+/// `world_model` is the model of the request, the result of the final
+/// checkpoint of a group equals the group's `column_deviations`, bit for bit.
+pub fn collect_checkpoint_column_deviations(
+    checkpoint: &SimCheckpointMesh,
+    world_model: &TriangleMesh,
+) -> Vec<ColumnDeviation> {
+    let model = translate_mesh(
+        world_model,
+        -checkpoint.mesh_stock_min.x,
+        -checkpoint.mesh_stock_min.y,
+        -checkpoint.mesh_stock_min.z,
+    );
+    let index = SpatialIndex::build_auto(&model);
+    let mut out = Vec::new();
+    collect_column_deviations(
+        &checkpoint.mesh_stock,
+        &checkpoint.mesh_frame,
+        &index,
+        &model,
+        checkpoint.group_ordinal,
+        checkpoint.mesh_stock_min,
+        &mut out,
+    );
+    out
+}
+
+/// Translate a triangle mesh by (dx, dy, dz) and rebuild its derived bounds.
+pub(crate) fn translate_mesh(mesh: &TriangleMesh, dx: f64, dy: f64, dz: f64) -> TriangleMesh {
+    TriangleMesh::from_raw(
+        mesh.vertices
+            .iter()
+            .map(|v| P3::new(v.x + dx, v.y + dy, v.z + dz))
+            .collect(),
+        mesh.triangles.clone(),
+    )
 }
 
 /// Collect pointwise per-column deviations for one setup group's final

@@ -37,7 +37,7 @@ use tracing::{info, warn};
 use rs_cam_core::ToolpathId;
 use rs_cam_core::budget::BudgetGuard;
 use rs_cam_core::dressup::feed_modulation::ModulationStrategy;
-use rs_cam_core::ids::ToolId;
+use rs_cam_core::ids::{ModelId, ToolId};
 use rs_cam_core::session::generation_plan::Scope;
 use rs_cam_core::session::{
     AddToolArgs, AddToolpathArgs, Command, FeedModulationSwitch, ProjectSession, RemoveToolArgs,
@@ -730,13 +730,14 @@ fn fit_plane(samples: &[(f64, f64, f64)]) -> Option<(f64, f64, f64)> {
     Some((v0, a, b))
 }
 
-/// Write `deviations.bin` and `deviations.json` for the simulation group
-/// of setup `setup_index`, from the closing simulation of `session`.
+/// Write `deviations.bin` and `deviations.json` from the setup's final
+/// checkpoint in the closing simulation of `session`.
 ///
-/// The group ordinal of a setup is its position in the simulation request,
-/// and no core door gives it. The command finds it by content: the stock of
-/// the last checkpoint of the setup holds the column tops of the samples of
-/// its group, bit for bit.
+/// The reference is the one mesh model among the models (`model_id`) that
+/// the simulated toolpaths of the setup name; a 2D model does not count.
+/// The JSON says `written: false` with a reason when those models hold no
+/// mesh or more than one mesh. The command never falls back to another
+/// model of the project.
 fn write_deviations(session: &ProjectSession, setup_index: usize, dir: &Path) -> Result<()> {
     let json_path = dir.join("deviations.json");
     let none = |reason: String| -> Result<()> {
@@ -750,58 +751,77 @@ fn write_deviations(session: &ProjectSession, setup_index: usize, dir: &Path) ->
     let Some(sim) = session.simulation_result() else {
         return none("the session holds no simulation".to_owned());
     };
-    let Some(samples) = sim.column_deviations.as_ref() else {
-        return none(
-            "the simulation holds no column deviations: no model of the project holds a mesh \
-             (the simulation compares with the first model that holds a mesh)"
-                .to_owned(),
-        );
-    };
-    let reference = session.models().iter().find(|m| m.mesh.is_some());
-
-    // The stock of the setup after its last simulated toolpath.
+    // The last simulated boundary of the setup identifies its checkpoint.
     let ids = setup_ids(session, setup_index);
-    let boundary = sim
+    let Some(boundary_index) = sim
         .boundaries
         .iter()
-        .rposition(|boundary| ids.contains(&boundary.id));
-    let stock = boundary.and_then(|index| {
-        sim.checkpoints
-            .iter()
-            .find(|checkpoint| checkpoint.boundary_index == index)
-            .map(|checkpoint| &checkpoint.mesh_stock)
-    });
-    let Some(stock) = stock else {
-        return none(
-            "the simulation holds no checkpoint of a toolpath of the setup, so the group of the \
-             setup has no identity"
-                .to_owned(),
-        );
+        .rposition(|boundary| ids.contains(&boundary.id))
+    else {
+        return none("no simulated operation of the setup".to_owned());
     };
-    let grid = &stock.z_grid;
-    let groups: BTreeSet<usize> = samples.iter().map(|s| s.group).collect();
-    let matches = |group: usize| {
-        let mut count = 0usize;
-        for sample in samples.iter().filter(|s| s.group == group) {
-            if sample.row >= grid.rows || sample.col >= grid.cols {
-                return false;
-            }
-            match grid.top_z_at(sample.row, sample.col) {
-                Some(top) if top.to_bits() == sample.top_z.to_bits() => count += 1,
-                Some(_) | None => return false,
-            }
+    let Some(checkpoint) = sim
+        .checkpoints
+        .iter()
+        .find(|checkpoint| checkpoint.boundary_index == boundary_index)
+    else {
+        return none("the setup's final simulated boundary has no checkpoint".to_owned());
+    };
+
+    // The models that the simulated toolpaths of the setup name. A 2D model
+    // cannot be a deviation reference, so only the mesh models count.
+    let named: BTreeSet<_> = sim
+        .boundaries
+        .iter()
+        .filter(|boundary| ids.contains(&boundary.id))
+        .filter_map(|boundary| {
+            session
+                .find_toolpath_config_by_id(boundary.id)
+                .map(|(_, config)| config.model_id)
+        })
+        .collect();
+    let describe = |id: ModelId| -> String {
+        match session.models().iter().find(|model| model.id == id) {
+            Some(model) => format!("{} ({})", id.raw(), model.name),
+            None => format!("{} (not in the project)", id.raw()),
         }
-        count > 0
     };
-    let matched: Vec<usize> = groups.iter().copied().filter(|g| matches(*g)).collect();
-    // A later setup with no simulated toolpath carries the same stock, so
-    // more than one group can match. The first one is the setup's own.
-    let Some(group) = matched.first().copied() else {
-        return none(format!(
-            "no group of the column deviations ({groups:?}) holds the column tops of the final \
-             stock of the setup"
-        ));
+    let meshes: Vec<_> = session
+        .models()
+        .iter()
+        .filter(|model| named.contains(&model.id))
+        .filter_map(|model| model.mesh.as_deref().map(|mesh| (model, mesh)))
+        .collect();
+    let (reference, mesh) = match meshes.as_slice() {
+        [one] => *one,
+        [] => {
+            if named.is_empty() {
+                return none("no simulated toolpath of the setup names a model".to_owned());
+            }
+            let names: Vec<_> = named.iter().map(|id| describe(*id)).collect();
+            return none(format!(
+                "the simulated toolpaths of the setup name the models {}, and none of them holds \
+                 a mesh",
+                names.join(", ")
+            ));
+        }
+        _ => {
+            let names: Vec<_> = meshes.iter().map(|(model, _)| describe(model.id)).collect();
+            return none(format!(
+                "the simulated toolpaths of the setup name more than one mesh model ({}), so the \
+                 reference model is ambiguous",
+                names.join(", ")
+            ));
+        }
     };
+    let samples =
+        rs_cam_core::compute::simulate::collect_checkpoint_column_deviations(checkpoint, mesh);
+    if samples.is_empty() {
+        return none("the checkpoint has no column-deviation samples".to_owned());
+    }
+    let stock = &checkpoint.mesh_stock;
+    let grid = &stock.z_grid;
+    let group = checkpoint.group_ordinal;
 
     let cells = grid.rows * grid.cols;
     let mut dev = vec![f32::NAN; cells];
@@ -809,7 +829,7 @@ fn write_deviations(session: &ProjectSession, setup_index: usize, dir: &Path) ->
     let mut fit_x: Vec<(f64, f64, f64)> = Vec::new();
     let mut fit_y: Vec<(f64, f64, f64)> = Vec::new();
     let mut sample_count = 0usize;
-    for sample in samples.iter().filter(|s| s.group == group) {
+    for sample in &samples {
         let cell = sample.row * grid.cols + sample.col;
         if let (Some(d), Some(t)) = (dev.get_mut(cell), top.get_mut(cell)) {
             *d = sample.dev;
@@ -850,19 +870,16 @@ fn write_deviations(session: &ProjectSession, setup_index: usize, dir: &Path) ->
         max_fit_residual_mm: residual,
         frame: "x and y are ColumnDeviation::x and ::y: the world frame for a setup with face up = top and no rotation, else the stock-relative global frame (the stock origin is not added)",
         group_ordinal: group,
-        group_found_by: "the column tops of the samples equal the stock of the last checkpoint of the setup, bit for bit",
+        group_found_by: "the group ordinal stored by the setup's exact final simulation checkpoint",
         sample_count,
         dev: "column top z minus model z, mm, against the nearer of the model top and bottom surface; a column far from both has no sample",
         top_z: "the column top in the local stock frame of the setup, mm",
-        reference_model: match reference {
-            Some(model) => serde_json::json!({
-                "id": model.id.raw(),
-                "name": model.name,
-                "path": model.path.display().to_string(),
-                "rule": "the first model of the project that holds a mesh; the simulation does not read the model of the toolpath",
-            }),
-            None => serde_json::Value::Null,
-        },
+        reference_model: serde_json::json!({
+            "id": reference.id.raw(),
+            "name": reference.name,
+            "path": reference.path.display().to_string(),
+            "rule": "the one mesh model among the models (model_id) of the simulated toolpaths of the setup; a 2D model does not count",
+        }),
         column_grid_cell_mm: sim.column_grid_cell_mm,
     };
     std::fs::write(&json_path, serde_json::to_string_pretty(&file)?)

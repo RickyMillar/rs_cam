@@ -52,6 +52,7 @@ fn lane_artifacts(controller: &AppController<ScriptedBackend>) -> LaneArtifacts 
         }),
         checkpoint: Arc::new(SimCheckpointMesh {
             boundary_index: 0,
+            group_ordinal: 0,
             mesh_stock: Arc::new(stock.clone()),
             mesh_drill_ops: Vec::new(),
             mesh_frame: None,

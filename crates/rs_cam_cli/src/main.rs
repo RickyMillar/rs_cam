@@ -571,9 +571,11 @@ enum Commands {
         #[arg(long)]
         emit_gcode: bool,
 
-        /// Write `<name>/deviations.bin` and `deviations.json`: the grid
-        /// of column top z minus model z of the setup after the closing
-        /// simulation.
+        /// Write `<name>/deviations.bin` and `deviations.json`: column top z
+        /// minus model z at the setup's final checkpoint. The model is the
+        /// one mesh model that the setup's simulated toolpaths name (a 2D
+        /// model does not count); with no mesh model or more than one, the
+        /// JSON gives the reason.
         #[arg(long)]
         deviations: bool,
 
