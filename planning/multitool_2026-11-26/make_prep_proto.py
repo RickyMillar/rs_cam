@@ -12,9 +12,18 @@ no tool change.
            Level 3 takes the boundary "rest regions of level 2". The region clip and the shared
            link kernel confine and link level 2 and level 3.
 
+  prep_c   A probe op first: a copy of the R1 tier with a leave above the thickest stock, so it
+           cuts nothing. Its rest analysis (threshold 1.5 mm) gives the regions of level 1. Level 1
+           gives the regions of level 2, level 2 those of level 3. Every level is confined by regions.
+  prep_d   As prep_c, with a region margin of 2.0 mm. Near regions merge, so fewer regions are lost
+           to the cap of 64 regions (`MAX_REST_REGIONS`).
+
 `rest_analysis` on a toolpath does NOT confine that toolpath. It publishes regions (the stock
 before the toolpath stands more than `min_valley_depth` over the surface its own tool reaches),
 and another toolpath reads them through the boundary source `derived_rest_regions`.
+
+Each job also has a `_pre` twin without the R1 tier and the outline profile (op 24). The final
+checkpoint of a `_pre` job is the stock that the R1 tier meets; `variants --deviations` writes it.
 
 Use: make_prep_proto.py <output dir>
 """
@@ -22,9 +31,11 @@ import pathlib, sys
 import mkvariant as mk
 
 REVIEW = pathlib.Path(__file__).resolve().parent.parent / 'rivmap_block_job' / 'nz_wanaka_21_front_planner_review.toml'
-R1_TIER, BIG_BALL = 45, 44
+R1_TIER, BIG_BALL, OUTLINE = 45, 44, 24
 LEVELS = ((46, 1.5), (47, 1.0), (48, 0.5))      # op id (`variants` wants the next free ids), stock to leave (mm), deepest first
 REST_CELL_MM = 0.4                               # the planner's cell (the tier map of the R1 tier)
+PROBE_LEAVE_MM = 4.0                             # above the thickest stock on the R1 territory (2.6 mm, measured): the probe cuts nothing
+PROBE_LEVELS = ((47, 1.5), (48, 1.0), (49, 0.5))  # the levels of prep_c and prep_d; the probe is op 46
 
 
 def strip_section(job, op_id, prefix):
@@ -39,9 +50,9 @@ def strip_section(job, op_id, prefix):
     job.lines[s:e] = keep
 
 
-def rest_analysis(threshold_mm):
+def rest_analysis(threshold_mm, margin_mm=0.5):
     return ('[setups.toolpaths.rest_analysis]\nenabled = true\n'
-            f'cell_mm = {REST_CELL_MM}\nmin_valley_depth = {threshold_mm}\nregion_margin_mm = 0.5\n')
+            f'cell_mm = {REST_CELL_MM}\nmin_valley_depth = {threshold_mm}\nregion_margin_mm = {margin_mm}\n')
 
 
 def derived_boundary(source_id):
@@ -66,9 +77,33 @@ def build(kind):
     return job
 
 
+def build_probe(margin_mm):
+    """prep_c and prep_d: a probe op that cuts nothing, then three levels, each on the rest regions of the op before it."""
+    job = mk.Job(base=REVIEW)
+    job.clone_op(R1_TIER, 46, 'Finish prep probe (cuts nothing)', after_id=BIG_BALL,
+                 params={'stock_to_leave': PROBE_LEAVE_MM}, tail=rest_analysis(PROBE_LEVELS[0][1], margin_mm))
+    strip_section(job, 46, 'setups.toolpaths.planner_origin')
+    after = 46
+    for n, (op_id, leave) in enumerate(PROBE_LEVELS):
+        tail = rest_analysis(PROBE_LEVELS[n + 1][1], margin_mm) if n + 1 < len(PROBE_LEVELS) else None
+        job.clone_op(R1_TIER, op_id, f'Finish prep R1, leave {leave} mm', after_id=after,
+                     params={'stock_to_leave': leave}, boundary=derived_boundary(after), tail=tail)
+        strip_section(job, op_id, 'setups.toolpaths.planner_origin')
+        after = op_id
+    return job
+
+
+def without_finish(job):
+    """The `_pre` twin: the job stops before the R1 tier."""
+    job.remove_op(R1_TIER); job.remove_op(OUTLINE)
+    return job
+
+
 if __name__ == '__main__':
     out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
-    mk.Job(base=REVIEW).write(out / 'base.toml')
-    for kind in ('prep_a', 'prep_b'):
-        build(kind).write(out / f'{kind}.toml')
-        print('wrote', out / f'{kind}.toml')
+    makers = {'base': lambda: mk.Job(base=REVIEW), 'prep_a': lambda: build('prep_a'), 'prep_b': lambda: build('prep_b'),
+              'prep_c': lambda: build_probe(0.5), 'prep_d': lambda: build_probe(2.0)}
+    for kind, make in makers.items():
+        make().write(out / f'{kind}.toml')
+        without_finish(make()).write(out / f'{kind}_pre.toml')
+        print('wrote', out / f'{kind}.toml', 'and its _pre twin')

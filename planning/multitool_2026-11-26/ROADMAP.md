@@ -140,6 +140,32 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
    Look at the simulated stock in the GUI (the uncut centre was found only that way).
    Re-time at a500 (corrected front: 169.4 min). The operator runs an air or scrap test
    before any real cut.
+   - **DONE 2026-12-07 night** (GUI built from b1eaf66a6; Generate All: 35 steps, 13
+     simulations, 0 errors; collisions 0, rapid collisions 0). Pictures:
+     `/home/ricky/.cache/rs_cam_mt/step2/` (`gui_r1_metrics_zoom.png`, `gui_r1_closeup.png`,
+     `gui_sim_warnings.png`, `sim_final_6view.png`). The simulated relief shows no uncut
+     centre and no visible step.
+   - The check FIRES on the R1 tier (op 45): `load.vendor_depth.exceeds`, Critical, "Finishing
+     pass cuts 2.92 mm deep (vendor depth ceiling 2.00 mm)". The limit row is `vendor_axial`,
+     group `body`: 2.92 against 2.00 mm, "depth 46 % over vendor depth cap". The entry group
+     (0.56 mm) and the link group (0.06 mm) are inside. Op 45 `truncated_core_mm2` 0,
+     `untouched_material_mm2` 0. Its width peak is 108 % of the tip diameter.
+   - The big ball (op 44) is INSIDE its vendor depth (5.84 against 6.35 mm). It has another
+     Critical: `project.entry_load`, 235 of 9 474 entry samples remove more than 1.72 mm, peak
+     3.25 mm at (49.5, 37.3). Emitted feeds warning on op 44: plunge entries run to 2 500 and
+     ramp entries to 2 293 mm/min against a stated 762 mm/min. On op 45: ramp entries run to
+     1 780 mm/min against a stated 240 mm/min ("set at generation"). NOT examined yet.
+   - **What the check does NOT do (operator to rule):**
+     (a) It names ONE sample (the peak). It gives no count and no map of the deep spots; the
+     operator cannot see WHERE in the GUI. (The 11 739 samples deeper than 1 mm come from the
+     sample file, not from the product.)
+     (b) It is absent from the project triage (`run_simulation` / `get_diagnostics` `triage`)
+     and from the Simulation "Warnings" list. The triage reads the project verdicts only
+     (`triage_from_parts`); no load gate (chip, power, deflection, vendor depth) enters it.
+     The finding shows on the op's Metrics tab ("1 outside limit"), in the "exceeds 6/22"
+     chip, in `get_toolpath_diagnostics`, in the limit rows and as an export warning.
+     (c) The face of `project.crosses_standing_material` reads "Link crosses uncut stock" for
+     a body cut (op 45: 13.9 % of the cutting samples remove more than 0.50 mm).
 
 ### P1: finish preparation (operator wants it; design first, then build)
 
@@ -155,6 +181,72 @@ Both safety changes are COMMITTED; the code tree was clean at hand-off.
      This tells the operator whether the clean, low-link finish is real before the product
      op is built. Full product op estimate: several days (most of it in the derived-op
      lifecycle across session, project file, GUI and MCP).
+   - **`rest_analysis` VERIFIED from the code (2026-12-07 night): it does NOT confine its own
+     op.** The stage `attach_generic_rest_analysis` (`compute/execute/dressup_apply.rs`) runs
+     AFTER the op generates. It attaches `rest_grid` and `rest_regions` to the result of the
+     op. With a stock reference: rest(x, y) = top of the stock BEFORE the op, minus the drop
+     surface of the op's own tool. The mask is rest > `min_valley_depth`; the regions are the
+     mask grown by the valley radius plus `region_margin_mm`, at most 64 regions
+     (`MAX_REST_REGIONS`, the largest by area; a finding records the cut). ANOTHER op uses
+     them through the boundary source `derived_rest_regions { source_toolpath_id }`. On load,
+     `normalise_rest_analysis_demand` sets `enabled` from "an enabled consumer names this op".
+     A consumer with a larger tool than the source refuses (D53).
+   - **So the prototype has two forms** (`make_prep_proto.py`; both are job edits only):
+     `prep_a`: three copies of the R1 tier (leave 1.5 / 1.0 / 0.5 mm) with the planner tier
+     boundary; the air-cut filter (`dressup::filter_air_cuts`, every op from remaining stock)
+     drops the fed moves in air. `prep_b`: level 1 as `prep_a` with rest analysis on; level 2
+     takes the rest regions of level 1 as its boundary, level 3 those of level 2. `prep_c`: a
+     probe op (a copy with a 4 mm leave) gives the regions of level 1 too. `prep_d`: as
+     `prep_c` with a 2 mm region margin.
+   - **Step 0 RESULT (2026-12-08, CLI b1eaf66a6; nothing ran on the machine).** Page:
+     `prep_proto/index.html` (figures and `measure.json` beside it; `prep_report.py check
+     prep_proto` asserts 15 claims). "Layer" = the stock before the R1 tier minus the stock
+     after it, per 0.2 mm cell of the R1 territory (744 cm²); it reads two stock maps and no
+     engagement model.
+
+     | Variant | Prep time (min) | Prep lifts | Front (min) | Thickest layer the R1 tier removes | Cells over 0.6 / 1.0 mm |
+     |---|---|---|---|---|---|
+     | no preparation | 0 | 0 | 169.1 | 2.40 mm | 115 744 / 17 979 |
+     | prep A | 133.3 | 1 489 | 302.4 | **0.50 mm** | 0 / 0 |
+     | prep B | 41.3 | 491 | 210.5 | 1.50 mm | 62 269 / 3 135 |
+     | prep C | 33.6 | 380 | 202.8 | 1.71 mm | 61 382 / 3 123 |
+
+     1. **The idea works on the stock.** After prep A the final R1 pass removes at most the
+        0.50 mm skin in every cell. The finished stock is the same as without preparation
+        (0 cells differ by more than 0.05 mm); collisions 0 in every variant.
+     2. **The product's depth check does NOT see it.** The R1 tier's `vendor_axial` body row
+        reads 2.9209 mm "exceeds" in EVERY variant, at the same sample (166.2, 75.6). The
+        reading is the height of the contact along the cutter (73b6142d8: the highest material
+        top over a cut cell minus the lowest cutter surface). In a narrow valley the FINISHED
+        wall stands beside the cutter: at the 268 samples over 2.0 mm after prep A the finished
+        surface within 1.2 mm stands 2.38 mm (median) over the tip, and the thickest layer
+        removed there is 0.50 mm. So acceptance test 1 as written (section 5) cannot pass on
+        this relief with any preparation. Power peak 0.0399 -> 0.0348 kW; the lineage peak
+        2.41 x 2.14 -> 2.37 x 1.99 mm. OPERATOR TO RULE: the finish-depth check needs a
+        removal measure (the layer above is one, and it gives a map), or a width clause.
+     3. **The air-cut filter is the wrong confinement** (prep A): 133 min, 1 489 lifts to the
+        safe plane, 137 m of rapids; most of the fed length is in air (the filter feeds through
+        an air run when a lift is not faster).
+     4. **The generic rest regions are fast but not complete** (prep B, C): levels on regions
+        take 1.0 / 4.9 / 20.6 min with 4 / 15 / 16 lifts, but half of the cells over 0.6 mm
+        stay. Causes seen: `MAX_REST_REGIONS` = 64 (level 3 keeps 64 of 354 regions) and whole
+        valleys with no level 2 or 3 pass (`prep_proto/fig_paths.png`). A product op needs a
+        thickness mask that is complete by construction. The probe is not free (7.2 min, 345
+        lifts): at a 4 mm leave the path still side-cuts the frame wall at the relief edge.
+     5. **Prep D is void**: the 2 mm margin merges the regions into 3, and level 1 refuses with
+        G-RINGLIMIT (268 rings, 21 mm² would stay uncut). `variants` still says `status: ok`.
+     6. **The final finish does not change**: 729 link runs, 729 fed runs, 9 lifts, 79.4 min in
+        every variant. Its path does not depend on the stock. The preparation removes the
+        thick cuts; it does not remove links from the final finish.
+     7. In the scallop op `stock_to_leave` is an AXIAL offset (`ring_generation.rs`: `cl.z +
+        stock_to_leave`), so a level is the finish path lifted in Z. A level reaches every
+        place the finish reaches.
+     8. The vendor depth of the R1 is 2.0 mm; the thickest layer is 2.40 mm (17 979 cells of
+        1.86 million are over 1.0 mm). The prototype's 0.5 mm step is far below the vendor
+        row; a product rule (section 5: step from the vendor row) needs fewer levels.
+   - Found on the way (not fixed): `summary.json` `per_toolpath` of a `variants` run lists the
+     new ops last, not in run order (the cut file order is right); a variant with a failed op
+     reports `status: ok`; `cavalier_contours panicked tidying a ring` (caught, one warning).
 5. **6 mm rest before the big ball: REJECTED (measured 2026-12-07).** Variant
    `$S/deep/rest6.toml` (op 21, 6 mm 3D adaptive from remaining stock, confined to the
    planner tier-1 regions, before the big ball): 69.1 min at a500 (the tier-1 regions cover
@@ -238,6 +330,14 @@ Acceptance tests (measure on the review job, before and after; draw every result
    the R1 territory (picture: thickness map before and after).
 5. Collisions 0; surface quality (`quality.py`) not worse than without the prep.
 
+State after step 0 (2026-12-08, P1.4): tests 2 and 5 pass in every prototype. Test 4 passes for
+prep A when it is read as "the layer that the final finish removes" (the stock before the
+finish minus the stock after it); the thickness over the R1-reachable surface is not a good
+measure, because some rim cells stay thick with and without the finish. Test 1 cannot pass as
+written: the depth check reads the contact height, which the finished valley walls set. Test 3
+separates the forms: the air-cut filter (prep A) is slow and lifts 1 489 times; levels on
+regions are fast but the generic rest regions are not complete.
+
 ## 6. How to reproduce
 
 S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-d5dd5295a423/scratchpad/mt`
@@ -261,8 +361,16 @@ S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-
   `XDG_CONFIG_HOME=planning/multitool_2026-11-26/a500_cfg rs_cam_cli nc-time --machine scylla_a500_j01 <file.nc>`.
 - `reach_gap.npy` (stock the big ball cannot reach): from `census.py`.
 - Cut samples of one op: run `rs_cam_cli project <file> --setup "3 Front" --summary
-  --sim-artifact`; the artifact is about 2.7 GB of JSON; stream it (see the parser used on
-  2026-12-07 in this session: regex over the `samples` array).
+  --sim-artifact`; the artifact is about 2.7 GB of JSON. `sim_samples.py <simulation.json>
+  <out.npz> [op ids]` streams it. `run_prep_proto.sh` makes `simulation.json` a FIFO, so the
+  file never touches the disk. In a sample, `cutting` marks a fed move; a sample removes
+  material when its depth is above zero. The sample x, y are in the setup frame; the
+  deviation grid of the front setup is mirrored in y (`prep_measure.to_grid` finds the mirror).
+- Finish preparation prototype (P1.4 step 0), heavy output in `R = ~/.cache/rs_cam_mt/prep`:
+  `make_prep_proto.py R/jobs` (the jobs and their `_pre` twins), `run_prep_proto.sh <cli> R`
+  (variants, then the sample runs; stop the GUI first), `prep_measure.py R`, `prep_draw.py R`,
+  `prep_report.py build R prep_proto` and `prep_report.py check prep_proto`. The prep C and
+  prep D variants ran as a second `variants` call into `R/variants2`.
 
 ## 7. Traps and lessons (each one cost time in this campaign)
 

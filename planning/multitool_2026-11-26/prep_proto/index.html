@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Finish preparation, step 0: prototype results</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:1500px;margin:2em auto;padding:0 1em;color:#222}
+table{border-collapse:collapse;margin:1em 0}td,th{border:1px solid #bbb;padding:4px 9px;text-align:right}td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}
+img{max-width:100%;border:1px solid #ccc;margin:.4em 0 1.2em}.warn{background:#fff4d6;border-left:5px solid #e0a100;padding:.6em 1em}
+li.pass::marker{content:"PASS  ";color:#197a19;font-weight:bold}h2{margin-top:2em}</style>
+<h1>Finish preparation, step 0: prototype results</h1>
+<p class="warn">CAUTION: no variant on this page ran on the machine. Do not cut from these files. The jobs are prototypes made by job edits
+(<code>make_prep_proto.py</code>); the numbers 1.5 / 1.0 / 0.5 mm are the operator's prototype values, not product values.</p>
+<p>Job: the review job (<code>nz_wanaka_21_front_planner_review.toml</code>), setup "3 Front". CLI built from b1eaf66a6. Times use the
+500/500/270 kinematics of the job file. The R1 territory is 744 cm2. One cell is 0.2 mm.</p>
+<h2>Result</h2>
+<table><tr><th>Variant</th><th>How</th><th>Prep time (min)</th><th>Prep lifts</th><th>Front setup (min)</th><th>Thickest layer the R1 tier removes (mm)</th><th>Cells over 0.6 mm</th><th>Cells over 1.0 mm</th><th>R1 depth row (mm)</th><th>Collisions</th></tr><tr><td>No preparation</td><td>the review job</td><td>0.0</td><td>0</td><td>169.1</td><td><b>2.40</b></td><td>115744</td><td>17979</td><td>2.92 (exceeds)</td><td>0</td></tr><tr><td>Prep A</td><td>three levels on the planner tier boundary; the air-cut filter drops the fed moves in air</td><td>133.3</td><td>1489</td><td>302.4</td><td><b>0.50</b></td><td>0</td><td>0</td><td>2.92 (exceeds)</td><td>0</td></tr><tr><td>Prep B</td><td>level 1 as prep A; level 2 and level 3 on the derived rest regions of the level before</td><td>41.3</td><td>491</td><td>210.5</td><td><b>1.50</b></td><td>62269</td><td>3135</td><td>2.92 (exceeds)</td><td>0</td></tr><tr><td>Prep C</td><td>a probe op, then three levels, each on the derived rest regions of the op before</td><td>33.6</td><td>380</td><td>202.8</td><td><b>1.71</b></td><td>61382</td><td>3123</td><td>2.92 (exceeds)</td><td>0</td></tr></table>
+<p>"Layer the R1 tier removes" = the stock before the R1 tier minus the stock after it, for each cell. The two stock maps give it
+directly; it does not use the engagement model.</p>
+<h2>The claims (checked by <code>prep_report.py check</code>)</h2>
+<ol><li class="pass">The unprepared R1 tier removes a layer thicker than 2 mm somewhere</li><li class="pass">After prep A the R1 tier removes no layer thicker than the skin (0.5 mm, plus 1 micron)</li><li class="pass">Prep B and prep C still leave cells where the R1 tier removes more than 1.0 mm</li><li class="pass">Prep B and prep C halve the cells over 0.6 mm; they do not clear them</li><li class="pass">The depth row of the R1 tier is the same number, and &quot;exceeds&quot;, in every variant</li><li class="pass">The deepest sample of the R1 tier is at the same place before and after prep A</li><li class="pass">The R1 tier has the same lifts in every variant</li><li class="pass">The R1 tier has the same link runs and fed runs with prep A and prep B</li><li class="pass">The R1 tier time does not change by more than 0.1 min</li><li class="pass">Prep A takes more than 120 min</li><li class="pass">Prep C takes less than 40 min, and less than prep B</li><li class="pass">Prep A lifts more than 1000 times</li><li class="pass">No variant has a collision</li><li class="pass">Prep A gives the same finished stock as the unprepared job</li><li class="pass">No variant is worse than the unprepared job on surface quality</li></ol>
+<h2>1. The layer that the final R1 pass removes</h2>
+<img src="fig_removal.png" alt="layer removed by the R1 tier">
+<h2>2. The stock that stands over the R1 surface before the R1 tier</h2>
+<p>This map compares with the surface an ideal R1 ball can reach. Some cells stay thick in every variant: the R1 tier does not cut them
+either (the rim of its territory).</p>
+<img src="fig_thickness.png" alt="thickness before the R1 tier">
+<h2>3. The depth reading of the product does not see the preparation</h2>
+<p>The depth row of the R1 tier reads 2.92 mm in every variant, at the same sample
+(x 166.2, y 75.6). The reading is the height of the contact along the cutter.
+In a narrow valley the finished wall stands beside the cutter, so the reading stays high when the layer is thin.</p>
+<img src="fig_depth_hist.png" alt="depth and width readings">
+<img src="fig_depth_map.png" alt="depth reading map">
+<h2>4. The preparation passes and their links</h2>
+<table><tr><th>Variant</th><th>Op</th><th>Time (min)</th><th>Fed (m)</th><th>Rapid (m)</th><th>Lifts</th><th>Patches</th><th>Depth row (mm)</th></tr><tr><td>Prep A</td><td>46</td><td>16.3</td><td>12.7</td><td>39.1</td><td>461</td><td>76</td><td>1.74 (within)</td></tr><tr><td>Prep A</td><td>47</td><td>44.6</td><td>48.5</td><td>85.1</td><td>887</td><td>318</td><td>1.97 (within)</td></tr><tr><td>Prep A</td><td>48</td><td>72.3</td><td>164.1</td><td>13.0</td><td>141</td><td>802</td><td>2.46 (exceeds)</td></tr><tr><td>Prep B</td><td>46</td><td>16.3</td><td>12.7</td><td>39.1</td><td>461</td><td>76</td><td>1.74 (within)</td></tr><tr><td>Prep B</td><td>47</td><td>4.9</td><td>5.9</td><td>1.9</td><td>15</td><td>73</td><td>1.89 (within)</td></tr><tr><td>Prep B</td><td>48</td><td>20.1</td><td>28.8</td><td>2.1</td><td>15</td><td>155</td><td>2.45 (exceeds)</td></tr><tr><td>Prep C</td><td>46</td><td>7.2</td><td>5.7</td><td>6.5</td><td>345</td><td>n/a</td><td>0.00 (within)</td></tr><tr><td>Prep C</td><td>47</td><td>1.0</td><td>1.0</td><td>1.1</td><td>4</td><td>n/a</td><td>1.49 (within)</td></tr><tr><td>Prep C</td><td>48</td><td>4.9</td><td>5.9</td><td>1.9</td><td>15</td><td>n/a</td><td>1.99 (within)</td></tr><tr><td>Prep C</td><td>49</td><td>20.6</td><td>29.7</td><td>2.1</td><td>16</td><td>n/a</td><td>2.45 (exceeds)</td></tr></table>
+<p>Window on the worst cut of the unprepared R1 tier. Prep A feeds each level along the full rings and lifts to the safe plane
+between runs. Prep B has no level 2 or level 3 pass in this valley: the rest regions do not hold it.</p>
+<img src="fig_paths.png" alt="prep paths in a window">
+<h2>5. Time</h2>
+<img src="fig_time.png" alt="time per op">
+</html>

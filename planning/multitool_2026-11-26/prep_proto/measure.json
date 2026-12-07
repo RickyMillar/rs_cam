@@ -1,0 +1,1239 @@
+{
+ "skin_mm": 0.5,
+ "level_step_mm": 0.5,
+ "variants": {
+  "base": {
+   "ops": {
+    "44": {
+     "samples": 576351,
+     "cutting_samples": 432183,
+     "time_min": 45.542582194010414,
+     "time_cut_min": 42.41014811197917,
+     "time_link_min": 3.1324302673339846,
+     "time_fed_in_air_min": 10.294573974609374,
+     "retract_runs": 132,
+     "link_runs": 229,
+     "fed_runs": 152,
+     "fed_m": 114.129,
+     "ap_max_mm": 5.837342262268066,
+     "ap_p50_mm": 0.7828102111816406,
+     "ap_p99_mm": 3.812175989151001,
+     "deeper_than_1mm_samples": 175273,
+     "deeper_than_1mm_m": 35.5835703125,
+     "deeper_than_2mm_samples": 59461,
+     "deeper_than_skin_plus_step_samples": 175273,
+     "ae_max": 1.0,
+     "ae_p99": 0.9462488293647766,
+     "ae_over_0p9_samples": 11175,
+     "worst": {
+      "ap_mm": 5.837342262268066,
+      "ae_fraction": 0.946066677570343,
+      "x": 347.82586669921875,
+      "y": 189.4444122314453,
+      "z": 13.81185531616211
+     },
+     "patches": 1,
+     "cut_area_cm2": 986.6832000000002
+    },
+    "45": {
+     "samples": 952683,
+     "cutting_samples": 672721,
+     "time_min": 52.02450358072917,
+     "time_cut_min": 49.3690673828125,
+     "time_link_min": 2.655439758300781,
+     "time_fed_in_air_min": 13.987089029947917,
+     "retract_runs": 9,
+     "link_runs": 729,
+     "fed_runs": 729,
+     "fed_m": 177.5933125,
+     "ap_max_mm": 2.9209203720092773,
+     "ap_p50_mm": 0.1394468992948532,
+     "ap_p99_mm": 1.1843661069869995,
+     "deeper_than_1mm_samples": 11739,
+     "deeper_than_1mm_m": 2.1709296875,
+     "deeper_than_2mm_samples": 459,
+     "deeper_than_skin_plus_step_samples": 11739,
+     "ae_max": 1.0,
+     "ae_p99": 0.8103747367858887,
+     "ae_over_0p9_samples": 1242,
+     "worst": {
+      "ap_mm": 2.9209203720092773,
+      "ae_fraction": 0.5624362230300903,
+      "x": 166.22679138183594,
+      "y": 75.59964752197266,
+      "z": 13.180286407470703
+     },
+     "patches": 1,
+     "cut_area_cm2": 799.9472000000002
+    }
+   },
+   "summary_path": "/home/ricky/.cache/rs_cam_mt/prep/variants/base/summary.json",
+   "collision_count": 0,
+   "rapid_collision_count": 0,
+   "product": {
+    "44": {
+     "runtime_min": 55.7891854823215,
+     "move_count": 147021,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 5.837342262268066,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "body \u00b7 depth 92 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 4.017939567565918,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "entry \u00b7 depth 63 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0361785888671875,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "link \u00b7 depth 0.6 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "plunge entries run up to 2500 mm/min, the stated plunge feed is 762 mm/min; ramp entries run up to 2293 mm/min, the stated ramp feed is 762 mm/min; set at generation; simulation run 2 only lowers feeds"
+    },
+    "45": {
+     "runtime_min": 79.38693459860494,
+     "move_count": 338383,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 2.9209203720092773,
+       "bound_mm": 2.0,
+       "state": "exceeds",
+       "face": "body \u00b7 depth 46 % over vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.5566806793212891,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 28 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.05505561828613281,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 2.8 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 1780 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 3 only lowers feeds"
+    }
+   },
+   "front_runtime_min": 169.14338609008135,
+   "ops_not_generated": [],
+   "tail": {
+    "45": {
+     "fed_m": 182.40246823173132,
+     "rapid_m": 0.8329513732706268,
+     "retract_moves": 13,
+     "rapid_lifts": 9,
+     "move_count": 338383
+    },
+    "24": {
+     "fed_m": 33.78427470952778,
+     "rapid_m": 0.4625,
+     "retract_moves": 20,
+     "rapid_lifts": 20,
+     "move_count": 1539
+    }
+   },
+   "quality": {
+    "cells": 2325500,
+    "gouge_below_-0.05_pct": 0.008772307030746078,
+    "over_model_0.05": 31.392646742635993,
+    "over_r1_0.05": 17.188045581595357,
+    "over_model_0.1": 13.6353472371533,
+    "over_r1_0.1": 3.4248978714255003,
+    "over_model_0.2": 3.662524188346592,
+    "over_r1_0.2": 0.388819608686304,
+    "over_model_0.3": 1.1050096753386367,
+    "over_r1_0.3": 0.15777252203827136,
+    "over_model_0.5": 0.21285745001075038,
+    "over_r1_0.5": 0.09004515158030531,
+    "over_model_1.0": 0.07680068802408084,
+    "over_r1_1.0": 0.03723930337561814,
+    "p50": 0.01877593994140625,
+    "p90": 0.0657769203186036,
+    "p99": 0.14822965621948114,
+    "max": 2.258024215698242,
+    "mean_over_r1_um": 28.626304119825363
+   },
+   "thickness_before_r1": {
+    "cells": 1860957,
+    "p50": 0.11705589294433594,
+    "p99": 1.0486040115356445,
+    "max": 2.594900131225586,
+    "share_over_0.5": 0.10577353479956818,
+    "share_over_0.75": 0.03833672674865674,
+    "share_over_1.0": 0.012408131945015386,
+    "share_over_1.5": 0.001186486307851283,
+    "share_over_2.0": 0.00012789118716875243,
+    "cells_over_1.0": 23091,
+    "cells_over_2.0": 238
+   },
+   "layer_removed_by_r1": {
+    "p50": 0.08726787567138672,
+    "p99": 0.9928522109985352,
+    "max": 2.4013185501098633,
+    "cells_over_0.6": 115744,
+    "cells_over_1.0": 17979,
+    "cells_over_1.5": 811,
+    "cells_over_2.0": 105,
+    "share_over_0.6": 0.06219595616663899,
+    "final_stock_cells_lower_than_unprepared": 0,
+    "final_stock_cells_higher_than_unprepared": 0
+   }
+  },
+  "prep_a": {
+   "ops": {
+    "44": {
+     "samples": 576351,
+     "cutting_samples": 432183,
+     "time_min": 45.542582194010414,
+     "time_cut_min": 42.41014811197917,
+     "time_link_min": 3.1324302673339846,
+     "time_fed_in_air_min": 10.294573974609374,
+     "retract_runs": 132,
+     "link_runs": 229,
+     "fed_runs": 152,
+     "fed_m": 114.129,
+     "ap_max_mm": 5.837342262268066,
+     "ap_p50_mm": 0.7828102111816406,
+     "ap_p99_mm": 3.812175989151001,
+     "deeper_than_1mm_samples": 175273,
+     "deeper_than_1mm_m": 35.5835703125,
+     "deeper_than_2mm_samples": 59461,
+     "deeper_than_skin_plus_step_samples": 175273,
+     "ae_max": 1.0,
+     "ae_p99": 0.9462488293647766,
+     "ae_over_0p9_samples": 11175,
+     "worst": {
+      "ap_mm": 5.837342262268066,
+      "ae_fraction": 0.946066677570343,
+      "x": 347.82586669921875,
+      "y": 189.4444122314453,
+      "z": 13.81185531616211
+     },
+     "patches": 1,
+     "cut_area_cm2": 986.6832000000002
+    },
+    "46": {
+     "samples": 220996,
+     "cutting_samples": 1012,
+     "time_min": 7.9563654581705725,
+     "time_cut_min": 4.436112467447916,
+     "time_link_min": 3.5202534993489585,
+     "time_fed_in_air_min": 4.3258916219075525,
+     "retract_runs": 462,
+     "link_runs": 852,
+     "fed_runs": 533,
+     "fed_m": 10.090298828125,
+     "ap_max_mm": 1.742849349975586,
+     "ap_p50_mm": 0.40201783180236816,
+     "ap_p99_mm": 1.4854825735092163,
+     "deeper_than_1mm_samples": 91,
+     "deeper_than_1mm_m": 0.01732038879394531,
+     "deeper_than_2mm_samples": 0,
+     "deeper_than_skin_plus_step_samples": 91,
+     "ae_max": 0.9283022880554199,
+     "ae_p99": 0.8782235980033875,
+     "ae_over_0p9_samples": 4,
+     "worst": {
+      "ap_mm": 1.742849349975586,
+      "ae_fraction": 0.8338949680328369,
+      "x": 351.42803955078125,
+      "y": 293.9862365722656,
+      "z": 19.51349449157715
+     },
+     "patches": 76,
+     "cut_area_cm2": 4.219200000000001
+    },
+    "47": {
+     "samples": 592198,
+     "cutting_samples": 8300,
+     "time_min": 25.407694498697918,
+     "time_cut_min": 18.70665283203125,
+     "time_link_min": 6.701039632161458,
+     "time_fed_in_air_min": 17.82938028971354,
+     "retract_runs": 888,
+     "link_runs": 1362,
+     "fed_runs": 1145,
+     "fed_m": 45.6402421875,
+     "ap_max_mm": 1.9682445526123047,
+     "ap_p50_mm": 0.3263282775878906,
+     "ap_p99_mm": 1.2145559787750244,
+     "deeper_than_1mm_samples": 410,
+     "deeper_than_1mm_m": 0.07710653686523437,
+     "deeper_than_2mm_samples": 0,
+     "deeper_than_skin_plus_step_samples": 410,
+     "ae_max": 0.928001344203949,
+     "ae_p99": 0.8149480223655701,
+     "ae_over_0p9_samples": 9,
+     "worst": {
+      "ap_mm": 1.9682445526123047,
+      "ae_fraction": 0.4537978768348694,
+      "x": 236.9550018310547,
+      "y": 106.33333587646484,
+      "z": 14.4706392288208
+     },
+     "patches": 318,
+     "cut_area_cm2": 30.209600000000005
+    },
+    "48": {
+     "samples": 900742,
+     "cutting_samples": 52256,
+     "time_min": 62.397884114583334,
+     "time_cut_min": 60.31472574869792,
+     "time_link_min": 2.083154296875,
+     "time_fed_in_air_min": 55.41041666666667,
+     "retract_runs": 142,
+     "link_runs": 791,
+     "fed_runs": 726,
+     "fed_m": 160.470140625,
+     "ap_max_mm": 2.458311080932617,
+     "ap_p50_mm": 0.2768421173095703,
+     "ap_p99_mm": 1.2551507949829102,
+     "deeper_than_1mm_samples": 2355,
+     "deeper_than_1mm_m": 0.44503436279296876,
+     "deeper_than_2mm_samples": 24,
+     "deeper_than_skin_plus_step_samples": 2355,
+     "ae_max": 0.9542971849441528,
+     "ae_p99": 0.82305908203125,
+     "ae_over_0p9_samples": 63,
+     "worst": {
+      "ap_mm": 2.458311080932617,
+      "ae_fraction": 0.5213679075241089,
+      "x": 236.9550018310547,
+      "y": 106.33333587646484,
+      "z": 13.9706392288208
+     },
+     "patches": 802,
+     "cut_area_cm2": 156.57600000000002
+    },
+    "45": {
+     "samples": 952629,
+     "cutting_samples": 671678,
+     "time_min": 52.01236165364583,
+     "time_cut_min": 49.3690673828125,
+     "time_link_min": 2.643298848470052,
+     "time_fed_in_air_min": 14.050034586588541,
+     "retract_runs": 9,
+     "link_runs": 729,
+     "fed_runs": 729,
+     "fed_m": 177.593421875,
+     "ap_max_mm": 2.9209203720092773,
+     "ap_p50_mm": 0.1385970115661621,
+     "ap_p99_mm": 1.0170903205871582,
+     "deeper_than_1mm_samples": 7296,
+     "deeper_than_1mm_m": 1.348028076171875,
+     "deeper_than_2mm_samples": 268,
+     "deeper_than_skin_plus_step_samples": 7296,
+     "ae_max": 1.0,
+     "ae_p99": 0.7760592103004456,
+     "ae_over_0p9_samples": 537,
+     "worst": {
+      "ap_mm": 2.9209203720092773,
+      "ae_fraction": 0.5624362230300903,
+      "x": 166.22679138183594,
+      "y": 75.59964752197266,
+      "z": 13.180286407470703
+     },
+     "patches": 1,
+     "cut_area_cm2": 799.9472000000002
+    }
+   },
+   "summary_path": "/home/ricky/.cache/rs_cam_mt/prep/variants/prep_a/summary.json",
+   "collision_count": 0,
+   "rapid_collision_count": 0,
+   "product": {
+    "44": {
+     "runtime_min": 55.7891854823215,
+     "move_count": 147021,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 5.837342262268066,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "body \u00b7 depth 92 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 4.017939567565918,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "entry \u00b7 depth 63 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0361785888671875,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "link \u00b7 depth 0.6 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "plunge entries run up to 2500 mm/min, the stated plunge feed is 762 mm/min; ramp entries run up to 2293 mm/min, the stated ramp feed is 762 mm/min; set at generation; simulation run 2 only lowers feeds"
+    },
+    "46": {
+     "runtime_min": 16.343075470430925,
+     "move_count": 22582,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 1.742849349975586,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "body \u00b7 depth 87 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": null
+    },
+    "47": {
+     "runtime_min": 44.61918570173252,
+     "move_count": 96015,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 1.9682445526123047,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "body \u00b7 depth 98 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 0 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": null
+    },
+    "48": {
+     "runtime_min": 72.33668173075338,
+     "move_count": 307565,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 2.458311080932617,
+       "bound_mm": 2.0,
+       "state": "exceeds",
+       "face": "body \u00b7 depth 23 % over vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 0 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": null
+    },
+    "45": {
+     "runtime_min": 79.37430472026114,
+     "move_count": 338350,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 2.9209203720092773,
+       "bound_mm": 2.0,
+       "state": "exceeds",
+       "face": "body \u00b7 depth 46 % over vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.5566806793212891,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 28 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.05505561828613281,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 2.8 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 1780 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 6 only lowers feeds"
+    }
+   },
+   "front_runtime_min": 302.4296991146544,
+   "ops_not_generated": [],
+   "tail": {
+    "45": {
+     "fed_m": 182.39711580436875,
+     "rapid_m": 0.8329513732706268,
+     "retract_moves": 13,
+     "rapid_lifts": 9,
+     "move_count": 338350
+    },
+    "24": {
+     "fed_m": 33.78427470952778,
+     "rapid_m": 0.4625,
+     "retract_moves": 20,
+     "rapid_lifts": 20,
+     "move_count": 1539
+    },
+    "46": {
+     "fed_m": 12.70740950979442,
+     "rapid_m": 39.07580084897856,
+     "retract_moves": 492,
+     "rapid_lifts": 461,
+     "move_count": 22582
+    },
+    "47": {
+     "fed_m": 48.533006791032236,
+     "rapid_m": 85.0807219994496,
+     "retract_moves": 948,
+     "rapid_lifts": 887,
+     "move_count": 96015
+    },
+    "48": {
+     "fed_m": 164.06452270278618,
+     "rapid_m": 12.958679982912821,
+     "retract_moves": 202,
+     "rapid_lifts": 141,
+     "move_count": 307565
+    }
+   },
+   "quality": {
+    "cells": 2325500,
+    "gouge_below_-0.05_pct": 0.008772307030746078,
+    "over_model_0.05": 31.392646742635993,
+    "over_r1_0.05": 17.188045581595357,
+    "over_model_0.1": 13.6353472371533,
+    "over_r1_0.1": 3.4248978714255003,
+    "over_model_0.2": 3.662524188346592,
+    "over_r1_0.2": 0.388819608686304,
+    "over_model_0.3": 1.1050096753386367,
+    "over_r1_0.3": 0.15777252203827136,
+    "over_model_0.5": 0.21285745001075038,
+    "over_r1_0.5": 0.09004515158030531,
+    "over_model_1.0": 0.07680068802408084,
+    "over_r1_1.0": 0.03723930337561814,
+    "p50": 0.01877593994140625,
+    "p90": 0.0657769203186036,
+    "p99": 0.14822965621948114,
+    "max": 2.258024215698242,
+    "mean_over_r1_um": 28.626304119825363
+   },
+   "thickness_before_r1": {
+    "cells": 1860957,
+    "p50": 0.11705207824707031,
+    "p99": 0.5963077545166016,
+    "max": 2.528352737426758,
+    "share_over_0.5": 0.08646680175845009,
+    "share_over_0.75": 0.001965655305307968,
+    "share_over_1.0": 0.0008904020888177426,
+    "share_over_1.5": 0.00025363294262038295,
+    "share_over_2.0": 2.5793180605462672e-05,
+    "cells_over_1.0": 1657,
+    "cells_over_2.0": 48
+   },
+   "layer_removed_by_r1": {
+    "p50": 0.08726787567138672,
+    "p99": 0.5,
+    "max": 0.5000009536743164,
+    "cells_over_0.6": 0,
+    "cells_over_1.0": 0,
+    "cells_over_1.5": 0,
+    "cells_over_2.0": 0,
+    "share_over_0.6": 0.0,
+    "final_stock_cells_lower_than_unprepared": 0,
+    "final_stock_cells_higher_than_unprepared": 0
+   }
+  },
+  "prep_b": {
+   "ops": {
+    "44": {
+     "samples": 576351,
+     "cutting_samples": 432183,
+     "time_min": 45.542582194010414,
+     "time_cut_min": 42.41014811197917,
+     "time_link_min": 3.1324302673339846,
+     "time_fed_in_air_min": 10.294573974609374,
+     "retract_runs": 132,
+     "link_runs": 229,
+     "fed_runs": 152,
+     "fed_m": 114.129,
+     "ap_max_mm": 5.837342262268066,
+     "ap_p50_mm": 0.7828102111816406,
+     "ap_p99_mm": 3.812175989151001,
+     "deeper_than_1mm_samples": 175273,
+     "deeper_than_1mm_m": 35.5835703125,
+     "deeper_than_2mm_samples": 59461,
+     "deeper_than_skin_plus_step_samples": 175273,
+     "ae_max": 1.0,
+     "ae_p99": 0.9462488293647766,
+     "ae_over_0p9_samples": 11175,
+     "worst": {
+      "ap_mm": 5.837342262268066,
+      "ae_fraction": 0.946066677570343,
+      "x": 347.82586669921875,
+      "y": 189.4444122314453,
+      "z": 13.81185531616211
+     },
+     "patches": 1,
+     "cut_area_cm2": 986.6832000000002
+    },
+    "46": {
+     "samples": 220996,
+     "cutting_samples": 1012,
+     "time_min": 7.9563654581705725,
+     "time_cut_min": 4.436112467447916,
+     "time_link_min": 3.5202534993489585,
+     "time_fed_in_air_min": 4.3258916219075525,
+     "retract_runs": 462,
+     "link_runs": 852,
+     "fed_runs": 533,
+     "fed_m": 10.090298828125,
+     "ap_max_mm": 1.742849349975586,
+     "ap_p50_mm": 0.40201783180236816,
+     "ap_p99_mm": 1.4854825735092163,
+     "deeper_than_1mm_samples": 91,
+     "deeper_than_1mm_m": 0.01732038879394531,
+     "deeper_than_2mm_samples": 0,
+     "deeper_than_skin_plus_step_samples": 91,
+     "ae_max": 0.9283022880554199,
+     "ae_p99": 0.8782235980033875,
+     "ae_over_0p9_samples": 4,
+     "worst": {
+      "ap_mm": 1.742849349975586,
+      "ae_fraction": 0.8338949680328369,
+      "x": 351.42803955078125,
+      "y": 293.9862365722656,
+      "z": 19.51349449157715
+     },
+     "patches": 76,
+     "cut_area_cm2": 4.219200000000001
+    },
+    "47": {
+     "samples": 38773,
+     "cutting_samples": 4051,
+     "time_min": 3.7524490356445312,
+     "time_cut_min": 2.462537638346354,
+     "time_link_min": 1.289911397298177,
+     "time_fed_in_air_min": 2.0170118967692057,
+     "retract_runs": 15,
+     "link_runs": 325,
+     "fed_runs": 323,
+     "fed_m": 4.11120263671875,
+     "ap_max_mm": 1.8877801895141602,
+     "ap_p50_mm": 0.31252288818359375,
+     "ap_p99_mm": 1.477651596069336,
+     "deeper_than_1mm_samples": 286,
+     "deeper_than_1mm_m": 0.049242660522460936,
+     "deeper_than_2mm_samples": 0,
+     "deeper_than_skin_plus_step_samples": 286,
+     "ae_max": 0.9360725283622742,
+     "ae_p99": 0.8726067543029785,
+     "ae_over_0p9_samples": 18,
+     "worst": {
+      "ap_mm": 1.8877801895141602,
+      "ae_fraction": 0.777903139591217,
+      "x": 293.41802978515625,
+      "y": 134.1922607421875,
+      "z": 14.298714637756348
+     },
+     "patches": 73,
+     "cut_area_cm2": 11.305600000000002
+    },
+    "48": {
+     "samples": 163426,
+     "cutting_samples": 30959,
+     "time_min": 16.495372517903647,
+     "time_cut_min": 12.046327718098958,
+     "time_link_min": 4.449045817057292,
+     "time_fed_in_air_min": 9.027200317382812,
+     "retract_runs": 15,
+     "link_runs": 1160,
+     "fed_runs": 1158,
+     "fed_m": 22.59986328125,
+     "ap_max_mm": 2.451374053955078,
+     "ap_p50_mm": 0.28675079345703125,
+     "ap_p99_mm": 1.4162487983703613,
+     "deeper_than_1mm_samples": 1318,
+     "deeper_than_1mm_m": 0.235594970703125,
+     "deeper_than_2mm_samples": 14,
+     "deeper_than_skin_plus_step_samples": 1318,
+     "ae_max": 0.9760412573814392,
+     "ae_p99": 0.8748884201049805,
+     "ae_over_0p9_samples": 150,
+     "worst": {
+      "ap_mm": 2.451374053955078,
+      "ae_fraction": 0.6086294054985046,
+      "x": 236.95777893066406,
+      "y": 106.22073364257812,
+      "z": 14.143044471740723
+     },
+     "patches": 155,
+     "cut_area_cm2": 72.76480000000001
+    },
+    "45": {
+     "samples": 952666,
+     "cutting_samples": 672106,
+     "time_min": 52.018863932291666,
+     "time_cut_min": 49.3690673828125,
+     "time_link_min": 2.649800109863281,
+     "time_fed_in_air_min": 14.024043782552083,
+     "retract_runs": 9,
+     "link_runs": 729,
+     "fed_runs": 729,
+     "fed_m": 177.593375,
+     "ap_max_mm": 2.9209203720092773,
+     "ap_p50_mm": 0.13895606994628906,
+     "ap_p99_mm": 1.0765931606292725,
+     "deeper_than_1mm_samples": 8904,
+     "deeper_than_1mm_m": 1.6445078125,
+     "deeper_than_2mm_samples": 267,
+     "deeper_than_skin_plus_step_samples": 8904,
+     "ae_max": 0.990276575088501,
+     "ae_p99": 0.7907024025917053,
+     "ae_over_0p9_samples": 759,
+     "worst": {
+      "ap_mm": 2.9209203720092773,
+      "ae_fraction": 0.5624362230300903,
+      "x": 166.22679138183594,
+      "y": 75.59964752197266,
+      "z": 13.180286407470703
+     },
+     "patches": 1,
+     "cut_area_cm2": 799.9472000000002
+    }
+   },
+   "summary_path": "/home/ricky/.cache/rs_cam_mt/prep/variants/prep_b/summary.json",
+   "collision_count": 0,
+   "rapid_collision_count": 0,
+   "product": {
+    "44": {
+     "runtime_min": 55.7891854823215,
+     "move_count": 147021,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 5.837342262268066,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "body \u00b7 depth 92 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 4.017939567565918,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "entry \u00b7 depth 63 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0361785888671875,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "link \u00b7 depth 0.6 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "plunge entries run up to 2500 mm/min, the stated plunge feed is 762 mm/min; ramp entries run up to 2293 mm/min, the stated ramp feed is 762 mm/min; set at generation; simulation run 2 only lowers feeds"
+    },
+    "46": {
+     "runtime_min": 16.343075470430925,
+     "move_count": 22582,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 1.742849349975586,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "body \u00b7 depth 87 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": null
+    },
+    "47": {
+     "runtime_min": 4.850266636339537,
+     "move_count": 13077,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 1.8877801895141602,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "body \u00b7 depth 94 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 1.1944427490234375,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 60 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 3657 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 4 only lowers feeds"
+    },
+    "48": {
+     "runtime_min": 20.132310288206693,
+     "move_count": 63614,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 2.451374053955078,
+       "bound_mm": 2.0,
+       "state": "exceeds",
+       "face": "body \u00b7 depth 23 % over vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 1.0812559127807617,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 54 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 1795 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 5 only lowers feeds"
+    },
+    "45": {
+     "runtime_min": 79.38116069930243,
+     "move_count": 338374,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 2.9209203720092773,
+       "bound_mm": 2.0,
+       "state": "exceeds",
+       "face": "body \u00b7 depth 46 % over vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.5566806793212891,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 28 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.05505561828613281,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 2.8 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 1780 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 6 only lowers feeds"
+    }
+   },
+   "front_runtime_min": 210.46326458575598,
+   "ops_not_generated": [],
+   "tail": {
+    "45": {
+     "fed_m": 182.40001007369167,
+     "rapid_m": 0.8329513732706268,
+     "retract_moves": 13,
+     "rapid_lifts": 9,
+     "move_count": 338374
+    },
+    "24": {
+     "fed_m": 33.78427470952778,
+     "rapid_m": 0.4625,
+     "retract_moves": 20,
+     "rapid_lifts": 20,
+     "move_count": 1539
+    },
+    "46": {
+     "fed_m": 12.70740950979442,
+     "rapid_m": 39.07580084897856,
+     "retract_moves": 492,
+     "rapid_lifts": 461,
+     "move_count": 22582
+    },
+    "47": {
+     "fed_m": 5.880941659009632,
+     "rapid_m": 1.9288365650321928,
+     "retract_moves": 36,
+     "rapid_lifts": 15,
+     "move_count": 13077
+    },
+    "48": {
+     "fed_m": 28.806802208625715,
+     "rapid_m": 2.0859054644905735,
+     "retract_moves": 40,
+     "rapid_lifts": 15,
+     "move_count": 63614
+    }
+   },
+   "quality": {
+    "cells": 2325500,
+    "gouge_below_-0.05_pct": 0.008772307030746078,
+    "over_model_0.05": 31.392646742635993,
+    "over_r1_0.05": 17.188045581595357,
+    "over_model_0.1": 13.6353472371533,
+    "over_r1_0.1": 3.4248978714255003,
+    "over_model_0.2": 3.662524188346592,
+    "over_r1_0.2": 0.38877660718125134,
+    "over_model_0.3": 1.1050096753386367,
+    "over_r1_0.3": 0.15768651902816597,
+    "over_model_0.5": 0.2128144485056977,
+    "over_r1_0.5": 0.0898731455600946,
+    "over_model_1.0": 0.07654267899376478,
+    "over_r1_1.0": 0.03504622661793163,
+    "p50": 0.01877593994140625,
+    "p90": 0.0657769203186036,
+    "p99": 0.14822965621948114,
+    "max": 2.258024215698242,
+    "mean_over_r1_um": 28.609640896320343
+   },
+   "thickness_before_r1": {
+    "cells": 1860957,
+    "p50": 0.11705398559570312,
+    "p99": 0.8098783493041992,
+    "max": 2.3744125366210938,
+    "share_over_0.5": 0.09939670825279681,
+    "share_over_0.75": 0.014987450005561655,
+    "share_over_1.0": 0.003434791883960779,
+    "share_over_1.5": 0.0004508433026663163,
+    "share_over_2.0": 2.740525439330409e-05,
+    "cells_over_1.0": 6392,
+    "cells_over_2.0": 51
+   },
+   "layer_removed_by_r1": {
+    "p50": 0.08722305297851562,
+    "p99": 0.7642431259155273,
+    "max": 1.5,
+    "cells_over_0.6": 62269,
+    "cells_over_1.0": 3135,
+    "cells_over_1.5": 0,
+    "cells_over_2.0": 0,
+    "share_over_0.6": 0.03346074089836573,
+    "final_stock_cells_lower_than_unprepared": 640,
+    "final_stock_cells_higher_than_unprepared": 0
+   }
+  },
+  "prep_c": {
+   "summary_path": "/home/ricky/.cache/rs_cam_mt/prep/variants/prep_c/summary.json",
+   "collision_count": 0,
+   "rapid_collision_count": 0,
+   "product": {
+    "44": {
+     "runtime_min": 55.7891854823215,
+     "move_count": 147021,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 5.837342262268066,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "body \u00b7 depth 92 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 4.017939567565918,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "entry \u00b7 depth 63 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0361785888671875,
+       "bound_mm": 6.35,
+       "state": "within",
+       "face": "link \u00b7 depth 0.6 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "plunge entries run up to 2500 mm/min, the stated plunge feed is 762 mm/min; ramp entries run up to 2293 mm/min, the stated ramp feed is 762 mm/min; set at generation; simulation run 2 only lowers feeds"
+    },
+    "46": {
+     "runtime_min": 7.165893135613733,
+     "move_count": 8081,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "body \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": null
+    },
+    "47": {
+     "runtime_min": 1.0258508836687625,
+     "move_count": 2074,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 1.4894275665283203,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "body \u00b7 depth 74 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 0 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 1691 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 4 only lowers feeds"
+    },
+    "48": {
+     "runtime_min": 4.8648122037139485,
+     "move_count": 13089,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 1.9929046630859375,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "body \u00b7 depth 100 % of vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 1.1944427490234375,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 60 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 3657 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 5 only lowers feeds"
+    },
+    "49": {
+     "runtime_min": 20.58837095820811,
+     "move_count": 65635,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 2.451374053955078,
+       "bound_mm": 2.0,
+       "state": "exceeds",
+       "face": "body \u00b7 depth 23 % over vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 1.0812559127807617,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 54 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.0,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 0 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 1795 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 6 only lowers feeds"
+    },
+    "45": {
+     "runtime_min": 79.38116069930243,
+     "move_count": 338374,
+     "collision_count": 0,
+     "vendor_depth_rows": [
+      {
+       "group": "body",
+       "value_mm": 2.9209203720092773,
+       "bound_mm": 2.0,
+       "state": "exceeds",
+       "face": "body \u00b7 depth 46 % over vendor depth cap"
+      },
+      {
+       "group": "entry",
+       "value_mm": 0.5566806793212891,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "entry \u00b7 depth 28 % of vendor depth cap"
+      },
+      {
+       "group": "link",
+       "value_mm": 0.05505561828613281,
+       "bound_mm": 2.0,
+       "state": "within",
+       "face": "link \u00b7 depth 2.8 % of vendor depth cap"
+      }
+     ],
+     "emitted_feeds_warning": "ramp entries run up to 1780 mm/min, the stated ramp feed is 240 mm/min; set at generation; simulation run 7 only lowers feeds"
+    }
+   },
+   "front_runtime_min": 202.7825393719834,
+   "ops_not_generated": [],
+   "tail": {
+    "45": {
+     "fed_m": 182.40001007369167,
+     "rapid_m": 0.8329513732706268,
+     "retract_moves": 13,
+     "rapid_lifts": 9,
+     "move_count": 338374
+    },
+    "24": {
+     "fed_m": 33.78427470952778,
+     "rapid_m": 0.4625,
+     "retract_moves": 20,
+     "rapid_lifts": 20,
+     "move_count": 1539
+    },
+    "46": {
+     "fed_m": 5.693746573453095,
+     "rapid_m": 6.537840384450805,
+     "retract_moves": 359,
+     "rapid_lifts": 345,
+     "move_count": 8081
+    },
+    "47": {
+     "fed_m": 1.0457649087501377,
+     "rapid_m": 1.1085639881207567,
+     "retract_moves": 10,
+     "rapid_lifts": 4,
+     "move_count": 2074
+    },
+    "48": {
+     "fed_m": 5.885765561184799,
+     "rapid_m": 1.9285301079035182,
+     "retract_moves": 36,
+     "rapid_lifts": 15,
+     "move_count": 13089
+    },
+    "49": {
+     "fed_m": 29.712355857654895,
+     "rapid_m": 2.102298668776856,
+     "retract_moves": 41,
+     "rapid_lifts": 16,
+     "move_count": 65635
+    }
+   },
+   "quality": {
+    "cells": 2325500,
+    "gouge_below_-0.05_pct": 0.008772307030746078,
+    "over_model_0.05": 31.392646742635993,
+    "over_r1_0.05": 17.188045581595357,
+    "over_model_0.1": 13.6353472371533,
+    "over_r1_0.1": 3.4248978714255003,
+    "over_model_0.2": 3.662524188346592,
+    "over_r1_0.2": 0.38877660718125134,
+    "over_model_0.3": 1.1050096753386367,
+    "over_r1_0.3": 0.15768651902816597,
+    "over_model_0.5": 0.2128144485056977,
+    "over_r1_0.5": 0.0898731455600946,
+    "over_model_1.0": 0.07654267899376478,
+    "over_r1_1.0": 0.03504622661793163,
+    "p50": 0.01877593994140625,
+    "p90": 0.0657769203186036,
+    "p99": 0.14822965621948114,
+    "max": 2.258024215698242,
+    "mean_over_r1_um": 28.609640896320343
+   },
+   "thickness_before_r1": {
+    "cells": 1860957,
+    "p50": 0.11705398559570312,
+    "p99": 0.8083724975585938,
+    "max": 2.3744125366210938,
+    "share_over_0.5": 0.09904635088290595,
+    "share_over_0.75": 0.014843438080514488,
+    "share_over_1.0": 0.003421895293658048,
+    "share_over_1.5": 0.0004508433026663163,
+    "share_over_2.0": 2.8479970251865036e-05,
+    "cells_over_1.0": 6368,
+    "cells_over_2.0": 53
+   },
+   "layer_removed_by_r1": {
+    "p50": 0.08722305297851562,
+    "p99": 0.7630167007446289,
+    "max": 1.7143707275390625,
+    "cells_over_0.6": 61382,
+    "cells_over_1.0": 3123,
+    "cells_over_1.5": 58,
+    "cells_over_2.0": 0,
+    "share_over_0.6": 0.03298410441509395,
+    "final_stock_cells_lower_than_unprepared": 475,
+    "final_stock_cells_higher_than_unprepared": 0
+   }
+  }
+ },
+ "r1_territory_cm2": 744.3828000000001,
+ "sample_to_grid": {
+  "mirror_x": false,
+  "mirror_y": true,
+  "median_tip_to_stock_mm": 0.119598388671875,
+  "inside_share": 1.0
+ }
+}
