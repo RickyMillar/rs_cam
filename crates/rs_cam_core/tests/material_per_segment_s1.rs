@@ -297,9 +297,12 @@ fn a_plain_cell_costs_the_same_bytes_and_only_a_filled_cell_pays_on_the_heap() {
     // 16-byte heap pair of SmallVec, so the ray and the cell do not grow.
     assert_eq!(size_of::<DexelSegment>(), 12);
     assert_eq!(size_of::<DexelRay>(), 24);
-    assert_eq!(dexel_cell_bytes(), 28);
-    // The two sample fields (a slot byte and a flag) fit in the padding.
-    assert_eq!(size_of::<SimulationCutSample>(), 280);
+    // G-LIVELINK (226db817b) added the `machined` flag, one byte per cell:
+    // ray 24 + conservative_top 4 + machined 1.
+    assert_eq!(dexel_cell_bytes(), 29);
+    // The two sample fields of S1 (a slot byte and a flag) fit in the
+    // padding. G-LAYER (5594fccad) added `axial_layer_mm`, one f64: 280 + 8.
+    assert_eq!(size_of::<SimulationCutSample>(), 288);
 
     let (stock, slot) = filled_block(1.0);
     let grid = &stock.z_grid;

@@ -192,6 +192,13 @@ pub struct SimulationCutSample {
     /// only the skin that is left. This field reads that skin. So
     /// `axial_layer_mm <= axial_engagement_mm` on every sample.
     ///
+    /// LIMIT: this is what the stamps of ONE sample remove from one cell. A
+    /// ball or a cone that goes into thick stock in moves shorter than its
+    /// contact removes each column in many small steps, so the field reads
+    /// below the thickness of the stock (measured 2026-12-08 on an R1 finish
+    /// with 0.18 mm moves: 0.36 of the thickness, median). Do not use it as
+    /// a depth of cut.
+    ///
     /// A reading only: no gate, limit, feed decision or verdict reads it.
     #[serde(default)]
     pub axial_layer_mm: f64,
