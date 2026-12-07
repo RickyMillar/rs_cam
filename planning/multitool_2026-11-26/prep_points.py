@@ -44,6 +44,43 @@ SCRATCH = os.path.expanduser('~/.cache/rs_cam_mt/prep/points')
 NO_STOCK = np.float32(-1.0e6)
 
 
+# ---------------------------------------------------------------- the rim probe
+
+BIG_BALL = 44                 # the tier before the R1 tier in the step 0 job
+PROBE_NEAR_MM = 1.0           # "the big ball passed there": one of its finishing samples within this distance in xy
+PROBE_CELL_MM = 0.25
+
+
+def rim_probe(root, d=1.0, band=RIM_BANDS_MM[0]):
+    """Why is the stock thick at the rim of the board? For each `live` flagged point of the R1 tier in the rim band:
+    did the big ball pass within PROBE_NEAR_MM, and how far over the R1 tip did its lowest tip there stay?
+    A tip that stays high is a groove that the big ball does not enter (geometry), not a place it did not visit."""
+    S = np.load(os.path.join(root, 'samples', 'base.npz')); names = list(S['intents']); fc = names.index('finishing_cut')
+    m = (S['tp'] == R1_TIER) & (S['intent'] == fc)
+    x, y, z = S['x'][m].astype(float), S['y'][m].astype(float), S['z'][m].astype(float)
+    lay = np.load(os.path.join(SCRATCH, 'layers_control.npy')); assert len(lay) == len(x), (len(lay), len(x))
+    rim = (x < x.min() + band) | (x > x.max() - band) | (y < y.min() + band) | (y > y.max() - band)
+    f = (lay > d + EPS_MM) & rim
+    b = (S['tp'] == BIG_BALL) & (S['intent'] == fc)
+    bx, by, bz = S['x'][b].astype(float), S['y'][b].astype(float), S['z'][b].astype(float)
+    x0, y0 = min(x.min(), bx.min()) - 2, min(y.min(), by.min()) - 2
+    nx = int((max(x.max(), bx.max()) + 2 - x0) / PROBE_CELL_MM) + 1; ny = int((max(y.max(), by.max()) + 2 - y0) / PROBE_CELL_MM) + 1
+    g = np.full((ny, nx), np.inf)
+    np.minimum.at(g, (((by - y0) / PROBE_CELL_MM).astype(int), ((bx - x0) / PROBE_CELL_MM).astype(int)), bz)
+    k = int(round(PROBE_NEAR_MM / PROBE_CELL_MM)); low = np.full_like(g, np.inf)      # the lowest big-ball tip within the distance
+    for dy in range(-k, k + 1):
+        for dx in range(-k, k + 1):
+            if dx * dx + dy * dy > k * k: continue
+            src = g[max(0, -dy):ny - max(0, dy), max(0, -dx):nx - max(0, dx)]
+            dst = low[max(0, dy):ny - max(0, -dy), max(0, dx):nx - max(0, -dx)]
+            np.minimum(dst, src, out=dst)
+    near = low[((y[f] - y0) / PROBE_CELL_MM).astype(int), ((x[f] - x0) / PROBE_CELL_MM).astype(int)]
+    passed = np.isfinite(near); stay = near[passed] - z[f][passed]
+    return {'d_mm': d, 'band_mm': band, 'near_mm': PROBE_NEAR_MM, 'points': int(f.sum()), 'big_ball_passed': int(passed.sum()),
+            'tip_stays_over_r1_tip_mm': {'p10': float(np.percentile(stay, 10)), 'p50': float(np.median(stay)), 'max': float(stay.max())},
+            'points_where_it_stays_over_1mm': int((stay > 1.0).sum())}
+
+
 # ---------------------------------------------------------------- inputs
 
 def job_facts(root):
@@ -367,7 +404,7 @@ def build(root, out):
                           'B': 'in-area link as A; hop: lift to 0.5 mm over the highest live stock on the line, traverse at the feed, down',
                           'C': 'as B, but an in-area link whose ends are within 1.5 x the effective stepover is one fed straight move with '
                                'no lift, when that line meets no live stock over d (else model A for that link); the move is not stamped'}},
-            'D': Dstat, 'control': control, 'by_depth': res, 'estimate': est,
+            'D': Dstat, 'control': control, 'by_depth': res, 'estimate': est, 'rim_probe': rim_probe(root),
             'run': {'seconds': time.time() - t0, 'peak_rss_mb': peak_mb}}
     json.dump(outj, open(os.path.join(out, 'points.json'), 'w'), indent=1)
     print('wrote', os.path.join(out, 'points.json'))
@@ -591,6 +628,10 @@ def check(out):
          all(B[k]['live']['time_min']['total_C'] < B[k]['before']['time_min']['total_C'] / 3 for k in ds)),
         ('(l) At d = 1.0 more than 80 % of the `live` flagged points lie in the 5 mm rim band of the board',
          B['1.00']['live']['rim_share_of_flagged']['5mm'] > 0.8),
+        ('(n) At d = 1.0 the big ball passed within 1 mm of more than 90 % of the `live` rim points, and at more than 90 % of '
+         'those its tip stayed more than 1 mm over the R1 tip: a groove that the big ball does not enter',
+         P['rim_probe']['big_ball_passed'] > 0.9 * P['rim_probe']['points']
+         and P['rim_probe']['points_where_it_stays_over_1mm'] > 0.9 * P['rim_probe']['big_ball_passed']),
         ('(m) At the vendor depth (2.0 mm) `live` flags one point and its total time is under 0.2 min',
          B['2.00']['live']['flagged_points'] == 1 and B['2.00']['live']['time_min']['total_C'] < 0.2),
     ]
@@ -604,4 +645,7 @@ def check(out):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'build': build(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == 'rim':                       # add the rim probe to an existing points.json (no full build)
+        f = os.path.join(sys.argv[3], 'points.json'); P = json.load(open(f)); P['rim_probe'] = rim_probe(sys.argv[2])
+        json.dump(P, open(f, 'w'), indent=1); print(json.dumps(P['rim_probe'], indent=1))
     else: check(sys.argv[2])

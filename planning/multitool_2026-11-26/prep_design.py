@@ -149,6 +149,7 @@ def points_fill(out):
         '@@P0B_D_MAX@@': f"{P['D']['max']:.2f}",
         '@@P0B_RIM_LIVE@@': f"{100 * l1['rim_share_of_flagged']['5mm']:.0f}",
         '@@P0B_RIM_BEFORE@@': f"{100 * B['1.00']['before']['rim_share_of_flagged']['5mm']:.0f}",
+        '@@P0B_RIM_N@@': str(P['rim_probe']['points']), '@@P0B_RIM_STAY@@': f"{P['rim_probe']['tip_stays_over_r1_tip_mm']['p50']:.1f}",
         '@@P0B_LIFT_BEFORE@@': f"{B['1.00']['before']['in_area_link_extra_lift_max_mm']:.2f}",
         '@@P0B_LIFT_05@@': f"{B['0.50']['before']['in_area_link_extra_lift_max_mm']:.2f}",
     }

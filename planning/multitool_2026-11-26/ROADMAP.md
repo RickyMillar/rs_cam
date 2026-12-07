@@ -338,7 +338,7 @@ height; G-VDEPTH stays), Project Curve, the name. APPROVED by the operator 2026-
 recommendations. No product code exists yet.
 
 **Phase 0b DONE (2026-12-08): the rule on the real finish path, offline** (page section 3b;
-`prep_points.py build <root> prep_design`, then `check prep_design`: 13 claims; about 2 min,
+`prep_points.py build <root> prep_design`, then `check prep_design`: 14 claims; about 2 min,
 under 1 GB). The script takes the 929 266 stamps of the R1 tier and the stock before it, makes
 the runs, areas and links, and cuts a virtual stock in order. Two forms:
 - `before`: a point gets extra cuts when its layer D(p) on the stock BEFORE the op is over d.
@@ -353,9 +353,10 @@ the runs, areas and links, and cuts a virtual stock in order. Two forms:
 - The finish alone peaks at a 2.06 mm layer; 391 stamps are over 1.0 mm and ONE is over the
   vendor depth (2.0 mm). So at "Auto" the R1 tier of this job needs one extra cut at one
   place. The product's "Critical 2.92 mm" is the contact height; phase A gives the layer.
-- At d = 1.0, 85 % of the `live` points lie in a 5 mm band at the rim of the board (the foot
-  of the frame wall). OPEN ITEM: examine why the ops before the R1 tier leave thick stock at
-  the rim; a better rim removes most of the extra cuts.
+- At d = 1.0, 85 % of the `live` points lie in a 5 mm band at the rim of the board. This is
+  geometry: a narrow groove at the foot of the frame wall. The big ball passed within 1 mm of
+  all 330 of these points and its tip stayed 2.1 mm (median) over the R1 tip (claim (n),
+  `prep_points.py rim`). The R1 is the first tool that enters the groove.
 - Links: a 0.5 mm lift over cut ground is not always sufficient (up to 1.66 mm more at
   d = 1.0, 3.93 mm at d = 0.5 in `before`); the stage must read the live stock on each link.
   A fed no-lift link between neighbour runs helps little.

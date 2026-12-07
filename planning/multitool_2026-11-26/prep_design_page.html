@@ -159,8 +159,9 @@ more link time than cut time.</li>
 <li>At the vendor depth of the R1 (2.0 mm, "Auto") this job needs one extra cut at one place. The R1 tier is not too
 deep on this job when the layer is the measure; phase A gives the product that measure.</li>
 <li>At d = 1.0, @@P0B_RIM_LIVE@@ % of the <code>live</code> points lie in a 5 mm band at the rim of the board, at the
-foot of the frame wall (<code>before</code>: @@P0B_RIM_BEFORE@@ %). The thick stock there is left by the ops before the
-R1 tier. This is a separate item to examine: a better rim after the big ball removes most of the extra cuts.</li>
+foot of the frame wall (<code>before</code>: @@P0B_RIM_BEFORE@@ %). This is geometry, not a fault of the ops before: the model has a narrow groove at the foot of the frame wall. The big
+ball passed within 1 mm of all @@P0B_RIM_N@@ of these points, and its tip stayed @@P0B_RIM_STAY@@ mm (median) over the
+R1 tip. The R1 is the first tool that enters the groove, so the extra cuts are where the stock needs them.</li>
 <li>Links: a lift of 0.5 mm over the cut ground is not always sufficient. In <code>before</code> some links in an area
 needed @@P0B_LIFT_BEFORE@@ mm more at d = 1.0 and @@P0B_LIFT_05@@ mm more at d = 0.5. The stage must read the live stock
 on each link, as the shared link code does.</li>

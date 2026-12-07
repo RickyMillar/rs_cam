@@ -1447,5 +1447,18 @@
  "run": {
   "seconds": 115.46418380737305,
   "peak_rss_mb": 441.4609375
+ },
+ "rim_probe": {
+  "d_mm": 1.0,
+  "band_mm": 5.0,
+  "near_mm": 1.0,
+  "points": 330,
+  "big_ball_passed": 330,
+  "tip_stays_over_r1_tip_mm": {
+   "p10": 1.673960304260254,
+   "p50": 2.1173954010009766,
+   "max": 3.5580615997314453
+  },
+  "points_where_it_stays_over_1mm": 330
  }
 }
