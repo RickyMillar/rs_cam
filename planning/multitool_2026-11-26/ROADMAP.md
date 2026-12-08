@@ -894,6 +894,44 @@ on the seam cells; share of seam cells over the 0.05 mm tolerance / machined are
   every tier. The resolution goes in core behind the one planner command, so the GUI, MCP
   and CLI agree by construction. Limit of the evidence: the 0.4 mm cell (a 0.5 mm band is
   about one cell); a simulation of both reliefs at the new default must confirm it.
+LINKS OF THE EXTRA CUTS: DONE AND MEASURED 2026-12-09 (commit 7e63ac24a; agents
+`extra-cut-order` then `links-finish`; report `~/.cache/rs_cam_mt/extra_cut_links_report.md`).
+  - The cap of the extra-cut links = max(the op's own link dial, the area join);
+    `OperationConfig::link_hookup_mm` is THE read of the dial. With no obstacle the links read
+    the live stock of their chain. Sentries S-HOP and S-LIVE, each with an injection proof.
+  - Wanaka three-tier job, max depth = tip radius, a500 (CLI from the tree of 7e63ac24a,
+    `~/.cache/rs_cam_mt/bin/rs_cam_cli_1b11d28b7_task4`; `three_tier_wanaka/project/radius_t4/`):
+    | tier (tool) | Off          | before the link work | after the link work | retract links |
+    | R3.175 (T7) | 68 min 26 s  | 89 min 10 s          | 87 min 56 s         | 204 (dial 3 mm: the cap stays the join 6.35) |
+    | R1 (T5)     | 124 min 10 s | 137 min 46 s         | 134 min 07 s        | 14 (dial 40 mm)  |
+    | R0.5 (T43)  | 59 min 44 s  | 68 min 15 s          | 67 min 16 s         | 10 (dial 40 mm)  |
+    The option now adds 36 min 59 s (42 min 51 s before). Bites 3.18 / 1.00 / 0.51 mm;
+    untouched and truncated 0 / 0; no collision. Peak memory 17.0 GB (17.2 before); the link
+    steps take 23.6 s, 12.8 s and 3.9 s of a 15 min run.
+  - LEAD DECISION: the live read stays. It is the true stock, it is safe, memory does not
+    move, and on the coarse tier (cap unchanged) it alone takes the plunges from 1 543 to
+    1 021 and the vertical lifts from 1 356 to 528.
+  - WHAT THE REMAINING +37 min IS (time at the emitted feeds, extra moves only):
+    | tier   | extra cut (lateral)  | plunges             | lifts |
+    | R3.175 | 22 242 mm, 648 s     | 1 021, 995 mm, 78 s | 21 s  |
+    | R1     | 6 986 mm, 229 s      | 1 269, 775 mm, 194 s | 37 s |
+    | R0.5   | 2 161 mm, 143 s      | 659, 539 mm, 215 s  | 33 s  |
+    On the coarse tier the cost is the extra CUT itself, not the links. On the fine tiers the
+    link landings are the largest part: each is about 0.6 to 0.8 mm at the plunge feed
+    (240 and 150 mm/min).
+  - NEXT LEVERS (not started; each needs the operator, because each changes a rule):
+    (1) The extra cuts repeat at the stepover of the finish. A run one stepover `s` beside a
+    cut run finds a layer of only `d + s^2 / (2 R)` (0.04 mm for s 0.5, R 3.175). With a
+    stated tolerance on `d` the plan could take each n-th run. This is the lever for the
+    22 m of extra cut on the coarse tier. (2) A link landing onto ground that the chain
+    cleared still plunges on a production cell, because the stock read errs high by up to
+    half a cell diagonal against the 0.15 mm skim (`FLUSH_EPS_MM`); the report has the bound
+    per cell. (3) The area join reads `Tool::diameter`, the 6 mm shaft of a tapered ball,
+    not the cutting width at the depth of the cut (seen as `area_join_mm=6.0` on R1 and R0.5).
+SEAM INSTRUMENT: committed as 56d495ab1 (test door behind `test-support`; no product change).
+OPERATOR 2026-12-09 12:10: pause large jobs after the wanaka run; the machine is needed for
+other work. No build, test run, CLI job or GUI job until the operator says so. The overlap
+default (the proposal above) is NOT started for that reason.
 MACHINE HAZARD FOUND 2026-12-09: the operator's global hook `~/.claude/hooks/pre-compact.sh`
 (lines 55 to 63) runs a bare `cargo test --no-run` at each context compaction in a Rust
 project. In this repo that is a workspace-wide build outside the cargo lane (91 `rustc`
