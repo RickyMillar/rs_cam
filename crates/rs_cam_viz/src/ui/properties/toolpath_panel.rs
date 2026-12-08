@@ -118,7 +118,7 @@ pub(super) fn draw_toolpath_panel(
     // selection whatever tab is active.
     super::feeds_speeds::refresh_feeds_memo(entry, inputs, suggest_slots);
     let diagnostics = panel_diagnostics(entry, preconditions, model_refs, suggest_warnings, inputs);
-    let placement = super::placement::place(&diagnostics, &entry.operation);
+    let placement = super::placement::place(&diagnostics, &entry.operation, &entry.dressups);
 
     // R2 / P1: the Tool row is the one tool control of the inspector. W2b:
     // a tool finding is its state and its hover.
@@ -273,6 +273,7 @@ pub(super) fn draw_toolpath_panel(
                 tool_for_diags,
                 toolpath_heights,
                 &inputs.material,
+                inputs.max_depth.as_ref(),
                 &placement,
             );
         }

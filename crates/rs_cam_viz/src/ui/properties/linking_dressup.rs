@@ -15,6 +15,7 @@ use crate::ui::automation;
 use crate::ui::components::PropRow;
 use crate::ui::components::UiExt as _;
 use rs_cam_core::compute::catalog::OperationType;
+use rs_cam_core::compute::config::MaxDepthOfCut;
 
 // --- Parameter row helpers ---
 //
@@ -760,6 +761,158 @@ fn entry_style_row(ui: &mut egui::Ui, style: &mut DressupEntryStyle, fields: Fie
     );
 }
 
+/// The three modes of the max depth of cut row, in the order the dropdown
+/// lists them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MaxDepthMode {
+    Off,
+    Auto,
+    Value,
+}
+
+impl MaxDepthMode {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Off, "Off"),
+        (Self::Auto, "Auto"),
+        (Self::Value, "Value"),
+    ];
+
+    fn of(setting: MaxDepthOfCut) -> Self {
+        match setting {
+            MaxDepthOfCut::Off => Self::Off,
+            MaxDepthOfCut::Auto => Self::Auto,
+            MaxDepthOfCut::Stated(_) => Self::Value,
+        }
+    }
+
+    /// The dropdown text of the mode: its row of [`Self::ALL`], the one
+    /// table of the three texts.
+    fn text(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(mode, _)| *mode == self)
+            .map_or("", |(_, text)| text)
+    }
+}
+
+/// G-MAXDEPTH (C2): the ONE row "Max depth of cut" of the Links section.
+///
+/// The well holds a dropdown (Off, Auto, Value) and, after it:
+///
+/// - Auto: the depth that Auto resolves to, as quiet value text
+///   ("2.00 mm"); the hover names the vendor row;
+/// - Value: the number field, in mm.
+///
+/// The row takes the warning state of the field findings
+/// (`load.max_depth.*`, anchored to `max_depth_of_cut`) and, before a
+/// generation, of the session read (`MaxDepthOfCutState::warning` for the
+/// draft setting: no capability, no remaining stock, Auto with no vendor
+/// depth). The reason is the hover; the row prints no sentence.
+///
+/// A switch to Value starts at the Auto depth, else at the cutter diameter.
+/// The number range is the 3D Rough `depth_per_pass` range of the schema,
+/// a depth of one cut of the same kind.
+fn max_depth_row(
+    ui: &mut egui::Ui,
+    setting: &mut MaxDepthOfCut,
+    state: Option<&rs_cam_core::session::MaxDepthOfCutState>,
+    tool_diameter: Option<f64>,
+    fields: Fields<'_>,
+) {
+    const FIELD: &str = "max_depth_of_cut";
+    let field_state = fields.state(FIELD);
+    // The warning of the session read, for the setting of the draft.
+    let warning = state.and_then(|s| {
+        rs_cam_core::session::MaxDepthOfCutState {
+            setting: *setting,
+            ..s.clone()
+        }
+        .warning()
+    });
+    let role = match (field_state.role, warning.is_some()) {
+        (Some(role), _) => Some(role),
+        (None, true) => Some(crate::ui::components::Role::Caution),
+        (None, false) => None,
+    };
+    let detail = field_state
+        .detail
+        .or_else(|| warning.as_ref().map(ToString::to_string));
+    let auto = state.map(|s| &s.auto);
+    let auto_text = match auto {
+        Some(Ok(a)) => format!("{:.2} mm", a.depth_mm),
+        Some(Err(_)) | None => "\u{2014}".to_owned(),
+    };
+    let auto_hover = match auto {
+        Some(Ok(a)) => format!("Auto: the vendor depth of the row {}.", a.row),
+        Some(Err(reason)) => format!("Auto has no depth: {reason}."),
+        None => "Auto: the vendor depth of the tool and the material.".to_owned(),
+    };
+    let mut row = PropRow::new("Max depth of cut")
+        .hover(dressup_help(FIELD))
+        .state(role)
+        .detail(detail.as_deref());
+    if matches!(setting, MaxDepthOfCut::Stated(_)) {
+        row = row.unit("mm");
+    }
+    let mut mode = MaxDepthMode::of(*setting);
+    let out = row.show(ui, |ui| {
+        // The dropdown is as wide as its widest choice and the arrow.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let widest = MaxDepthMode::ALL
+            .iter()
+            .map(|(_, text)| {
+                ui.painter()
+                    .layout_no_wrap((*text).to_owned(), font.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .fold(0.0_f32, f32::max);
+        let width = widest + ui.spacing().icon_width + 2.0 * ui.spacing().button_padding.x;
+        let combo = egui::ComboBox::from_id_salt(FIELD)
+            .width(width)
+            .selected_text(mode.text())
+            .show_ui(ui, |ui| {
+                for (value, text) in MaxDepthMode::ALL {
+                    let _ = ui.selectable_value(&mut mode, value, text);
+                }
+            })
+            .response;
+        match *setting {
+            MaxDepthOfCut::Off => combo,
+            MaxDepthOfCut::Auto => {
+                let text = crate::ui::components::prop_row::well_value(ui, &auto_text);
+                let _ = text.on_hover_text(&auto_hover);
+                combo
+            }
+            MaxDepthOfCut::Stated(mm) => {
+                let mut value = mm;
+                let spec = crate::ui::components::NumberSpec::new(0.1)
+                    .range(schema_range(OperationType::Adaptive3d, "depth_per_pass"));
+                let field =
+                    crate::ui::components::number_field(ui, &mut value, &spec, ui.available_size());
+                if field.changed() && value.is_finite() && value > 0.0 {
+                    *setting = MaxDepthOfCut::Stated(value);
+                }
+                combo
+            }
+        }
+    });
+    let _ = out.inner.on_hover_text(&out.hover);
+    if mode != MaxDepthMode::of(*setting) {
+        *setting = match mode {
+            MaxDepthMode::Off => MaxDepthOfCut::Off,
+            MaxDepthMode::Auto => MaxDepthOfCut::Auto,
+            MaxDepthMode::Value => {
+                let start = match auto {
+                    Some(Ok(a)) => Some(a.depth_mm),
+                    Some(Err(_)) | None => tool_diameter,
+                };
+                start.map_or(MaxDepthOfCut::Off, MaxDepthOfCut::Stated)
+            }
+        };
+    }
+}
+
 /// The Linking tab (R2, W3e): the "Entry & exit" and "Links" sections.
 /// Path quality is [`draw_dressup_params`]; the ONE Advanced section of the
 /// tab is [`draw_linking_advanced`].
@@ -771,6 +924,7 @@ pub(super) fn draw_linking_params(
     tool: Option<&rs_cam_core::compute::tool_config::ToolConfig>,
     toolpath_heights: Option<&rs_cam_core::session::ToolpathHeights>,
     material: &rs_cam_core::material::Material,
+    max_depth: Option<&rs_cam_core::session::MaxDepthOfCutState>,
     fields: Fields<'_>,
 ) {
     // Some dressups are geometrically incompatible with specific operations
@@ -970,6 +1124,31 @@ pub(super) fn draw_linking_params(
 
     // ── Links ─────────────────────────────────────────────────
     section(ui, "Links");
+    // G-MAXDEPTH (C2): the extra cuts and their links are one subject, so
+    // the row opens the section.
+    let takes = max_depth.map_or_else(
+        || {
+            entry
+                .operation
+                .capabilities()
+                .transform
+                .takes_max_depth_of_cut()
+        },
+        |state| state.takes_option,
+    );
+    if takes || !cfg.max_depth_of_cut.is_off() {
+        let tool_diameter = cutter.as_ref().map(|c| {
+            use rs_cam_core::tool::MillingCutter as _;
+            c.diameter()
+        });
+        max_depth_row(
+            ui,
+            &mut cfg.max_depth_of_cut,
+            max_depth,
+            tool_diameter,
+            fields,
+        );
+    }
     let mut link_on = cfg.link_moves.is_some();
     if check_row(
         ui,

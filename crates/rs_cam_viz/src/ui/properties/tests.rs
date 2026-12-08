@@ -1145,7 +1145,7 @@ fn a_field_finding_dots_the_tab_of_its_field_w2b() {
         finding(ids::PROJECT_PIN_WALL_THIN, Severity::Critical),
         finding(ids::PROJECT_GENERATED_EMPTY, Severity::Critical),
     ];
-    let placement = super::placement::place(&list, &entry.operation);
+    let placement = super::placement::place(&list, &entry.operation, &entry.dressups);
     let badges = super::tab_badges::compute_tab_badges(&entry, &placement, None);
     assert_eq!(
         badges.for_tab(ToolpathTab::Geometry),
@@ -1874,6 +1874,7 @@ fn the_entry_style_row_hides_where_the_op_owns_the_entry_w3e() {
                     None,
                     None,
                     &rs_cam_core::material::Material::default(),
+                    None,
                     super::linking_dressup::Fields::default(),
                 );
             });
@@ -2726,5 +2727,585 @@ fn a_tool_diameter_value_never_shows_mm_w3g() {
     assert!(
         set.iter().any(|t| t == "mm"),
         "a set length paints its unit: {set:?}"
+    );
+}
+
+// ── G-MAXDEPTH C2: the "Max depth of cut" row ─────────────────────
+
+/// The label of the C2 row.
+const MAX_DEPTH_LABEL: &str = "Max depth of cut";
+
+/// The 2 mm tapered ball of the G-FINISHDEPTH fixture (core
+/// `a_finish_takes_depth_steps_through_the_session_g_maxdepth`). With
+/// white oak it has a vendor depth, so `Auto` resolves.
+fn max_depth_tool() -> rs_cam_core::compute::tool_config::ToolConfig {
+    use rs_cam_core::compute::tool_config::{ToolConfig, ToolFact, ToolType};
+    let mut t = ToolConfig::test_default(
+        rs_cam_core::compute::ToolId::from_raw(1),
+        ToolType::TaperedBallNose,
+    );
+    t.diameter = 2.0;
+    t.set_flute_count(ToolFact::Stated(2));
+    t.set_cutting_length(ToolFact::Stated(20.0));
+    t.set_taper_half_angle(ToolFact::Stated(5.7106));
+    t.set_shank_diameter(ToolFact::Stated(6.0));
+    t.shaft_diameter = 6.0;
+    t.set_stickout(ToolFact::Stated(28.0));
+    t
+}
+
+/// One op of `config` with the max depth `setting`, the stock source
+/// `source` and the stock material `material`, on the flat model of
+/// [`one_op_session`] with [`max_depth_tool`].
+fn max_depth_session(
+    config: crate::state::toolpath::OperationConfig,
+    setting: rs_cam_core::compute::config::MaxDepthOfCut,
+    source: rs_cam_core::compute::config::StockSource,
+    material: rs_cam_core::material::Material,
+) -> rs_cam_core::session::ProjectSession {
+    use rs_cam_core::compute::stock_config::{ModelKind, ModelUnits, StockConfig};
+    use rs_cam_core::session::{LoadedModel, ProjectSessionBuilder, ToolpathConfig};
+    use std::sync::Arc;
+
+    let mut builder = ProjectSessionBuilder::new()
+        .tool(max_depth_tool())
+        .stock(StockConfig {
+            material,
+            // A thickness, so the op generates (a flat model gives none).
+            z: Some(6.0),
+            ..StockConfig::default()
+        });
+    let _ = builder.add_model(LoadedModel {
+        id: rs_cam_core::ids::ModelId::from_raw(0),
+        path: std::path::PathBuf::from("flat.stl"),
+        name: "Flat".to_owned(),
+        kind: Some(ModelKind::Stl),
+        mesh: Some(Arc::new(rs_cam_core::mesh::make_test_flat(40.0))),
+        items: Default::default(),
+        enriched_mesh: None,
+        units: Some(ModelUnits::Millimeters),
+        winding_report: None,
+        load_error: None,
+        import_options: Default::default(),
+        import_report: None,
+        drawing: Default::default(),
+    });
+    let _ = builder
+        .add_toolpath(
+            0,
+            ToolpathConfig {
+                shoe: Default::default(),
+                feeds_lock: Default::default(),
+                id: rs_cam_core::compute::ToolpathId::from_raw(0),
+                name: "Case".to_owned(),
+                enabled: true,
+                operation: config,
+                dressups: rs_cam_core::compute::config::DressupConfig {
+                    max_depth_of_cut: setting,
+                    ..Default::default()
+                },
+                heights: Default::default(),
+                tool_id: Some(rs_cam_core::ids::ToolId::from_raw(1)),
+                model_id: rs_cam_core::ids::ModelId::from_raw(0),
+                pre_gcode: None,
+                post_gcode: None,
+                boundary: Default::default(),
+                boundary_inherit: true,
+                stock_source: source,
+                coolant: Default::default(),
+                debug_options: Default::default(),
+                feeds_provenance: Default::default(),
+                rest_analysis: Default::default(),
+                planner_origin: None,
+            },
+        )
+        .expect("the fixture toolpath is addable");
+    builder.build()
+}
+
+fn white_oak() -> rs_cam_core::material::Material {
+    rs_cam_core::material::Material::SolidWood {
+        species: rs_cam_core::material::WoodSpecies::WhiteOak,
+    }
+}
+
+/// What one frame of the Linking tab paints.
+struct LinkingFrame {
+    /// The painted texts, in draw order.
+    texts: Vec<String>,
+    /// The count of outlines in the Caution colour (a field state).
+    caution_outlines: usize,
+    /// The field keys whose rows read a field state (`record_drawn`).
+    drawn: Vec<String>,
+}
+
+impl LinkingFrame {
+    fn has_row(&self) -> bool {
+        self.texts.iter().any(|t| t == MAX_DEPTH_LABEL)
+    }
+}
+
+/// Draw the real inspector of the first toolpath of `session` on the
+/// Linking tab, headless, and give what the last frame paints.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "test: foreign enum egui Shape; the arm skips every shape that this test does not read"
+)]
+fn draw_linking(session: &rs_cam_core::session::ProjectSession) -> LinkingFrame {
+    let id = session.toolpath_configs()[0].id;
+    let gui = crate::state::runtime::GuiState::default();
+    let mut snapshot =
+        super::toolpath_panel_snapshot(id, session, &gui).expect("the case toolpath");
+    let inputs =
+        super::toolpath_panel_inputs(id, session, &gui, None, Some(ToolpathTab::Linking), false);
+    let ctx = egui::Context::default();
+    crate::ui::tokens::apply(&ctx);
+    crate::ui::tokens::apply_fonts(&ctx);
+    let mut frame = LinkingFrame {
+        texts: Vec::new(),
+        caution_outlines: 0,
+        drawn: Vec::new(),
+    };
+    for _ in 0..2 {
+        let mut shapes = Vec::new();
+        let keys = super::placement::record_drawn(|| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut events = Vec::new();
+                let _ = super::toolpath_panel::draw_toolpath_panel(
+                    ui,
+                    &mut snapshot,
+                    &inputs,
+                    &mut super::toolpath_panel::ReachView::default(),
+                    &mut crate::state::pick::SelectionUi::default(),
+                    &mut crate::state::panels::HeightsRefusal::default(),
+                    &mut crate::state::panels::ContainmentAutoCorrect::default(),
+                    &mut crate::state::panels::EnvelopeCandidates::default(),
+                    &mut false,
+                    &mut events,
+                );
+            });
+            shapes = std::mem::take(&mut out.shapes);
+            out.textures_delta.clear();
+        });
+        frame.drawn = keys.into_iter().collect();
+        frame.texts = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect();
+        frame.caution_outlines = shapes
+            .iter()
+            .filter(|c| match &c.shape {
+                egui::epaint::Shape::Rect(r) => {
+                    r.stroke.width > 0.0 && r.stroke.color == crate::ui::tokens::CAUTION
+                }
+                _ => false,
+            })
+            .count();
+    }
+    frame
+}
+
+/// G-MAXDEPTH C2: the row draws on the Linking tab of exactly the nine
+/// finishing ops (core `takes_max_depth_of_cut`) while the option is off.
+/// A tenth op (Waterline) draws it only with a stored value, in the
+/// Caution state (`load.max_depth.not_taken` before generation).
+///
+/// Red proof: draw the row for every op: each tenth op fails.
+#[test]
+fn the_max_depth_row_draws_for_the_nine_finishing_ops_g_maxdepth() {
+    use crate::state::toolpath::{OperationConfig, OperationType};
+    use rs_cam_core::compute::config::{MaxDepthOfCut, StockSource};
+    let mut nine = 0;
+    for op in OperationType::ALL {
+        let config = OperationConfig::new_default(*op);
+        let takes = config.capabilities().transform.takes_max_depth_of_cut();
+        nine += usize::from(takes);
+        let session = max_depth_session(
+            config,
+            MaxDepthOfCut::Off,
+            StockSource::FromRemainingStock,
+            white_oak(),
+        );
+        let frame = draw_linking(&session);
+        assert_eq!(frame.has_row(), takes, "{op:?}: {:?}", frame.texts);
+        if takes {
+            assert!(
+                frame.drawn.iter().any(|k| k == "max_depth_of_cut"),
+                "{op:?}: the row reads its field state"
+            );
+        }
+    }
+    assert_eq!(nine, 9, "the nine finishing rows");
+
+    let tenth = OperationConfig::new_default(OperationType::Waterline);
+    let off = draw_linking(&max_depth_session(
+        tenth.clone(),
+        MaxDepthOfCut::Off,
+        StockSource::FromRemainingStock,
+        white_oak(),
+    ));
+    let on = draw_linking(&max_depth_session(
+        tenth,
+        MaxDepthOfCut::Stated(2.0),
+        StockSource::FromRemainingStock,
+        white_oak(),
+    ));
+    assert!(!off.has_row(), "{:?}", off.texts);
+    assert!(on.has_row(), "a stored value on a tenth op draws the row");
+    assert!(
+        on.caution_outlines > off.caution_outlines,
+        "the row is in the Caution state"
+    );
+}
+
+/// G-MAXDEPTH C2: each state of the row (the mock in the phase C report).
+///
+/// - Off: "Off", no state.
+/// - Auto with a vendor depth: "Auto", then the depth of the session read
+///   (`MaxDepthOfCutState::auto`) as "2.00 mm" text, no state.
+/// - Auto with no vendor depth (a custom material): "Auto", "—", Caution.
+/// - Value: "Value", the number, the unit "mm", no state.
+/// - A Fresh op with a value: Caution.
+///
+/// No state prints a sentence: the reason is the hover.
+#[test]
+fn each_max_depth_state_draws_g_maxdepth() {
+    use crate::state::toolpath::{OperationConfig, OperationType};
+    use rs_cam_core::compute::config::{MaxDepthOfCut, StockSource};
+    let drop = || OperationConfig::new_default(OperationType::DropCutter);
+    let custom = rs_cam_core::material::Material::Custom {
+        name: "no row".to_owned(),
+        feed_scale_factor: 1.0,
+    };
+    let case = |setting, source, material| {
+        let session = max_depth_session(drop(), setting, source, material);
+        let state = session.max_depth_of_cut_state(0).expect("the toolpath");
+        (draw_linking(&session), state)
+    };
+    let mode_after_label = |frame: &LinkingFrame| -> Vec<String> {
+        let at = frame
+            .texts
+            .iter()
+            .position(|t| t == MAX_DEPTH_LABEL)
+            .unwrap_or_else(|| panic!("the row draws: {:?}", frame.texts));
+        frame.texts[at + 1..].iter().take(3).cloned().collect()
+    };
+    let words = ["vendor", "remaining", "stock", "custom", "row", "no depth"];
+    let no_sentence = |frame: &LinkingFrame| {
+        for t in &frame.texts {
+            let lower = t.to_lowercase();
+            assert!(
+                !words.iter().any(|w| lower.contains(w)) || t.chars().count() < 12,
+                "the row prints no sentence: {t:?}"
+            );
+        }
+    };
+
+    let (off, _) = case(
+        MaxDepthOfCut::Off,
+        StockSource::FromRemainingStock,
+        white_oak(),
+    );
+    let after = mode_after_label(&off);
+    assert_eq!(after.first().map(String::as_str), Some("Off"), "{after:?}");
+    assert_eq!(off.caution_outlines, 0, "Off has no state");
+    no_sentence(&off);
+
+    let (auto, state) = case(
+        MaxDepthOfCut::Auto,
+        StockSource::FromRemainingStock,
+        white_oak(),
+    );
+    let depth = state
+        .auto
+        .expect("white oak and the tapered ball have a row");
+    let after = mode_after_label(&auto);
+    assert_eq!(after.first().map(String::as_str), Some("Auto"), "{after:?}");
+    assert!(
+        after.contains(&format!("{:.2} mm", depth.depth_mm)),
+        "Auto shows the resolved depth: {after:?}"
+    );
+    assert_eq!(auto.caution_outlines, 0, "a resolved Auto has no state");
+    no_sentence(&auto);
+
+    let (no_depth, state) = case(MaxDepthOfCut::Auto, StockSource::FromRemainingStock, custom);
+    assert!(state.auto.is_err(), "non-vacuity: no vendor row");
+    let after = mode_after_label(&no_depth);
+    assert_eq!(after.first().map(String::as_str), Some("Auto"), "{after:?}");
+    assert!(after.iter().any(|t| t == "\u{2014}"), "{after:?}");
+    assert!(no_depth.caution_outlines > 0, "Auto with no depth warns");
+    no_sentence(&no_depth);
+
+    let (value, _) = case(
+        MaxDepthOfCut::Stated(2.0),
+        StockSource::FromRemainingStock,
+        white_oak(),
+    );
+    let after = mode_after_label(&value);
+    // The unit paints before the controls of the well.
+    assert!(after.iter().any(|t| t == "Value"), "{after:?}");
+    assert!(
+        after.iter().any(|t| t
+            .trim()
+            .parse::<f64>()
+            .is_ok_and(|v| (v - 2.0).abs() < 1e-9)),
+        "the number shows: {after:?}"
+    );
+    assert!(after.iter().any(|t| t == "mm"), "{after:?}");
+    assert_eq!(value.caution_outlines, 0, "a value has no state");
+
+    let (fresh, _) = case(MaxDepthOfCut::Stated(2.0), StockSource::Fresh, white_oak());
+    assert!(fresh.has_row());
+    assert!(fresh.caution_outlines > 0, "a Fresh op warns");
+    no_sentence(&fresh);
+}
+
+/// G-MAXDEPTH C2: an edit of the row reaches the session through the
+/// inspector door (`write_entry_config_to_session`) and stales the
+/// toolpath. The test clicks the dropdown, then "Value": the draft takes
+/// the Auto depth. A refused value (not positive) does not reach the
+/// session, and the session keeps the last value.
+#[test]
+fn a_max_depth_edit_reaches_the_session_and_stales_g_maxdepth() {
+    use crate::state::toolpath::{OperationConfig, OperationType};
+    use rs_cam_core::compute::config::{MaxDepthOfCut, StockSource};
+    let session = max_depth_session(
+        OperationConfig::new_default(OperationType::DropCutter),
+        MaxDepthOfCut::Off,
+        StockSource::FromRemainingStock,
+        white_oak(),
+    );
+    let auto_mm = session
+        .max_depth_of_cut_state(0)
+        .and_then(|s| s.auto.ok())
+        .expect("the fixture has an Auto depth")
+        .depth_mm;
+    let mut state = crate::state::AppState::new();
+    state.replace_session(session);
+    let id = state.session().toolpath_configs()[0].id;
+    let mut snapshot =
+        super::toolpath_panel_snapshot(id, state.session(), &state.gui).expect("the case toolpath");
+    let inputs = super::toolpath_panel_inputs(
+        id,
+        state.session(),
+        &state.gui,
+        None,
+        Some(ToolpathTab::Linking),
+        false,
+    );
+    let ctx = egui::Context::default();
+    crate::ui::tokens::apply(&ctx);
+    crate::ui::tokens::apply_fonts(&ctx);
+    // Frame by frame: find the dropdown after the label and click it, then
+    // click the "Value" item of the open list.
+    let mut click_at: Option<egui::Pos2> = None;
+    let mut opened = false;
+    for _ in 0..12 {
+        let mut input = egui::RawInput::default();
+        if let Some(pos) = click_at.take() {
+            input.events.push(egui::Event::PointerMoved(pos));
+            for pressed in [true, false] {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+        let mut out = ctx.run_ui(input, |ui| {
+            let mut events = Vec::new();
+            let _ = super::toolpath_panel::draw_toolpath_panel(
+                ui,
+                &mut snapshot,
+                &inputs,
+                &mut super::toolpath_panel::ReachView::default(),
+                &mut crate::state::pick::SelectionUi::default(),
+                &mut crate::state::panels::HeightsRefusal::default(),
+                &mut crate::state::panels::ContainmentAutoCorrect::default(),
+                &mut crate::state::panels::EnvelopeCandidates::default(),
+                &mut false,
+                &mut events,
+            );
+        });
+        let texts: Vec<(String, egui::Pos2)> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t) => Some((
+                    t.galley.job.text.clone(),
+                    c.shape.visual_bounding_rect().center(),
+                )),
+                egui::epaint::Shape::Noop
+                | egui::epaint::Shape::Vec(_)
+                | egui::epaint::Shape::Circle(_)
+                | egui::epaint::Shape::Ellipse(_)
+                | egui::epaint::Shape::LineSegment { .. }
+                | egui::epaint::Shape::Path(_)
+                | egui::epaint::Shape::Rect(_)
+                | egui::epaint::Shape::Mesh(_)
+                | egui::epaint::Shape::QuadraticBezier(_)
+                | egui::epaint::Shape::CubicBezier(_)
+                | egui::epaint::Shape::Callback(_) => None,
+            })
+            .collect();
+        out.textures_delta.clear();
+        if snapshot.entry.dressups.max_depth_of_cut != MaxDepthOfCut::Off {
+            break;
+        }
+        if opened {
+            click_at = texts.iter().find(|(t, _)| t == "Value").map(|(_, at)| *at);
+        } else {
+            let label = texts.iter().position(|(t, _)| t == MAX_DEPTH_LABEL);
+            click_at = label.and_then(|at| texts.get(at + 1)).map(|(_, at)| *at);
+            opened = click_at.is_some();
+        }
+    }
+    assert_eq!(
+        snapshot.entry.dressups.max_depth_of_cut,
+        MaxDepthOfCut::Stated(auto_mm),
+        "the switch to Value starts at the Auto depth"
+    );
+    let effects = super::write_entry_config_to_session(&snapshot.entry, &mut state)
+        .expect("the inspector write applies");
+    assert!(
+        effects.stale.contains(&0),
+        "the toolpath is stale: {effects:?}"
+    );
+    assert_eq!(
+        state.session().toolpath_configs()[0]
+            .dressups
+            .max_depth_of_cut,
+        MaxDepthOfCut::Stated(auto_mm)
+    );
+
+    // A refused value does not reach the session.
+    snapshot.entry.dressups.max_depth_of_cut = MaxDepthOfCut::Stated(-1.0);
+    assert!(
+        super::write_entry_config_to_session(&snapshot.entry, &mut state).is_none(),
+        "the session refuses a depth that is not positive"
+    );
+    assert_eq!(
+        state.session().toolpath_configs()[0]
+            .dressups
+            .max_depth_of_cut,
+        MaxDepthOfCut::Stated(auto_mm),
+        "the session keeps the last value"
+    );
+    // The next frame rebuilds the draft from the session.
+    let rebuilt =
+        super::toolpath_panel_snapshot(id, state.session(), &state.gui).expect("the case toolpath");
+    assert_eq!(
+        rebuilt.entry.dressups.max_depth_of_cut,
+        MaxDepthOfCut::Stated(auto_mm)
+    );
+}
+
+/// G-MAXDEPTH C2: the three warnings of the stage land on the row
+/// (`placement::place` puts them in `by_field["max_depth_of_cut"]`, the
+/// Linking tab takes the dot, the issue stack takes none). The plan info
+/// `load.max_depth.steps` stays a note. A tenth op with the option off
+/// draws no row, so its warning goes to the issue stack.
+///
+/// The real findings come from a generation: a Fresh Drop Cutter with a
+/// value gives `load.max_depth.no_prior_stock` (core `diagnose_toolpath`).
+#[test]
+fn the_max_depth_warnings_land_on_the_row_g_maxdepth() {
+    use crate::state::toolpath::{OperationConfig, OperationType};
+    use rs_cam_core::compute::config::{DressupConfig, MaxDepthOfCut, StockSource};
+    use rs_cam_core::diagnostics::{
+        Category, Confidence, Diagnostic, DiagnosticState, Scope, Severity, Source, ids,
+    };
+    let finding = |id: &str, severity: Severity| Diagnostic {
+        id: id.into(),
+        scope: Scope::Toolpath {
+            id: rs_cam_core::ToolpathId::from_raw(0),
+        },
+        category: Category::Safety,
+        severity,
+        confidence: Confidence::Static,
+        state: DiagnosticState::Current,
+        source: Source::StaticValidation,
+        message: String::new(),
+        face: String::new(),
+        anchor: rs_cam_core::diagnostics::presentation::anchor(id),
+        evidence: None,
+        fix: None,
+        supersedes: Vec::new(),
+        group: None,
+        suppressed_diagnostics: Vec::new(),
+    };
+    let drop = OperationConfig::new_default(OperationType::DropCutter);
+    let waterline = OperationConfig::new_default(OperationType::Waterline);
+    let stated = DressupConfig {
+        max_depth_of_cut: MaxDepthOfCut::Stated(2.0),
+        ..DressupConfig::default()
+    };
+    for (id, config, dressups) in [
+        (ids::LOAD_MAX_DEPTH_NO_PRIOR_STOCK, &drop, &stated),
+        (ids::LOAD_MAX_DEPTH_NO_VENDOR_DEPTH, &drop, &stated),
+        (ids::LOAD_MAX_DEPTH_NOT_TAKEN, &waterline, &stated),
+    ] {
+        let list = [finding(id, Severity::Caution)];
+        let placement = super::placement::place(&list, config, dressups);
+        let on_row = placement
+            .by_field
+            .get("max_depth_of_cut")
+            .is_some_and(|f| f.iter().any(|f| f.id() == id));
+        assert!(on_row, "{id} lands on the row");
+        assert!(placement.issues.is_empty(), "{id} is no issue row");
+        assert!(
+            placement
+                .dots
+                .iter()
+                .any(|(tab, _)| *tab == ToolpathTab::Linking),
+            "{id} dots the Linking tab"
+        );
+    }
+    // A tenth op with the option off draws no row: the finding is an issue.
+    let list = [finding(ids::LOAD_MAX_DEPTH_NOT_TAKEN, Severity::Caution)];
+    let placement = super::placement::place(&list, &waterline, &DressupConfig::default());
+    assert!(placement.by_field.is_empty());
+    assert_eq!(placement.issues.len(), 1);
+    // The plan stays a note.
+    let list = [finding(ids::LOAD_MAX_DEPTH_STEPS, Severity::Info)];
+    let placement = super::placement::place(&list, &drop, &stated);
+    assert_eq!(placement.notes.len(), 1);
+    assert!(placement.by_field.is_empty());
+
+    // A real finding from a generation lands on the row.
+    let mut session = max_depth_session(
+        // The fixture values set every field the op needs.
+        rs_cam_core::compute::fixture_values::fixture_op(drop.op_type()),
+        MaxDepthOfCut::Stated(2.0),
+        StockSource::Fresh,
+        white_oak(),
+    );
+    session
+        .generate_toolpath(0, &std::sync::atomic::AtomicBool::new(false))
+        .expect("the Fresh op generates");
+    let diagnostics = session.diagnose_toolpath(0).expect("the toolpath");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.id.as_str() == ids::LOAD_MAX_DEPTH_NO_PRIOR_STOCK),
+        "non-vacuity: the generation warns"
+    );
+    let placement = super::placement::place(&diagnostics, &drop, &stated);
+    assert!(
+        placement.by_field.get("max_depth_of_cut").is_some_and(|f| f
+            .iter()
+            .any(|f| f.id() == ids::LOAD_MAX_DEPTH_NO_PRIOR_STOCK)),
+        "the generated warning lands on the row"
+    );
+    assert!(
+        !placement
+            .issues
+            .iter()
+            .any(|f| f.id() == ids::LOAD_MAX_DEPTH_NO_PRIOR_STOCK),
+        "it is no issue row"
     );
 }

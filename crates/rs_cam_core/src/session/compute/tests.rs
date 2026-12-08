@@ -3817,3 +3817,81 @@ fn the_air_cut_warning_reads_the_measurable_toolpaths_and_names_the_withheld_p18
         ProjectVerdict::HighAirCut { .. }
     ));
 }
+
+// ── G-MAXDEPTH C1: one resolution of Auto ─────────────────────
+
+/// C1: the session read `max_depth_of_cut_state` and the stage door
+/// `resolve_max_depth` give one depth and one row for `Auto`. The stage
+/// calls `resolve_max_depth` with the stock material, the bound tool, the
+/// op and the built cutter (`JobPhases::max_depth_steps`); the test calls it
+/// with the same four values. A custom material gives one reason on both.
+#[test]
+fn the_stage_and_the_read_resolve_auto_alike_c1() {
+    use crate::compute::config::MaxDepthOfCut;
+    use crate::compute::toolpath_stats::{MaxDepthSource, MaxDepthStepsFinding};
+    use crate::material::{Material, WoodSpecies};
+    use crate::session::max_depth_state::resolve_max_depth;
+
+    let mut s = make_session();
+    // A 2 mm tapered ball, the tool of the G-FINISHDEPTH fixture.
+    let mut tool = ToolConfig::test_default(s.tools[0].id, ToolType::TaperedBallNose);
+    tool.diameter = 2.0;
+    tool.set_flute_count(ToolFact::Stated(2));
+    tool.set_cutting_length(ToolFact::Stated(20.0));
+    tool.set_taper_half_angle(ToolFact::Stated(5.7106));
+    tool.set_shank_diameter(ToolFact::Stated(6.0));
+    tool.shaft_diameter = 6.0;
+    tool.set_stickout(ToolFact::Stated(28.0));
+    s.tools[0] = tool.clone();
+    s.stock.material = Material::SolidWood {
+        species: WoodSpecies::WhiteOak,
+    };
+    let mut tc = make_tc(s.tools[0].id.raw());
+    tc.operation = crate::compute::fixture_values::fixture_op(
+        crate::compute::catalog::OperationType::DropCutter,
+    );
+    tc.dressups.max_depth_of_cut = MaxDepthOfCut::Auto;
+    tc.stock_source = crate::session::StockSource::FromRemainingStock;
+    s.toolpath_configs.push(tc.clone());
+
+    let cutter = crate::compute::cutter::build_cutter(&tool).unwrap();
+    let stage = resolve_max_depth(
+        MaxDepthOfCut::Auto,
+        &s.stock.material,
+        &tool,
+        &tc.operation,
+        &cutter,
+    );
+    let state = s.max_depth_of_cut_state(0).unwrap();
+    let read = state.resolved().unwrap();
+    let (Ok((stage_mm, stage_source)), Ok((read_mm, read_source))) = (stage, read) else {
+        panic!("white oak and the tapered ball have a vendor depth: {state:?}");
+    };
+    assert_eq!(stage_mm.to_bits(), read_mm.to_bits());
+    assert_eq!(stage_source, read_source);
+    assert!(matches!(read_source, MaxDepthSource::Auto { .. }));
+    assert!(state.takes_option && state.reads_remaining_stock);
+    assert_eq!(state.warning(), None);
+
+    // No vendor row: one reason on both doors.
+    s.stock.material = Material::Custom {
+        name: "no row".to_owned(),
+        feed_scale_factor: 1.0,
+    };
+    let stage = resolve_max_depth(
+        MaxDepthOfCut::Auto,
+        &s.stock.material,
+        &tool,
+        &tc.operation,
+        &cutter,
+    );
+    let state = s.max_depth_of_cut_state(0).unwrap();
+    let Err(MaxDepthStepsFinding::NoVendorDepth { reason }) = stage else {
+        panic!("a custom material has no row: {stage:?}");
+    };
+    assert_eq!(state.resolved(), Some(Err(reason.clone())));
+    assert_eq!(
+        state.warning(),
+        Some(MaxDepthStepsFinding::NoVendorDepth { reason })
+    );
+}

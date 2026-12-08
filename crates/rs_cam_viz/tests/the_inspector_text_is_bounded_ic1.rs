@@ -454,10 +454,15 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
     // 78 % under floor". It closes the open item 4 of section 17 (the IC1
     // fixtures paint no face line): Pocket Passes 41 -> 42, 3D Rough 38 ->
     // 39, 3D Finish 30 -> 31.
+    // G-MAXDEPTH C2 (operator ruling 2026-12-08: ONE control per toolpath
+    // beside the link settings): the row "Max depth of cut" is the first
+    // row of Links on an op that takes the option. 3D Finish Linking 14 ->
+    // 15. The row paints its label and the dropdown text only; each warning
+    // is the row state and its hover.
     let caps: [(&str, [usize; 4]); 3] = [
         ("Pocket", [10, 42, 17, 22]),
         ("3D Rough", [7, 39, 15, 15]),
-        ("3D Finish", [9, 31, 16, 14]),
+        ("3D Finish", [9, 31, 16, 15]),
     ];
     for (name, tab_caps) in caps {
         let id = configs

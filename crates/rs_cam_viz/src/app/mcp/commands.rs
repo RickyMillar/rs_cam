@@ -36,7 +36,7 @@
 use std::path::{Path, PathBuf};
 
 use rs_cam_core::compute::config::{
-    BoundaryConfig, BoundaryContainment, BoundarySource, DressupConfig, HeightMode,
+    BoundaryConfig, BoundaryContainment, BoundarySource, HeightMode,
 };
 use rs_cam_core::compute::tool_config::ToolId;
 use rs_cam_core::compute::transform::{FaceUp, ZRotation};
@@ -44,11 +44,10 @@ use rs_cam_core::session::{
     AddAlignmentPinArgs, AddBoreFromDrillArgs, AddModelArgs, AddSetupArgs, AddToolArgs,
     AddToolpathArgs, Command, CommandId, Effects, MoveToolpathToSetupArgs, RemoveAlignmentPinArgs,
     RemoveToolArgs, RemoveToolpathArgs, ReorderToolpathArgs, SaveProjectArgs, SessionError,
-    SetBoundaryConfigArgs, SetDressupConfigArgs, SetDressupFieldArgs, SetMachineArgs,
-    SetMachineKinematicsArgs, SetPostConfigArgs, SetRestAnalysisConfigArgs, SetSetupFaceArgs,
-    SetSetupRotationArgs, SetSimulationResolutionArgs, SetStockConfigArgs, SetStockSourceArgs,
-    SetToolParamArgs, SetToolpathEnabledArgs, SetToolpathHeightsArgs, SetToolpathModelArgs,
-    SetToolpathParamArgs, SetToolpathToolArgs,
+    SetBoundaryConfigArgs, SetMachineArgs, SetMachineKinematicsArgs, SetPostConfigArgs,
+    SetRestAnalysisConfigArgs, SetSetupFaceArgs, SetSetupRotationArgs, SetSimulationResolutionArgs,
+    SetStockConfigArgs, SetStockSourceArgs, SetToolParamArgs, SetToolpathEnabledArgs,
+    SetToolpathHeightsArgs, SetToolpathModelArgs, SetToolpathParamArgs, SetToolpathToolArgs,
 };
 
 use rs_cam_mcp::server::{
@@ -64,6 +63,7 @@ use crate::ui_command::UiCommand;
 use super::RestAnalysisDials;
 
 mod drawing;
+mod dressups;
 pub(super) mod floor;
 mod import;
 mod obstacles;
@@ -738,34 +738,18 @@ impl RsCamApp {
             CoreRequest::SetBoundaryConfig(p) => self.core_set_boundary_config(&p, before),
             CoreRequest::SetRestAnalysisConfig(p) => self.core_set_rest_analysis_config(&p, before),
             CoreRequest::SetDressupConfig(p) => {
-                let dressups: DressupConfig = match serde_json::from_value(p.dressup) {
-                    Ok(dc) => dc,
-                    Err(e) => {
-                        return CorePlan::Answered(CoreReply::refused(
-                            &format!("Error: Invalid dressup config: {e}"),
-                            None,
-                        ));
-                    }
-                };
                 before.index = Some(p.index);
-                CorePlan::Apply(
-                    Command::SetDressupConfig(SetDressupConfigArgs {
-                        index: p.index,
-                        dressups: Box::new(dressups),
-                    }),
-                    Box::new(before),
-                )
+                match dressups::dressup_config_args(p) {
+                    Ok(args) => CorePlan::Apply(Command::SetDressupConfig(args), Box::new(before)),
+                    Err(refusal) => CorePlan::Answered(CoreReply::refused(&refusal, None)),
+                }
             }
             CoreRequest::SetDressupField(p) => {
                 before.index = Some(p.index);
                 before.field = Some(p.key.clone());
                 before.display_name = Some(p.key.clone());
                 CorePlan::Apply(
-                    Command::SetDressupField(SetDressupFieldArgs {
-                        index: p.index,
-                        key: p.key,
-                        value: p.value,
-                    }),
+                    Command::SetDressupField(dressups::dressup_field_args(p)),
                     Box::new(before),
                 )
             }

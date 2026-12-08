@@ -86,6 +86,12 @@ Each height has three modes:
 | `link_max_distance` (if enabled) | 10.0 mm | 1–50 | Max XY gap to bridge with feed instead of retract | gcode: retract count decreases |
 | `link_feed_rate` (if enabled) | 500 mm/min | 50–5000 | Feed rate for link moves | gcode: F on link moves |
 
+### Max Depth of Cut (finishing ops)
+
+| Config field | Default | Range | Expected effect | Validation |
+|---|---|---|---|---|
+| `max_depth_of_cut` | off | off, `"auto"`, mm (> 0) | On the nine finishing ops with "from previous ops" stock: extra passes before the finish where the stock is thicker than the depth; `"auto"` takes the vendor depth of the tool and the material | gcode: the finish moves follow the extra passes unchanged; a Fresh op warns `load.max_depth.no_prior_stock` |
+
 ### Arc Fitting
 
 | Config field | Default | Range | Expected effect | Validation |

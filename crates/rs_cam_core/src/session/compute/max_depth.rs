@@ -25,59 +25,14 @@
 use std::sync::atomic::AtomicBool;
 
 use super::JobPhases;
-use crate::compute::config::MaxDepthOfCut;
 use crate::compute::execute::{GeneratedToolpath, GenerationFindings, OperationError};
-use crate::compute::toolpath_stats::{MaxDepthSource, MaxDepthStepsFinding};
+use crate::compute::toolpath_stats::MaxDepthStepsFinding;
 use crate::finish::depth_steps::{DepthStepParams, extra_cuts_toolpath, plan_depth_steps};
 use crate::session::SessionError;
 use crate::tool::MillingCutter as _;
 use crate::trace::semantic_trace::ToolpathSemanticKind;
 use crate::trace::toolpath_spans::{AnnotatedToolpath, MoveRemap, SpanKind};
 use crate::trace::transform_provenance::{ReconcileSet, Transformed};
-
-/// The depth of the stage and where it came from, or the warning when
-/// `Auto` finds no depth.
-fn resolve_depth(
-    setting: MaxDepthOfCut,
-    phases: &JobPhases<'_, '_>,
-) -> Result<(f64, MaxDepthSource), MaxDepthStepsFinding> {
-    match setting {
-        MaxDepthOfCut::Stated(mm) => Ok((mm, MaxDepthSource::Stated)),
-        MaxDepthOfCut::Auto => {
-            // The row of the vendor depth gate (`tool_load::vendor_depth`):
-            // the same door, so the stage and the gate read one row. The
-            // key diameter does not read the depth today
-            // (`feeds::geometry::lut_key_diameter_for_cutter`), so the
-            // axial argument is 0.
-            let Some(row) = crate::tool_load::chip_envelope_row(
-                &phases.context.material,
-                &phases.inputs.tool,
-                &phases.inputs.operation,
-                0.0,
-            ) else {
-                return Err(MaxDepthStepsFinding::NoVendorDepth {
-                    reason: "no vendor row matches the tool and the material".to_owned(),
-                });
-            };
-            match crate::feeds::cutter_constraints::vendor_ap_ceiling_mm(
-                &row,
-                &phases.inputs.tool_def,
-            ) {
-                Some(mm) => Ok((
-                    mm,
-                    MaxDepthSource::Auto {
-                        row: row.observation_id.clone(),
-                    },
-                )),
-                None => Err(MaxDepthStepsFinding::NoVendorDepth {
-                    reason: format!("the vendor row {} prints no depth", row.observation_id),
-                }),
-            }
-        }
-        // The caller returns before it asks for an `Off` depth.
-        MaxDepthOfCut::Off => Err(MaxDepthStepsFinding::NotTaken),
-    }
-}
 
 impl JobPhases<'_, '_> {
     /// THE max depth stage (G-MAXDEPTH B2b). See the module doc.
@@ -114,7 +69,14 @@ impl JobPhases<'_, '_> {
             findings.record(&MaxDepthStepsFinding::NoPriorStock);
             return Ok(annotated);
         };
-        let (depth_mm, source) = match resolve_depth(setting, self) {
+        // C1: THE resolution, shared with `ProjectSession::max_depth_of_cut_state`.
+        let (depth_mm, source) = match crate::session::max_depth_state::resolve_max_depth(
+            setting,
+            &self.context.material,
+            &self.inputs.tool,
+            &self.inputs.operation,
+            &self.inputs.tool_def,
+        ) {
             Ok(depth) => depth,
             Err(warning) => {
                 findings.record(&warning);

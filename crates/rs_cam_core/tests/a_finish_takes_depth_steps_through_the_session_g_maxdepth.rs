@@ -835,6 +835,10 @@ fn s_auto_takes_the_vendor_row_depth() {
     };
     eprintln!("S-AUTO: depth {depth_mm} mm, row {source:?}, runs {runs}");
     assert_eq!(depth_mm.to_bits(), want.to_bits(), "the row depth");
+    // C1: the session read gives the depth that the stage used.
+    let state = session.max_depth_of_cut_state(0).expect("the op");
+    assert_eq!(state.resolved(), Some(Ok((depth_mm, source.clone()))));
+    assert_eq!(state.warning(), None);
     assert_eq!(
         source,
         MaxDepthSource::Auto {

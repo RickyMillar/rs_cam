@@ -26,6 +26,7 @@ pub mod generation_plan;
 mod heights;
 mod limit_rows;
 mod load_report;
+pub mod max_depth_state;
 pub mod multitool;
 mod mutation;
 mod op_draft;
@@ -122,6 +123,7 @@ pub use eval_context::SetupEvalContext;
 pub use heights::{HeightOrderRefusal, ToolpathHeights, TopSource};
 pub use limit_rows::{LimitRows, SimulationCover, StatedCutOverLimit};
 pub use load_report::LoadReportStamp;
+pub use max_depth_state::{AutoDepth, MaxDepthOfCutState};
 pub use multitool::{
     MultitoolPlanOutcome, MultitoolPlanSpec, MultitoolPreview, PreviewTierMapHandle,
     TIER_FEEDS_RULE, TierFeeds, TierStrategy, equal_cusp_stepover_mm, execute_preview_tier_map,

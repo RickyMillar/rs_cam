@@ -20,10 +20,19 @@ pub(in crate::ui::properties::toolpath_panel) fn draw_linking_tab(
     tool: Option<&crate::state::job::ToolConfig>,
     toolpath_heights: Option<&rs_cam_core::session::ToolpathHeights>,
     material: &rs_cam_core::material::Material,
+    max_depth: Option<&rs_cam_core::session::MaxDepthOfCutState>,
     placement: &crate::ui::properties::placement::Placement<'_>,
 ) {
     let fields = Fields::new(&placement.by_field);
-    draw_linking_params(ui, entry, tool, toolpath_heights, material, fields);
+    draw_linking_params(
+        ui,
+        entry,
+        tool,
+        toolpath_heights,
+        material,
+        max_depth,
+        fields,
+    );
     let dogbone_applies = !entry.operation.is_3d() || entry.dressups.dogbone.is_some();
     draw_dressup_params(ui, &mut entry.dressups, dogbone_applies, fields);
     draw_linking_advanced(ui, entry, fields);
@@ -43,6 +52,8 @@ pub(in crate::ui::properties::toolpath_panel) fn draw_linking_tab(
         ))
         .clicked()
     {
+        // G-MAXDEPTH: `for_role` sets the max depth of cut to Off, as the
+        // default does.
         entry.dressups = DressupConfig::for_role(role);
     }
 }

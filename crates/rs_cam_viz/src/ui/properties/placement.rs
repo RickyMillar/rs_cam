@@ -142,9 +142,13 @@ impl<'a> Finding<'a> {
         clippy::wildcard_enum_match_arm,
         reason = "projection: only the named variant(s) carry this (named: Anchor::Field)"
     )]
-    pub(super) fn field_tab(self, config: &OperationConfig) -> Option<ToolpathTab> {
+    pub(super) fn field_tab(
+        self,
+        config: &OperationConfig,
+        dressups: &DressupConfig,
+    ) -> Option<ToolpathTab> {
         match self.0.anchor {
-            Anchor::Field { key } => field_tab(key, config),
+            Anchor::Field { key } => field_tab(key, config, dressups),
             _ => None,
         }
     }
@@ -214,7 +218,11 @@ pub(crate) fn warning_hover(d: &Diagnostic) -> String {
 /// rows that read a field state, for each key of
 /// `presentation::anchor_field_names`.
 #[must_use]
-pub(crate) fn field_tab(key: FieldKey, config: &OperationConfig) -> Option<ToolpathTab> {
+pub(crate) fn field_tab(
+    key: FieldKey,
+    config: &OperationConfig,
+    dressups: &DressupConfig,
+) -> Option<ToolpathTab> {
     use rs_cam_core::diagnostics::presentation::{HEIGHT_KEYS, SELECTION_KEY, op_has_field};
     let op = config.op_type();
     let name = key.as_str();
@@ -260,6 +268,16 @@ pub(crate) fn field_tab(key: FieldKey, config: &OperationConfig) -> Option<Toolp
             ToolpathTab::Passes
         }
         "scallop_height" if op == OperationType::DropCutter => return None,
+        // G-MAXDEPTH (C2): the row draws on an op that takes the option, and
+        // on any op whose stored value is not Off (so the operator can turn
+        // off a value that a file set), the case of `load.max_depth.not_taken`.
+        "max_depth_of_cut" => {
+            let takes = config.capabilities().transform.takes_max_depth_of_cut();
+            if !takes && dressups.max_depth_of_cut.is_off() {
+                return None;
+            }
+            ToolpathTab::Linking
+        }
         _ if DressupConfig::FIELD_DEFS.iter().any(|d| d.name == name) => ToolpathTab::Linking,
         _ => ToolpathTab::Passes,
     };
@@ -277,7 +295,7 @@ pub(crate) fn drawn_fields(config: &OperationConfig) -> BTreeMap<&'static str, T
         .into_iter()
         .filter_map(|name| {
             let key = FieldKey::parse(name)?;
-            field_tab(key, config).map(|tab| (name, tab))
+            field_tab(key, config, &DressupConfig::default()).map(|tab| (name, tab))
         })
         .collect()
 }
@@ -302,7 +320,11 @@ fn is_advisory(d: &Diagnostic) -> bool {
 /// Place each diagnostic of one toolpath, whose op is `config`. The
 /// module doc gives the rule.
 #[must_use]
-pub(crate) fn place<'a>(diagnostics: &'a [Diagnostic], config: &OperationConfig) -> Placement<'a> {
+pub(crate) fn place<'a>(
+    diagnostics: &'a [Diagnostic],
+    config: &OperationConfig,
+    dressups: &DressupConfig,
+) -> Placement<'a> {
     let mut out = Placement::default();
     for d in diagnostics {
         if d.state != DiagnosticState::Current {
@@ -315,7 +337,7 @@ pub(crate) fn place<'a>(diagnostics: &'a [Diagnostic], config: &OperationConfig)
             Anchor::Note => out.notes.push(Finding(d)),
             _ if is_advisory(d) => out.notes.push(Finding(d)),
             Anchor::Operation => out.issues.push(Finding(d)),
-            Anchor::Field { key } => match field_tab(key, config) {
+            Anchor::Field { key } => match field_tab(key, config, dressups) {
                 Some(tab) => {
                     // A Danger or Caution dot on the tab that holds the
                     // row. Efficiency findings stay quiet on the strip, as
@@ -514,6 +536,7 @@ mod tests {
             field_tab(
                 FieldKey::parse(n).expect("a known name"),
                 &OperationConfig::new_default(op),
+                &DressupConfig::default(),
             )
         };
         assert_eq!(
@@ -553,7 +576,7 @@ mod tests {
         }
         let peck = FieldKey::parse("peck_depth").expect("a known name");
         assert_eq!(
-            field_tab(peck, &simple),
+            field_tab(peck, &simple, &DressupConfig::default()),
             None,
             "a Simple cycle draws no peck row"
         );
@@ -602,6 +625,7 @@ mod tests {
         let p = place(
             &list,
             &OperationConfig::new_default(OperationType::DropCutter),
+            &rs_cam_core::compute::config::DressupConfig::default(),
         );
         let ids = |v: &[Finding<'_>]| v.iter().map(|d| d.id().to_owned()).collect::<Vec<_>>();
         assert_eq!(ids(&p.tool), ["a"]);
@@ -654,7 +678,7 @@ mod tests {
             list.iter().any(|d| d.face == "Floor not set"),
             "fixture: a new Pocket has no floor: {list:?}"
         );
-        let p = place(&list, &pocket);
+        let p = place(&list, &pocket, &DressupConfig::default());
         let faces = |v: &[Finding<'_>]| {
             v.iter()
                 .map(|f| f.to_owned_diagnostic().face)

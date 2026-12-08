@@ -579,6 +579,10 @@ pub(crate) struct ToolpathPanelInputs {
     /// W2b: THE run state of the toolpath (`freshness::run_state_of`, the
     /// door MCP `list_toolpaths` reads). The status line reads it.
     pub run_state: Option<rs_cam_core::session::RunState>,
+    /// G-MAXDEPTH (C2): THE read of the max depth of cut of this toolpath
+    /// (`ProjectSession::max_depth_of_cut_state`). The Linking tab row
+    /// reads the Auto depth and the warning states from it.
+    pub max_depth: Option<rs_cam_core::session::MaxDepthOfCutState>,
 }
 
 /// One `selection_status` read: the report, or the error text of an error
@@ -998,6 +1002,9 @@ pub(crate) fn toolpath_panel_inputs(
         rest_fresh,
         shoe: shoe_row_inputs(id, session, gui),
         run_state: crate::state::freshness::run_state_of(session, gui, id),
+        max_depth: session
+            .find_toolpath_config_by_id(id)
+            .and_then(|(index, _)| session.max_depth_of_cut_state(index)),
     }
 }
 
@@ -1048,7 +1055,7 @@ pub fn placed_findings(
         snapshot.suggest_warnings.as_deref(),
         &inputs,
     );
-    let placement = placement::place(&list, &snapshot.entry.operation);
+    let placement = placement::place(&list, &snapshot.entry.operation, &snapshot.entry.dressups);
     let owned = |v: &[placement::Finding<'_>]| {
         v.iter()
             .map(|f| f.to_owned_diagnostic())
@@ -1059,7 +1066,7 @@ pub fn placed_findings(
         .values()
         .flatten()
         .filter_map(|f| {
-            f.field_tab(&snapshot.entry.operation)
+            f.field_tab(&snapshot.entry.operation, &snapshot.entry.dressups)
                 .map(|tab| (f.id().to_owned(), tab))
         })
         .collect();

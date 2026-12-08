@@ -259,17 +259,17 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
     ),
     (
         ids::LOAD_MAX_DEPTH_NO_PRIOR_STOCK,
-        OP,
+        f("max_depth_of_cut"),
         "Max depth of cut needs the remaining stock",
     ),
     (
         ids::LOAD_MAX_DEPTH_NO_VENDOR_DEPTH,
-        OP,
+        f("max_depth_of_cut"),
         "Max depth Auto: no vendor depth for this tool",
     ),
     (
         ids::LOAD_MAX_DEPTH_NOT_TAKEN,
-        OP,
+        f("max_depth_of_cut"),
         "Max depth of cut does not apply to this op",
     ),
     (
