@@ -692,6 +692,9 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
     -> 3 880 mm, rapid 18 928 -> 9 625 mm, 93 min 44 s -> 93 min 01 s; tier 0 hop sum
     14 784 -> 11 352 mm, rapid 30 510 -> 27 211 mm, 84 min 39 s -> 84 min 27 s; the bites
     do not change. THE TIME GAIN IS SMALL: the count of retracts does not change.
+    rivmap100 at f4e7ee7c9 (GUI, reply `rivmap100_radius_depth_sim_f4e7ee7c9.json`): total
+    5 744 s (5 746 before); tier 0 rapid 3 212 -> 2 798 mm, tier 1 1 257 -> 1 167 mm; bites
+    1.96 mm and 0.96 mm; untouched and truncated 0.
     (b) ONE-WAY RUNS (picture `wanaka_tier0_extra.png`). The extra cuts lie in bands of
     parallel short runs. Each run keeps the finish direction, so the hop to the next run
     goes back over the run length. Tier 0: 501 of 772 hops are between one and two cutter
