@@ -126,6 +126,14 @@ fn section_heading(ui: &mut egui::Ui, text: &str) {
     crate::ui::components::SectionHeader::new(text).show(ui);
 }
 
+/// The header of one column of a planner grid (UI-03): every column header
+/// of the tool grid and the tier grid draws through this one chain. A
+/// column header is a grid cell, not a section title, so it is not the kit
+/// `SectionHeader`.
+fn column_header(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.label(egui::RichText::new(text).small().strong())
+}
+
 // ── Tool ladder ─────────────────────────────────────────────────────────
 
 fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
@@ -147,12 +155,11 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
         .min_row_height(crate::ui::tokens::ROW_DENSE)
         .striped(true)
         .show(ui, |ui| {
-            ui.label(egui::RichText::new("use").small().strong());
-            ui.label(egui::RichText::new("tool").small().strong());
-            ui.label(egui::RichText::new("tip radius").small().strong());
-            ui.label(egui::RichText::new("strategy").small().strong())
-                .on_hover_text(
-                    "Which operation cuts this tool's tier. The tier's TERRITORY is \
+            column_header(ui, "use");
+            column_header(ui, "tool");
+            column_header(ui, "tip radius");
+            column_header(ui, "strategy").on_hover_text(
+                "Which operation cuts this tool's tier. The tier's TERRITORY is \
                      the same whichever you pick — regions come from the tier map; \
                      this only chooses the toolpath type. Unified = the band mix \
                      (raster/scallop/waterline per slope). Scallop = one continuous \
@@ -161,14 +168,13 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
                      than the band mix at better coverage on ONE large organic \
                      territory; on a tier of many small islands each island gets its \
                      own ring cascade, which costs entry plunges.",
-                );
-            ui.label(egui::RichText::new("feeds").small().strong())
-                .on_hover_text(
-                    "The feeds of this tool's tier. Suggest writes every feed. Set takes \
+            );
+            column_header(ui, "feeds").on_hover_text(
+                "The feeds of this tool's tier. Suggest writes every feed. Set takes \
                      your cutting feed and spindle RPM; Suggest still writes the plunge \
                      and ramp rates. Nothing is chosen for you: Apply asks for each \
                      ticked tool. Preview does not need it.",
-                );
+            );
             ui.end_row();
             for row in &mut planner.tools {
                 ui.checkbox(&mut row.selected, "");
@@ -530,12 +536,15 @@ fn draw_advanced_body(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
 
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("Fill holes under").small());
-        let drag = ui.add(
-            egui::DragValue::new(&mut planner.fill_holes_below_mm2)
-                .suffix(" mm²")
-                .speed(50.0)
-                .range(0.0..=100_000.0),
+        // The one dial of its row: the kit field (UI-10), the value at the
+        // kit value width and the unit after it.
+        let spec = NumberSpec::new(50.0).range(0.0..=100_000.0).unit("mm²");
+        let size = egui::vec2(
+            crate::ui::tokens::NUMBER_VALUE_WIDTH,
+            ui.spacing().interact_size.y,
         );
+        let drag =
+            crate::ui::components::number_field(ui, &mut planner.fill_holes_below_mm2, &spec, size);
         if drag.changed() {
             planner.mark_island_dial_dirty();
         }
@@ -676,13 +685,13 @@ fn draw_ready(ui: &mut egui::Ui, planner: &MultitoolPlannerState, preview: &Mult
         .min_row_height(crate::ui::tokens::ROW_DENSE)
         .striped(true)
         .show(ui, |ui| {
-            ui.label(egui::RichText::new("tier").small().strong());
-            ui.label(egui::RichText::new("tool").small().strong());
-            ui.label(egui::RichText::new("tip R").small().strong());
-            ui.label(egui::RichText::new("islands").small().strong());
-            ui.label(egui::RichText::new("raw").small().strong());
-            ui.label(egui::RichText::new("owned area").small().strong());
-            ui.label(egui::RichText::new("machines").small().strong());
+            column_header(ui, "tier");
+            column_header(ui, "tool");
+            column_header(ui, "tip R");
+            column_header(ui, "islands");
+            column_header(ui, "raw");
+            column_header(ui, "owned area");
+            column_header(ui, "machines");
             ui.end_row();
             for tier in 0..preview.map.tier_count {
                 draw_tier_row(ui, preview, tier);

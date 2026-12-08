@@ -693,8 +693,9 @@ fn a_count_pill_is_on_the_grid_up2() {
 const HAND_ROLLED_EMPHASIS: &[(&str, usize, &str)] = &[
     (
         "ui/multitool_planner.rs",
-        12,
-        "11 grid column headers, plus the tier-cap warning sentence",
+        2,
+        "the one grid column header helper (12 columns go through it), plus \
+         the tier-cap warning sentence",
     ),
     (
         "ui/sim_op_list.rs",
