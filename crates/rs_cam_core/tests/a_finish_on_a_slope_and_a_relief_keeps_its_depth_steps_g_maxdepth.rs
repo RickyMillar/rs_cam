@@ -669,8 +669,9 @@ fn hops(runs: &[&rs_cam_core::finish::depth_steps::ExtraRun], join_mm: f64) -> H
 
 /// The order of the extra cuts on the relief: the XY hops between the runs
 /// in the old order (areas as the finish first meets them, level, finish
-/// order) and in the plan order (`depth_steps::cut_order`: the nearest
-/// area, level, place).
+/// order, each run forward), in the plan order with each run forward, and
+/// in the plan order (`depth_steps::cut_order`: the nearest area, level,
+/// place, and a run may go reversed).
 #[test]
 #[ignore = "instrument: prints the hops of the extra cuts on the relief, finish order against place order"]
 #[expect(
@@ -698,11 +699,24 @@ fn instrument_extra_cut_hops_on_the_relief() {
             .expect("not cancelled");
         let secs = t.elapsed().as_secs_f64();
         let placed: Vec<_> = plan.runs.iter().collect();
+        // Each run in the finish direction: a reversed run reversed again.
+        let forward: Vec<_> = plan
+            .runs
+            .iter()
+            .map(|run| {
+                let mut run = run.clone();
+                if run.moves[0].reversed {
+                    run.reverse();
+                }
+                run
+            })
+            .collect();
+        let placed_forward: Vec<_> = forward.iter().collect();
         // The old order: the areas in the order the finish first meets
         // them, then level (highest first), then finish order. A stable
         // sort of the plan order by that key.
         let mut first_meet: BTreeMap<u32, (usize, f64)> = BTreeMap::new();
-        for run in &plan.runs {
+        for run in &forward {
             let meet = (run.moves[0].finish_move, run.moves[0].t_start);
             let slot = first_meet.entry(run.area).or_insert(meet);
             if meet.0 < slot.0 || (meet.0 == slot.0 && meet.1 < slot.1) {
@@ -710,7 +724,7 @@ fn instrument_extra_cut_hops_on_the_relief() {
             }
         }
         let meet_of = |area: u32| first_meet[&area];
-        let mut old: Vec<_> = plan.runs.iter().collect();
+        let mut old: Vec<_> = forward.iter().collect();
         old.sort_by(|a, b| {
             let (ma, mb) = (&a.moves[0], &b.moves[0]);
             let (fa, fb) = (meet_of(a.area), meet_of(b.area));
@@ -728,8 +742,9 @@ fn instrument_extra_cut_hops_on_the_relief() {
             plan.report.highest_level,
             plan.report.fed_length_mm
         );
-        eprintln!("  finish order: {}", hops(&old, join));
-        eprintln!("  place order:  {}", hops(&placed, join));
+        eprintln!("  finish order:   {}", hops(&old, join));
+        eprintln!("  place, forward: {}", hops(&placed_forward, join));
+        eprintln!("  place, zigzag:  {}", hops(&placed, join));
     }
 }
 
@@ -834,7 +849,7 @@ fn s_relief_the_rule_holds_on_a_real_relief() {
     );
     for run in &p.runs {
         for m in &run.moves {
-            for (t, lifted) in [(m.t_start, m.start), (m.t_end, m.end)] {
+            for (t, lifted) in [(m.t_at_start(), m.start), (m.t_at_end(), m.end)] {
                 let q = finish_point_at(&r.finish, m.finish_move, t).expect("on the finish");
                 assert_eq!((lifted.x, lifted.y), (q.x, q.y));
                 assert!((lifted.z - (q.z + run.lift_mm)).abs() < 1e-9);

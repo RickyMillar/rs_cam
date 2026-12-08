@@ -502,7 +502,7 @@ fn s_same_the_lifted_points_are_the_finish_points_lifted() {
             assert_eq!(m.intent, source.intent);
             assert!(matches!(source.intent, MoveIntent::FinishingCut));
             assert!(0.0 <= m.t_start && m.t_start < m.t_end && m.t_end <= 1.0);
-            for (t, lifted) in [(m.t_start, m.start), (m.t_end, m.end)] {
+            for (t, lifted) in [(m.t_at_start(), m.start), (m.t_at_end(), m.end)] {
                 let p = finish_point_at(&finish, m.finish_move, t).expect("on the finish");
                 assert_eq!(lifted.x, p.x);
                 assert_eq!(lifted.y, p.y);

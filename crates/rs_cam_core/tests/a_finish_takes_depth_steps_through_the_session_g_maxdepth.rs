@@ -36,6 +36,8 @@
 //! - S-FRESH: a `Fresh` op with the option: the same toolpath and a warning.
 //! - S-AUTO: Auto takes the depth of the vendor row (read through the same
 //!   door); with no row it warns.
+//! - S-ZIGZAG: a band of parallel extra cuts links (a run may go reversed);
+//!   its only retract is the last extra move.
 //!
 //! `cargo test -p rs_cam_core -q --test a_finish_takes_depth_steps_through_the_session_g_maxdepth`
 
@@ -616,6 +618,90 @@ fn s_rule_no_chain_meets_more_than_d_and_the_finish_alone_does() {
     assert!(
         worst > D_MM - 0.5,
         "the rule is tight somewhere: {worst} mm"
+    );
+}
+
+// ── S-ZIGZAG ────────────────────────────────────────────────────────────
+
+/// The stock top over the plate in S-ZIGZAG, mm.
+const ZIGZAG_LEAVE_MM: f64 = 0.5;
+/// The fall of the left half of the S-ZIGZAG plate (dZ / dX for X < 0).
+const ZIGZAG_SLOPE: f64 = 0.5;
+
+/// S-ZIGZAG (operator ruling 2026-12-09): a Scallop finish (discrete
+/// rings) over a plate whose left half falls at `ZIGZAG_SLOPE`. The stock
+/// top is `ZIGZAG_LEAVE_MM` over the plate top, so the layer is
+/// `ZIGZAG_LEAVE_MM - ZIGZAG_SLOPE x X` for X < 0, over `d` where
+/// `X < (ZIGZAG_LEAVE_MM - d) / ZIGZAG_SLOPE = -3 mm`. The rings cross that
+/// strip as a band of parallel extra cuts, one ring step apart, all in the
+/// ring direction. A run may go reversed, so the neighbour runs are a ring
+/// step apart, under the link cap, and the link step joins them: the only
+/// retract of the extra cuts is the last move.
+#[test]
+fn s_zigzag_a_band_of_parallel_extra_cuts_links_and_does_not_retract() {
+    let mesh = height_field(HALF_MM, 0.5, |x, _| {
+        if x < 0.0 {
+            PLATE_Z_MM + ZIGZAG_SLOPE * x
+        } else {
+            PLATE_Z_MM
+        }
+    });
+    let op = OperationConfig::Scallop(rs_cam_core::compute::operation_configs::ScallopConfig {
+        feed_rate: Some(3657.0),
+        plunge_rate: Some(240.0),
+        spindle_rpm: Some(24_000),
+        ..rs_cam_core::compute::operation_configs::ScallopConfig::default()
+    });
+    let mut session = session_on(
+        mesh,
+        ZIGZAG_LEAVE_MM,
+        white_oak(),
+        op,
+        StockSource::FromRemainingStock,
+        MaxDepthOfCut::Off,
+    );
+    generate(&mut session);
+    let off = moves(&session);
+    set_field(&mut session, serde_json::json!(D_MM)).expect("the setter takes the value");
+    generate(&mut session);
+    let on = moves(&session);
+    let k = tail_start(&on, &off).expect("the toolpath ends with the option-off toolpath");
+    let extra = &on[..k];
+    let fed = chains(extra).len();
+    let retracts = extra
+        .iter()
+        .filter(|m| m.move_type == MoveType::Rapid && m.intent == MoveIntent::Retract)
+        .count();
+    eprintln!(
+        "S-ZIGZAG: {} extra moves, {fed} fed chains, {retracts} retracts; {:?}",
+        extra.len(),
+        finding(&session)
+    );
+    // One level and one area: the layer is at most
+    // `ZIGZAG_LEAVE_MM + ZIGZAG_SLOPE x HALF_MM = 3.5 mm < 2 d`, and the
+    // band is one strip.
+    let Some(MaxDepthStepsFinding::Planned {
+        runs,
+        areas,
+        highest_level,
+        ..
+    }) = finding(&session)
+    else {
+        panic!("the stage records its plan");
+    };
+    assert_eq!((areas, highest_level), (1, 1));
+    assert!(
+        runs >= 4,
+        "the strip gives a band of extra cuts: {runs} runs"
+    );
+    assert_eq!(fed, runs, "each run is one fed chain");
+    // Each run goes the other way from its neighbour, so each junction is
+    // one ring step, under the link cap (`area_join_mm`): the link step
+    // joins every junction, and the only retract is the last extra move
+    // (S-TAIL).
+    assert_eq!(
+        retracts, 1,
+        "{retracts} retracts for {runs} runs: the neighbour runs must link"
     );
 }
 

@@ -137,11 +137,14 @@ impl JobPhases<'_, '_> {
     ///   (`FinishingLinkStage::params`), `reorder: false` and the
     ///   `Snapshot` read. The plan order is the cut order
     ///   (`depth_steps::cut_order`): area by area, each next area the one
-    ///   whose highest level has a run start nearest to the end of the last
-    ///   run; in one area the highest level first; in one level of one area
-    ///   the runs go by place (`depth_steps::order_by_place`: the next run
-    ///   starts nearest to the end of the last run). So consecutive runs are
-    ///   near, and the link step can join them. The relink reorder must stay off:
+    ///   whose highest level has a run end point nearest to the end of the
+    ///   last run; in one area the highest level first; in one level of one
+    ///   area the runs go by place (`depth_steps::order_by_place`: the next
+    ///   run has an end point nearest to the end of the last run, and a run
+    ///   whose end is that point goes reversed, a zigzag). So consecutive
+    ///   runs are near, and the link step can join them. Each run comes in
+    ///   as one fragment in its cut direction; the link step does not
+    ///   reverse a fragment. The relink reorder must stay off:
     ///   its picker reads no area or level, so it can put a lower level
     ///   before a higher level of the same area. The stock before the op
     ///   is never lower than the stock after an extra cut, so a link that

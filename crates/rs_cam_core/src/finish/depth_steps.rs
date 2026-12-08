@@ -14,16 +14,24 @@
 //! 5. Runs nearer than `area_join_mm` are one area. The cut order
 //!    ([`cut_order`]) goes by place:
 //!    - area by area. The first area is the area that the finish meets
-//!      first. Each next area is the area with a run start in its highest
-//!      level nearest to the end of the last run cut. A tie goes to the
-//!      area that the finish meets first. `ExtraRun::area` numbers the
-//!      areas in this cut order.
+//!      first. Each next area is the area with a run end point (a start or
+//!      an end) in its highest level nearest to the end of the last run
+//!      cut. `ExtraRun::area` numbers the areas in this cut order.
 //!    - in one area, the highest level first.
 //!    - in one level of one area, by place ([`order_by_place`]): each next
-//!      run is the run whose start is nearest to the end of the last run.
-//!      The first run of the plan is the run of its group that the finish
-//!      meets first. A tie goes to the run that the finish meets first. A
-//!      run keeps the finish direction.
+//!      run is the run with an end point nearest to the end of the last
+//!      run. When that point is the end of the run, the run is cut
+//!      reversed ([`ExtraRun::reverse`]): the same points in the opposite
+//!      order (operator ruling 2026-12-09, zigzag). The first run of the
+//!      plan is the run of its group that the finish meets first, forward.
+//!    - the tie rules, in this order: the smaller distance; then the
+//!      forward direction (the finish direction); then the run or the area
+//!      that the finish meets first.
+//!
+//!    A reversed run is safe and needs no control: it visits the same
+//!    points, so the layer at each point is the same, and an extra cut is
+//!    not the final surface. The unchanged finish cuts each point again in
+//!    its own direction.
 //!
 //! Why the rule holds: at level `k` the stock under the cutter is at most
 //! `(k + 1) x d` over the cutter surface of the finish point, because level
@@ -79,18 +87,50 @@ pub enum ExtraShape {
 pub struct ExtraMove {
     /// The index of the finish move in the finish `Toolpath`.
     pub finish_move: usize,
-    /// The start parameter on the finish move (0 = its start, 1 = its end).
+    /// The part `[t_start, t_end]` of the finish move that the move cuts
+    /// (0 = the start of the finish move, 1 = its end). Always
+    /// `t_start < t_end`, also on a reversed move.
     pub t_start: f64,
-    /// The end parameter on the finish move.
+    /// The end of the part on the finish move (see `t_start`).
     pub t_end: f64,
-    /// The lifted start: `finish_point_at(.., t_start)` plus the lift on Z.
+    /// The lifted start of the move: `finish_point_at(.., t)` plus the lift
+    /// on Z, with `t` = [`Self::t_at_start`].
     pub start: P3,
-    /// The lifted end: `finish_point_at(.., t_end)` plus the lift on Z.
+    /// The lifted end of the move, at [`Self::t_at_end`].
     pub end: P3,
-    /// A line, or the whole arc of the finish move.
+    /// A line, or the whole arc of the finish move. On a reversed arc the
+    /// direction is the opposite of the finish arc, and `i`, `j` go from
+    /// `start` to the same centre.
     pub shape: ExtraShape,
     /// The intent of the finish move (`FinishingCut` or `ClearingCut`).
     pub intent: MoveIntent,
+    /// `true` when the move goes against the finish direction: from
+    /// `t_end` to `t_start`.
+    pub reversed: bool,
+}
+
+impl ExtraMove {
+    /// The finish parameter of `start`: `t_start`, or `t_end` when the
+    /// move is reversed.
+    #[must_use]
+    pub fn t_at_start(&self) -> f64 {
+        if self.reversed {
+            self.t_end
+        } else {
+            self.t_start
+        }
+    }
+
+    /// The finish parameter of `end`: `t_end`, or `t_start` when the move
+    /// is reversed.
+    #[must_use]
+    pub fn t_at_end(&self) -> f64 {
+        if self.reversed {
+            self.t_start
+        } else {
+            self.t_end
+        }
+    }
 }
 
 /// One run: consecutive extra-cut moves at one level.
@@ -102,9 +142,52 @@ pub struct ExtraRun {
     pub area: u32,
     /// The lift over the finish, mm: `level x d`.
     pub lift_mm: f64,
-    /// The fed moves of the run, in finish order. The end of each move is
-    /// the start of the next.
+    /// The fed moves of the run, in cut order: the finish order, or the
+    /// opposite order when the run is reversed. The end of each move is the
+    /// start of the next.
     pub moves: Vec<ExtraMove>,
+}
+
+/// The direction of a run in the cut order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunDirection {
+    /// In the finish direction.
+    Forward,
+    /// Against the finish direction ([`ExtraRun::reverse`]).
+    Reversed,
+}
+
+impl ExtraRun {
+    /// THE reverse of a run: the same points in the opposite order. The
+    /// move list is reversed; each move exchanges `start` and `end` and
+    /// toggles `reversed`; an arc changes its direction (`ArcCw` and
+    /// `ArcCcw`) and takes `i`, `j` from its new start to the same centre.
+    /// `finish_move`, `t_start`, `t_end` and `intent` do not change. Two
+    /// reverses give the run back.
+    pub fn reverse(&mut self) {
+        self.moves.reverse();
+        for mv in &mut self.moves {
+            let (old_start, old_end) = (mv.start, mv.end);
+            // The centre is `old_start + (i, j)`; from the new start
+            // (`old_end`) the offsets are `old_start + (i, j) - old_end`.
+            let to_centre =
+                |i: f64, j: f64| (old_start.x + i - old_end.x, old_start.y + j - old_end.y);
+            mv.shape = match mv.shape {
+                ExtraShape::Line => ExtraShape::Line,
+                ExtraShape::ArcCw { i, j } => {
+                    let (i, j) = to_centre(i, j);
+                    ExtraShape::ArcCcw { i, j }
+                }
+                ExtraShape::ArcCcw { i, j } => {
+                    let (i, j) = to_centre(i, j);
+                    ExtraShape::ArcCw { i, j }
+                }
+            };
+            mv.start = old_end;
+            mv.end = old_start;
+            mv.reversed = !mv.reversed;
+        }
+    }
 }
 
 /// What the kernel found.
@@ -461,6 +544,7 @@ fn runs_of_chain(finish: &Toolpath, chain: &[Piece], max_depth_mm: f64, out: &mu
                 end: lifted(b, lift_mm),
                 shape: piece.shape,
                 intent: piece.intent,
+                reversed: false,
             });
         }
         if let Some(run) = current.take() {
@@ -735,7 +819,7 @@ pub fn plan_depth_steps(
     let mut area_number: Vec<Option<u32>> = vec![None; slots.len()];
     let mut next_number = 0_u32;
     let mut runs: Vec<ExtraRun> = Vec::with_capacity(sequence.len());
-    for (a, g, m) in sequence {
+    for (a, g, m, direction) in sequence {
         let Some(mut run) = slots
             .get_mut(a)
             .and_then(|groups| groups.get_mut(g))
@@ -755,6 +839,10 @@ pub fn plan_depth_steps(
             None => u32::MAX,
         };
         run.area = number;
+        match direction {
+            RunDirection::Forward => {}
+            RunDirection::Reversed => run.reverse(),
+        }
         runs.push(run);
     }
 
@@ -771,64 +859,134 @@ pub fn plan_depth_steps(
     Ok(plan)
 }
 
+/// The shared pick of the order by place: of the owners not taken, the
+/// owner with an end point nearest to a position, and its direction.
+///
+/// Two `geometry::nn_order::NearestPicker`s hold the points: `forward` the
+/// run starts, `reverse` the run ends. An owner holds one or more points in
+/// each (an area holds the runs of its first group). The tie rules, in this
+/// order: the smaller distance; then forward; then the lowest owner index
+/// (the picker returns the minimum of `(distance², owner)` exactly).
+struct PlacePicker {
+    forward: crate::geometry::nn_order::NearestPicker,
+    reverse: crate::geometry::nn_order::NearestPicker,
+    taken: Vec<bool>,
+}
+
+impl PlacePicker {
+    /// A picker for `owners` owners. `points` gives `(owner, run ends)`.
+    fn new(owners: usize, points: impl Iterator<Item = (usize, RunEnds)>) -> Self {
+        use crate::geometry::nn_order::{Metric, NearestPicker};
+        let mut forward = NearestPicker::new(Metric::EuclidSq, owners);
+        let mut reverse = NearestPicker::new(Metric::EuclidSq, owners);
+        for (owner, ((sx, sy), (ex, ey))) in points {
+            forward.push(owner, sx, sy);
+            reverse.push(owner, ex, ey);
+        }
+        forward.build();
+        reverse.build();
+        Self {
+            forward,
+            reverse,
+            taken: vec![false; owners],
+        }
+    }
+
+    /// Take the next owner from `at`. With no position, or no answer from
+    /// the pickers (an owner with no point, or a point that is not finite),
+    /// the next owner is the first owner not taken, forward. `None` when
+    /// every owner is taken.
+    fn take(&mut self, at: Option<(f64, f64)>) -> Option<(usize, RunDirection)> {
+        let free = |hit: Option<(usize, f64)>, taken: &[bool]| {
+            hit.filter(|&(owner, _)| taken.get(owner) == Some(&false))
+        };
+        let (fwd, rev) = match at {
+            Some((x, y)) => (
+                free(self.forward.nearest(x, y), &self.taken),
+                free(self.reverse.nearest(x, y), &self.taken),
+            ),
+            None => (None, None),
+        };
+        let pick = match (fwd, rev) {
+            // Reversed only when strictly nearer: a tie goes forward.
+            (Some((f, df)), Some((r, dr))) => Some(if dr < df {
+                (r, RunDirection::Reversed)
+            } else {
+                (f, RunDirection::Forward)
+            }),
+            (Some((f, _)), None) => Some((f, RunDirection::Forward)),
+            (None, Some((r, _))) => Some((r, RunDirection::Reversed)),
+            (None, None) => self
+                .taken
+                .iter()
+                .position(|t| !t)
+                .map(|owner| (owner, RunDirection::Forward)),
+        };
+        if let Some((owner, _)) = pick {
+            self.forward.remove(owner);
+            self.reverse.remove(owner);
+            if let Some(slot) = self.taken.get_mut(owner) {
+                *slot = true;
+            }
+        }
+        pick
+    }
+}
+
+/// The XY end of a run when it is cut in `direction`.
+fn exit_of(run: RunEnds, direction: RunDirection) -> (f64, f64) {
+    match direction {
+        RunDirection::Forward => run.1,
+        RunDirection::Reversed => run.0,
+    }
+}
+
 /// G-MAXDEPTH: the cut order of the runs of a plan, by place.
 ///
-/// `areas[a][g][m]` is run `m` of group `g` of area `a`. The areas are in
-/// the order that the finish first meets them; the groups of an area go
-/// from its highest level down; the runs of a group are in the finish
-/// order. The result is the cut order as `(a, g, m)`.
+/// `areas[a][g][m]` is run `m` of group `g` of area `a`, as its XY start
+/// and XY end in the finish direction. The areas are in the order that the
+/// finish first meets them; the groups of an area go from its highest level
+/// down; the runs of a group are in the finish order. The result is the cut
+/// order as `(a, g, m, direction)`.
 ///
 /// - The first area is area 0 (the area that the finish meets first).
-/// - Each next area is the area with a run start in its FIRST group
-///   nearest to the end of the last run cut. A tie goes to the lowest area
-///   index (the area that the finish meets first).
+/// - Each next area is the area with an end point (a start or an end) of a
+///   run of its FIRST group nearest to the end of the last run cut. The tie
+///   rules are those of [`order_by_place`], with the area index last.
 /// - In an area the groups go in their order (rule 1: each higher level is
 ///   complete before a lower level starts). Each group goes by
 ///   [`order_by_place`] from the end of the last run cut.
 ///
-/// The area search is the shared picker `geometry::nn_order::NearestPicker`
-/// with the area as the owner and one point per run start of its first
-/// group. The build is O(n) for n runs, and one query is O(1) expected,
-/// so the whole order costs O(n) expected.
+/// The area search is the shared pick of [`order_by_place`] with the area
+/// as the owner and the end points of its first group. The build is O(n)
+/// for n runs, and one query is O(1) expected, so the whole order costs
+/// O(n) expected.
 #[must_use]
-pub fn cut_order(areas: &[Vec<Vec<RunEnds>>]) -> Vec<(usize, usize, usize)> {
-    use crate::geometry::nn_order::{Metric, NearestPicker};
-    let mut picker = NearestPicker::new(Metric::EuclidSq, areas.len());
-    for (a, groups) in areas.iter().enumerate() {
-        for &((x, y), _) in groups.first().map_or(&[][..], Vec::as_slice) {
-            picker.push(a, x, y);
-        }
-    }
-    picker.build();
-    let mut taken = vec![false; areas.len()];
+pub fn cut_order(areas: &[Vec<Vec<RunEnds>>]) -> Vec<(usize, usize, usize, RunDirection)> {
+    let mut picker = PlacePicker::new(
+        areas.len(),
+        areas.iter().enumerate().flat_map(|(a, groups)| {
+            groups
+                .first()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(move |&run| (a, run))
+        }),
+    );
     let mut sequence = Vec::new();
     let mut at: Option<(f64, f64)> = None;
-    loop {
-        let nearest = at
-            .and_then(|(x, y)| picker.nearest(x, y))
-            .map(|(a, _)| a)
-            .filter(|&a| taken.get(a) == Some(&false));
-        // With no position (the first area), or no answer from the picker
-        // (an area with no run, or a start that is not finite), the next
-        // area is the first area not taken.
-        let Some(a) = nearest.or_else(|| taken.iter().position(|t| !t)) else {
-            break;
-        };
-        picker.remove(a);
-        if let Some(slot) = taken.get_mut(a) {
-            *slot = true;
-        }
+    while let Some((a, _)) = picker.take(at) {
         for (g, group) in areas
             .get(a)
             .map_or(&[][..], Vec::as_slice)
             .iter()
             .enumerate()
         {
-            let starts: Vec<(f64, f64)> = group.iter().map(|r| r.0).collect();
-            let ends: Vec<(f64, f64)> = group.iter().map(|r| r.1).collect();
-            for m in order_by_place(&starts, &ends, at) {
-                at = ends.get(m).copied().or(at);
-                sequence.push((a, g, m));
+            for (m, direction) in order_by_place(group, at) {
+                if let Some(&run) = group.get(m) {
+                    at = Some(exit_of(run, direction));
+                }
+                sequence.push((a, g, m, direction));
             }
         }
     }
@@ -837,52 +995,32 @@ pub fn cut_order(areas: &[Vec<Vec<RunEnds>>]) -> Vec<(usize, usize, usize)> {
 
 /// G-MAXDEPTH: the order by place of the runs of one (area, level) group.
 ///
-/// - `starts`, `ends`: the XY start and the XY end of each run. The index
-///   is the finish order of the run.
+/// - `runs`: the XY start and the XY end of each run, in the finish
+///   direction. The index is the finish order of the run.
 /// - `from`: the XY end of the run before the group, or `None` for the
 ///   first group of the plan.
 ///
-/// The first run is the run whose start is nearest to `from` (run 0 when
-/// `from` is `None`). Each next run is the run whose start is nearest to
-/// the end of the last run. A tie goes to the lowest index (the run that
-/// the finish meets first), so the order is deterministic. A run is never
-/// reversed.
+/// The first run is the run with an end point (its start or its end)
+/// nearest to `from`; with no `from` it is run 0, forward. Each next run is
+/// the run with an end point nearest to the end of the last run. When that
+/// point is the end of the run, the run goes [`RunDirection::Reversed`].
+/// The tie rules, in this order: the smaller distance; then forward; then
+/// the lowest index (the run that the finish meets first). So the order is
+/// deterministic.
 ///
-/// The search is the shared picker `geometry::nn_order::NearestPicker`:
-/// the build is O(n) and one query is O(1) expected on a cloud of starts,
-/// so the order of n runs costs O(n) expected.
+/// The search is the shared picker `geometry::nn_order::NearestPicker`
+/// (two of them: the starts and the ends). The build is O(n) and one query
+/// is O(1) expected, so the order of n runs costs O(n) expected.
 #[must_use]
-pub fn order_by_place(
-    starts: &[(f64, f64)],
-    ends: &[(f64, f64)],
-    from: Option<(f64, f64)>,
-) -> Vec<usize> {
-    use crate::geometry::nn_order::{Metric, NearestPicker};
-    let n = starts.len();
-    let mut picker = NearestPicker::new(Metric::EuclidSq, n);
-    for (j, &(x, y)) in starts.iter().enumerate() {
-        picker.push(j, x, y);
-    }
-    picker.build();
-    let mut taken = vec![false; n];
-    let mut order = Vec::with_capacity(n);
+pub fn order_by_place(runs: &[RunEnds], from: Option<(f64, f64)>) -> Vec<(usize, RunDirection)> {
+    let mut picker = PlacePicker::new(runs.len(), runs.iter().copied().enumerate());
+    let mut order = Vec::with_capacity(runs.len());
     let mut at = from;
-    while order.len() < n {
-        let nearest = at
-            .and_then(|(x, y)| picker.nearest(x, y))
-            .map(|(j, _)| j)
-            .filter(|&j| taken.get(j) == Some(&false));
-        // With no position, or no answer from the picker (a start that is
-        // not finite), the next run is the first run not taken.
-        let Some(next) = nearest.or_else(|| taken.iter().position(|t| !t)) else {
-            break;
-        };
-        picker.remove(next);
-        if let Some(slot) = taken.get_mut(next) {
-            *slot = true;
+    while let Some((m, direction)) = picker.take(at) {
+        if let Some(&run) = runs.get(m) {
+            at = Some(exit_of(run, direction));
         }
-        order.push(next);
-        at = ends.get(next).copied().or(at);
+        order.push((m, direction));
     }
     order
 }
@@ -1176,7 +1314,8 @@ mod tests {
     /// One area, one level, a finish that alternates between two places
     /// 14 mm apart. The plan cuts all rows of one place, then all rows of
     /// the other: one long hop. The finish order gives `2 x rows - 1` long
-    /// hops.
+    /// hops. Each row goes +X in the finish, so the zigzag rule reverses
+    /// every second run.
     #[test]
     #[expect(
         clippy::indexing_slicing,
@@ -1192,12 +1331,17 @@ mod tests {
         let h = hops(&plan);
         let long = h.iter().filter(|&&d| d >= gap).count();
         assert_eq!(long, 1, "hops {h:?}");
-        // Inside one place, the next row start is one row length back in X
-        // and one pitch away in Y. The cross hop goes from the end of the
-        // last row of A to the nearest start of B, the row with the same Y.
-        let row = PLACE_A.1 - PLACE_A.0;
-        let inside = row.hypot(ROW_PITCH);
-        let expected = 2.0 * (ORDER_ROWS - 1) as f64 * inside + gap;
+        // Inside one place, the end of the next row is one pitch away (in
+        // Y), and its start is `hypot(row length, pitch)` away: the next row
+        // goes reversed, and the hop is the pitch. Row 0 of A goes forward,
+        // so with an even row count the last row of A (row 3) goes reversed
+        // and ends at `PLACE_A.0`. From there the nearest end point of B is
+        // the start of its row with the same Y: the cross hop is
+        // `PLACE_B.0 - PLACE_A.0`. Then B goes row 3, 2, 1, 0, forward and
+        // reversed in turn, each hop one pitch.
+        assert_eq!(ORDER_ROWS % 2, 0, "the fixture has an even row count");
+        let cross = PLACE_B.0 - PLACE_A.0;
+        let expected = 2.0 * (ORDER_ROWS - 1) as f64 * ROW_PITCH + cross;
         let sum: f64 = h.iter().sum();
         assert!(
             (sum - expected).abs() < 1e-9,
@@ -1206,10 +1350,11 @@ mod tests {
         // The first run is the run that the finish meets first: row 0 of A.
         let first = plan.runs[0].moves[0].start;
         assert_eq!((first.x, first.y), (PLACE_A.0, ROW_Y0));
-        // Each run keeps the finish direction (+X).
-        for run in &plan.runs {
+        // The runs go forward (+X) and reversed (-X) in turn, from the first.
+        for (k, run) in plan.runs.iter().enumerate() {
             for mv in &run.moves {
-                assert!(mv.end.x > mv.start.x, "a run is reversed: {mv:?}");
+                assert_eq!(mv.reversed, k % 2 == 1, "run {k}: {mv:?}");
+                assert_eq!(mv.end.x > mv.start.x, k % 2 == 0, "run {k}: {mv:?}");
             }
         }
     }
@@ -1280,29 +1425,160 @@ mod tests {
         assert_eq!(order_plan(&finish), order_plan(&finish));
     }
 
-    /// Two starts at the same distance: the lower index (the run that the
-    /// finish meets first) goes first.
+    /// The tie rules of `order_by_place`, in order: the smaller distance;
+    /// then forward; then the lowest index.
     #[test]
     #[expect(
         clippy::indexing_slicing,
         reason = "test: a panic is how a test reports a failure"
     )]
-    fn a_tie_goes_to_the_run_the_finish_meets_first() {
-        let starts = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)];
-        let ends = [(5.0, 5.0), (-5.0, 5.0), (0.0, 9.0)];
+    fn a_tie_goes_forward_then_to_the_run_the_finish_meets_first() {
+        use RunDirection::{Forward, Reversed};
+        // From (0, 0) the three starts are at 1 and run 0 goes first (the
+        // lowest index). From its end (5, 5), run 2 is at sqrt 41 by its
+        // start (0, 1) and by its end (0, 9): forward wins. From (0, 9),
+        // run 1 is at sqrt 82 by its start (-1, 0) and sqrt 41 by its end
+        // (-5, 5): reversed.
+        let runs = [
+            ((1.0, 0.0), (5.0, 5.0)),
+            ((-1.0, 0.0), (-5.0, 5.0)),
+            ((0.0, 1.0), (0.0, 9.0)),
+        ];
         assert_eq!(
-            order_by_place(&starts, &ends, Some((0.0, 0.0))),
-            vec![0, 2, 1]
+            order_by_place(&runs, Some((0.0, 0.0))),
+            vec![(0, Forward), (2, Forward), (1, Reversed)]
         );
-        // From the end (5, 5) of run 0, the starts (1, 0) and (0, 1) are at
-        // the same distance (sqrt 41): the lower index goes first.
-        let swapped = [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)];
+        // From (0, 0) the start of run 1 and the end of run 0 are both at
+        // 3: forward wins over the lower index. From the end (0, 10) of run
+        // 1, run 0 is at sqrt 200 by its start and sqrt 109 by its end.
+        let cross = [((10.0, 0.0), (3.0, 0.0)), ((0.0, 3.0), (0.0, 10.0))];
         assert_eq!(
-            order_by_place(&swapped, &ends, Some((0.0, 0.0))),
-            vec![0, 1, 2]
+            order_by_place(&cross, Some((0.0, 0.0))),
+            vec![(1, Forward), (0, Reversed)]
         );
-        // No position: the first run is index 0.
-        assert_eq!(order_by_place(&starts, &ends, None)[0], 0);
+        // No position: the first run is index 0, forward.
+        assert_eq!(order_by_place(&runs, None)[0], (0, Forward));
+    }
+
+    /// Two parallel runs of one level, one pitch apart, both +X in the
+    /// finish. The second run goes reversed, and the hop is the pitch.
+    #[test]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn a_parallel_neighbour_run_goes_reversed() {
+        let mut finish = Toolpath::new();
+        for row in 0..2 {
+            let y = ROW_Y0 + ROW_PITCH * f64::from(row);
+            finish.rapid_to_with_intent(P3::new(PLACE_A.0, y, 10.0), MoveIntent::Linking);
+            finish.feed_to_with_intent(P3::new(PLACE_A.0, y, -3.0), 300.0, MoveIntent::EntryPlunge);
+            finish.feed_to_with_intent(
+                P3::new(PLACE_A.1, y, -3.0),
+                1000.0,
+                MoveIntent::FinishingCut,
+            );
+            finish.rapid_to_with_intent(P3::new(PLACE_A.1, y, 10.0), MoveIntent::Retract);
+        }
+        let plan = order_plan(&finish);
+        assert_eq!(plan.runs.len(), 2);
+        assert!(
+            !plan.runs[0].moves[0].reversed,
+            "the first run goes forward"
+        );
+        let second = &plan.runs[1];
+        assert!(second.moves.iter().all(|m| m.reversed));
+        let (s, e) = (
+            second.moves[0].start,
+            second.moves[second.moves.len() - 1].end,
+        );
+        assert_eq!((s.x, s.y), (PLACE_A.1, ROW_Y0 + ROW_PITCH));
+        assert_eq!((e.x, e.y), (PLACE_A.0, ROW_Y0 + ROW_PITCH));
+        assert_eq!(hops(&plan), vec![ROW_PITCH]);
+    }
+
+    /// THE reverse on a run with a line and an arc: the same end points in
+    /// the opposite order, the arc through the same mid point, and a second
+    /// reverse gives the run back.
+    #[test]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn a_reversed_run_visits_the_same_points_in_the_opposite_order() {
+        // A line (0, 0) -> (2, 0), then a CCW half circle (2, 0) -> (4, 0)
+        // about (3, 0): from the angle pi up to 2 pi, so its mid point is
+        // (3, -1). Z goes 1 -> 1.5 -> 2.
+        let (a, b, c) = (
+            P3::new(0.0, 0.0, 1.0),
+            P3::new(2.0, 0.0, 1.5),
+            P3::new(4.0, 0.0, 2.0),
+        );
+        let run = ExtraRun {
+            level: 1,
+            area: 0,
+            lift_mm: 2.0,
+            moves: vec![
+                ExtraMove {
+                    finish_move: 1,
+                    t_start: 0.25,
+                    t_end: 1.0,
+                    start: a,
+                    end: b,
+                    shape: ExtraShape::Line,
+                    intent: MoveIntent::FinishingCut,
+                    reversed: false,
+                },
+                ExtraMove {
+                    finish_move: 2,
+                    t_start: 0.0,
+                    t_end: 1.0,
+                    start: b,
+                    end: c,
+                    shape: ExtraShape::ArcCcw { i: 1.0, j: 0.0 },
+                    intent: MoveIntent::ClearingCut,
+                    reversed: false,
+                },
+            ],
+        };
+        let mut back = run.clone();
+        back.reverse();
+        assert_eq!(back.moves.len(), 2);
+        let (arc, line) = (back.moves[0], back.moves[1]);
+        // The arc: from c to b, clockwise, the centre (3, 0) is (-1, 0) from c.
+        assert_eq!((arc.start, arc.end), (c, b));
+        assert_eq!(arc.shape, ExtraShape::ArcCw { i: -1.0, j: 0.0 });
+        assert_eq!((arc.finish_move, arc.intent), (2, MoveIntent::ClearingCut));
+        assert_eq!((line.start, line.end), (b, a));
+        assert_eq!(line.shape, ExtraShape::Line);
+        assert_eq!(
+            (line.finish_move, line.intent),
+            (1, MoveIntent::FinishingCut)
+        );
+        // The finish part does not change; its ends change places.
+        assert_eq!((line.t_start, line.t_end), (0.25, 1.0));
+        assert_eq!((line.t_at_start(), line.t_at_end()), (1.0, 0.25));
+        assert!(arc.reversed && line.reversed);
+        // The same mid point on the arc, both ways.
+        let mid = |m: &ExtraMove| match m.shape {
+            ExtraShape::ArcCw { i, j } => arc_point(m.start, m.end, i, j, true, 0.5),
+            ExtraShape::ArcCcw { i, j } => arc_point(m.start, m.end, i, j, false, 0.5),
+            ExtraShape::Line => lerp(m.start, m.end, 0.5),
+        };
+        for m in [&run.moves[1], &arc] {
+            let p = mid(m);
+            assert!(
+                (p.x - 3.0).abs() < 1e-12 && (p.y + 1.0).abs() < 1e-12,
+                "{p:?}"
+            );
+            assert!((p.z - 1.75).abs() < 1e-12, "{p:?}");
+        }
+        // The same length.
+        let len = |r: &ExtraRun| r.moves.iter().map(extra_move_length).sum::<f64>();
+        assert!((len(&run) - len(&back)).abs() < 1e-12);
+        // A second reverse gives the run back.
+        back.reverse();
+        assert_eq!(back, run);
     }
 
     /// The cost of the order by place on one group of n runs: a square
@@ -1324,22 +1600,21 @@ mod tests {
                 .rev()
                 .find(|m| gcd(*m, n) == 1 && *m > n / 2)
                 .unwrap_or(1);
-            let mut starts = vec![(0.0, 0.0); n];
-            let mut ends = vec![(0.0, 0.0); n];
+            let mut runs: Vec<RunEnds> = vec![((0.0, 0.0), (0.0, 0.0)); n];
             for k in 0..n {
                 let j = (k * mul) % n;
                 let (x, y) = ((k % side) as f64 * 1.5, (k / side) as f64 * 1.5);
-                starts[j] = (x, y);
-                ends[j] = (x + 1.0, y);
+                runs[j] = ((x, y), (x + 1.0, y));
             }
             let t = std::time::Instant::now();
-            let order = order_by_place(&starts, &ends, None);
+            let order = order_by_place(&runs, None);
             let secs = t.elapsed().as_secs_f64();
             assert_eq!(order.len(), n);
             let hop: f64 = order
                 .windows(2)
                 .map(|w| {
-                    let (a, b) = (ends[w[0]], starts[w[1]]);
+                    let a = exit_of(runs[w[0].0], w[0].1);
+                    let b = exit_of(runs[w[1].0], other(w[1].1));
                     (b.0 - a.0).hypot(b.1 - a.1)
                 })
                 .sum();
@@ -1371,6 +1646,14 @@ mod tests {
         let secs = t.elapsed().as_secs_f64();
         assert_eq!(sequence.len(), 10 * n_areas);
         eprintln!("cut_order 50000 runs in {n_areas} areas: {secs:.4} s");
+    }
+
+    /// The opposite direction: the entry of a run is its exit the other way.
+    fn other(direction: RunDirection) -> RunDirection {
+        match direction {
+            RunDirection::Forward => RunDirection::Reversed,
+            RunDirection::Reversed => RunDirection::Forward,
+        }
     }
 
     fn gcd(a: usize, b: usize) -> usize {
