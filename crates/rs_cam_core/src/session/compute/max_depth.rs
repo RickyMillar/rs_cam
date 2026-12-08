@@ -37,7 +37,8 @@ use crate::trace::transform_provenance::{ReconcileSet, Transformed};
 impl JobPhases<'_, '_> {
     /// THE max depth stage (G-MAXDEPTH B2b). See the module doc.
     ///
-    /// The extra cuts are the runs of `plan_depth_steps` in plan order.
+    /// The extra cuts are the runs of `plan_depth_steps` in plan order
+    /// (area, level, then place; see `link_extra_cuts`).
     /// The shared link code joins them (`finish::surface_link`), the entry
     /// split takes each descent (`dressup::optimize_entry_descents_annotated`),
     /// and the obstacle step runs on them when the setup has an obstacle.
@@ -133,8 +134,14 @@ impl JobPhases<'_, '_> {
     /// The links, the entry split and the obstacle step of the extra cuts.
     ///
     /// - Links: `relink_fragments_reading` with the finishing preset
-    ///   (`FinishingLinkStage::params`), `reorder: false` (the plan order
-    ///   is the cut order) and the `Snapshot` read. The stock before the op
+    ///   (`FinishingLinkStage::params`), `reorder: false` and the
+    ///   `Snapshot` read. The plan order is the cut order: area by area, in
+    ///   one area the highest level first, and in one level of one area the
+    ///   runs go by place (`depth_steps::order_by_place`: the next run starts
+    ///   nearest to the end of the last run). So consecutive runs are near,
+    ///   and the link step can join them. The relink reorder must stay off:
+    ///   its picker reads no area or level, so it can put a lower level
+    ///   before a higher level of the same area. The stock before the op
     ///   is never lower than the stock after an extra cut, so a link that
     ///   clears it is safe. The candidate cap is the area join: runs nearer
     ///   than that are one area. The ceiling comes from THE builder

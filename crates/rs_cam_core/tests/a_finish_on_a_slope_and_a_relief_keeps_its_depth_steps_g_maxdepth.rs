@@ -42,6 +42,8 @@
 //!   meets at most `d + eps` at each sample point and at each run start,
 //!   and at most `d + eps + G` between two samples.
 //!
+//! Instrument `instrument_extra_cut_hops_on_the_relief`: the extra-cut hops, finish order against place order.
+//!
 //! `cargo test -p rs_cam_core -q --test a_finish_on_a_slope_and_a_relief_keeps_its_depth_steps_g_maxdepth`
 
 #![expect(
@@ -608,6 +610,114 @@ fn instrument_layer_query_cost() {
         full as f64 / points.len() as f64,
         pruned as f64 / points.len() as f64
     );
+}
+
+/// The hop statistics of one run order: the XY distance from the end of
+/// each run to the start of the next.
+struct Hops {
+    count: usize,
+    sum_mm: f64,
+    median_mm: f64,
+    under_join: usize,
+    /// The hops from one area to the next, and their sum.
+    area_changes: usize,
+    area_change_sum_mm: f64,
+}
+
+impl std::fmt::Display for Hops {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} hops, sum {:.1} mm, median {:.2} mm, {} at or under the join; \
+             {} area changes, sum {:.1} mm",
+            self.count,
+            self.sum_mm,
+            self.median_mm,
+            self.under_join,
+            self.area_changes,
+            self.area_change_sum_mm
+        )
+    }
+}
+
+fn hops(runs: &[&rs_cam_core::finish::depth_steps::ExtraRun], join_mm: f64) -> Hops {
+    let mut all: Vec<f64> = Vec::new();
+    let (mut area_changes, mut area_change_sum_mm) = (0, 0.0);
+    for w in runs.windows(2) {
+        let a = w[0].moves.last().expect("a run has a move").end;
+        let b = w[1].moves.first().expect("a run has a move").start;
+        let d = (b.x - a.x).hypot(b.y - a.y);
+        if w[0].area != w[1].area {
+            area_changes += 1;
+            area_change_sum_mm += d;
+        }
+        all.push(d);
+    }
+    let sum_mm = all.iter().sum();
+    let under_join = all.iter().filter(|&&d| d <= join_mm).count();
+    all.sort_by(f64::total_cmp);
+    let median_mm = all.get(all.len() / 2).copied().unwrap_or(0.0);
+    Hops {
+        count: all.len(),
+        sum_mm,
+        median_mm,
+        under_join,
+        area_changes,
+        area_change_sum_mm,
+    }
+}
+
+/// The order of the extra cuts on the relief: the XY hops between the runs
+/// in the old order (area, level, finish order) and in the plan order
+/// (area, level, place; `depth_steps::order_by_place`).
+#[test]
+#[ignore = "instrument: prints the hops of the extra cuts on the relief, finish order against place order"]
+#[expect(
+    clippy::print_stderr,
+    reason = "instrument: the numbers are the output"
+)]
+fn instrument_extra_cut_hops_on_the_relief() {
+    let cell = 0.2;
+    let r = relief(cell);
+    let tool = tapered_ball();
+    // The join of the stage (the tool diameter plus the stepover), and the
+    // tip diameter plus the stepover, which gives more areas.
+    let joins = [tool.diameter() + 0.3, 2.0 + 0.3];
+    for (d, join) in [0.5, 1.0].into_iter().flat_map(|d| joins.map(|j| (d, j))) {
+        let params = DepthStepParams {
+            max_depth_mm: d,
+            area_join_mm: join,
+            safe_z: SAFE_Z,
+            feed_rate: 1000.0,
+            plunge_rate: 300.0,
+        };
+        let t = std::time::Instant::now();
+        let plan = plan_depth_steps(&r.finish, &r.prior, &tool, &params, &|| false)
+            .expect("not cancelled");
+        let secs = t.elapsed().as_secs_f64();
+        let placed: Vec<_> = plan.runs.iter().collect();
+        // The old order: area, level (highest first), finish order. A
+        // stable sort of the plan order by that key.
+        let mut old: Vec<_> = plan.runs.iter().collect();
+        old.sort_by(|a, b| {
+            let (ma, mb) = (&a.moves[0], &b.moves[0]);
+            a.area
+                .cmp(&b.area)
+                .then(b.level.cmp(&a.level))
+                .then(ma.finish_move.cmp(&mb.finish_move))
+                .then(ma.t_start.total_cmp(&mb.t_start))
+        });
+        eprintln!(
+            "d {d} mm, cell {cell} mm, join {join:.2} mm: {} runs, {} areas, top level {}, \
+             fed {:.1} mm, plan {secs:.2} s",
+            plan.report.runs,
+            plan.report.areas,
+            plan.report.highest_level,
+            plan.report.fed_length_mm
+        );
+        eprintln!("  finish order: {}", hops(&old, join));
+        eprintln!("  place order:  {}", hops(&placed, join));
+    }
 }
 
 // ── Sentries ────────────────────────────────────────────────────────────

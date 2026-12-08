@@ -13,7 +13,12 @@
 //! 4. Consecutive pieces with extra cut `k` are one run of level `k`.
 //! 5. Runs nearer than `area_join_mm` are one area. The cut order: area by
 //!    area, in the order the finish first meets them; in one area the
-//!    highest level first; in one level the finish order.
+//!    highest level first. In one level of one area the runs go by place
+//!    ([`order_by_place`]): the first run is the run nearest to the end of
+//!    the run before it (in the first group of the plan, the run of that
+//!    group that the finish meets first). Each next run is the run whose
+//!    start is nearest to the end of the last run. A tie goes to the run
+//!    that the finish meets first. A run keeps the finish direction.
 //!
 //! Why the rule holds: at level `k` the stock under the cutter is at most
 //! `(k + 1) x d` over the cutter surface of the finish point, because level
@@ -502,9 +507,13 @@ impl Groups {
 /// One point of a run in an area bucket: the run index, X and Y.
 type BucketPoint = (usize, f64, f64);
 
-/// The cut order of a run: the area, the level (highest first), the place
-/// where the finish first meets the run (move index, parameter).
-type CutOrderKey = (u32, std::cmp::Reverse<u32>, usize, f64);
+/// The group of a run in the cut order: the area, then the level (highest
+/// first). The groups go in key order; in one group the runs go by place.
+type GroupKey = (u32, std::cmp::Reverse<u32>);
+
+/// One run of a group: the place where the finish first meets it (move
+/// index, parameter) and the run.
+type GroupMember = ((usize, f64), ExtraRun);
 
 /// Join the runs whose points are nearer than `join_mm` in XY. The points
 /// of a run are at most one sample spacing apart, so the test reads the
@@ -650,36 +659,55 @@ pub fn plan_depth_steps(
         .map(|(area, (root, _))| (*root, u32::try_from(area).unwrap_or(u32::MAX)))
         .collect();
 
-    let mut keyed: Vec<(CutOrderKey, ExtraRun)> = drafts
-        .into_iter()
-        .zip(roots)
-        .filter(|(draft, _)| !draft.moves.is_empty())
-        .map(|(draft, root)| {
-            let area = area_of_root.get(&root).copied().unwrap_or(u32::MAX);
-            let key = (
-                area,
-                std::cmp::Reverse(draft.level),
-                draft.first_meet.0,
-                draft.first_meet.1,
-            );
-            let run = ExtraRun {
-                level: draft.level,
-                area,
-                lift_mm: draft.lift_mm,
-                moves: draft.moves,
-            };
-            (key, run)
-        })
-        .collect();
-    // Area by area; in one area the highest level first; in one level the
-    // finish order. A stable sort, so equal keys keep the draft order.
-    keyed.sort_by(|(a, _), (b, _)| {
-        a.0.cmp(&b.0)
-            .then(a.1.cmp(&b.1))
-            .then(a.2.cmp(&b.2))
-            .then(a.3.total_cmp(&b.3))
-    });
-    let runs: Vec<ExtraRun> = keyed.into_iter().map(|(_, run)| run).collect();
+    let mut groups: std::collections::BTreeMap<GroupKey, Vec<GroupMember>> =
+        std::collections::BTreeMap::new();
+    for (draft, root) in drafts.into_iter().zip(roots) {
+        if draft.moves.is_empty() {
+            continue;
+        }
+        let area = area_of_root.get(&root).copied().unwrap_or(u32::MAX);
+        let run = ExtraRun {
+            level: draft.level,
+            area,
+            lift_mm: draft.lift_mm,
+            moves: draft.moves,
+        };
+        groups
+            .entry((area, std::cmp::Reverse(draft.level)))
+            .or_default()
+            .push((draft.first_meet, run));
+    }
+    // Area by area; in one area the highest level first (rule 1: each
+    // higher level of an area is complete before a lower level starts). In
+    // one group the runs go by place, from the end of the last run.
+    let mut runs: Vec<ExtraRun> = Vec::new();
+    let mut at: Option<(f64, f64)> = None;
+    for (_, mut members) in groups {
+        check_cancel(cancel)?;
+        // The finish order: the index in this list is the tie rule.
+        members.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
+        let starts: Vec<(f64, f64)> = members
+            .iter()
+            .map(|(_, run)| {
+                run.moves
+                    .first()
+                    .map_or((0.0, 0.0), |m| (m.start.x, m.start.y))
+            })
+            .collect();
+        let ends: Vec<(f64, f64)> = members
+            .iter()
+            .map(|(_, run)| run.moves.last().map_or((0.0, 0.0), |m| (m.end.x, m.end.y)))
+            .collect();
+        let order = order_by_place(&starts, &ends, at);
+        let mut slots: Vec<Option<ExtraRun>> =
+            members.into_iter().map(|(_, run)| Some(run)).collect();
+        for j in order {
+            if let Some(run) = slots.get_mut(j).and_then(Option::take) {
+                at = run.moves.last().map(|m| (m.end.x, m.end.y));
+                runs.push(run);
+            }
+        }
+    }
 
     report.runs = runs.len();
     report.areas = area_of_root.len();
@@ -692,6 +720,58 @@ pub fn plan_depth_steps(
     plan.runs = runs;
     plan.report = report;
     Ok(plan)
+}
+
+/// G-MAXDEPTH: the order by place of the runs of one (area, level) group.
+///
+/// - `starts`, `ends`: the XY start and the XY end of each run. The index
+///   is the finish order of the run.
+/// - `from`: the XY end of the run before the group, or `None` for the
+///   first group of the plan.
+///
+/// The first run is the run whose start is nearest to `from` (run 0 when
+/// `from` is `None`). Each next run is the run whose start is nearest to
+/// the end of the last run. A tie goes to the lowest index (the run that
+/// the finish meets first), so the order is deterministic. A run is never
+/// reversed.
+///
+/// The search is the shared picker `geometry::nn_order::NearestPicker`:
+/// the build is O(n) and one query is O(1) expected on a cloud of starts,
+/// so the order of n runs costs O(n) expected.
+#[must_use]
+pub fn order_by_place(
+    starts: &[(f64, f64)],
+    ends: &[(f64, f64)],
+    from: Option<(f64, f64)>,
+) -> Vec<usize> {
+    use crate::geometry::nn_order::{Metric, NearestPicker};
+    let n = starts.len();
+    let mut picker = NearestPicker::new(Metric::EuclidSq, n);
+    for (j, &(x, y)) in starts.iter().enumerate() {
+        picker.push(j, x, y);
+    }
+    picker.build();
+    let mut taken = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    let mut at = from;
+    while order.len() < n {
+        let nearest = at
+            .and_then(|(x, y)| picker.nearest(x, y))
+            .map(|(j, _)| j)
+            .filter(|&j| taken.get(j) == Some(&false));
+        // With no position, or no answer from the picker (a start that is
+        // not finite), the next run is the first run not taken.
+        let Some(next) = nearest.or_else(|| taken.iter().position(|t| !t)) else {
+            break;
+        };
+        picker.remove(next);
+        if let Some(slot) = taken.get_mut(next) {
+            *slot = true;
+        }
+        order.push(next);
+        at = ends.get(next).copied().or(at);
+    }
+    order
 }
 
 /// The 3D length of one extra-cut move.
@@ -894,6 +974,225 @@ mod tests {
 
     fn table(cutter: &dyn MillingCutter) -> RadialProfileLUT {
         crate::tool::body::cut_table(cutter, LUT_SAMPLES)
+    }
+
+    // ── The order by place (G-MAXDEPTH) ──────────────────────────────────
+
+    /// The max depth of the order fixtures, mm.
+    const ORDER_D: f64 = 2.0;
+    /// The rows of each place.
+    const ORDER_ROWS: usize = 4;
+    /// The X span of the rows of place A and of place B, mm.
+    const PLACE_A: (f64, f64) = (2.0, 6.0);
+    const PLACE_B: (f64, f64) = (20.0, 24.0);
+    /// The Y of the first row and the row pitch, mm.
+    const ROW_Y0: f64 = 4.0;
+    const ROW_PITCH: f64 = 1.0;
+
+    /// A fresh block, top at Z 0, cells of 0.5 mm.
+    fn order_block() -> TriDexelStock {
+        let bbox = crate::geo::BoundingBox3 {
+            min: P3::new(0.0, 0.0, -12.0),
+            max: P3::new(30.0, 20.0, 0.0),
+        };
+        TriDexelStock::from_bounds(&bbox, 0.5)
+    }
+
+    /// The finish alternates between the two places: row 0 of A, row 0 of
+    /// B, row 1 of A, and so on. Each row goes +X and is one chain. A row of
+    /// A is at `z_a`, a row of B at `z_b`.
+    fn alternating_finish(z_a: f64, z_b: f64) -> Toolpath {
+        let mut finish = Toolpath::new();
+        for row in 0..ORDER_ROWS {
+            let y = ROW_Y0 + ROW_PITCH * row as f64;
+            for ((x0, x1), z) in [(PLACE_A, z_a), (PLACE_B, z_b)] {
+                finish.rapid_to_with_intent(P3::new(x0, y, 10.0), MoveIntent::Linking);
+                finish.feed_to_with_intent(P3::new(x0, y, z), 300.0, MoveIntent::EntryPlunge);
+                finish.feed_to_with_intent(P3::new(x1, y, z), 1000.0, MoveIntent::FinishingCut);
+                finish.rapid_to_with_intent(P3::new(x1, y, 10.0), MoveIntent::Retract);
+            }
+        }
+        finish
+    }
+
+    /// The join puts both places in one area: it is larger than the gap
+    /// between the places (`PLACE_B.0 - PLACE_A.1`).
+    #[expect(
+        clippy::expect_used,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn order_plan(finish: &Toolpath) -> DepthStepPlan {
+        let params = DepthStepParams {
+            max_depth_mm: ORDER_D,
+            area_join_mm: 2.0 * (PLACE_B.0 - PLACE_A.1),
+            safe_z: 10.0,
+            feed_rate: 1000.0,
+            plunge_rate: 300.0,
+        };
+        plan_depth_steps(
+            finish,
+            &order_block(),
+            &FlatEndmill::new(2.0, 20.0),
+            &params,
+            &|| false,
+        )
+        .expect("not cancelled")
+    }
+
+    /// The XY hops from the end of each run to the start of the next.
+    #[expect(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn hops(plan: &DepthStepPlan) -> Vec<f64> {
+        plan.runs
+            .windows(2)
+            .map(|w| {
+                let a = w[0].moves.last().expect("a run has a move").end;
+                let b = w[1].moves.first().expect("a run has a move").start;
+                (b.x - a.x).hypot(b.y - a.y)
+            })
+            .collect()
+    }
+
+    /// One area, one level, a finish that alternates between two places
+    /// 14 mm apart. The plan cuts all rows of one place, then all rows of
+    /// the other: one long hop. The finish order gives `2 x rows - 1` long
+    /// hops.
+    #[test]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn the_runs_of_one_level_go_by_place() {
+        // D = 3 mm at d = 2 mm: one extra cut (`ceil(3 / 2) - 1`).
+        let plan = order_plan(&alternating_finish(-3.0, -3.0));
+        assert_eq!(plan.report.areas, 1, "{:?}", plan.report);
+        assert_eq!(plan.report.highest_level, 1, "{:?}", plan.report);
+        assert_eq!(plan.runs.len(), 2 * ORDER_ROWS);
+        let gap = PLACE_B.0 - PLACE_A.1;
+        let h = hops(&plan);
+        let long = h.iter().filter(|&&d| d >= gap).count();
+        assert_eq!(long, 1, "hops {h:?}");
+        // Inside one place, the next row start is one row length back in X
+        // and one pitch away in Y. The cross hop goes from the end of the
+        // last row of A to the nearest start of B, the row with the same Y.
+        let row = PLACE_A.1 - PLACE_A.0;
+        let inside = row.hypot(ROW_PITCH);
+        let expected = 2.0 * (ORDER_ROWS - 1) as f64 * inside + gap;
+        let sum: f64 = h.iter().sum();
+        assert!(
+            (sum - expected).abs() < 1e-9,
+            "sum {sum} expected {expected}"
+        );
+        // The first run is the run that the finish meets first: row 0 of A.
+        let first = plan.runs[0].moves[0].start;
+        assert_eq!((first.x, first.y), (PLACE_A.0, ROW_Y0));
+        // Each run keeps the finish direction (+X).
+        for run in &plan.runs {
+            for mv in &run.moves {
+                assert!(mv.end.x > mv.start.x, "a run is reversed: {mv:?}");
+            }
+        }
+    }
+
+    /// Rule 1: place A is deeper (two levels), place B has one level. In the
+    /// area each run of level 2 comes before each run of level 1, though B
+    /// is nearer to the end of the last level-2 run than the far rows of A.
+    #[test]
+    #[expect(
+        clippy::expect_used,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn each_higher_level_of_an_area_is_complete_before_a_lower_level() {
+        // A: D = 5 mm, two extra cuts; B: D = 3 mm, one extra cut.
+        let plan = order_plan(&alternating_finish(-5.0, -3.0));
+        assert_eq!(plan.report.areas, 1, "{:?}", plan.report);
+        assert_eq!(plan.report.highest_level, 2, "{:?}", plan.report);
+        let levels: Vec<u32> = plan.runs.iter().map(|r| r.level).collect();
+        let last_two = levels.iter().rposition(|&l| l == 2).expect("a level 2");
+        let first_one = levels.iter().position(|&l| l == 1).expect("a level 1");
+        assert!(last_two < first_one, "levels {levels:?}");
+        assert_eq!(levels.iter().filter(|&&l| l == 2).count(), ORDER_ROWS);
+        assert_eq!(levels.iter().filter(|&&l| l == 1).count(), 2 * ORDER_ROWS);
+    }
+
+    #[test]
+    fn the_order_by_place_is_deterministic() {
+        let finish = alternating_finish(-5.0, -3.0);
+        assert_eq!(order_plan(&finish), order_plan(&finish));
+    }
+
+    /// Two starts at the same distance: the lower index (the run that the
+    /// finish meets first) goes first.
+    #[test]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn a_tie_goes_to_the_run_the_finish_meets_first() {
+        let starts = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)];
+        let ends = [(5.0, 5.0), (-5.0, 5.0), (0.0, 9.0)];
+        assert_eq!(
+            order_by_place(&starts, &ends, Some((0.0, 0.0))),
+            vec![0, 2, 1]
+        );
+        // From the end (5, 5) of run 0, the starts (1, 0) and (0, 1) are at
+        // the same distance (sqrt 41): the lower index goes first.
+        let swapped = [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0)];
+        assert_eq!(
+            order_by_place(&swapped, &ends, Some((0.0, 0.0))),
+            vec![0, 1, 2]
+        );
+        // No position: the first run is index 0.
+        assert_eq!(order_by_place(&starts, &ends, None)[0], 0);
+    }
+
+    /// The cost of the order by place on one group of n runs: a square
+    /// lattice of short runs in a shuffled index order. Prints the time for
+    /// n = 12 500, 25 000 and 50 000.
+    #[test]
+    #[ignore = "instrument: prints the time of the order by place for up to 50 000 runs"]
+    #[expect(
+        clippy::print_stderr,
+        clippy::indexing_slicing,
+        reason = "instrument: prints the timing table; a panic reports a failure"
+    )]
+    fn instrument_order_by_place_cost() {
+        for n in [12_500_usize, 25_000, 50_000] {
+            let side = (n as f64).sqrt().ceil() as usize;
+            // A fixed permutation (a multiplier coprime to n) shuffles the
+            // index order, so the finish order is not the place order.
+            let mul = (1..n)
+                .rev()
+                .find(|m| gcd(*m, n) == 1 && *m > n / 2)
+                .unwrap_or(1);
+            let mut starts = vec![(0.0, 0.0); n];
+            let mut ends = vec![(0.0, 0.0); n];
+            for k in 0..n {
+                let j = (k * mul) % n;
+                let (x, y) = ((k % side) as f64 * 1.5, (k / side) as f64 * 1.5);
+                starts[j] = (x, y);
+                ends[j] = (x + 1.0, y);
+            }
+            let t = std::time::Instant::now();
+            let order = order_by_place(&starts, &ends, None);
+            let secs = t.elapsed().as_secs_f64();
+            assert_eq!(order.len(), n);
+            let hop: f64 = order
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (ends[w[0]], starts[w[1]]);
+                    (b.0 - a.0).hypot(b.1 - a.1)
+                })
+                .sum();
+            eprintln!("order_by_place n {n}: {secs:.4} s, hop sum {hop:.1} mm");
+        }
+    }
+
+    fn gcd(a: usize, b: usize) -> usize {
+        if b == 0 { a } else { gcd(b, a % b) }
     }
 
     #[test]
