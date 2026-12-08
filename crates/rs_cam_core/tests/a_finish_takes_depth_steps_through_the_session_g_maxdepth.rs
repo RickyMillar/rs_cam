@@ -38,6 +38,13 @@
 //!   door); with no row it warns.
 //! - S-ZIGZAG: a band of parallel extra cuts links (a run may go reversed);
 //!   its only retract is the last extra move.
+//! - S-HOP (task 4): two areas whose gap is over the area join and under
+//!   the op's link hookup dial: the hop between them is a link, not a
+//!   retract, and no link move cuts stock.
+//! - S-LIVE (task 4): over a trench that ends each finish chain in thick
+//!   stock, the links of the extra cuts read the live stock of
+//!   their chain, so a link between neighbour runs over ground that the
+//!   chain cleared lands without a plunge.
 //!
 //! `cargo test -p rs_cam_core -q --test a_finish_takes_depth_steps_through_the_session_g_maxdepth`
 
@@ -696,12 +703,414 @@ fn s_zigzag_a_band_of_parallel_extra_cuts_links_and_does_not_retract() {
     );
     assert_eq!(fed, runs, "each run is one fed chain");
     // Each run goes the other way from its neighbour, so each junction is
-    // one ring step, under the link cap (`area_join_mm`): the link step
-    // joins every junction, and the only retract is the last extra move
-    // (S-TAIL).
+    // one ring step, under the link cap (task 4: the larger of the op's
+    // `intra_pass_hookup_mm`, 3 mm, and the area join, 6 mm: the shaft
+    // diameter of the tapered ball): the link step joins every junction,
+    // and the only retract is the last extra move (S-TAIL). The cap is
+    // the old cap (the area join), so the count stays 1.
     assert_eq!(
         retracts, 1,
         "{retracts} retracts for {runs} runs: the neighbour runs must link"
+    );
+}
+
+// ── S-HOP and S-LIVE (task 4) ──────────────────────────────────────────
+
+/// The Drop Cutter of the fixture with the stepover `stepover_mm` and the
+/// link hookup dial `hookup_mm`.
+fn drop_cutter_with(stepover_mm: f64, hookup_mm: f64) -> OperationConfig {
+    let OperationConfig::DropCutter(cfg) = drop_cutter() else {
+        unreachable!("drop_cutter is a Drop Cutter");
+    };
+    OperationConfig::DropCutter(DropCutterConfig {
+        stepover: Some(stepover_mm),
+        hookup_mm,
+        ..cfg
+    })
+}
+
+/// `op` on `mesh`, the stock top `leave_mm` over the plate top, the
+/// simulation cell `cell_mm`, generated with the option off and then at
+/// `D_MM`. Returns (off moves, on session).
+fn off_then_on_over(
+    mesh: rs_cam_core::mesh::TriangleMesh,
+    leave_mm: f64,
+    op: OperationConfig,
+    cell_mm: f64,
+) -> (Vec<Move>, ProjectSession) {
+    let mut session = session_on(
+        mesh,
+        leave_mm,
+        white_oak(),
+        op,
+        StockSource::FromRemainingStock,
+        MaxDepthOfCut::Off,
+    );
+    let _ = session
+        .apply(Command::SetSimulationResolution(
+            rs_cam_core::session::SetSimulationResolutionArgs {
+                resolution: SimulationResolution::Fixed(cell_mm),
+            },
+        ))
+        .expect("the resolution is in its domain");
+    generate(&mut session);
+    let off = moves(&session);
+    set_field(&mut session, serde_json::json!(D_MM)).expect("the setter takes the value");
+    generate(&mut session);
+    (off, session)
+}
+
+fn retract_count(extra: &[Move]) -> usize {
+    extra
+        .iter()
+        .filter(|m| m.move_type == MoveType::Rapid && m.intent == MoveIntent::Retract)
+        .count()
+}
+
+/// The landings of the links that are plunges: the move before a chain
+/// start is an `EntryPlunge`, and the move before that is a fed link move
+/// (not the rapid of a retract descent).
+fn link_plunges(extra: &[Move]) -> usize {
+    chains(extra)
+        .iter()
+        .filter(|&&(s, _)| {
+            let (Some(landing), Some(before)) = (
+                s.checked_sub(1).map(|i| &extra[i]),
+                s.checked_sub(2).map(|i| &extra[i]),
+            ) else {
+                return false;
+            };
+            landing.intent == MoveIntent::EntryPlunge
+                && before.move_type != MoveType::Rapid
+                && before.intent == MoveIntent::Linking
+        })
+        .count()
+}
+
+/// The XY hops between consecutive fed chains of `extra`, mm.
+fn chain_hops(extra: &[Move]) -> Vec<f64> {
+    chains(extra)
+        .windows(2)
+        .map(|w| {
+            let (a, b) = (extra[w[0].1 - 1].target, extra[w[1].0].target);
+            (a.x - b.x).hypot(a.y - b.y)
+        })
+        .collect()
+}
+
+/// The largest layer over the cutter surface along the fed link moves
+/// (`MoveIntent::Linking`) of the extra moves `on[..k]`, each read on the
+/// stock as it is before that move (the way S-RULE reads a chain).
+/// Returns (the traverse, the ride landing onto a chain start), mm.
+fn link_layers(session: &mut ProjectSession, on: &[Move], k: usize) -> (f64, f64) {
+    simulate(session);
+    let id = session.toolpath_configs()[0].id;
+    let mut stock: TriDexelStock = session
+        .simulation_result()
+        .expect("simulated")
+        .prior_stocks
+        .get(&id)
+        .expect("the stock before the op")
+        .as_ref()
+        .clone();
+    let tool = rs_cam_core::compute::cutter::build_cutter(&wanaka_tool()).expect("the tool builds");
+    let table = lut(&tool);
+    let (mut traverse, mut landing) = (0.0_f64, 0.0_f64);
+    let mut done = 0usize;
+    for i in 1..k {
+        let m = &on[i];
+        if m.move_type == MoveType::Rapid || m.intent != MoveIntent::Linking {
+            continue;
+        }
+        assert!(
+            matches!(m.move_type, MoveType::Linear { .. }),
+            "a link move is a line"
+        );
+        let mut tp = Toolpath::new();
+        if let Some(p) = done.checked_sub(1) {
+            tp.rapid_to(on[p].target);
+        }
+        tp.moves.extend(on[done..i].iter().cloned());
+        stock.simulate_toolpath(&tp, &tool, StockCutDirection::FromTop);
+        done = i;
+        let layer = fine_points(on[i - 1].target, m.target)
+            .into_iter()
+            .map(|p| stock.standing_layer_mm(p, &table))
+            .fold(0.0, f64::max);
+        if on.get(i + 1).is_some_and(is_cut) {
+            landing = landing.max(layer);
+        } else {
+            traverse = traverse.max(layer);
+        }
+    }
+    (traverse, landing)
+}
+
+/// The skim that a ride landing may take (G-LIVELINK part C): over it the
+/// landing is an `EntryPlunge`. A copy of the private
+/// `const FLUSH_EPS_MM: f64 = 0.15;` in `src/finish/surface_link.rs`
+/// (beside `landing_at`); an integration test cannot reach it.
+const FLUSH_EPS_MM: f64 = 0.15;
+
+/// The stock top over the plate in S-HOP, mm.
+const HOP_LEAVE_MM: f64 = 0.5;
+/// The depth of the two troughs of S-HOP under the plate top, mm.
+const HOP_TROUGH_MM: f64 = 2.0;
+/// The troughs of S-HOP: `|X| >= HOP_TROUGH_IN`, out to the plate edge, mm.
+const HOP_TROUGH_IN: f64 = 3.0;
+/// The Drop Cutter stepover of S-HOP, mm.
+const HOP_STEPOVER_MM: f64 = 0.5;
+/// The link hookup dial of S-HOP, mm.
+const HOP_HOOKUP_MM: f64 = 12.0;
+
+/// S-HOP (task 4): the plate with two troughs, `HOP_TROUGH_MM` deep at
+/// `|X| >= HOP_TROUGH_IN`. The stock top is `HOP_LEAVE_MM` over the plate
+/// top, so the layer is 0.5 mm on the plate (under `d`) and 2.5 mm on a
+/// trough floor: one level, in two areas. The ridge between the troughs is
+/// `2 x HOP_TROUGH_IN = 6` mm wide, and a finish point is 2 mm under the
+/// stock top only where the tip (radius 1) clears the wall, so the gap
+/// between the areas is at least `6 + 2 x 1 = 8` mm: over the area join
+/// (`Tool::diameter`, the 6 mm shaft of the tapered ball, plus the
+/// stepover: 6.5 mm) and under the dial (`HOP_HOOKUP_MM`). The neighbour
+/// runs of one area are one stepover apart.
+///
+/// The cap is the larger of the dial and the area join, so every hop of
+/// the extra cuts is under the cap: the only retract is the last extra
+/// move (S-TAIL). With the old cap (the area join) the hop between the
+/// areas retracts too: 2 retracts. No link move cuts stock: the traverse
+/// reads at most the level epsilon, a ride landing at most the flush skim.
+#[test]
+fn s_hop_two_areas_under_the_op_hookup_link_and_no_link_cuts_stock() {
+    let mesh = height_field(HALF_MM, 0.5, |x, _| {
+        if x.abs() >= HOP_TROUGH_IN {
+            PLATE_Z_MM - HOP_TROUGH_MM
+        } else {
+            PLATE_Z_MM
+        }
+    });
+    let (off, mut session) = off_then_on_over(
+        mesh,
+        HOP_LEAVE_MM,
+        drop_cutter_with(HOP_STEPOVER_MM, HOP_HOOKUP_MM),
+        CELL_MM,
+    );
+    let on = moves(&session);
+    let k = tail_start(&on, &off).expect("the toolpath ends with the option-off toolpath");
+    let extra = &on[..k];
+    let Some(MaxDepthStepsFinding::Planned {
+        runs,
+        areas,
+        highest_level,
+        ..
+    }) = finding(&session)
+    else {
+        panic!("the stage records its plan");
+    };
+    // The area join of the stage: the shaft diameter plus the stepover.
+    let join = 6.0 + HOP_STEPOVER_MM;
+    let hops = chain_hops(extra);
+    let widest = hops.iter().copied().fold(0.0, f64::max);
+    let retracts = retract_count(extra);
+    eprintln!(
+        "S-HOP: {runs} runs, {areas} areas, level {highest_level}, {} chains, \
+         {retracts} retracts, {} link plunges, widest hop {widest:.3} mm",
+        chains(extra).len(),
+        link_plunges(extra)
+    );
+    assert_eq!((areas, highest_level), (2, 1));
+    assert!(
+        widest > join && widest < HOP_HOOKUP_MM,
+        "the hop between the areas is over the join and under the dial: {widest} mm"
+    );
+    assert_eq!(chains(extra).len(), runs, "each run is one fed chain");
+    assert_eq!(
+        retracts, 1,
+        "{retracts} retracts: the hop between the areas must be a link"
+    );
+    let (traverse, landing) = link_layers(&mut session, &on, k);
+    let id = session.toolpath_configs()[0].id;
+    let eps = level_epsilon_mm(
+        session
+            .simulation_result()
+            .expect("simulated")
+            .prior_stocks
+            .get(&id)
+            .expect("the stock before the op")
+            .as_ref(),
+    );
+    eprintln!("S-HOP: link traverse {traverse:.6} mm, ride landing {landing:.6} mm, eps {eps:.2e}");
+    assert!(traverse <= eps, "a link traverse cuts {traverse} mm");
+    assert!(
+        landing <= FLUSH_EPS_MM + eps,
+        "a ride landing cuts {landing} mm"
+    );
+}
+
+/// The stepover of S-LIVE, mm.
+const LIVE_STEPOVER_MM: f64 = 0.1;
+/// The layer over `d` on the S-LIVE plate, mm.
+const LIVE_OVER_MM: f64 = 0.2;
+/// The trench of S-LIVE: `|X| <= LIVE_TRENCH_MM`, `LIVE_TRENCH_DEPTH_MM`
+/// under the plate.
+const LIVE_TRENCH_MM: f64 = 1.5;
+const LIVE_TRENCH_DEPTH_MM: f64 = 3.0;
+/// The Drop Cutter `min_z` of S-LIVE under the plate top, mm.
+const LIVE_MIN_Z_UNDER_MM: f64 = 0.1;
+/// The simulation cell of S-LIVE, mm. See the bound in the S-LIVE doc.
+const LIVE_CELL_MM: f64 = 0.05;
+
+/// S-LIVE (task 4): the plate with a trench (`|X| <= LIVE_TRENCH_MM`,
+/// `LIVE_TRENCH_DEPTH_MM` deep), the stock top `d + LIVE_OVER_MM` over the
+/// plate, a Drop Cutter at the stepover `s = LIVE_STEPOVER_MM` with `min_z`
+/// `LIVE_MIN_Z_UNDER_MM` under the plate top.
+///
+/// Why a trench: along one fed chain of the finish the layer `D` is
+/// continuous, so a run that ends inside a chain ends where `D` falls to
+/// `d`, and the extra cut there only touches the stock: no link entry
+/// there can stand over the skim, on any read. A link entry stands in
+/// stock only where the finish chain itself ends in thick stock. The
+/// raster drops each point with the tip at or under `min_z`
+/// (`raster_toolpath_from_grid`). The mesh samples at 0.25 mm, so the
+/// trench wall runs from `|X| = 1.5` to `1.75`. The R1 tip falls 0.1 mm at
+/// `u = sqrt(1 - 0.9^2) = 0.436` mm past the top corner, at
+/// `|X| = 1.75 - 0.436 = 1.314`. So each row splits at the trench with a
+/// gap of about 2.6 mm, over one cell diagonal: the finish retracts there. Each finish chain is a U
+/// (two rows and the fed turn at the plate edge) whose two ends sit at the
+/// trench edge, and each kept point has the tip at most 0.1 mm under the
+/// plate: `D` is 2.2 to 2.3 mm, one level at `d`. The run ends of
+/// neighbour chains are one stepover apart at the trench edge.
+///
+/// The landing rule (`landing_at`): a plunge when the stock over the entry
+/// stands more than the flush skim (0.15 mm) over the cutter.
+///
+/// - On the stock before the op the entry has `D - d`, 0.2 to 0.3 mm, over
+///   the tip: every link between neighbour runs lands as a plunge.
+/// - On the live stock of the chain, the run before cut the ground beside
+///   the entry. A point of the entry disk at `t` from the entry, away from
+///   that run, is `s + t` from its centre line. It stands at
+///   `min(c, A(s + t))` over the level, with `c = D - d` and
+///   `A(r) = 1 - sqrt(1 - r^2)` the R1 tip; the cutter is `A(t)` over the
+///   level there. The exact largest stand is
+///   `c - A(sqrt(1 - (1 - c)^2) - s)`: 0.066 mm at `c = 0.2`, 0.089 mm at
+///   `c = 0.3`. A point off the line of the two run ends is farther from
+///   both, and its stand is not larger.
+/// - The kernel reads the stock with an upward error
+///   (`TriDexelStock::max_clearance_tip_z_for_profile`): it charges a cell
+///   against the tool height at its nearest point, up to the half diagonal
+///   `h = cell x sqrt(2) / 2` nearer than its centre. The bound is then
+///   `max over t of min(c, A(s + t)) - A(max(0, t - h))`. On the 0.25 mm
+///   cell of the other sentries (`h = 0.177`) it is 0.146 / 0.173 /
+///   0.199 mm at `c` = 0.2 / 0.25 / 0.3: over the skim, so on that cell the
+///   live read does not stop these plunges. On `LIVE_CELL_MM = 0.05`
+///   (`h = 0.035`) it is 0.086 / 0.100 / 0.116 mm, under the skim: no link
+///   lands as a plunge.
+#[test]
+fn s_live_a_link_over_cleared_ground_lands_without_a_plunge() {
+    let trench = |x: f64, _y: f64| {
+        if x.abs() <= LIVE_TRENCH_MM {
+            PLATE_Z_MM - LIVE_TRENCH_DEPTH_MM
+        } else {
+            PLATE_Z_MM
+        }
+    };
+    let OperationConfig::DropCutter(cfg) = drop_cutter_with(LIVE_STEPOVER_MM, 0.0) else {
+        unreachable!("drop_cutter_with is a Drop Cutter");
+    };
+    let op = OperationConfig::DropCutter(DropCutterConfig {
+        min_z: PLATE_Z_MM - LIVE_MIN_Z_UNDER_MM,
+        ..cfg
+    });
+    let (off, mut session) = off_then_on_over(
+        height_field(HALF_MM, 0.25, trench),
+        D_MM + LIVE_OVER_MM,
+        op,
+        LIVE_CELL_MM,
+    );
+    let on = moves(&session);
+    let k = tail_start(&on, &off).expect("the toolpath ends with the option-off toolpath");
+    let extra = &on[..k];
+    let Some(MaxDepthStepsFinding::Planned {
+        runs,
+        areas,
+        highest_level,
+        ..
+    }) = finding(&session)
+    else {
+        panic!("the stage records its plan");
+    };
+    let retracts = retract_count(extra);
+    let plunges = link_plunges(extra);
+    // The links between neighbour runs: a fed link whose hop is at most
+    // two stepovers (the next row, or the row after it).
+    let (mut near_links, mut near_plunges) = (0_usize, 0_usize);
+    let mut far = Vec::new();
+    for w in chains(extra).windows(2) {
+        let (end, entry) = (extra[w[0].1 - 1].target, extra[w[1].0].target);
+        let hop = (end.x - entry.x).hypot(end.y - entry.y);
+        let linked = extra[w[0].1..w[1].0]
+            .iter()
+            .all(|m| m.move_type != MoveType::Rapid);
+        if !linked || hop > 2.0 * LIVE_STEPOVER_MM + 1e-6 {
+            far.push((end, entry, linked));
+            continue;
+        }
+        near_links += 1;
+        if extra[w[1].0 - 1].intent == MoveIntent::EntryPlunge {
+            near_plunges += 1;
+        }
+    }
+    eprintln!("S-LIVE: the other junctions (end, entry, linked): {far:?}");
+    eprintln!(
+        "S-LIVE: {runs} runs, {areas} areas, level {highest_level}, {} chains, \
+         {retracts} retracts, {plunges} link plunges, {near_links} neighbour links, \
+         {near_plunges} neighbour plunges",
+        chains(extra).len()
+    );
+    assert_eq!(highest_level, 1);
+    assert!(areas >= 1, "the plan has an area");
+    assert!(runs >= 4, "non-vacuity: a band of runs ({runs})");
+    assert_eq!(chains(extra).len(), runs, "each run is one fed chain");
+    // Each hop on one side of the trench is one stepover, under the cap;
+    // only the hop across the trench (under the 6.1 mm cap, but the link
+    // may lift over it) can retract, and the last move retracts (S-TAIL).
+    assert!(
+        retracts <= 2,
+        "{retracts} retracts: the junctions beside the trench must link"
+    );
+    // Of the `runs - 1` junctions two are not between neighbour runs: the
+    // hop across the trench, and on the far side the hop from the plate
+    // edge end of a one-row run (a row with no fed turn after it) back to
+    // the trench edge.
+    assert!(
+        near_links + 3 >= runs,
+        "non-vacuity: {near_links} neighbour links for {runs} runs"
+    );
+    assert_eq!(
+        near_plunges, 0,
+        "a link over cleared ground lands without a plunge"
+    );
+    // The hop across the trench lands on ground that no run cut: a plunge
+    // there is correct, and it is the only other link landing.
+    assert!(
+        plunges <= 1,
+        "{plunges} link plunges: only the hop across the trench may plunge"
+    );
+    let (traverse, landing) = link_layers(&mut session, &on, k);
+    let id = session.toolpath_configs()[0].id;
+    let eps = level_epsilon_mm(
+        session
+            .simulation_result()
+            .expect("simulated")
+            .prior_stocks
+            .get(&id)
+            .expect("the stock before the op")
+            .as_ref(),
+    );
+    eprintln!("S-LIVE: link traverse {traverse:.6} mm, ride landing {landing:.6} mm");
+    assert!(traverse <= eps, "a link traverse cuts {traverse} mm");
+    assert!(
+        landing <= FLUSH_EPS_MM + eps,
+        "a ride landing cuts {landing} mm"
     );
 }
 

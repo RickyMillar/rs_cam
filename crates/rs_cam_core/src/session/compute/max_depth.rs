@@ -134,11 +134,10 @@ impl JobPhases<'_, '_> {
     /// The links, the entry split and the obstacle step of the extra cuts.
     ///
     /// - Links: `relink_fragments_reading` with the finishing preset
-    ///   (`FinishingLinkStage::params`), `reorder: false` and the
-    ///   `Snapshot` read. The plan order is the cut order
-    ///   (`depth_steps::cut_order`): area by area, each next area the one
-    ///   whose highest level has a run end point nearest to the end of the
-    ///   last run; in one area the highest level first; in one level of one
+    ///   (`FinishingLinkStage::params`) and `reorder: false`. The plan
+    ///   order is the cut order (`depth_steps::cut_order`): area by area,
+    ///   each next area the one whose highest level has a run end point
+    ///   nearest to the end of the last run; in one area the highest level first; in one level of one
     ///   area the runs go by place (`depth_steps::order_by_place`: the next
     ///   run has an end point nearest to the end of the last run, and a run
     ///   whose end is that point goes reversed, a zigzag). So consecutive
@@ -146,13 +145,26 @@ impl JobPhases<'_, '_> {
     ///   as one fragment in its cut direction; the link step does not
     ///   reverse a fragment. The relink reorder must stay off:
     ///   its picker reads no area or level, so it can put a lower level
-    ///   before a higher level of the same area. The stock before the op
-    ///   is never lower than the stock after an extra cut, so a link that
-    ///   clears it is safe. The candidate cap is the area join: runs nearer
-    ///   than that are one area. The ceiling comes from THE builder
-    ///   (`link_ceiling_for`). A row with `LinkCeilingNeed::NoLink` gets no
-    ///   ceiling, and a link with no ceiling rides the mesh through the
-    ///   stock, so that row gets no link: each run retracts.
+    ///   before a higher level of the same area.
+    /// - The cap (task 4): the larger of the op's own link hookup dial
+    ///   (`OperationConfig::link_hookup_mm`, the value its finish links
+    ///   with) and the area join. A dial of 0 turns the op's own link stage
+    ///   off, but it must not undo the area rule: runs nearer than the area
+    ///   join are one area, and they link. The area join stays the AREA
+    ///   rule of the plan; it is not the cap. In the cap, the ceiling and
+    ///   the kinematics test (`slower_than_retract`) decide between a
+    ///   lifted link and a retract, as in the finish of the op.
+    /// - The stock read: [`extra_cut_link_read`]. With no obstacle a link
+    ///   reads the live stock of its chain (`LinkStockRead::LiveChain`), so
+    ///   a link over ground that an earlier extra cut cleared rides low and
+    ///   lands without a plunge (`landing_at`). The read is the true stock
+    ///   at the link, so a link does not cut stock.
+    /// - The ceiling comes from THE builder (`link_ceiling_for`). A row
+    ///   with `LinkCeilingNeed::NoLink` gets no ceiling, and a link with no
+    ///   ceiling rides the mesh through the stock, so that row gets no
+    ///   link: each run retracts.
+    /// - The log line "max_depth: extra-cut stay-down linking" gives the
+    ///   `RelinkReport` counts and the wall time of the link step.
     /// - The entry split reads the stock before the op, as the split of
     ///   the op does: the descent rapids to the clearance over it and
     ///   feeds the rest at the plunge feed.
@@ -164,7 +176,7 @@ impl JobPhases<'_, '_> {
         plunge_feed: Option<crate::feeds::entry_rule::EntryPlungeFeed>,
     ) -> AnnotatedToolpath {
         use crate::finish::surface_link::{
-            FinishingLinkStage, LinkGeometry, LinkStockRead, relink_fragments_reading,
+            FinishingLinkStage, LinkGeometry, relink_fragments_reading,
         };
         let tool = &self.inputs.tool_def;
         let mut empty = ReconcileSet::empty();
@@ -188,12 +200,18 @@ impl JobPhases<'_, '_> {
                 .then(|| self.inputs.boundary_centre())
                 .flatten()
                 .map(crate::geometry::region_set::RegionSet::new);
+                let read =
+                    extra_cut_link_read(obstacles.is_some() || !self.inputs.obstacles.is_empty());
+                let hookup_mm = if link_ceiling.is_some() {
+                    self.inputs
+                        .operation
+                        .link_hookup_mm()
+                        .map_or(area_join_mm, |own| own.max(area_join_mm))
+                } else {
+                    0.0
+                };
                 let stage = FinishingLinkStage {
-                    hookup_distance: if link_ceiling.is_some() {
-                        area_join_mm
-                    } else {
-                        0.0
-                    },
+                    hookup_distance: hookup_mm,
                     link_ceiling,
                     boundary: boundary.as_ref(),
                     link_kinematics: self.context.link_kinematics.as_ref(),
@@ -209,14 +227,25 @@ impl JobPhases<'_, '_> {
                 };
                 let mut relink = stage.params(&geometry);
                 relink.reorder = false;
-                let (transformed, _report) = relink_fragments_reading(
-                    extra,
-                    mesh,
-                    index,
-                    tool,
-                    &relink,
-                    None,
-                    LinkStockRead::Snapshot,
+                let started = std::time::Instant::now();
+                let (transformed, report) =
+                    relink_fragments_reading(extra, mesh, index, tool, &relink, None, read);
+                tracing::info!(
+                    read = ?read,
+                    hookup_mm,
+                    area_join_mm,
+                    fragments = report.fragments,
+                    surface_links = report.surface_links,
+                    at_depth_links = report.at_depth_links,
+                    clearance_hops = report.clearance_hops,
+                    retract_links = report.retract_links,
+                    too_far = report.too_far,
+                    off_surface = report.off_surface,
+                    outside_boundary = report.outside_boundary,
+                    slower_than_retract = report.slower_than_retract,
+                    ceiling_above_safe_z = report.ceiling_above_safe_z,
+                    link_ms = started.elapsed().as_secs_f64() * 1000.0,
+                    "max_depth: extra-cut stay-down linking"
                 );
                 transformed.reconcile(&mut empty).into_inner()
             }
@@ -307,5 +336,55 @@ impl JobPhases<'_, '_> {
             item.bind_to_toolpath(&joined.toolpath, 0, k);
         }
         joined
+    }
+}
+
+/// The stock that the links of the extra cuts read (G-LIVELINK).
+///
+/// `LinkStockRead::LiveChain` is valid only when every stage after the link
+/// ships each fed move of a chain, in order, and moves no cut by more than
+/// half a stock cell (`LaterStages::KeepChains`,
+/// `session::compute::later_stages_of`). The extra cuts meet each
+/// condition of `KeepChains`, except an obstacle:
+///
+/// - a remaining stock: the stage runs only with the stock before the op;
+/// - no boundary clip: the clip, the arc fit, the segment merge and the
+///   rapid order run before this stage (`apply_dressups`,
+///   `clip_and_split_entries`), and the link runs on the extra cuts alone;
+/// - after the link only the entry split, the obstacle step and the axis
+///   feed cap run. The entry split changes only a rapid and the plunge
+///   under it at one XY; the feed cap changes only feeds;
+/// - the obstacle step lifts the fed moves over an obstacle, so with an
+///   obstacle (`has_obstacle`) the links read the snapshot.
+///
+/// The kernel also reads the snapshot when the ceiling holds obstacles.
+pub(super) const fn extra_cut_link_read(
+    has_obstacle: bool,
+) -> crate::finish::surface_link::LinkStockRead {
+    use crate::finish::surface_link::LinkStockRead;
+    if has_obstacle {
+        LinkStockRead::Snapshot
+    } else {
+        LinkStockRead::LiveChain
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extra_cut_link_read;
+    use crate::finish::surface_link::LinkStockRead;
+
+    /// G-MAXDEPTH task 4: with no obstacle the extra-cut links read the
+    /// live stock of their chain.
+    #[test]
+    fn the_extra_cut_links_read_the_live_chain_with_no_obstacle() {
+        assert_eq!(extra_cut_link_read(false), LinkStockRead::LiveChain);
+    }
+
+    /// G-MAXDEPTH task 4: the obstacle step can lift a fed move after the
+    /// link, so with an obstacle the links read the snapshot.
+    #[test]
+    fn the_extra_cut_links_read_the_snapshot_with_an_obstacle() {
+        assert_eq!(extra_cut_link_read(true), LinkStockRead::Snapshot);
     }
 }

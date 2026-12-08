@@ -652,7 +652,7 @@ impl CurveOp for ProjectCurveOp<'_> {
         };
         let rp = crate::finish::surface_link::RelinkParams {
             link_tolerance: None,
-            hookup_distance: cfg.chain_distance_mm,
+            hookup_distance: cfg.link_hookup_mm(),
             // The link does not ride the surface at all — see `link_ceiling`
             // below — so there is no crest to stand off from here.
             stock_to_leave: 0.0,

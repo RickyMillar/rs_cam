@@ -42,7 +42,8 @@
 //!   meets at most `d + eps` at each sample point and at each run start,
 //!   and at most `d + eps + G` between two samples.
 //!
-//! Instrument `instrument_extra_cut_hops_on_the_relief`: the extra-cut hops, finish order against place order.
+//! Instrument `instrument_extra_cut_hops_on_the_relief`: the extra-cut hops, finish order against place order;
+//! task 4: the retracts and plunges of the link stage before and after (the cap, the live read).
 //!
 //! `cargo test -p rs_cam_core -q --test a_finish_on_a_slope_and_a_relief_keeps_its_depth_steps_g_maxdepth`
 
@@ -57,8 +58,11 @@ use std::path::PathBuf;
 
 use rs_cam_core::dexel_stock::{LayerProbe, StockCutDirection, TriDexelStock, unread_rim_mm};
 use rs_cam_core::finish::depth_steps::{
-    DepthStepParams, DepthStepPlan, between_sample_gap_mm, extra_cut_count, finish_point_at,
-    full_coverage_radius_mm, level_epsilon_mm, plan_depth_steps, push_run,
+    DepthStepParams, DepthStepPlan, between_sample_gap_mm, extra_cut_count, extra_cuts_toolpath,
+    finish_point_at, full_coverage_radius_mm, level_epsilon_mm, plan_depth_steps, push_run,
+};
+use rs_cam_core::finish::surface_link::{
+    FinishingLinkStage, LinkGeometry, LinkStockRead, relink_fragments_reading,
 };
 use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
@@ -66,6 +70,8 @@ use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
 use rs_cam_core::surface::dropcutter::batch_drop_cutter;
 use rs_cam_core::tool::{BallEndmill, FlatEndmill, MillingCutter, TaperedBallEndmill};
 use rs_cam_core::toolpath::{MoveIntent, MoveType, Toolpath, raster_toolpath_from_grid};
+use rs_cam_core::trace::toolpath_spans::AnnotatedToolpath;
+use rs_cam_core::trace::transform_provenance::ReconcileSet;
 
 const SAFE_Z: f64 = 20.0;
 /// The max depth `d`, mm.
@@ -140,6 +146,9 @@ fn terrain_window() -> TriangleMesh {
 struct Relief {
     prior: TriDexelStock,
     finish: Toolpath,
+    /// The relief surface; the link instrument links over it.
+    mesh: TriangleMesh,
+    index: SpatialIndex,
 }
 
 fn relief(cell: f64) -> Relief {
@@ -185,7 +194,12 @@ fn relief(cell: f64) -> Relief {
         }
         finish.rapid_to_with_intent(P3::new(last.x, last.y, SAFE_Z), MoveIntent::Retract);
     }
-    Relief { prior, finish }
+    Relief {
+        prior,
+        finish,
+        mesh,
+        index,
+    }
 }
 
 // ── The slope fixture ───────────────────────────────────────────────────
@@ -745,7 +759,98 @@ fn instrument_extra_cut_hops_on_the_relief() {
         eprintln!("  finish order:   {}", hops(&old, join));
         eprintln!("  place, forward: {}", hops(&placed_forward, join));
         eprintln!("  place, zigzag:  {}", hops(&placed, join));
+        // Task 4: the link stage of the session on the plan, before (the
+        // cap is the area join, the snapshot read) and after (the cap is
+        // the larger of the dial and the join, the live read). A raster
+        // states its dial at 0 by default, so its cap stays the join; the
+        // last row takes the 40 mm dial of a per-island Scallop tier.
+        let extra = extra_cuts_toolpath(&plan, &params);
+        for (name, cap, read) in [
+            ("before (join, snapshot)", join, LinkStockRead::Snapshot),
+            ("after (join, live)", join, LinkStockRead::LiveChain),
+            (
+                "after (40 mm, live)",
+                join.max(40.0),
+                LinkStockRead::LiveChain,
+            ),
+        ] {
+            eprintln!(
+                "  links {name:<24} {}",
+                link_counts(&r, &tool, &extra, cap, read)
+            );
+        }
     }
+}
+
+/// The counts of the link stage of the session (`link_extra_cuts`) on the
+/// extra cuts `extra` of the relief, with the cap `cap_mm` and the stock
+/// read `read`. No kinematics: every link under the ceiling is kept.
+fn link_counts(
+    r: &Relief,
+    tool: &TaperedBallEndmill,
+    extra: &Toolpath,
+    cap_mm: f64,
+    read: LinkStockRead,
+) -> String {
+    let ceiling = rs_cam_core::compute::execute::link_ceiling_for(
+        rs_cam_core::compute::catalog::OperationType::DropCutter,
+        Some(&r.prior),
+        tool,
+        RELIEF_TOP,
+        RELIEF_TOP,
+        None,
+    );
+    let stage = FinishingLinkStage {
+        hookup_distance: cap_mm,
+        link_ceiling: ceiling,
+        boundary: None,
+        link_kinematics: None,
+    };
+    let mut relink = stage.params(&LinkGeometry {
+        stock_to_leave: 0.0,
+        sampling: r.prior.z_grid.cell_size,
+        feed_rate: 1000.0,
+        plunge_rate: 300.0,
+        safe_z: SAFE_Z,
+        link_tolerance: None,
+    });
+    relink.reorder = false;
+    let t = std::time::Instant::now();
+    let (linked, report) = relink_fragments_reading(
+        AnnotatedToolpath::new(extra.clone()),
+        &r.mesh,
+        &r.index,
+        tool,
+        &relink,
+        None,
+        read,
+    );
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    let moves = linked
+        .reconcile(&mut ReconcileSet::empty())
+        .into_inner()
+        .toolpath
+        .moves;
+    let retracts = moves
+        .iter()
+        .filter(|m| m.move_type == MoveType::Rapid && m.intent == MoveIntent::Retract)
+        .count();
+    let (mut plunges, mut link_plunges, mut plunge_mm) = (0_usize, 0_usize, 0.0_f64);
+    for (i, m) in moves.iter().enumerate().skip(1) {
+        if m.intent != MoveIntent::EntryPlunge || m.move_type == MoveType::Rapid {
+            continue;
+        }
+        plunges += 1;
+        plunge_mm += (moves[i - 1].target - m.target).norm();
+        if moves[i - 1].intent == MoveIntent::Linking && moves[i - 1].move_type != MoveType::Rapid {
+            link_plunges += 1;
+        }
+    }
+    format!(
+        "{retracts} retracts, {plunges} plunges ({link_plunges} link landings, {plunge_mm:.1} mm), \
+         {} links, {} too far, link {ms:.0} ms",
+        report.surface_links, report.too_far
+    )
 }
 
 // ── Sentries ────────────────────────────────────────────────────────────

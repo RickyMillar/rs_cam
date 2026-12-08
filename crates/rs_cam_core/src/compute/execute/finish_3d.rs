@@ -313,7 +313,7 @@ pub(crate) fn generate_steep_shallow(
         ctx,
         prepared,
         ComposedLink::Stage {
-            hookup_mm: cfg.hookup_mm,
+            hookup_mm: cfg.link_hookup_mm(),
         },
         |inputs| crate::finish::steep_shallow::SteepShallowOp {
             mesh: inputs.mesh.mesh,

@@ -1066,3 +1066,28 @@ fn face_feedback_follows_the_item_use() {
         assert_eq!(config.face_feedback(), FaceFeedback::Ring, "{side:?}");
     }
 }
+
+/// G-MAXDEPTH (task 4): `OperationConfig::link_hookup_mm` reads the field
+/// that `Capabilities::relink_dial` names, on every op. The test writes
+/// 7.25 into that field through the serde shape and reads it back through
+/// the accessor. A row with no dial gives `None`.
+#[test]
+fn the_link_hookup_reads_the_relink_dial_of_every_op() {
+    const SET_MM: f64 = 7.25;
+    for &op_type in OperationType::ALL {
+        let config = OperationConfig::new_default(op_type);
+        let Some(dial) = config.capabilities().relink_dial else {
+            assert_eq!(config.link_hookup_mm(), None, "{op_type:?}: no dial");
+            continue;
+        };
+        let mut json = serde_json::to_value(&config).expect("serialize op config");
+        let params = json
+            .get_mut("params")
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("params object");
+        assert!(params.contains_key(dial), "{op_type:?}: no field {dial}");
+        params.insert(dial.to_owned(), serde_json::json!(SET_MM));
+        let set: OperationConfig = serde_json::from_value(json).expect("deserialize op config");
+        assert_eq!(set.link_hookup_mm(), Some(SET_MM), "{op_type:?}: {dial}");
+    }
+}

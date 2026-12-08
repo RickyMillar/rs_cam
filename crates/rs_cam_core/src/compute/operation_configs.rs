@@ -2501,6 +2501,59 @@ fn default_scallop_intra_pass_hookup_mm() -> f64 {
     3.0
 }
 
+// G-MAXDEPTH (task 4): THE read of each op's link hookup dial, the field
+// that `Capabilities::relink_dial` names. The runners and the extra-cut
+// link stage read the dial here, so the two cannot read different fields.
+// `OperationConfig::link_hookup_mm` dispatches to these.
+
+impl DropCutterConfig {
+    /// The link hookup dial (mm): [`Self::hookup_mm`].
+    #[must_use]
+    pub const fn link_hookup_mm(&self) -> f64 {
+        self.hookup_mm
+    }
+}
+
+impl WaterlineConfig {
+    /// The link hookup dial (mm): [`Self::hookup_mm`].
+    #[must_use]
+    pub const fn link_hookup_mm(&self) -> f64 {
+        self.hookup_mm
+    }
+}
+
+impl ScallopConfig {
+    /// The link hookup dial (mm): [`Self::intra_pass_hookup_mm`].
+    #[must_use]
+    pub const fn link_hookup_mm(&self) -> f64 {
+        self.intra_pass_hookup_mm
+    }
+}
+
+impl UnifiedFinishConfig {
+    /// The link hookup dial (mm): [`Self::intra_region_hookup_mm`].
+    #[must_use]
+    pub const fn link_hookup_mm(&self) -> f64 {
+        self.intra_region_hookup_mm
+    }
+}
+
+impl SteepShallowConfig {
+    /// The link hookup dial (mm): [`Self::hookup_mm`].
+    #[must_use]
+    pub const fn link_hookup_mm(&self) -> f64 {
+        self.hookup_mm
+    }
+}
+
+impl ProjectCurveConfig {
+    /// The link hookup dial (mm): [`Self::chain_distance_mm`].
+    #[must_use]
+    pub const fn link_hookup_mm(&self) -> f64 {
+        self.chain_distance_mm
+    }
+}
+
 impl Default for ScallopConfig {
     fn default() -> Self {
         Self {
@@ -2543,7 +2596,7 @@ impl ScallopConfig {
             stock_to_leave: self.stock_to_leave,
             // A/M7: the standalone all-over pass is where the unconditional
             // ring retract actually costs — nothing above it relinks.
-            intra_pass_hookup_mm: self.intra_pass_hookup_mm,
+            intra_pass_hookup_mm: self.link_hookup_mm(),
             link_kinematics,
         }
     }
@@ -2995,7 +3048,7 @@ impl UnifiedFinishConfig {
             feed_rate: motion.feed_rate,
             plunge_rate: motion.plunge_rate,
             safe_z: motion.safe_z,
-            intra_region_hookup_mm: self.intra_region_hookup_mm,
+            intra_region_hookup_mm: self.link_hookup_mm(),
             classification_sampler: self
                 .classification_sampler
                 .unwrap_or(crate::finish::classify_probe::ClassificationSampler::PRODUCTION),

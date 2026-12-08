@@ -46,7 +46,7 @@ pub(crate) fn generate_scallop(
             ctx.link_kinematics.clone(),
         ),
         iso_field: cfg.iso_field,
-        hookup_mm: cfg.intra_pass_hookup_mm,
+        hookup_mm: cfg.link_hookup_mm(),
     };
     run_height_field(&pass, ctx, prepared)
 }
@@ -173,7 +173,7 @@ pub(crate) fn generate_drop_cutter(
         )?,
         min_z: cfg.min_z,
         stock_bottom_z: ctx.stock_bbox.min.z,
-        hookup_mm: cfg.hookup_mm,
+        hookup_mm: cfg.link_hookup_mm(),
         feed_rate: op.cut_feeds()?.feed_rate,
         plunge_rate: op.cut_feeds()?.plunge_rate,
         safe_z: ctx.heights.retract_z,
@@ -407,7 +407,7 @@ pub(crate) fn generate_waterline(
         outer_floor_z: web.map(|w| w.z_mm),
         outer_rings_skipped: std::cell::Cell::new(0),
         levels: ladder.levels,
-        hookup_mm: cfg.hookup_mm,
+        hookup_mm: cfg.link_hookup_mm(),
         op_type: op.op_type(),
         rest_use: op.capabilities().rest_use,
         boundary_regions: prepared.territory().regions(),

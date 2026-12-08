@@ -1587,6 +1587,43 @@ impl OperationConfig {
         }
     }
 
+    /// The op's link hookup dial (mm): the value of the field that
+    /// `Capabilities::relink_dial` names, or `None` when the row names no
+    /// dial. Each config reads its dial in one place (`link_hookup_mm` in
+    /// `operation_configs.rs`), and the runners read that same method.
+    /// The G-MAXDEPTH extra cuts take their link cap from it
+    /// (`session::compute::max_depth`). The match names every variant, so
+    /// a new op states whether it has the dial.
+    pub fn link_hookup_mm(&self) -> Option<f64> {
+        match self {
+            OperationConfig::DropCutter(c) => Some(c.link_hookup_mm()),
+            OperationConfig::Waterline(c) => Some(c.link_hookup_mm()),
+            OperationConfig::Scallop(c) => Some(c.link_hookup_mm()),
+            OperationConfig::UnifiedFinish(c) => Some(c.link_hookup_mm()),
+            OperationConfig::SteepShallow(c) => Some(c.link_hookup_mm()),
+            OperationConfig::ProjectCurve(c) => Some(c.link_hookup_mm()),
+            OperationConfig::Pencil(_)
+            | OperationConfig::RampFinish(_)
+            | OperationConfig::SpiralFinish(_)
+            | OperationConfig::RadialFinish(_)
+            | OperationConfig::HorizontalFinish(_)
+            | OperationConfig::Face(_)
+            | OperationConfig::Pocket(_)
+            | OperationConfig::Profile(_)
+            | OperationConfig::Adaptive(_)
+            | OperationConfig::VCarve(_)
+            | OperationConfig::Inlay(_)
+            | OperationConfig::InlayPlug(_)
+            | OperationConfig::Zigzag(_)
+            | OperationConfig::Trace(_)
+            | OperationConfig::Drill(_)
+            | OperationConfig::Bore(_)
+            | OperationConfig::Chamfer(_)
+            | OperationConfig::Adaptive3d(_)
+            | OperationConfig::AlignmentPinDrill(_) => None,
+        }
+    }
+
     /// Feeds contract P17: the RADIAL stock to leave of a rough op (mm), or
     /// `None` when the op has no radial leave field. The deflection gate
     /// reads it as the limit of a rough pass (`tool_load::deflection`).
