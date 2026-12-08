@@ -636,11 +636,35 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
     nearest-start order of the same chains (a what-if, `riv_extra_order.py`) gives a hop sum
     of 2 046 mm against 10 972 mm, and 400 of 542 hops under the link cap. The added
     17.3 min is link time, not cut time. This breaks "link by area" and "without many
-    links". FIX IN WORK (agent `extra-cut-order`): in one (area, level) group the runs go by
-    place; the key (area, level descending) stays. Then measure again.
+    links".
+  - FIXED (aad3a41f6, agent `extra-cut-order`, gated by the lead): in one (area, level)
+    group the runs go by place (`depth_steps::order_by_place` on the shared
+    `nn_order::NearestPicker`); the key (area, level descending) stays, so each higher
+    level of an area is complete before a lower level. The link step keeps `reorder:
+    false` (its picker reads no level). Report: `~/.cache/rs_cam_mt/extra_cut_order_report.md`.
+    MEASURED AGAIN (GUI built from aad3a41f6; reply `rivmap100_radius_depth_sim_aad3a41f6.
+    json`; pictures `riv_tier0_extra_cuts_plan{,_after}.png`, `riv_tier0_radius_paths{,
+    _after}.png`):
+
+    | tier 0 (R2.0), radius rule | before the fix | after the fix |
+    |---|---|---|
+    | fed chains / full retracts of the extra cuts | 543 / 542 | 67 / 66 |
+    | rapid mm of the op | 24 531 | 3 212 |
+    | total run time (s); added to Off | 6 373; +17.3 min | 5 746; +6.9 min |
+    | thickest bite of the finish (mm) | 1.96 | 1.96 |
+    | untouched / truncated (mm2) | 0 / 0 | 0 / 0 |
+
+    Tier 1 (R1.0): rapid 1 410 -> 1 257 mm; bite 0.96 mm. What is left of the added time:
+    about 213 s of fed moves at constant feed (510 mm of plunges at 480 mm/min = 64 s) plus
+    acceleration. LEFT FOR THE SPEED WORK (deferred by the brief): the 66 hops have a
+    median of 9.75 mm; the area order is still "as the finish first meets them"; the extra
+    cuts enter with a plunge.
+  - SEEN, NOT ANALYSED (both tiers, with the option on; the Off export was not read): the
+    export warns `export.feed_above_stated`, "ramp entries run up to 1938 mm/min, the stated
+    ramp feed is 480 mm/min" (tier 1: 3000 against 240), "set at generation".
   - TWO READINGS OF "DEPTH" (the S-GATE question, now with relief numbers): with the rule on,
     the thickest bite of tier 0 is 1.96 mm, but the contact height at the same sample is
-    3.49 mm (`load.depth.reported`; inside the 4.00 mm vendor row). The option limits the
+    3.49 mm (`load.depth.reported`; 3.96 mm with Off; inside the 4.00 mm vendor row). The option limits the
     layer thickness; a flank on a slope still touches higher. Tier 1: 0.96 mm against
     1.91 mm. ASK THE OPERATOR which reading "never cut too deep" means.
   - THREE-TIER PREVIEW (R2 > R1 > R0.5, default dials, `preview_tier_map`): R1 owns
@@ -649,10 +673,13 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
     24 islands). The band is in tension with "bits only hit the things they really need
     to". TELL THE OPERATOR. The three-tier plan also needs the operator's `tier_feeds`
     choice per tier (ruling 2026-12-06: the tool does not pick).
-NEXT: (1) review and gate the order fix, then measure rivmap100 again (rebuild the GUI
-first). (2) Agent `phase-a-layer`: the stale slope allowance of the `Swept` arm of S-SLOPE
-(in work). (3) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 > R0.5),
-after the operator's `tier_feeds` choice; measure phase 0b again on the fixed simulation.
+The stale slope allowance of the `Swept` arm of S-SLOPE and of S-RULE is REMOVED (c89398fcc,
+agent `phase-a-layer`): the swept cut has the limits of the point cut; the largest reading
+is 4.8e-7 mm over `d`.
+NEXT: (1) the radius rule on the second relief (wanaka, its two tiers R3.175 and R1), with
+the same readings. (2) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 >
+R0.5), after the operator's `tier_feeds` choice; measure phase 0b again on the fixed
+simulation. (3) The operator's answers: which reading of "depth", and the overlap band.
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
 restated censoring fixture (the R1 tapered ball between two rims of a 0.10 mm skim); green.
 - Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
