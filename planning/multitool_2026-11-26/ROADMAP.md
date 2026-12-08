@@ -736,7 +736,7 @@ moment. but lets keep chugging here"). The lead's answers to the four questions,
      AFTER the proof job. No default changes before that measurement and a new yes.
   4. ZIGZAG: an extra cut may run against the finish direction. Reason: the extra cut is not
      the final surface; the unchanged finish cuts each point again. No new control.
-     IN WORK: agent `extra-cut-order`, task 3 (report `~/.cache/rs_cam_mt/extra_cut_zigzag_report.md`).
+     DONE: 6df9289ec.
 THE +42 MIN ON WANAKA, SPLIT (`project/radius2`, script `extra_runs.py` in `~/.cache/rs_cam_mt/radius_depth_wanaka/`, feeds as
 emitted, the rapid share by difference from the a500 time):
 
@@ -753,6 +753,27 @@ emitted, the rapid share by difference from the a500 time):
   zigzag serves the coarse tier (estimate: 8 to 9 min). The R1 tier has many small places
   about 10 mm apart: its levers are (c) a lifted link in place of the retract and (d) the
   entry (1 094 plunges of about 1 mm at 240 mm/min). (c) and (d) are speed work, NOT STARTED.
+ZIGZAG COMMITTED (6df9289ec, agent `extra-cut-order`, report
+`~/.cache/rs_cam_mt/extra_cut_zigzag_report.md`): `depth_steps::PlacePicker` reads the two
+end points of each run; `ExtraRun::reverse` is the one reverse; sentry S-ZIGZAG (a band of
+8 runs has exactly 1 retract; 5 with the flip off). Lead gates green. MEASURED on wanaka
+(`project/radius3`, CLI built from 6df9289ec, a500 times, the two-tier job):
+
+  | | Off | area order (f4e7ee7c9) | zigzag (6df9289ec) |
+  |---|---|---|---|
+  | R3.175 tier: time | 55 min 48 s | 84 min 27 s | 72 min 41 s (+16 min 53 s over Off) |
+  | R3.175 tier: retracts of the extra cuts / rapid mm | none | 769 / 23 084 | 194 / 7 257 |
+  | R1 tier: time | 79 min 26 s | 93 min 01 s | 91 min 46 s (+12 min 20 s over Off) |
+  | R1 tier: retracts of the extra cuts / rapid mm | none | 238 / 8 547 | 197 / 7 729 |
+  | thickest bite, R3.175 / R1 (mm) | 4.56 / 2.31 | 3.18 / 1.00 | 3.18 / 1.00 |
+  | untouched / truncated (mm2), each tier | 0 / 0 | 0 / 0 | 0 / 0 |
+
+  The option now adds 29 min 13 s to the two tiers (42 min before). What is left on the
+  R1 tier: 1 135 plunges (259 s at 240 mm/min) and 197 retracts between small places.
+  SEEN ON WANAKA TOO: the R1 tier has `load.vendor_depth.exceeds`, contact height 2.92 mm
+  against the 2.00 mm vendor row, the SAME value with the option off, with the area order
+  and with the zigzag. The peak sample is in the finish, and the extra cuts do not change
+  it. See the open point of the three-tier proof below.
 THREE-TIER PROOF, FIRST RELIEF (2026-12-09, rivmap100, R2 > R1 > R0.5, GUI built from
 f4e7ee7c9, `plan_multitool_finishing` with default dials and `"suggest"` feeds, Unified Finish
 tiers, cell 0.1 mm: the R0.5 tier refuses a coarser cell. Evidence in
@@ -781,9 +802,9 @@ tiers, cell 0.1 mm: the R0.5 tier refuses a coarser cell. Evidence in
   finding. Choices: (i) accept the flank contact where the width of cut is small, and make
   the vendor depth finding read the width too; (ii) clear a steep wall by Z levels or by a
   normal offset before the R0.5 finish. Not decided.
-NEXT: (1) the zigzag change (in work), then measure both reliefs again. (2) The three-tier
-proof job: rivmap100 (R2 > R1 > R0.5, in work, cell 0.1 mm because the R0.5 tier needs it)
-and wanaka (R3.175 > R1 > R0.5); measure phase 0b again on the fixed simulation. (3) The
+NEXT: (1) the cause of the contact height over the vendor row (R0.5 on rivmap100, R1 on
+wanaka): inspect the peak samples. (2) The three-tier proof job on wanaka (R3.175 > R1 >
+R0.5; rivmap100 is done at f4e7ee7c9, measure it again at 6df9289ec); measure phase 0b again on the fixed simulation. (3) The
 seam at a smaller overlap band, on both reliefs. (4) Speed work in this order: the lifted
 link for a hop over the cap (c), the entry of an extra cut (d).
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
