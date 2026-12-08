@@ -1016,45 +1016,34 @@ fn formed_at(tips: &[f64], grid: &GridSpec, row: usize, col: usize, taps: &[Kern
     formed
 }
 
-/// [`ResidualTreatment::Formed`]: two passes over the same grid.
-///
-/// Pass 1 takes one index query per cell and drops every ladder tool on it,
-/// with no early stop. It keeps one tip plane per tool (`8·n` B/cell,
-/// released before the map returns), with `NaN` where the tool has no
-/// contact. A tool that hangs off the part rim still has a tip, and that tip
-/// still forms the rim, so the plane keeps it.
-///
-/// Pass 2 labels each owned cell. It computes `formed_finest`, then
-/// `formed_k` coarse first, and stops at the first tool that passes. The
-/// window of tool `k` is `(radius_k / cell)²` cells.
-///
-/// Limits of the grid form:
-///
-/// * The tool visits grid cells only. Between two positions the true
-///   contact point falls off the grid, so the formed value reads a little
-///   high: up to `cell² / (8·R)` along an axis and `cell² / (4·R)` on a
-///   diagonal, for a tip sphere of radius `R`. At cell 0.25 that is up to
-///   0.016 mm for R 1 and 0.031 mm for R 0.5. The error is largest for the
-///   finest tool, so it errs toward the COARSE tier.
-/// * The grid pad is the finest tool's envelope. A coarse tool position
-///   past the pad is not sampled, so the coarse formed surface reads high on
-///   the outer rim. That rim band already reads false-high (module doc).
-fn formed_walk(
+/// Pass 1 of [`ResidualTreatment::Formed`]: one tip plane per ladder tool
+/// (`NaN` where the tool has no contact), the owned flag per cell, and the
+/// profile kernel of each tool. [`formed_walk`] and `formed_surfaces`
+/// share it, so the two read the same planes.
+struct FormedTips {
+    planes: Vec<Vec<f64>>,
+    owned: Vec<bool>,
+    kernels: Vec<Vec<KernelTap>>,
+}
+
+/// Run pass 1 of [`ResidualTreatment::Formed`]. See [`formed_walk`].
+fn formed_tip_planes(
     mesh: &TriangleMesh,
     index: &SpatialIndex,
     ladder: &TierLadder<'_>,
-    params: &TierMapParams,
     grid: &GridSpec,
     cancel: &(dyn CancelCheck + Sync),
-) -> Result<(Vec<u8>, Vec<f32>), TierMapError> {
+) -> Result<FormedTips, TierMapError> {
     let tools = ladder.tools();
     let tier_count = tools.len();
-    let Some(finest_slot) = tier_count.checked_sub(1) else {
-        return Ok((
-            vec![NO_TIER; grid.cell_count()],
-            vec![f32::NAN; grid.cell_count()],
-        ));
-    };
+    let finest_slot = tier_count.saturating_sub(1);
+    if tier_count == 0 {
+        return Ok(FormedTips {
+            planes: Vec::new(),
+            owned: vec![false; grid.cell_count()],
+            kernels: Vec::new(),
+        });
+    }
 
     // Pass 1: per cell, `tier_count` entries of (tip z, cell is owned).
     let tip_row = |row: usize| -> (Vec<(f64, bool)>, u64) {
@@ -1103,6 +1092,55 @@ fn formed_walk(
         .iter()
         .map(|tool| profile_kernel(*tool, grid.cell_mm))
         .collect();
+    Ok(FormedTips {
+        planes,
+        owned,
+        kernels,
+    })
+}
+
+/// [`ResidualTreatment::Formed`]: two passes over the same grid.
+///
+/// Pass 1 takes one index query per cell and drops every ladder tool on it,
+/// with no early stop. It keeps one tip plane per tool (`8·n` B/cell,
+/// released before the map returns), with `NaN` where the tool has no
+/// contact. A tool that hangs off the part rim still has a tip, and that tip
+/// still forms the rim, so the plane keeps it.
+///
+/// Pass 2 labels each owned cell. It computes `formed_finest`, then
+/// `formed_k` coarse first, and stops at the first tool that passes. The
+/// window of tool `k` is `(radius_k / cell)²` cells.
+///
+/// Limits of the grid form:
+///
+/// * The tool visits grid cells only. Between two positions the true
+///   contact point falls off the grid, so the formed value reads a little
+///   high: up to `cell² / (8·R)` along an axis and `cell² / (4·R)` on a
+///   diagonal, for a tip sphere of radius `R`. At cell 0.25 that is up to
+///   0.016 mm for R 1 and 0.031 mm for R 0.5. The error is largest for the
+///   finest tool, so it errs toward the COARSE tier.
+/// * The grid pad is the finest tool's envelope. A coarse tool position
+///   past the pad is not sampled, so the coarse formed surface reads high on
+///   the outer rim. That rim band already reads false-high (module doc).
+fn formed_walk(
+    mesh: &TriangleMesh,
+    index: &SpatialIndex,
+    ladder: &TierLadder<'_>,
+    params: &TierMapParams,
+    grid: &GridSpec,
+    cancel: &(dyn CancelCheck + Sync),
+) -> Result<(Vec<u8>, Vec<f32>), TierMapError> {
+    let Some(finest_slot) = ladder.len().checked_sub(1) else {
+        return Ok((
+            vec![NO_TIER; grid.cell_count()],
+            vec![f32::NAN; grid.cell_count()],
+        ));
+    };
+    let FormedTips {
+        planes,
+        owned,
+        kernels,
+    } = formed_tip_planes(mesh, index, ladder, grid, cancel)?;
     let (Some(finest_plane), Some(finest_kernel)) =
         (planes.get(finest_slot), kernels.get(finest_slot))
     else {
@@ -1184,6 +1222,85 @@ pub fn compute_tier_map(
         tolerance_mm: params.tolerance_mm,
         treatment: params.treatment,
     })
+}
+
+/// The formed surface of every ladder tool at every cell, as the
+/// [`ResidualTreatment::Formed`] walk computes it.
+///
+/// **Test door.** The seam-step instrument in
+/// `tests/tier_band_overlap_g_overlapfill.rs` reads it. No production path
+/// reads it, so it sits behind `test-support`.
+#[cfg(feature = "test-support")]
+#[derive(Debug, Clone)]
+pub struct FormedSurfaces {
+    /// The walk grid. It is the grid [`compute_tier_map`] uses for the same
+    /// mesh, ladder and params.
+    pub grid: GridSpec,
+    /// One plane per ladder tool, coarse first, row-major `r·nx + c`. A
+    /// value is `formed_k` (mm) at the cell. It is `NaN` where the walk
+    /// labels the cell [`NO_TIER`], and `+∞` where no tool position is usable.
+    /// The residual of tool `k` is `planes[k] − planes[finest]`: the number
+    /// the walk compares against [`TierMapParams::tolerance_mm`].
+    pub planes: Vec<Vec<f64>>,
+}
+
+/// Compute [`FormedSurfaces`]: pass 1 of the formed walk, then `formed_at`
+/// for every tool at every owned cell. It uses the same grid, tip planes and
+/// kernels as [`compute_tier_map`] with [`ResidualTreatment::Formed`].
+/// `params.treatment` is not read.
+///
+/// **Test door.** See [`FormedSurfaces`].
+///
+/// # Errors
+///
+/// [`TierMapError::Cancelled`] if `cancel` fires during the walk.
+#[cfg(feature = "test-support")]
+pub fn formed_surfaces(
+    mesh: &TriangleMesh,
+    index: &SpatialIndex,
+    ladder: &TierLadder<'_>,
+    params: &TierMapParams,
+    cancel: &(dyn CancelCheck + Sync),
+) -> Result<FormedSurfaces, TierMapError> {
+    let grid = GridSpec::for_ladder(mesh, ladder, params);
+    let tier_count = ladder.len();
+    let FormedTips {
+        planes: tips,
+        owned,
+        kernels,
+    } = formed_tip_planes(mesh, index, ladder, &grid, cancel)?;
+    let Some(finest_tips) = tier_count.checked_sub(1).and_then(|k| tips.get(k)) else {
+        return Ok(FormedSurfaces {
+            grid,
+            planes: Vec::new(),
+        });
+    };
+    let formed_row = |row: usize| -> (Vec<f64>, u64) {
+        let mut cells = Vec::with_capacity(grid.nx * tier_count);
+        for col in 0..grid.nx {
+            let cell = grid.index_of(row, col);
+            let tip_finest = finest_tips.get(cell).copied().unwrap_or(f64::NAN);
+            let labelled = owned.get(cell).copied().unwrap_or(false) && tip_finest.is_finite();
+            for (plane, kernel) in tips.iter().zip(&kernels) {
+                cells.push(if labelled {
+                    formed_at(plane, &grid, row, col, kernel)
+                } else {
+                    f64::NAN
+                });
+            }
+        }
+        (cells, 0)
+    };
+    let entries = walk_rows(&grid, cancel, None, formed_row)?;
+    let mut planes: Vec<Vec<f64>> = (0..tier_count)
+        .map(|_| Vec::with_capacity(grid.cell_count()))
+        .collect();
+    for cell in entries.chunks_exact(tier_count) {
+        for (plane, value) in planes.iter_mut().zip(cell) {
+            plane.push(*value);
+        }
+    }
+    Ok(FormedSurfaces { grid, planes })
 }
 
 #[cfg(test)]

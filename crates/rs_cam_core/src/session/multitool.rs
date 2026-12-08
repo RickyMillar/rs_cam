@@ -828,6 +828,65 @@ impl ProjectSession {
         execute_preview_tier_map(&handle, cancel)
     }
 
+    /// The formed surface of every ladder tool at every cell of the grid
+    /// that [`Self::preview_multitool_plan`] walks for `spec`. It reads the
+    /// same setup-frame mesh, index and ladder as the preview, and calls
+    /// [`crate::maps::tier_map::formed_surfaces`]. `spec.treatment` is not
+    /// read: the planes are always the formed ones.
+    ///
+    /// **Test door.** The seam-step instrument in
+    /// `tests/tier_band_overlap_g_overlapfill.rs` reads it. No production
+    /// path reads it, so it sits behind `test-support`.
+    ///
+    /// # Errors
+    ///
+    /// Everything [`Self::preview_multitool_plan`] refuses before the walk,
+    /// and [`SessionError::Operation`] with `OperationError::Cancelled` when
+    /// the walk is cancelled.
+    #[cfg(feature = "test-support")]
+    pub fn preview_formed_surfaces(
+        &self,
+        spec: &MultitoolPlanSpec,
+        cancel: &AtomicBool,
+    ) -> Result<crate::maps::tier_map::FormedSurfaces, SessionError> {
+        let handle = self.capture_preview_tier_map(spec)?;
+        let (Some(mesh), Some(index)) = (handle.mesh.as_ref(), handle.index.as_ref()) else {
+            return Err(SessionError::MissingGeometry(format!(
+                "'{PREVIEW_OP_NAME}': the model carries no 3D mesh"
+            )));
+        };
+        let cutters: Vec<ToolDefinition> = handle
+            .tools
+            .iter()
+            .map(crate::session::session_cutter)
+            .collect::<Result<_, _>>()?;
+        let refs: Vec<&dyn MillingCutter> =
+            cutters.iter().map(|c| c as &dyn MillingCutter).collect();
+        let ladder = TierLadder::new(&refs)
+            .map_err(|e| SessionError::InvalidParam(format!("'{PREVIEW_OP_NAME}': {e}")))?;
+        let params = TierMapParams {
+            cell_mm: spec.cell_mm,
+            tolerance_mm: spec.tolerance_mm,
+            margin_mm: spec.margin_mm,
+            treatment: ResidualTreatment::Formed,
+        };
+        crate::maps::tier_map::formed_surfaces(
+            mesh,
+            index,
+            &ladder,
+            &params,
+            &(|| cancel.load(std::sync::atomic::Ordering::SeqCst)),
+        )
+        .map_err(|e| match e {
+            TierMapError::Cancelled => SessionError::Operation(OperationError::Cancelled),
+            e @ (TierMapError::EmptyLadder
+            | TierMapError::LadderTooLong { .. }
+            | TierMapError::LadderNotCoarseToFine { .. }) => {
+                SessionError::OperationFailed(format!("'{PREVIEW_OP_NAME}': {e}"))
+            }
+        })
+    }
+
     /// Capture the `preview_tier_map` job — step (i).
     ///
     /// It validates the spec, resolves the setup-frame mesh and its index,

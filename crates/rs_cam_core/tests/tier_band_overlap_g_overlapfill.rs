@@ -932,6 +932,375 @@ fn rivmap350_tiered_finish_step0_preview() {
     print_step0_preview("x3.5: F3 arm, fine tool with 15 mm of flute", &lc15);
 }
 
+// ── Seam step per band (plan F2) ────────────────────────────────────────
+
+/// The bands (mm) the seam-step instrument measures.
+const SEAM_BANDS_MM: [f64; 5] = [0.0, 0.25, 0.5, 1.0, 2.0];
+
+/// The library catalog and the index of the R0.5 taper that the
+/// three-tier ladders add (`~/.config/rs_cam/tools/tapered_ball.toml`).
+const R05_LIBRARY: &str = "tapered_ball";
+const R05_LIBRARY_INDEX: usize = 5;
+const R05_NAME: &str = "R0.5mm x 6mm x 20mm 2F Tapered Ball";
+
+/// The wanaka front project, its "3 Front" setup (setup index 3) and the
+/// relief model (id 4). The project gives the STL path; it is outside the
+/// repo.
+const WANAKA_FRONT: &str = "../../planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml";
+const WANAKA_FRONT_SETUP: usize = 3;
+const WANAKA_RELIEF_MODEL: usize = 4;
+/// The wanaka ladder: the R3.175 taper (tool 7) over the R1 taper (tool 4).
+const WANAKA_LADDER: [usize; 2] = [7, 4];
+
+/// Add the R0.5 taper from the tool library through the product loader
+/// (`io::tool_library::load_library`) and `Command::AddTool`. Returns the
+/// session id of the new tool.
+fn add_library_r05(session: &mut rs_cam_core::session::ProjectSession) -> usize {
+    use rs_cam_core::session::{AddToolArgs, Command};
+
+    let catalog = rs_cam_core::io::tool_library::load_library(R05_LIBRARY)
+        .expect("load the tapered_ball tool library");
+    let tool = catalog
+        .tools
+        .get(R05_LIBRARY_INDEX)
+        .expect("the library holds the R0.5 taper at index 5")
+        .clone();
+    assert_eq!(tool.name, R05_NAME, "library index 5 is the R0.5 taper");
+    let created = session
+        .apply(Command::AddTool(AddToolArgs {
+            tool: Box::new(tool),
+        }))
+        .expect("add the R0.5 taper")
+        .created
+        .expect("add_tool reports the new index");
+    session.tools()[created].id.raw()
+}
+
+/// Every cell within `reach` cells (Chebyshev) of a set cell. A box is a
+/// superset of the disc the band grows, so it only selects the cells that
+/// need the polygon test.
+fn box_dilate(mask: &[bool], nx: usize, ny: usize, reach: usize) -> Vec<bool> {
+    let mut rows = vec![false; mask.len()];
+    for r in 0..ny {
+        let line = &mask[r * nx..(r + 1) * nx];
+        let mut prefix = vec![0usize; nx + 1];
+        for c in 0..nx {
+            prefix[c + 1] = prefix[c] + usize::from(line[c]);
+        }
+        for c in 0..nx {
+            let lo = c.saturating_sub(reach);
+            let hi = (c + reach + 1).min(nx);
+            rows[r * nx + c] = prefix[hi] > prefix[lo];
+        }
+    }
+    let mut out = vec![false; mask.len()];
+    for c in 0..nx {
+        let mut prefix = vec![0usize; ny + 1];
+        for r in 0..ny {
+            prefix[r + 1] = prefix[r] + usize::from(rows[r * nx + c]);
+        }
+        for r in 0..ny {
+            let lo = r.saturating_sub(reach);
+            let hi = (r + reach + 1).min(ny);
+            out[r * nx + c] = prefix[hi] > prefix[lo];
+        }
+    }
+    out
+}
+
+/// The cells of a tier's machining territory: the owned cells, plus each
+/// covered cell whose centre lies inside the product's `machining` polygons.
+/// The polygons are the band growth of the planner itself; this reads them
+/// and does not grow anything.
+fn territory_mask(
+    grid: &rs_cam_core::maps::grid::GridSpec,
+    set: &rs_cam_core::maps::tier_islands::TierIslandSet,
+    covered: &[bool],
+) -> Vec<bool> {
+    let reach = (set.overlap_mm / grid.cell_mm).ceil() as usize + 1;
+    let near = box_dilate(&set.owned_mask, grid.nx, grid.ny, reach);
+    (0..grid.cell_count())
+        .map(|i| {
+            set.owned_mask[i]
+                || (covered[i]
+                    && near[i]
+                    && set.machining.contains(&rs_cam_core::geo::P2::new(
+                        grid.x_of(i % grid.nx),
+                        grid.y_of(i / grid.nx),
+                    )))
+        })
+        .collect()
+}
+
+/// Median, p95 and max (nearest rank) of the finite steps, the count over
+/// the tolerance and the count of cells with no finite step.
+fn seam_stats(steps: &[f64], tolerance_mm: f64) -> String {
+    let mut v: Vec<f64> = steps.iter().copied().filter(|s| s.is_finite()).collect();
+    let skipped = steps.len() - v.len();
+    if v.is_empty() {
+        return format!("{:>7} {:>7} {:>7} {:>6} {:>4}", "-", "-", "-", "-", skipped);
+    }
+    v.sort_by(f64::total_cmp);
+    let rank = |q: f64| v[((q * v.len() as f64).ceil() as usize).clamp(1, v.len()) - 1];
+    let over = v.iter().filter(|s| **s > tolerance_mm).count();
+    format!(
+        "{:>7.3} {:>7.3} {:>7.3} {:>5.1}% {:>4}",
+        rank(0.5),
+        rank(0.95),
+        v[v.len() - 1],
+        100.0 * over as f64 / v.len() as f64,
+        skipped
+    )
+}
+
+/// One relief and one ladder: the formed planes once, then one preview per
+/// band, and per fine tier one row of the seam step.
+///
+/// The model: inside its machining territory the fine tool forms its own
+/// surface; outside it the surface of the next coarser tool stays. That
+/// coarser tool at a cell is the finest coarser fine tier whose territory
+/// holds the cell, else tier 0. The step at a cell is
+/// `formed[coarser] − formed[fine]`, which equals the coarser residual less
+/// the fine residual (both residuals subtract the same `formed[finest]`).
+/// The table gives three cell sets:
+///
+/// - outer: a covered cell outside the territory with a 4-neighbour in it.
+///   The coarser surface stays there; this is the seam of the model.
+/// - inner: a territory cell with a covered 4-neighbour outside it, i.e.
+///   the last cell the fine tool forms.
+/// - added: a territory cell that the tier does not own (the band).
+///
+/// Outer and inner include the edges of the holes. A cell inside the
+/// territory of a finer tier is left out of every set of this tier: the
+/// finer tool forms it last, so no seam of this tier shows there. The product grows the
+/// band as a cell dilation (`dist <= overlap / cell`), so a band under one
+/// cell adds no cell.
+fn print_seam_steps(
+    session: &rs_cam_core::session::ProjectSession,
+    spec: &rs_cam_core::session::MultitoolPlanSpec,
+    label: &str,
+) {
+    use std::sync::atomic::AtomicBool;
+
+    let cancel = AtomicBool::new(false);
+    let t0 = std::time::Instant::now();
+    let formed = session
+        .preview_formed_surfaces(spec, &cancel)
+        .expect("the formed planes walk");
+    let tol = spec.tolerance_mm;
+    eprintln!(
+        "── seam step: {label} ── cell {} mm, tolerance {tol} mm, margin {} mm, treatment {:?}, \
+         coarseness {}, max regions {}, hole fill {} mm2, grid {} x {}",
+        spec.cell_mm,
+        spec.margin_mm,
+        spec.treatment,
+        spec.islands.coarseness,
+        spec.islands.max_regions_per_tier,
+        spec.islands.fill_holes_below_mm2,
+        formed.grid.nx,
+        formed.grid.ny,
+    );
+    eprintln!(
+        "{:>5} {:>4} {:<38} {:>8} {:>8} {:>6} {:>5} | {:>6} {:>7} {:>7} {:>7} {:>6} {:>4} | {:>6} {:>7} {:>7} {:>7} {:>6} {:>4} | {:>6} {:>7} {:>7} {:>7} {:>6} {:>4}",
+        "band",
+        "tier",
+        "tool",
+        "owned",
+        "machined",
+        "ratio",
+        "isles",
+        "outer",
+        "o med",
+        "o p95",
+        "o max",
+        ">tol",
+        "nan",
+        "inner",
+        "b med",
+        "b p95",
+        "b max",
+        ">tol",
+        "nan",
+        "added",
+        "a med",
+        "a p95",
+        "a max",
+        ">tol",
+        "nan"
+    );
+    for band in SEAM_BANDS_MM {
+        let banded = rs_cam_core::session::MultitoolPlanSpec {
+            islands: TierIslandParams {
+                overlap_mm: band,
+                ..spec.islands
+            },
+            ..spec.clone()
+        };
+        let preview = session
+            .preview_multitool_plan(&banded, &cancel)
+            .expect("the preview walks (cached after the first band)");
+        let grid = preview.map.grid;
+        assert_eq!(
+            grid, formed.grid,
+            "the formed planes share the preview grid"
+        );
+        let covered = preview.map.covered_mask();
+        let n = grid.cell_count();
+        let mut territory: Vec<Vec<bool>> = vec![Vec::new(); preview.map.tier_count];
+        for set in &preview.islands.per_tier {
+            territory[usize::from(set.tier)] = territory_mask(&grid, set, &covered);
+        }
+        for set in &preview.islands.per_tier {
+            let k = usize::from(set.tier);
+            let own = &territory[k];
+            let step_at = |i: usize| {
+                let coarser = (1..k).rev().find(|&j| territory[j][i]).unwrap_or(0);
+                formed.planes[coarser][i] - formed.planes[k][i]
+            };
+            let mut outer = Vec::new();
+            let mut boundary = Vec::new();
+            let mut added = Vec::new();
+            for i in 0..n {
+                // A finer tier forms this cell after this tier: no seam of
+                // this tier shows here.
+                if (k + 1..preview.map.tier_count).any(|j| territory[j][i]) {
+                    continue;
+                }
+                let (r, c) = (i / grid.nx, i % grid.nx);
+                let mut neighbours = Vec::with_capacity(4);
+                if r > 0 {
+                    neighbours.push(i - grid.nx);
+                }
+                if r + 1 < grid.ny {
+                    neighbours.push(i + grid.nx);
+                }
+                if c > 0 {
+                    neighbours.push(i - 1);
+                }
+                if c + 1 < grid.nx {
+                    neighbours.push(i + 1);
+                }
+                if !own[i] {
+                    if covered[i] && neighbours.iter().any(|&j| own[j]) {
+                        outer.push(step_at(i));
+                    }
+                    continue;
+                }
+                if neighbours.iter().any(|&j| covered[j] && !own[j]) {
+                    boundary.push(step_at(i));
+                }
+                if !set.owned_mask[i] {
+                    added.push(step_at(i));
+                }
+            }
+            eprintln!(
+                "{band:>5.2} {k:>4} {:<38} {:>8.0} {:>8.0} {:>5.2}x {:>5} | {:>6} {} | {:>6} {} | {:>6} {}",
+                preview.tool_names[k],
+                set.owned_area_mm2,
+                set.machining_area_mm2,
+                set.machining_to_owned_ratio().unwrap_or(f64::NAN),
+                set.islands,
+                outer.len(),
+                seam_stats(&outer, tol),
+                boundary.len(),
+                seam_stats(&boundary, tol),
+                added.len(),
+                seam_stats(&added, tol),
+            );
+        }
+    }
+    eprintln!(
+        "── {label}: wall time {:.1} s ──",
+        t0.elapsed().as_secs_f64()
+    );
+}
+
+/// Plan F2: what the seam-blend band buys at the seam. For each band in
+/// [`SEAM_BANDS_MM`] and each fine tier, the height step between the fine
+/// tool's formed surface and the coarser tool's formed surface on the
+/// boundary cells of the machining territory, and the same step on the
+/// cells that the band adds. All dials are the plan defaults
+/// (`MultitoolPlanSpec::default()`); the calls are the planner's own
+/// (`preview_multitool_plan`, and `preview_formed_surfaces` over the same
+/// mesh, index and ladder).
+///
+/// Measurement only. Prints; asserts nothing but that the pieces ran.
+#[test]
+#[ignore = "instrument: walks the rivmap100 and wanaka front formed tier maps at five bands; run with --ignored --nocapture"]
+fn seam_step_per_band_f2() {
+    use rs_cam_core::ids::{ModelId, ToolId};
+    use rs_cam_core::session::{MultitoolPlanSpec, ProjectSession};
+
+    // ── rivmap100: R2.0 > R1.0 > R0.5 ──
+    let t0 = std::time::Instant::now();
+    let mut session =
+        ProjectSession::load(&rivmap100_tiered_path()).expect("load the rivmap100 tiered project");
+    let r05 = add_library_r05(&mut session);
+    let spec = MultitoolPlanSpec {
+        setup_index: 0,
+        model_id: ModelId::from_raw(1),
+        tool_ids: vec![
+            ToolId::from_raw(RIVMAP_LADDER[0]),
+            ToolId::from_raw(RIVMAP_LADDER[1]),
+            ToolId::from_raw(r05),
+        ],
+        ..MultitoolPlanSpec::default()
+    };
+    print_seam_steps(&session, &spec, "rivmap100, R2.0 > R1.0 > R0.5");
+    eprintln!(
+        "── rivmap100 relief: wall time {:.1} s (load included) ──",
+        t0.elapsed().as_secs_f64()
+    );
+
+    // ── wanaka front: R3.175 > R1, then R3.175 > R1 > R0.5 ──
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(WANAKA_FRONT);
+    let text = std::fs::read_to_string(&path).expect("read the wanaka front project");
+    let doc: toml::Value = toml::from_str(&text).expect("parse the wanaka front project");
+    let stl = doc
+        .get("models")
+        .and_then(toml::Value::as_array)
+        .and_then(|models| {
+            models.iter().find(|m| {
+                m.get("id").and_then(toml::Value::as_integer)
+                    == i64::try_from(WANAKA_RELIEF_MODEL).ok()
+            })
+        })
+        .and_then(|m| m.get("path"))
+        .and_then(toml::Value::as_str)
+        .map(std::path::PathBuf::from)
+        .expect("the project names the relief model's path");
+    if !stl.exists() {
+        eprintln!(
+            "── wanaka front: SKIPPED, the relief STL {} is absent ──",
+            stl.display()
+        );
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let mut session = ProjectSession::load(&path).expect("load the wanaka front project");
+    let r05 = add_library_r05(&mut session);
+    let two = MultitoolPlanSpec {
+        setup_index: WANAKA_FRONT_SETUP,
+        model_id: ModelId::from_raw(WANAKA_RELIEF_MODEL),
+        tool_ids: WANAKA_LADDER.map(ToolId::from_raw).to_vec(),
+        ..MultitoolPlanSpec::default()
+    };
+    print_seam_steps(&session, &two, "wanaka front, R3.175 > R1");
+    let three = MultitoolPlanSpec {
+        tool_ids: vec![
+            ToolId::from_raw(WANAKA_LADDER[0]),
+            ToolId::from_raw(WANAKA_LADDER[1]),
+            ToolId::from_raw(r05),
+        ],
+        ..two
+    };
+    print_seam_steps(&session, &three, "wanaka front, R3.175 > R1 > R0.5");
+    eprintln!(
+        "── wanaka front relief: wall time {:.1} s (load included) ──",
+        t0.elapsed().as_secs_f64()
+    );
+}
+
 /// Run the multi-tool planner through its command row (F040) and return
 /// the outcome that `Effects::planned` carries.
 fn plan_multitool(
