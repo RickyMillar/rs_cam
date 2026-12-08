@@ -659,9 +659,39 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
     acceleration. LEFT FOR THE SPEED WORK (deferred by the brief): the 66 hops have a
     median of 9.75 mm; the area order is still "as the finish first meets them"; the extra
     cuts enter with a plunge.
-  - SEEN, NOT ANALYSED (both tiers, with the option on; the Off export was not read): the
-    export warns `export.feed_above_stated`, "ramp entries run up to 1938 mm/min, the stated
-    ramp feed is 480 mm/min" (tier 1: 3000 against 240), "set at generation".
+  - SEEN, NOT ANALYSED, NOT FROM THE OPTION: the export warns `export.feed_above_stated`,
+    "ramp entries run up to 1938 mm/min, the stated ramp feed is 480 mm/min" (tier 1: 3000
+    against 240), "set at generation". The wanaka base job has the same warning with the
+    option off (`~/.cache/rs_cam_mt/prep/project_base.log`: tier 0 plunge entries 2500
+    against 762, tier 1 ramp entries 1780 against 240). A question for the feeds stream.
+  - SECOND RELIEF (2026-12-09, the wanaka front, the review job, Scallop Finish tiers 44
+    (R3.175, max depth 3.175 mm) and 45 (R1, 1.0 mm); CLI `project` built from aad3a41f6,
+    cell 0.2 mm; all files and scripts in `~/.cache/rs_cam_mt/radius_depth_wanaka/`:
+    `make_jobs.py`, `run.sh`, `extra_hops.py`, `extra_time.py`, `extra_whatif.py`). Times at
+    the a500 profile (`nc-time`, one tool file per tier):
+
+    | | Off | radius rule |
+    |---|---|---|
+    | tier 0 (R3.175): thickest bite of the finish (mm) | 4.56 | 3.18 |
+    | tier 0: moves / cut mm / rapid mm | 147 012 / 118 782 / 3 252 | 175 932 / 140 851 / 30 510 |
+    | tier 0: time | 55 min 48 s | 84 min 39 s (+28 min 51 s) |
+    | tier 1 (R1): thickest bite of the finish (mm) | 2.31 | 1.00 |
+    | tier 1: moves / cut mm / rapid mm | 338 383 / 182 402 / 833 | 348 346 / 188 246 / 18 928 |
+    | tier 1: time | 79 min 26 s | 93 min 44 s (+14 min 18 s) |
+    | untouched / truncated (mm2), each tier | 0 / 0 | 0 / 0 |
+
+    THE RULE HOLDS on the second relief too. THE COST IS LINKS AGAIN: tier 0 has 769 fed
+    chains of extra cuts (20 537 mm fed, 713 s at constant feed) and 26 932 mm of rapid
+    moves; tier 1 has 237 chains (5 339 mm fed, 451 s) and 17 765 mm of rapid moves. No hop
+    is at or under the link cap (the area join: 6.35 mm and 2.0 mm). Two causes, measured:
+    (a) THE AREA ORDER. Tier 1: hop sum 13 017 mm in plan order (median 19.0, p90 150.6 mm)
+    against 4 057 mm for a global nearest-start order; tier 0: 14 784 against 10 518 mm.
+    Many small areas, cut "as the finish first meets them", go back and forth over the
+    relief. FIX IN WORK (agent `extra-cut-order`, task 2): the next area is the nearest
+    one. (b) THE RETRACT HEIGHT AND THE LINK CAP. Tier 0: 493 of 768 hops are between one
+    and two cutter diameters; each is a full retract to the safe plane (Z 30.5; the cuts
+    are at Z 16 to 25.5). A lifted link over the stock for such a hop is the speed lever.
+    NOT STARTED: it is link policy (speed work); the numbers are here for the ruling.
   - TWO READINGS OF "DEPTH" (the S-GATE question, now with relief numbers): with the rule on,
     the thickest bite of tier 0 is 1.96 mm, but the contact height at the same sample is
     3.49 mm (`load.depth.reported`; 3.96 mm with Off; inside the 4.00 mm vendor row). The option limits the
@@ -676,8 +706,8 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
 The stale slope allowance of the `Swept` arm of S-SLOPE and of S-RULE is REMOVED (c89398fcc,
 agent `phase-a-layer`): the swept cut has the limits of the point cut; the largest reading
 is 4.8e-7 mm over `d`.
-NEXT: (1) the radius rule on the second relief (wanaka, its two tiers R3.175 and R1), with
-the same readings. (2) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 >
+NEXT: (1) review and gate the area order (task 2), then run both reliefs again (the CLI
+runs take 3 min each on wanaka). (2) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 >
 R0.5), after the operator's `tier_feeds` choice; measure phase 0b again on the fixed
 simulation. (3) The operator's answers: which reading of "depth", and the overlap band.
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
