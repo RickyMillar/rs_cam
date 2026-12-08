@@ -184,11 +184,56 @@ impl ToolpathCell {
     }
 }
 
+/// The sub-sample levels of the partly cut cells of one row band. A cell
+/// whose 16 levels become equal gives its slot back (`free`), and a later
+/// partial stamp takes a free slot first. The cut does not change: a cell
+/// without levels has all 16 sub-samples at the ray end, and a released
+/// cell's ray end is that one level. So the pool holds only the cells at the
+/// edge of the cut, not every cell that a stamp edge touched.
+#[derive(Clone, Debug, Default)]
+pub struct LevelPool {
+    levels: Vec<SubSampleLevels>,
+    free: Vec<u32>,
+}
+
+impl LevelPool {
+    /// The most slots that were in use at one time.
+    #[must_use]
+    pub fn high_water(&self) -> usize {
+        self.levels.len()
+    }
+
+    /// The slots in use now.
+    #[must_use]
+    pub fn live(&self) -> usize {
+        self.levels.len() - self.free.len()
+    }
+
+    /// The bytes of the slots that exist.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.levels.len() * std::mem::size_of::<SubSampleLevels>()
+            + self.free.len() * std::mem::size_of::<u32>()
+    }
+
+    fn take(&mut self, end: f32) -> Option<u32> {
+        if let Some(slot) = self.free.pop()
+            && let Some(levels) = self.levels.get_mut(slot as usize)
+        {
+            *levels = [end; 16];
+            return Some(slot);
+        }
+        let slot = u32::try_from(self.levels.len()).ok()?;
+        self.levels.push([end; 16]);
+        Some(slot)
+    }
+}
+
 /// One cell's part of the replay record: its [`ToolpathCell`] and the level
 /// pool of its row band.
 pub struct ToolpathRecord<'a> {
     pub cell: &'a mut ToolpathCell,
-    pub pool: &'a mut Vec<SubSampleLevels>,
+    pub pool: &'a mut LevelPool,
 }
 
 /// The area share of a sub-sample mask (`n / 16`).
@@ -222,7 +267,7 @@ pub fn union_cut_height_above(
     surface: f32,
     mask: u16,
     cell: &mut ToolpathCell,
-    pool: &mut Vec<SubSampleLevels>,
+    pool: &mut LevelPool,
 ) -> Option<f32> {
     let top = ray.last()?.exit;
     let floor = ray.first()?.enter.max(surface);
@@ -234,7 +279,9 @@ pub fn union_cut_height_above(
             *level = floor;
         }
     }
-    Some(area_mean_level(cell.base, levels))
+    let mean = area_mean_level(cell.base, levels);
+    release_if_level(cell, pool, ray.len());
+    Some(mean)
 }
 
 /// The mirror of [`union_cut_height_above`] for a cut from the low side:
@@ -246,7 +293,7 @@ pub fn union_cut_height_below(
     surface: f32,
     mask: u16,
     cell: &mut ToolpathCell,
-    pool: &mut Vec<SubSampleLevels>,
+    pool: &mut LevelPool,
 ) -> Option<f32> {
     let bottom = ray.first()?.enter;
     let ceiling = ray.last()?.exit.min(surface);
@@ -258,7 +305,31 @@ pub fn union_cut_height_below(
             *level = ceiling;
         }
     }
-    Some(area_mean_level(cell.base, levels))
+    let mean = area_mean_level(cell.base, levels);
+    release_if_level(cell, pool, ray.len());
+    Some(mean)
+}
+
+/// Give the slot of `cell` back when its 16 levels are equal. The cut to
+/// that level then leaves the ray end at the level, which is what a cell
+/// without levels reads, so no later cut changes. Only on a ray of one
+/// segment: on more segments the level can fall in a gap, and the ray end
+/// after the cut is then not the level. A ray that the cut empties takes no
+/// later cut, so its slot can go back too.
+fn release_if_level(cell: &mut ToolpathCell, pool: &mut LevelPool, segments: usize) {
+    if segments != 1 || cell.slot == NO_SLOT {
+        return;
+    }
+    let Some(levels) = pool.levels.get(cell.slot as usize) else {
+        return;
+    };
+    let Some(first) = levels.first() else {
+        return;
+    };
+    if levels.iter().all(|l| l.total_cmp(first).is_eq()) {
+        pool.free.push(cell.slot);
+        cell.slot = NO_SLOT;
+    }
 }
 
 /// The levels of a cell for a stamp of `mask`. A cell without levels has all
@@ -268,7 +339,7 @@ pub fn union_cut_height_below(
 /// default applies (the full stamp cuts to its surface).
 fn sub_sample_levels<'p>(
     cell: &mut ToolpathCell,
-    pool: &'p mut Vec<SubSampleLevels>,
+    pool: &'p mut LevelPool,
     mask: u16,
     end: f32,
     cuts: bool,
@@ -277,10 +348,9 @@ fn sub_sample_levels<'p>(
         if mask == u16::MAX || !cuts {
             return None;
         }
-        cell.slot = u32::try_from(pool.len()).ok()?;
-        pool.push([end; 16]);
+        cell.slot = pool.take(end)?;
     }
-    pool.get_mut(cell.slot as usize)
+    pool.levels.get_mut(cell.slot as usize)
 }
 
 /// The area mean of 16 sub-sample levels, written as `base` plus the sum of
@@ -604,8 +674,9 @@ pub struct DexelGrid {
     /// does not copy it (8 bytes per cell, only while a replay needs it).
     pub toolpath_cells: Vec<ToolpathCell>,
     /// The sub-sample levels of the partly cut cells of the replay, one pool
-    /// per row band of `band_rows` rows (64 bytes per partly cut cell).
-    pub toolpath_pools: Vec<Vec<SubSampleLevels>>,
+    /// per row band of `band_rows` rows (64 bytes for each cell at the edge
+    /// of the cut; [`LevelPool`] reuses a released slot).
+    pub toolpath_pools: Vec<LevelPool>,
 }
 
 /// G-RESTLEVELS: a rectangle of cells on the lattice of a [`DexelGrid`].
@@ -780,7 +851,7 @@ impl DexelGrid {
                 .map(|ray| ToolpathCell::start(ray, from_high)),
         );
         let bands = self.rows.div_ceil(band_rows.max(1));
-        self.toolpath_pools = (0..bands).map(|_| Vec::new()).collect();
+        self.toolpath_pools = (0..bands).map(|_| LevelPool::default()).collect();
     }
 
     /// End the record: later stamps blend as single stamps.

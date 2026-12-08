@@ -37,7 +37,7 @@
 
 use rayon::prelude::*;
 
-use crate::stock::dexel::{DexelGrid, DexelRay, SubSampleLevels, ToolpathCell};
+use crate::stock::dexel::{DexelGrid, DexelRay, LevelPool, ToolpathCell};
 
 /// A contiguous run of rows of a [`DexelGrid`].
 pub(super) struct GridBand<'a> {
@@ -67,7 +67,7 @@ pub(super) struct GridBand<'a> {
     pub(super) toolpath_cells: &'a mut [ToolpathCell],
     /// The sub-sample level pool of this band (G-SIMSCAN F4); `None`
     /// outside a replay.
-    pub(super) toolpath_pool: Option<&'a mut Vec<SubSampleLevels>>,
+    pub(super) toolpath_pool: Option<&'a mut LevelPool>,
 }
 
 impl GridBand<'_> {
@@ -258,11 +258,11 @@ impl DexelGrid {
 /// band when the grid has no record.
 fn band_records<'g>(
     cells: &'g mut [ToolpathCell],
-    pools: &'g mut [Vec<SubSampleLevels>],
+    pools: &'g mut [LevelPool],
     chunk: usize,
     skip: usize,
     take: usize,
-) -> Vec<(&'g mut [ToolpathCell], Option<&'g mut Vec<SubSampleLevels>>)> {
+) -> Vec<(&'g mut [ToolpathCell], Option<&'g mut LevelPool>)> {
     if cells.is_empty() {
         (0..take)
             .map(|_| (<&mut [ToolpathCell]>::default(), None))

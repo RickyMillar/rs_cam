@@ -314,3 +314,61 @@ fn the_playback_stock_and_the_metric_stock_agree() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// G-SIMSCAN F4, the memory of the replay record (2026-12-09). A raster cuts
+/// a patch in passes 1 mm apart with a D6 end mill at a 0.4 mm cell. The
+/// edge of each pass cuts a row of cells in part, and the next pass cuts
+/// them in full. A cell whose 16 levels become equal gives its slot back
+/// (`stock::dexel::LevelPool`), so the pool holds the cells at the edge of
+/// the cut, not each cell that an edge touched. Without the release, about
+/// every cut cell keeps a 64 B slot to the end of the toolpath. The metric
+/// walk releases its whole record when it ends; only the playback stock
+/// keeps one, for the scrub.
+#[test]
+fn the_replay_record_holds_only_the_edge_of_the_cut() {
+    let mut tp = Toolpath::new();
+    tp.rapid_to(P3::new(5.0, 4.0, SAFE_Z));
+    tp.feed_to(P3::new(5.0, 4.0, -1.0), 300.0);
+    for pass in 0..13 {
+        let y = 4.0 + f64::from(pass);
+        let (from, to) = if pass % 2 == 0 {
+            (5.0, 25.0)
+        } else {
+            (25.0, 5.0)
+        };
+        tp.feed_to(P3::new(from, y, -1.0), 1000.0);
+        tp.feed_to(P3::new(to, y, -1.0), 1000.0);
+    }
+    tp.final_retract(SAFE_Z);
+    let flat = FlatEndmill::new(6.0, 25.0);
+
+    let mut playback = block(0.4);
+    simulate(&mut playback, &tp, &flat, Route::Playback);
+    let grid = &playback.z_grid;
+    let cut_cells = (0..grid.rows)
+        .flat_map(|row| (0..grid.cols).map(move |col| (row, col)))
+        .filter(|&(row, col)| grid.top_z_at(row, col).is_some_and(|z| z < -1e-3))
+        .count();
+    let high_water: usize = grid.toolpath_pools.iter().map(|p| p.high_water()).sum();
+    let live: usize = grid.toolpath_pools.iter().map(|p| p.live()).sum();
+    // Measured 2026-12-09 on 2926 cut cells: 319 slots at the peak and 98 at
+    // the end (the outer edges of the patch stay in part cut); without the
+    // release, 669 and 669. The bounds sit between the two.
+    assert!(
+        cut_cells > 2000 && high_water * 7 <= cut_cells && live * 20 <= cut_cells,
+        "{high_water} slots at the peak ({live} at the end) for {cut_cells} cut cells"
+    );
+
+    for route in [
+        Route::MetricAuto,
+        Route::MetricPerStamp,
+        Route::MetricWholePath,
+    ] {
+        let mut metric = block(0.4);
+        simulate(&mut metric, &tp, &flat, route);
+        assert!(
+            metric.z_grid.toolpath_cells.is_empty() && metric.z_grid.toolpath_pools.is_empty(),
+            "{route:?}: the metric walk keeps its replay record"
+        );
+    }
+}

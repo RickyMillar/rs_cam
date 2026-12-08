@@ -434,6 +434,59 @@ impl TriDexelStock {
     /// samples. The memory programme's M8 added a mode that kept no sample;
     /// the operator ruling of 2026-10-02 ("always capture") removed its last
     /// caller, and the mode with it.
+    ///
+    /// G-SIMSCAN F4: the walk starts its own replay record and releases it
+    /// on every exit; no later replay continues a metric walk, so only the
+    /// playback stock keeps a record (for the scrub).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each parameter is a separate input that the callers supply"
+    )]
+    pub fn simulate_toolpath_with_lut_metrics_rapid_checked(
+        &mut self,
+        toolpath: &Toolpath,
+        lut: &RadialProfileLUT,
+        cutter: &dyn MillingCutter,
+        radius: f64,
+        direction: StockCutDirection,
+        toolpath_id: ToolpathId,
+        spindle_rpm: u32,
+        flute_count: u32,
+        rapid_feed_mm_min: f64,
+        sample_step_mm: f64,
+        semantic_trace: Option<&ToolpathSemanticTrace>,
+        span_paths_by_move: &[Vec<SpanId>],
+        transit_moves: &[bool],
+        capture_arc_engagement: bool,
+        cancel: &dyn CancelCheck,
+        checks: Option<&mut WalkChecks<'_>>,
+    ) -> Result<Vec<SimulationCutSample>, Cancelled> {
+        if toolpath.moves.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let result = self.metric_walk(
+            toolpath,
+            lut,
+            cutter,
+            radius,
+            direction,
+            toolpath_id,
+            spindle_rpm,
+            flute_count,
+            rapid_feed_mm_min,
+            sample_step_mm,
+            semantic_trace,
+            span_paths_by_move,
+            transit_moves,
+            capture_arc_engagement,
+            cancel,
+            checks,
+        );
+        self.ensure_grid(direction).end_toolpath();
+        result
+    }
+
+    /// The body of [`Self::simulate_toolpath_with_lut_metrics_rapid_checked`].
     #[expect(
         clippy::indexing_slicing,
         reason = "bounded indexing in algorithmic code"
@@ -442,7 +495,7 @@ impl TriDexelStock {
         clippy::too_many_arguments,
         reason = "each parameter is a separate input that the callers supply"
     )]
-    pub fn simulate_toolpath_with_lut_metrics_rapid_checked(
+    fn metric_walk(
         &mut self,
         toolpath: &Toolpath,
         lut: &RadialProfileLUT,

@@ -19,7 +19,7 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry point:
   positive `origin_z` puts the retract plane INSIDE the stock.
 - The simulation cell must be much smaller than the tool tip radius; `limits::resolution` states each measure the cell cannot resolve (width `w / (4 sqrt 2)`, depth `h(c / sqrt 2) <= c`).
 - The metric route and the playback route must agree on the stamped volume (Playback = `MetricAuto` bit for bit). They share `band_batch.rs` and differ only in what they record.
-- G-SIMSCAN F4 (2026-12-08): every cut site calls `stamping::cut_cell` with the stamp's 16-bit sub-sample mask; in a replay each sub-sample keeps its lowest cut (`stock::dexel::union_cut_height_above`; levels only for partly cut cells, one pool per band) and the cell is their area mean: order-free, idempotent, the union. Never blend again per stamp.
+- G-SIMSCAN F4 (2026-12-08): every cut site calls `stamping::cut_cell` with the stamp's 16-bit sub-sample mask; in a replay each sub-sample keeps its lowest cut (`stock::dexel::union_cut_height_above`; levels only for partly cut cells, one `LevelPool` per band; a cell whose 16 levels are equal gives its slot back, so the pool holds the edge of the cut) and the cell is their area mean: order-free, idempotent, the union. Never blend again per stamp. The metric walk releases its record when it ends; only the playback stock keeps one (the scrub).
 - Production stamps the Z grid only; the side grids are test-reachable. Keep
   them: a global stock that shows every face needs them (STK-13).
 - One axis permutation table, `DexelAxis::decompose` (STK-02), and one

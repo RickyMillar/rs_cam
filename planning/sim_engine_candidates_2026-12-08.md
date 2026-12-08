@@ -54,9 +54,21 @@ machines without a GPU).
 ## Open item from the F4 fix
 
 The replay record is not in the memory estimate
-(`budget/estimate.rs`, `SimulationEstimate`): 8 B per cell, plus 64 B for
-each partly cut cell, for each grid that replays. Up to two records can
-exist at once (the playback stock keeps its record for the scrub; the
-metric stock has its own). A worst-case term changes when the preflight
-refuses a job and moves the `memory_budget_core_b1_b2_b3` pins, so it is
-an operator decision for the campaign.
+(`budget/estimate.rs`, `SimulationEstimate`).
+
+2026-12-09: two exact changes made the record smaller (no ray bit moves;
+sentry `the_replay_record_holds_only_the_edge_of_the_cut`):
+
+- A cell whose 16 levels become equal gives its slot back
+  (`stock::dexel::LevelPool`), so the pool holds only the cells at the edge
+  of the cut. On the sentry raster (2926 cut cells): 319 slots at the peak
+  and 98 at the end, against 669 and 669 before.
+- The metric walk releases its record when it ends. Only the playback stock
+  keeps one (for the scrub).
+
+What is left: 8 B per cell for the one record that the playback stock keeps
+(128 MB at the 16 M cell cap), plus 64 B for each cell at the edge of the
+cut. A term for it changes when the preflight refuses a job and moves the
+`memory_budget_core_b1_b2_b3` pins, so it is an operator decision for the
+campaign. The 8 B per cell can go too: a sparse record per band, made only
+when a stamp reaches the band.
