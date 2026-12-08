@@ -476,14 +476,27 @@ meets the analytic envelope).
     good code." Lead reading: the fix is approved; a pin that moves because the old stamp was
     wrong is re-blessed with the fix, and the lead reports each moved pin; every other
     re-bless still asks.
-  - ORDER: (1) IN PROGRESS: the accuracy scan of the stamping, agent `phase-a-layer`,
-    measurement only (arcs, tool shapes, plunges, cell size, cut directions, seams, volume
-    conservation, playback against metric stock); report `<scratchpad>/sim_scan_report.md`,
-    instruments in `tests/the_simulation_meets_the_swept_volume_g_simscan.rs`. (2) The fix,
-    ONE shared per-cell rule in `dexel_stock/`, after B2b is committed (B2b needs G-OPGOLDEN
-    unmoved to prove "off = no change"). (3) The re-bless of the pins that the fix moves,
-    FM1 included, once.
-  - SPLIT (proposed to the operator 2026-12-08): the fix can go to a second session.
+  - ORDER: (1) DONE: the accuracy scan of the stamping (agent `phase-a-layer`, measurement
+    only). Report: `~/.cache/rs_cam_mt/sim_scan_report.md`; instruments (9, ignored) in
+    `tests/the_simulation_meets_the_swept_volume_g_simscan.rs`. (2) The fix, ONE shared
+    per-cell rule in `dexel_stock/`, after B2b is committed (B2b needs G-OPGOLDEN unmoved to
+    prove "off = no change"). B2b IS NOT COMMITTED YET (2026-12-08 13:40); this line changes
+    when it is. (3) The re-bless of the pins that the fix moves, FM1 included, once.
+  - SCAN RESULT (agent report; the lead confirmed the slope part, and runs cases 4 and 9):
+    two families. (A) the `t_center` rule: F1 a near-vertical move (XY 0.02 mm, 2 mm down)
+    leaves the full 2 mm, 50 % of the hole volume (the degenerate test `seg_len_sq < 1e-20`,
+    `stamping.rs:1956`, takes only an exact plunge); F2 the slope error in every tool shape
+    (one 22 mm flat ramp removes 11 % less volume than `PerStamp`); F3 the end of a path
+    (0.10 mm with 0.2 mm moves). (B) rim compounding in `ray_blend_above` (`prod(1 - f_i)`
+    after repeated partial stamps): F4 a flat slot cut in 0.2 mm moves overcuts each wall by
+    0.185 mm at the wanaka cell (0.4 mm), 0 as one move; F5 the playback stock and the
+    metric stock (`prior_stocks`) differ at 170 of 40 401 cells, by up to 2.6 mm, after two
+    ops on the relief. CLEAN: FromBottom, band and tile seams, level cuts of five tool
+    shapes, arc chords (0.006 mm), volume conservation (0.000 %). Proposed design: the
+    per-cell minimum along the segment, and an order-free blend against the cell top at the
+    start of the toolpath. OPEN in that design: `max f` against the union when two passes of
+    one toolpath each cover a part of a cell (not measured).
+  - SPLIT (operator, 2026-12-08: done): the fix is with a second session (`rs-cam-a4`).
     That session owns `crates/rs_cam_core/src/dexel_stock/`, the stamp pins, the rest rows of
     G-OPGOLDEN and FM1. This session keeps `compute/`, `session/`, `finish/`, `rs_cam_viz`,
     `rs_cam_cli`, `rs_cam_mcp` and this folder. Sync points: (a) no product edit in
