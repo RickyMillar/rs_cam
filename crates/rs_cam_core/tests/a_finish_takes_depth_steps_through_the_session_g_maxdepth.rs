@@ -26,8 +26,9 @@
 //!   their links, and the last of them is a retract. On thin stock the two
 //!   toolpaths are equal.
 //! - S-RULE: before each fed chain of the toolpath, on the stock at that
-//!   time, the layer over the cutter surface is at most `d` (plus the
-//!   tolerances); the finish alone reads more (the control).
+//!   time, the layer over the cutter surface is at most `d + eps` (the
+//!   level epsilon; the swept stamp needs no slope allowance since
+//!   G-SWEPTSLOPE); the finish alone reads more (the control).
 //! - S-GATE: the vendor depth finding with the option Off and Auto (numbers
 //!   printed; the assertion is what is true).
 //! - S-WALK: exactly the nine finishing rows take the option; on a tenth row
@@ -553,26 +554,6 @@ fn chain_layer(
     worst
 }
 
-/// The slope allowance of the swept stamp of the product simulation
-/// (G-SWEPTSLOPE, commit 92553bd5d): a move at slope angle `theta` leaves up
-/// to `r (sec theta - 1)` for a round tip of radius `r`. The largest over the
-/// fed cut moves of `moves`.
-fn slope_allowance(moves: &[Move], r_tip: f64) -> f64 {
-    moves
-        .windows(2)
-        .filter(|w| is_cut(&w[1]))
-        .map(|w| {
-            let d = w[1].target - w[0].target;
-            let run = d.x.hypot(d.y);
-            if run <= 0.0 {
-                return 0.0;
-            }
-            let sec = (1.0 + (d.z / run).powi(2)).sqrt();
-            r_tip * (sec - 1.0)
-        })
-        .fold(0.0, f64::max)
-}
-
 #[test]
 fn s_rule_no_chain_meets_more_than_d_and_the_finish_alone_does() {
     let (off, mut session) = off_then_on(THICK_MM, serde_json::json!(D_MM));
@@ -590,7 +571,6 @@ fn s_rule_no_chain_meets_more_than_d_and_the_finish_alone_does() {
     let tool = rs_cam_core::compute::cutter::build_cutter(&wanaka_tool()).expect("the tool builds");
     let table = lut(&tool);
     let eps = level_epsilon_mm(&prior);
-    let slope = slope_allowance(&on, TIP_MM / 2.0);
 
     // The control: the finish alone, on the stock before the op.
     let control = chains(&off)
@@ -622,13 +602,13 @@ fn s_rule_no_chain_meets_more_than_d_and_the_finish_alone_does() {
         }
     }
     eprintln!(
-        "S-RULE: control {control:.4} mm, worst {worst:.6} mm at chain move {} {:?}, eps {eps:.2e}, slope {slope:.2e}, chains {}",
+        "S-RULE: control {control:.4} mm, worst {worst:.6} mm at chain move {} {:?}, eps {eps:.2e}, chains {}",
         worst_at.0,
         worst_at.1,
         chains(&on).len()
     );
     assert!(
-        worst <= D_MM + eps + slope,
+        worst <= D_MM + eps,
         "a chain meets {worst} mm > d = {D_MM} mm at move {} {:?}",
         worst_at.0,
         worst_at.1

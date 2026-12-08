@@ -22,23 +22,20 @@
 //!   of the checks of level `k`. The stamps are a subset of the true swept
 //!   volume, so this cut leaves at least the material that the machine
 //!   leaves.
-//! - `Swept`: the simulation (`simulate_toolpath`). Its swept stamp cuts a
-//!   cell at the tip depth of the point of the move that is nearest to the
-//!   cell in XY, not at the lowest cutter surface over the cell. On a slope
-//!   that leaves more than the true swept volume. [`swept_excess_bound`]
-//!   gives the bound.
+//! - `Swept`: the simulation (`simulate_toolpath`). Since G-SWEPTSLOPE
+//!   (e038bb5d2) its stamp cuts the swept envelope of each move
+//!   (`stamping::SegmentSurface`), so a slope needs no allowance.
 //!
 //! The claims:
 //!
 //! - P-SAME: `LayerProbe::layer_mm` (pruned) gives the same bits as
 //!   `TriDexelStock::standing_layer_mm` (unpruned).
 //! - S-SLOPE: on slopes of 0.25, 0.577 and 1.0 (14, 30 and 45 deg), for a
-//!   ball of 3 mm and the R1 tapered ball: the `Points` cut meets at most
-//!   `d + eps` at each kernel sample point and at each run start, and at
-//!   most `d + eps + G` at the lattice points between two samples (`G` =
-//!   `depth_steps::between_sample_gap_mm`, the chord gap of the tool
-//!   profile over one sample spacing); the `Swept` cut at most
-//!   `d + r (sec theta - 1) + eps`. Slope 1.0 goes under the stock bottom,
+//!   ball of 3 mm and the R1 tapered ball: the `Points` cut and the `Swept`
+//!   cut each meet at most `d + eps` at each kernel sample point and at
+//!   each run start, and at most `d + eps + G` at the lattice points between
+//!   two samples (`G` = `depth_steps::between_sample_gap_mm`, the chord gap
+//!   of the tool profile over one sample spacing). Slope 1.0 goes under the stock bottom,
 //!   the case that needs the ray TOP in the query (a material length reads
 //!   at most 12 mm there, under a top that is 20 mm higher).
 //! - S-RELIEF: on the relief with the R1 tapered ball, the `Points` cut
@@ -219,54 +216,6 @@ fn slope_finish(slope: f64) -> Toolpath {
     tp
 }
 
-// ── The swept-stamp bound ───────────────────────────────────────────────
-
-/// The bound of the swept stamp's excess on a move of slope `slope` (dZ per
-/// mm of XY), for a tip sphere of radius `r_tip`: `r (sec theta - 1)`.
-///
-/// Derivation. Take a cell `c`, a point `p` of the move at XY distance
-/// `rho_p` from `c`, and the point `p*` of the move nearest to `c` in XY,
-/// at distance `rho*` and at XY distance `s` from `p` along the move
-/// (`rho_p^2 = rho*^2 + s^2`). The swept stamp cuts `c` down to
-/// `z(p*) + h(rho*)`; the point stamp at `p` cuts it down to
-/// `z(p) + h(rho_p)`. The first is higher by at most
-/// `g s - (h(sqrt(rho*^2 + s^2)) - h(rho*))`, `g = tan theta`. On a sphere
-/// `phi(u) = h(sqrt u)` is convex with `phi(0) = 0`, so
-/// `phi(rho*^2 + s^2) - phi(rho*^2) >= phi(s^2)`, and the excess is at most
-/// `max_s (g s - h(s))`. With `s = r sin a`, `h = r (1 - cos a)`; the
-/// maximum is at `a = theta`, and its value is `r (sec theta - 1)`.
-///
-/// The tapered ball is a sphere up to its tangent radius and a cone outside
-/// it, so `phi` is not convex everywhere. [`numeric_excess`] evaluates the
-/// same maximum on the real profile; S-SLOPE asserts that it is under this
-/// bound at each slope of the fixture.
-fn swept_excess_bound(r_tip: f64, slope: f64) -> f64 {
-    r_tip * (slope.hypot(1.0) - 1.0)
-}
-
-/// `max over rho*, s of g s - (h(sqrt(rho*^2 + s^2)) - h(rho*))` on a grid
-/// of 0.005 mm over the radius of the cutter.
-fn numeric_excess(cutter: &dyn MillingCutter, slope: f64) -> f64 {
-    let r = cutter.radius();
-    let step = 0.005;
-    let n = (r / step) as usize;
-    let mut best = 0.0_f64;
-    for i in 0..=n {
-        let a = i as f64 * step;
-        let Some(ha) = cutter.height_at_radius(a) else {
-            continue;
-        };
-        for j in 0..=n {
-            let s = j as f64 * step;
-            let Some(hb) = cutter.height_at_radius(a.hypot(s)) else {
-                break;
-            };
-            best = best.max(slope * s - (hb - ha));
-        }
-    }
-    best
-}
-
 // ── The rule check ──────────────────────────────────────────────────────
 
 /// The lattice size of a finish move of length `len`: four points per
@@ -363,10 +312,6 @@ impl Worst {
             self.at = Some((p, level));
         }
     }
-
-    fn worst(&self) -> f64 {
-        self.at_sample.max(self.between)
-    }
 }
 
 fn rule_check(
@@ -438,49 +383,53 @@ fn rule_check(
 fn instrument_rule_on_slope_and_relief() {
     let taper = tapered_ball();
     let ball = BallEndmill::new(3.0, 20.0);
-    for slope in [0.25_f64, 0.577, 1.0] {
-        for (name, tool, r_tip) in [
-            ("ball 3", &ball as &dyn MillingCutter, 1.5),
-            ("tapered R1", &taper, 1.0),
-        ] {
-            let prior = block(0.1);
-            let finish = slope_finish(slope);
-            let p = plan(&finish, &prior, tool);
-            eprintln!(
-                "slope {slope} {name}: highest {} runs {} fed {:.1} bound {:.4} numeric {:.4}",
-                p.report.highest_level,
-                p.report.runs,
-                p.report.fed_length_mm,
-                swept_excess_bound(r_tip, slope),
-                numeric_excess(tool, slope)
-            );
-            for cut in [Cut::Swept, Cut::Points] {
-                let w = rule_check(&prior, &finish, &p, tool, cut);
-                eprintln!("    {cut:?}: {w:?}");
+    for cell in [SENTRY_CELL, 0.1] {
+        for slope in [0.25_f64, 0.577, 1.0] {
+            for (name, tool) in [
+                ("ball 3", &ball as &dyn MillingCutter),
+                ("tapered R1", &taper),
+            ] {
+                let prior = block(cell);
+                let finish = slope_finish(slope);
+                let p = plan(&finish, &prior, tool);
+                eprintln!(
+                    "cell {cell} slope {slope} {name}: highest {} runs {} fed {:.1} eps {:.2e} G {:.4}",
+                    p.report.highest_level,
+                    p.report.runs,
+                    p.report.fed_length_mm,
+                    level_epsilon_mm(&prior),
+                    between_gap(tool, cell)
+                );
+                for cut in [Cut::Swept, Cut::Points] {
+                    let w = rule_check(&prior, &finish, &p, tool, cut);
+                    eprintln!("    {cut:?}: {w:?}");
+                }
             }
         }
-    }
-    let t0 = std::time::Instant::now();
-    let r = relief(0.1);
-    eprintln!(
-        "relief built in {:.1} s, {} finish moves",
-        t0.elapsed().as_secs_f64(),
-        fed_moves(&r.finish).len()
-    );
-    let t0 = std::time::Instant::now();
-    let p = plan(&r.finish, &r.prior, &taper);
-    eprintln!(
-        "relief plan in {:.1} s: {:?}",
-        t0.elapsed().as_secs_f64(),
-        p.report
-    );
-    for cut in [Cut::Swept, Cut::Points] {
         let t0 = std::time::Instant::now();
-        let w = rule_check(&r.prior, &r.finish, &p, &taper, cut);
+        let r = relief(cell);
         eprintln!(
-            "relief {cut:?} ({:.1} s): {w:?}",
-            t0.elapsed().as_secs_f64()
+            "cell {cell} relief built in {:.1} s, {} finish moves",
+            t0.elapsed().as_secs_f64(),
+            fed_moves(&r.finish).len()
         );
+        let t0 = std::time::Instant::now();
+        let p = plan(&r.finish, &r.prior, &taper);
+        eprintln!(
+            "relief plan in {:.1} s: eps {:.2e} G {:.4} {:?}",
+            t0.elapsed().as_secs_f64(),
+            level_epsilon_mm(&r.prior),
+            between_gap(&taper, cell),
+            p.report
+        );
+        for cut in [Cut::Swept, Cut::Points] {
+            let t0 = std::time::Instant::now();
+            let w = rule_check(&r.prior, &r.finish, &p, &taper, cut);
+            eprintln!(
+                "relief {cut:?} ({:.1} s): {w:?}",
+                t0.elapsed().as_secs_f64()
+            );
+        }
     }
 }
 
@@ -724,9 +673,9 @@ fn s_slope_the_rule_holds_on_a_slope() {
     let taper = tapered_ball();
     let ball = BallEndmill::new(3.0, 20.0);
     for slope in [0.25_f64, 0.577, 1.0] {
-        for (name, tool, r_tip) in [
-            ("ball 3", &ball as &dyn MillingCutter, 1.5),
-            ("tapered R1", &taper, 1.0),
+        for (name, tool) in [
+            ("ball 3", &ball as &dyn MillingCutter),
+            ("tapered R1", &taper),
         ] {
             let prior = block(SENTRY_CELL);
             let eps = level_epsilon_mm(&prior);
@@ -736,23 +685,14 @@ fn s_slope_the_rule_holds_on_a_slope() {
                 p.report.highest_level >= 1,
                 "{name} slope {slope}: no extra cut"
             );
-            let bound = swept_excess_bound(r_tip, slope);
-            let numeric = numeric_excess(tool, slope);
-            assert!(
-                numeric <= bound + 1e-3,
-                "{name} slope {slope}: the profile gives {numeric} over the bound {bound}"
-            );
             let gap = between_gap(tool, SENTRY_CELL);
-            let w = rule_check(&prior, &finish, &p, tool, Cut::Points);
-            assert!(
-                w.at_sample <= eps && w.between <= eps + gap && w.entry <= D_MM + eps,
-                "{name} slope {slope}, point stamps (G {gap}): {w:?}"
-            );
-            let w = rule_check(&prior, &finish, &p, tool, Cut::Swept);
-            assert!(
-                w.worst() <= bound + eps && w.entry <= D_MM + bound + eps,
-                "{name} slope {slope}, swept stamps (bound {bound}): {w:?}"
-            );
+            for cut in [Cut::Points, Cut::Swept] {
+                let w = rule_check(&prior, &finish, &p, tool, cut);
+                assert!(
+                    w.at_sample <= eps && w.between <= eps + gap && w.entry <= D_MM + eps,
+                    "{name} slope {slope}, {cut:?} (G {gap}): {w:?}"
+                );
+            }
         }
     }
 }
