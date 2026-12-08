@@ -828,8 +828,29 @@ OVERLAP BAND, IN WORK: agent `seam-step` writes an ignored instrument: for each 
 0.25, 0.5, 1.0, 2.0 mm) the machined area and the height step at the seam (the residual of
 the coarser tool on the outer boundary of the fine territory), on both reliefs. Report
 `~/.cache/rs_cam_mt/seam_step_report.md`. No product change, no default change.
-NEXT: (1) the cause of the contact height over the vendor row (R0.5 on rivmap100, R1 on
-wanaka): inspect the peak samples. (2) The three-tier proof job on wanaka (R3.175 > R1 >
+OPERATOR RULING 2026-12-09, second ("soudns like its worth looking at 4, the links. the vendor
+row stuff we can leave for another session. you can free ram if you want! overlap band. thats
+just tuning in-the-app right? im more focused on the code right now. happy for default to be
+based on tool size or simmilar to make that a smaller overlap"):
+  - LINKS OF THE EXTRA CUTS: GO (speed work, now in scope). IN WORK: agent `extra-cut-order`,
+    task 4: (c) the hop cap of the extra cuts comes from the hookup of the op's own finish
+    links, and the kinematics test decides link or retract; (d) the links read the live stock
+    of the op if `LinkStockRead::LiveChain` is valid there; (e) the link report goes to the
+    log. Design first; report `~/.cache/rs_cam_mt/extra_cut_links_report.md`.
+  - VENDOR DEPTH FINDING ON THE FINE TIERS: DEFERRED to another session (the open point of
+    the three-tier proof above holds the numbers and the two choices).
+  - RAM: the old evidence moved from `/tmp` to `~/.cache/rs_cam_mt/scratch_ce846d39_mt`;
+    one rebuildable cargo cache of another project's session removed
+    (`/tmp/claude-1001/s/640759471866/scratchpad/target-host`, 4.9 GB). 25 GB available after.
+  - OVERLAP BAND: the operator accepts a DEFAULT from the tool size that makes the band
+    smaller. Lead plan: read the seam instrument on both reliefs, then propose the rule (first
+    candidate: the tip radius of the finer tool), with a sentry, through the one planner door.
+MACHINE HAZARD FOUND 2026-12-09: the operator's global hook `~/.claude/hooks/pre-compact.sh`
+(lines 55 to 63) runs a bare `cargo test --no-run` at each context compaction in a Rust
+project. In this repo that is a workspace-wide build outside the cargo lane (91 `rustc`
+processes seen; free memory fell 7 GB in one minute; the disk loses space at each run). The
+lead stopped that one process with SIGTERM and told the operator. The hook is NOT changed.
+NEXT: (1) the links of the extra cuts (task 4, in work). (2) The three-tier proof job on wanaka (R3.175 > R1 >
 R0.5; rivmap100 is done at f4e7ee7c9, measure it again at 6df9289ec); measure phase 0b again on the fixed simulation. (3) The
 seam at a smaller overlap band, on both reliefs. (4) Speed work in this order: the lifted
 link for a hop over the cap (c), the entry of an extra cut (d).
@@ -954,7 +975,8 @@ regions are fast but the generic rest regions are not complete.
 
 ## 6. How to reproduce
 
-S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-d5dd5295a423/scratchpad/mt`
+S = `~/.cache/rs_cam_mt/scratch_ce846d39_mt` (moved on 2026-12-09 from the RAM scratchpad
+`/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-d5dd5295a423/scratchpad/mt`; 1 283 files)
 (the scratchpad can be wiped by a reboot; rebuild what you need).
 
 - Build: `scripts/cargo_lane.sh build --release -p rs_cam_cli`; copy the binary out of
