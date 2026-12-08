@@ -753,6 +753,34 @@ emitted, the rapid share by difference from the a500 time):
   zigzag serves the coarse tier (estimate: 8 to 9 min). The R1 tier has many small places
   about 10 mm apart: its levers are (c) a lifted link in place of the retract and (d) the
   entry (1 094 plunges of about 1 mm at 240 mm/min). (c) and (d) are speed work, NOT STARTED.
+THREE-TIER PROOF, FIRST RELIEF (2026-12-09, rivmap100, R2 > R1 > R0.5, GUI built from
+f4e7ee7c9, `plan_multitool_finishing` with default dials and `"suggest"` feeds, Unified Finish
+tiers, cell 0.1 mm: the R0.5 tier refuses a coarser cell. Evidence in
+`~/.cache/rs_cam_mt/three_tier_riv/`: `sim_off_f4e7ee7c9.json`, `sim_radius_f4e7ee7c9.json`,
+`sim_table.py`, `three_tier_radius_sim.png`, `tier2_r05_radius_paths.png`, the project
+`rivmap100_three_tier_radius.toml`):
+
+  | | Off | max depth = tip radius |
+  |---|---|---|
+  | R2: thickest bite / contact height (mm) | 2.39 / 3.93 | 1.99 / 3.81 (vendor row 4.00) |
+  | R1: thickest bite / contact height (mm) | 1.18 / 1.82 | 1.00 / 1.82 (vendor row 2.00) |
+  | R0.5: thickest bite / contact height (mm) | 1.08 / 1.68 | 0.50 / 1.83 (vendor row 1.00: EXCEEDS) |
+  | extra cuts: runs / areas / levels / fed mm | none | R2 831 / 15 / 1 / 1 564; R1 67 / 12 / 1 / 55; R0.5 362 / 21 / 4 / 428 |
+  | rapid mm, R2 / R1 / R0.5 | 446 / 606 / 1 280 | 2 853 / 1 223 / 2 415 |
+  | untouched / truncated (mm2), each tier | 0 / 0 | 0 / 0 |
+  | simulated time of the job | 8 464 s | 9 076 s (+10 min 12 s) |
+
+  THE LAYER RULE HOLDS ON EACH TIER: no tier meets a layer over its tip radius. OPEN, FOR
+  THE OPERATOR: the R0.5 tier keeps the critical finding `load.vendor_depth.exceeds` with
+  the rule on and off. The contact height is 1.83 mm against the 1.00 mm of the vendor row
+  (move 2388, an extra cut: depth 1.83 mm, width 0.54 mm). Cause (lead reading, not yet
+  proved by a test): an extra cut is the finish point lifted along Z; on a steep wall a
+  lift of `d` moves the cutter surface only `d / tan(slope)` to the side, so the taper flank
+  touches a thin layer over the full height of the wall. The loads are low at that sample
+  (deflection 10 of 200 um, power 0.01 kW). The layer reading alone does not clear this
+  finding. Choices: (i) accept the flank contact where the width of cut is small, and make
+  the vendor depth finding read the width too; (ii) clear a steep wall by Z levels or by a
+  normal offset before the R0.5 finish. Not decided.
 NEXT: (1) the zigzag change (in work), then measure both reliefs again. (2) The three-tier
 proof job: rivmap100 (R2 > R1 > R0.5, in work, cell 0.1 mm because the R0.5 tier needs it)
 and wanaka (R3.175 > R1 > R0.5); measure phase 0b again on the fixed simulation. (3) The
