@@ -791,6 +791,13 @@ tiers, cell 0.1 mm: the R0.5 tier refuses a coarser cell. Evidence in
   | untouched / truncated (mm2), each tier | 0 / 0 | 0 / 0 |
   | simulated time of the job | 8 464 s | 9 076 s (+10 min 12 s) |
 
+  AT 6df9289ec (zigzag; `sim_radius_6df9289ec.json`): 9 027 s (+9 min 23 s over Off); the
+  bites stay 1.99 / 1.00 / 0.50 mm; untouched and truncated 0; R2 rapid 2 853 -> 2 484 mm.
+  The gain is small here: the raster rows of Unified Finish were zigzag before.
+  THE R0.5 TIER CUTS AIR FOR 87 % OF ITS TIME (`get_cut_trace`, toolpath 12: 2 739 s total,
+  air 2 396 s, removed volume 275 mm3; its extra cuts are 155 s of that). It owns 829 mm2
+  and machines 3 930 mm2 (the 2.0 mm overlap band). This is the largest time cost of the
+  three-tier job and the overlap-band question (3) decides it.
   THE LAYER RULE HOLDS ON EACH TIER: no tier meets a layer over its tip radius. OPEN, FOR
   THE OPERATOR: the R0.5 tier keeps the critical finding `load.vendor_depth.exceeds` with
   the rule on and off. The contact height is 1.83 mm against the 1.00 mm of the vendor row
