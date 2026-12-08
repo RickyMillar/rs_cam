@@ -31,6 +31,8 @@ impl ProjectSession {
             // Enforce the per-operation dressup invariant so incompatible
             // combinations can't be introduced via this API.
             dressups.normalize_for_op(tc.operation.op_type());
+            // G-MAXDEPTH (B2b): the domain door of the dressup values.
+            crate::compute::domain::validate_dressups(&tc.name, &dressups)?;
             tc.dressups = dressups;
             let enabled = tc.enabled;
             session.invalidate_result_chain(index, enabled);
@@ -148,6 +150,8 @@ impl ProjectSession {
             .map_err(|e| SessionError::InvalidParam(format!("dressup patch: {e}")))?;
         // Enforce the per-operation dressup invariant on every patch.
         new_cfg.normalize_for_op(tc.operation.op_type());
+        // G-MAXDEPTH (B2b): the domain door of the dressup values.
+        crate::compute::domain::validate_dressups(&tc.name, &new_cfg)?;
         tc.dressups = new_cfg;
         let enabled = tc.enabled;
         self.invalidate_result_chain(index, enabled);

@@ -303,6 +303,11 @@ pub struct GenerationFindings {
     /// = the planner dropped nothing (or the op is not a 3D Rough). See
     /// [`crate::compute::toolpath_stats::RoughLeftStockFinding`].
     pub rough_left_stock: Option<crate::compute::toolpath_stats::RoughLeftStockFinding>,
+    /// G-MAXDEPTH (B2b): what the max depth stage of the session did. `None`
+    /// = the option is off. Written after the session stages, through
+    /// `&mut GenerationFindings`, as [`Self::boundary_clip_dropped`]. See
+    /// [`crate::compute::toolpath_stats::MaxDepthStepsFinding`].
+    pub max_depth_steps: Option<crate::compute::toolpath_stats::MaxDepthStepsFinding>,
     /// UX-7b (SAFETY): the model gouge guard on the emitted moves. `None` =
     /// not measured. Written after the session stages (the moves the
     /// machine runs), so through `&mut GenerationFindings`, as

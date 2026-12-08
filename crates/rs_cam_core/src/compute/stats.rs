@@ -114,6 +114,8 @@ pub fn compute_stats_with_spans(tp: &Toolpath, spans: Option<&[Span]>) -> Toolpa
         rest_levels: None,
         // P37: same rule. A region the planner did not plan leaves no move.
         rough_left_stock: None,
+        // G-MAXDEPTH: a session-stage decision, not in the move list.
+        max_depth_steps: None,
         // UX-7b: same rule. The guard needs the model mesh, which a move
         // list does not carry.
         model_gouge: None,
@@ -235,6 +237,7 @@ pub fn stats_with_findings(
         monotone_cells: _,
         rest_levels: _,
         rough_left_stock: _,
+        max_depth_steps: _,
         model_gouge: _,
         non_centre_cutting_plunge: _,
         buried_face: _,
@@ -272,6 +275,7 @@ pub fn stats_with_findings(
         monotone_cells,
         rest_levels,
         rough_left_stock,
+        max_depth_steps,
         model_gouge,
         non_centre_cutting_plunge,
         buried_face,
@@ -310,6 +314,7 @@ pub fn stats_with_findings(
         monotone_cells,
         rest_levels,
         rough_left_stock,
+        max_depth_steps,
         model_gouge,
         non_centre_cutting_plunge,
         buried_face,

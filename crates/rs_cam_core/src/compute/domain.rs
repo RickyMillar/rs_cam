@@ -367,6 +367,17 @@ pub enum DomainRefusal {
         /// The refusal.
         refusal: crate::machine::head::HeadRefusal,
     },
+    /// A dressup value of the toolpath `toolpath` (G-MAXDEPTH B2b).
+    Dressup {
+        /// The toolpath name.
+        toolpath: String,
+        /// The dressup field (`DressupConfig::FIELD_DEFS` name).
+        field: &'static str,
+        /// The value.
+        value: f64,
+        /// The domain, in words.
+        domain: &'static str,
+    },
 }
 
 impl std::fmt::Display for DomainRefusal {
@@ -382,6 +393,15 @@ impl std::fmt::Display for DomainRefusal {
             Self::Shoe { toolpath, refusal } => {
                 write!(f, "Toolpath '{toolpath}' shoe refused: {refusal}")
             }
+            Self::Dressup {
+                toolpath,
+                field,
+                value,
+                domain,
+            } => write!(
+                f,
+                "Toolpath '{toolpath}' refused: dressup {field} = {value} is outside its domain ({domain})"
+            ),
         }
     }
 }
@@ -410,16 +430,40 @@ pub fn validate_toolpath_operation(
     })
 }
 
-/// The domain check of a whole toolpath config: its operation
-/// ([`validate_operation`]) and its shoe setting
-/// ([`crate::machine::head::ShoeSetting::validate`]). `AddToolpath` and the
-/// project loader call it.
+/// The domain check of the dressup values of the toolpath `toolpath`
+/// (G-MAXDEPTH B2b): a stated `max_depth_of_cut` is finite and positive.
+/// [`validate_toolpath`] and the two dressup setters call it.
 ///
 /// # Errors
 ///
-/// [`DomainRefusal::Operation`] or [`DomainRefusal::Shoe`].
+/// [`DomainRefusal::Dressup`].
+pub fn validate_dressups(
+    toolpath: &str,
+    dressups: &crate::compute::config::DressupConfig,
+) -> Result<(), DomainRefusal> {
+    match dressups.max_depth_of_cut.out_of_domain() {
+        Some(value) => Err(DomainRefusal::Dressup {
+            toolpath: toolpath.to_owned(),
+            field: "max_depth_of_cut",
+            value,
+            domain: "a finite number of mm over 0, \"auto\" or \"off\"",
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The domain check of a whole toolpath config: its operation
+/// ([`validate_operation`]), its dressup values ([`validate_dressups`]) and
+/// its shoe setting ([`crate::machine::head::ShoeSetting::validate`]).
+/// `AddToolpath` and the project loader call it.
+///
+/// # Errors
+///
+/// [`DomainRefusal::Operation`], [`DomainRefusal::Dressup`] or
+/// [`DomainRefusal::Shoe`].
 pub fn validate_toolpath(config: &crate::session::ToolpathConfig) -> Result<(), DomainRefusal> {
     validate_toolpath_operation(&config.name, &config.operation)?;
+    validate_dressups(&config.name, &config.dressups)?;
     config
         .shoe
         .validate()

@@ -67,6 +67,9 @@ use rs_cam_core::toolpath::{MoveIntent, MoveType, Toolpath, raster_toolpath_from
 const SAFE_Z: f64 = 20.0;
 /// The max depth `d`, mm.
 const D_MM: f64 = 0.5;
+/// The stock cell of the sentries, mm. The instruments use 0.1 mm; the
+/// sentries use 0.2 mm to keep the debug run under about 45 s (B2b).
+const SENTRY_CELL: f64 = 0.2;
 
 fn lut(cutter: &dyn MillingCutter) -> RadialProfileLUT {
     rs_cam_core::tool::body::cut_table(cutter, LUT_SAMPLES)
@@ -668,7 +671,7 @@ fn s_slope_the_rule_holds_on_a_slope() {
             ("ball 3", &ball as &dyn MillingCutter, 1.5),
             ("tapered R1", &taper, 1.0),
         ] {
-            let prior = block(0.1);
+            let prior = block(SENTRY_CELL);
             let eps = level_epsilon_mm(&prior);
             let finish = slope_finish(slope);
             let p = plan(&finish, &prior, tool);
@@ -699,7 +702,7 @@ fn s_slope_the_rule_holds_on_a_slope() {
 /// S-RELIEF: see the module docs. The lifted run ends stay on the finish.
 #[test]
 fn s_relief_the_rule_holds_on_a_real_relief() {
-    let r = relief(0.1);
+    let r = relief(SENTRY_CELL);
     let taper = tapered_ball();
     let eps = level_epsilon_mm(&r.prior);
     let p = plan(&r.finish, &r.prior, &taper);

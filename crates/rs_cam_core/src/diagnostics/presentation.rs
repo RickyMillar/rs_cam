@@ -253,6 +253,26 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         "Depth within the vendor row depth",
     ),
     (
+        ids::LOAD_MAX_DEPTH_STEPS,
+        NOTE,
+        "Max depth of cut: extra cuts before the finish",
+    ),
+    (
+        ids::LOAD_MAX_DEPTH_NO_PRIOR_STOCK,
+        OP,
+        "Max depth of cut needs the remaining stock",
+    ),
+    (
+        ids::LOAD_MAX_DEPTH_NO_VENDOR_DEPTH,
+        OP,
+        "Max depth Auto: no vendor depth for this tool",
+    ),
+    (
+        ids::LOAD_MAX_DEPTH_NOT_TAKEN,
+        OP,
+        "Max depth of cut does not apply to this op",
+    ),
+    (
         ids::LOAD_MATERIAL_NOT_JUDGED,
         NOTE,
         "Cuts in added material not checked",

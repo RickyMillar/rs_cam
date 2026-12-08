@@ -40,9 +40,10 @@ use rs_cam_core::compute::tool_config::NonCentreCuttingRefusal;
 use rs_cam_core::compute::toolpath_stats::{
     BandHeightClip, BoundaryClipDroppedFinding, BuriedCurveFinding, ClaimsReferenceFinding,
     ClippedBandFinding, DerivedStepoverFinding, DroppedBandFinding, HeightClip,
-    InertClaimsDialFinding, MeasuredBands, RestLevelsFallback, RestLevelsFinding,
-    RoughLeftStockFinding, SelectionNoteFinding, TabNote, TabPlacementFinding, TipFloatFinding,
-    ToolpathStats, WaterlineLadderFinding, ZeroRemovalFinding,
+    InertClaimsDialFinding, MaxDepthSource, MaxDepthStepsFinding, MeasuredBands,
+    RestLevelsFallback, RestLevelsFinding, RoughLeftStockFinding, SelectionNoteFinding, TabNote,
+    TabPlacementFinding, TipFloatFinding, ToolpathStats, WaterlineLadderFinding,
+    ZeroRemovalFinding,
 };
 use rs_cam_core::compute::{compute_stats_with_spans, stats_with_findings};
 use rs_cam_core::finish::finish_planner::FinishBand;
@@ -337,6 +338,18 @@ fn every_finding_recorded() -> GenerationFindings {
         }),
         // UX-7b. A guard that FOUND a gouge, so a dropped channel reads as
         // `None` rather than coincidentally matching a clean one.
+        // G-MAXDEPTH (B2b). Every field differs, so a swapped field reads wrong.
+        max_depth_steps: Some(MaxDepthStepsFinding::Planned {
+            depth_mm: 1.25,
+            source: MaxDepthSource::Auto {
+                row: "the vendor row".to_owned(),
+            },
+            areas: 3,
+            runs: 5,
+            highest_level: 2,
+            fed_length_mm: 87.5,
+            thickest_mm: 3.75,
+        }),
         model_gouge: Some(ModelGougeFinding {
             rule: OperationType::Pocket.capabilities().model_gouge,
             judged: 40,
@@ -413,6 +426,7 @@ fn every_recorded_finding_survives_the_single_join() {
         monotone_cells,
         rest_levels,
         rough_left_stock,
+        max_depth_steps,
         model_gouge,
         non_centre_cutting_plunge,
         buried_face,
@@ -469,6 +483,7 @@ fn every_recorded_finding_survives_the_single_join() {
     assert_eq!(monotone_cells, findings.monotone_cells);
     assert_eq!(rest_levels, findings.rest_levels);
     assert_eq!(rough_left_stock, findings.rough_left_stock);
+    assert_eq!(max_depth_steps, findings.max_depth_steps);
     assert_eq!(model_gouge, findings.model_gouge);
     assert_eq!(
         non_centre_cutting_plunge,
@@ -564,6 +579,10 @@ fn an_unrecorded_generation_still_reads_as_not_measured() {
     assert_eq!(
         stats.rough_left_stock, None,
         "P37: a move list does not hold the regions a planner did not plan"
+    );
+    assert_eq!(
+        stats.max_depth_steps, None,
+        "G-MAXDEPTH: a move list does not hold the extra cuts a stage did not plan"
     );
     assert_eq!(
         stats.model_gouge, None,

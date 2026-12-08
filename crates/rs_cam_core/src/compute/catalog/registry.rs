@@ -862,7 +862,7 @@ pub(super) static REG_DROP_CUTTER: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::FINISH,
     policy: OpPolicy::LATERAL_RASTER,
     capabilities: Capabilities {
-        transform: TRANSFORM_XY_INDEPENDENT,
+        transform: TRANSFORM_XY_INDEPENDENT.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFixed { leave_mm: 0.0 },
@@ -1050,7 +1050,7 @@ pub(super) static REG_PENCIL: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::PENCIL,
     policy: OpPolicy::FEATURE_SELECTIVE,
     capabilities: Capabilities {
-        transform: TRANSFORM_ORDERED_LINKABLE,
+        transform: TRANSFORM_ORDERED_LINKABLE.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFromConfig,
@@ -1108,7 +1108,7 @@ pub(super) static REG_SCALLOP: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::NONE,
     policy: OpPolicy::MILLING,
     capabilities: Capabilities {
-        transform: TRANSFORM_CONTINUOUS,
+        transform: TRANSFORM_CONTINUOUS.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFromConfig,
@@ -1183,7 +1183,7 @@ pub(super) static REG_UNIFIED_FINISH: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::UNIFIED,
     policy: OpPolicy::MILLING,
     capabilities: Capabilities {
-        transform: TRANSFORM_BARRIERED_NODES,
+        transform: TRANSFORM_BARRIERED_NODES.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::HeightsBottom,
         entry_probe: EntryProbeRule::SurfaceFromConfig,
@@ -1241,7 +1241,7 @@ pub(super) static REG_STEEP_SHALLOW: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::STEEP_SHALLOW,
     policy: OpPolicy::LATERAL_RASTER,
     capabilities: Capabilities {
-        transform: TRANSFORM_BARRIERED_NODES,
+        transform: TRANSFORM_BARRIERED_NODES.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFromConfig,
@@ -1299,7 +1299,7 @@ pub(super) static REG_RAMP_FINISH: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::RAMP,
     policy: OpPolicy::MILLING,
     capabilities: Capabilities {
-        transform: TRANSFORM_CONTINUOUS,
+        transform: TRANSFORM_CONTINUOUS.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFromConfig,
@@ -1361,7 +1361,7 @@ pub(super) static REG_SPIRAL_FINISH: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::FINISH,
     policy: OpPolicy::LATERAL_RASTER,
     capabilities: Capabilities {
-        transform: TRANSFORM_CONTINUOUS,
+        transform: TRANSFORM_CONTINUOUS.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFromConfig,
@@ -1416,7 +1416,7 @@ pub(super) static REG_RADIAL_FINISH: OpRegistryEntry = OpRegistryEntry {
     geometry: crate::compute::geometry_default::NONE,
     policy: OpPolicy::MILLING,
     capabilities: Capabilities {
-        transform: TRANSFORM_ORDERED_LINKABLE,
+        transform: TRANSFORM_ORDERED_LINKABLE.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFromConfig,
@@ -1478,7 +1478,7 @@ pub(super) static REG_HORIZONTAL_FINISH: OpRegistryEntry = OpRegistryEntry {
         empty_is_feature_selective: true,
     },
     capabilities: Capabilities {
-        transform: TRANSFORM_ORDERED_LINKABLE,
+        transform: TRANSFORM_ORDERED_LINKABLE.with_max_depth_of_cut(),
         air_cut_high_threshold_pct: Some(AIR_CUT_BAR_SURFACE_FINISH_PCT),
         floor_owner: FloorOwner::OpDial,
         entry_probe: EntryProbeRule::SurfaceFromConfig,

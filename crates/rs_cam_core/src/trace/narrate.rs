@@ -365,6 +365,9 @@ impl<'a> ToolpathNarrationContext<'a> {
             //    planner did NOT plan; a diagnostic names it
             //    (`geom.rough_left_stock`).
             rough_left_stock: _,
+            //  - max_depth_steps (G-MAXDEPTH B2b): the diagnostic list
+            //    states it (`load.max_depth.*`).
+            max_depth_steps: _,
             //  - model_gouge (UX-7b): a blocking diagnostic
             //    (`safety.cuts_into_model`) that names the deepest point.
             model_gouge: _,

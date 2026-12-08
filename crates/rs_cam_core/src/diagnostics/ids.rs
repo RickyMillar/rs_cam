@@ -132,6 +132,18 @@ diag_ids! {
     pub const LOAD_VENDOR_DEPTH_EXCEEDS: &str = "load.vendor_depth.exceeds" => warn(Danger::Tool);
     /// The measured depth is inside the depth that the vendor row prints.
     pub const LOAD_VENDOR_DEPTH_WITHIN: &str = "load.vendor_depth.within" => INFO;
+    /// G-MAXDEPTH (B2b): the max depth stage put extra cuts before the
+    /// finish, or found no place thicker than the depth.
+    pub const LOAD_MAX_DEPTH_STEPS: &str = "load.max_depth.steps" => INFO;
+    /// G-MAXDEPTH (B2b): the max depth of cut is set, and the op reads no
+    /// stock before it. The op cuts as with the option off.
+    pub const LOAD_MAX_DEPTH_NO_PRIOR_STOCK: &str = "load.max_depth.no_prior_stock" => warn(Danger::Tool);
+    /// G-MAXDEPTH (B2b): the max depth of cut is Auto, and no vendor row
+    /// prints a depth for the tool and the material.
+    pub const LOAD_MAX_DEPTH_NO_VENDOR_DEPTH: &str = "load.max_depth.no_vendor_depth" => warn(Danger::Tool);
+    /// G-MAXDEPTH (B2b): the max depth of cut is set on an op whose row
+    /// does not take it.
+    pub const LOAD_MAX_DEPTH_NOT_TAKEN: &str = "load.max_depth.not_taken" => warn(Danger::Tool);
     /// S6 (stock changes, "cut as"): samples of an added material with
     /// `CutAs::OwnMaterial` and no force data. The gates do not judge them;
     /// the finding counts and names them per material.

@@ -359,6 +359,14 @@ impl RecordFindings for WaterlineLadderFinding {
     }
 }
 
+/// G-MAXDEPTH (B2b): the max depth stage of the session. One stage run per
+/// generation, so the report overwrites.
+impl RecordFindings for crate::compute::toolpath_stats::MaxDepthStepsFinding {
+    fn record_into(&self, findings: &mut GenerationFindings) {
+        findings.max_depth_steps = Some(self.clone());
+    }
+}
+
 /// A4: a rest pass that reaches nothing. Build it with
 /// [`ZeroRemovalFinding::measure`].
 impl RecordFindings for ZeroRemovalFinding {

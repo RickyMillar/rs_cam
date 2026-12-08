@@ -30,6 +30,7 @@ mod clip_entry;
 mod diagnostics;
 mod export;
 mod generation;
+mod max_depth;
 mod measured;
 mod params;
 mod simulation;
@@ -764,7 +765,17 @@ impl JobPhases<'_, '_> {
         let mut channels =
             crate::trace::transform_provenance::ReconcileSet::new(Some(semantic_recorder), None);
         let (annotated, entry) = self.apply_dressups(annotated, &mut channels);
-        let mut annotated = self.clip_and_split_entries(annotated, &entry, &mut channels)?;
+        let annotated = self.clip_and_split_entries(annotated, &entry, &mut channels)?;
+        // G-MAXDEPTH (B2b): the extra cuts of a finishing op go before the
+        // finish here, after the last stage that moves a finish move and
+        // before the feed cap, which then caps them too.
+        let mut annotated = self.max_depth_steps(
+            annotated,
+            entry.plunge_feed(),
+            &mut findings,
+            cancel,
+            &mut channels,
+        )?;
         // P20c: every machine limit on every move. The entry split above is
         // the last stage that writes a feed, so the per-axis rate cap runs
         // here, once, over every fed move (the generator's, the dressups'

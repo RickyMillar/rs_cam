@@ -1162,6 +1162,99 @@ impl Default for SegmentMergeParams {
     }
 }
 
+/// G-MAXDEPTH (B2b, 2026-12-08): the max depth of cut of a finishing op.
+///
+/// With a depth `d`, the session stage `JobPhases::max_depth_steps` puts
+/// extra cuts before the finish where the stock before the op is thicker
+/// than `d` (`finish::depth_steps`). The finish itself does not change.
+///
+/// Wire form (after [`crate::feeds::entry_rule::EntryAngle`]): an absent
+/// key, `null` or the token `"off"` loads as `Off`; the token `"auto"` as
+/// `Auto`; a number (or a number in text) as `Stated`. The writer omits
+/// `Off` (`skip_serializing_if = "MaxDepthOfCut::is_off"`), so a project
+/// with the option off writes no new key. A stated value that is not finite
+/// and positive loads, and the domain door refuses it
+/// ([`crate::compute::domain::validate_dressups`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum MaxDepthOfCut {
+    /// No extra cuts. The default.
+    #[default]
+    Off,
+    /// The depth of the vendor row of the tool and the material
+    /// (`tool_load::chip_envelope_row`, then
+    /// `feeds::cutter_constraints::vendor_ap_ceiling_mm`).
+    Auto,
+    /// A depth (mm) the operator stated.
+    Stated(f64),
+}
+
+/// The token of [`MaxDepthOfCut::Off`] on the wire.
+const MAX_DEPTH_OFF_TOKEN: &str = "off";
+/// The token of [`MaxDepthOfCut::Auto`] on the wire.
+const MAX_DEPTH_AUTO_TOKEN: &str = "auto";
+
+impl MaxDepthOfCut {
+    /// True for [`Self::Off`] (the writer omits it).
+    #[must_use]
+    pub const fn is_off(&self) -> bool {
+        matches!(self, Self::Off)
+    }
+
+    /// The stated value that is outside the domain (not finite, or not
+    /// positive), or `None` when the setting is inside it.
+    #[must_use]
+    pub fn out_of_domain(self) -> Option<f64> {
+        match self {
+            Self::Stated(v) if !(v.is_finite() && v > 0.0) => Some(v),
+            Self::Stated(_) | Self::Off | Self::Auto => None,
+        }
+    }
+}
+
+impl Serialize for MaxDepthOfCut {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Off => serializer.serialize_str(MAX_DEPTH_OFF_TOKEN),
+            Self::Auto => serializer.serialize_str(MAX_DEPTH_AUTO_TOKEN),
+            Self::Stated(v) => serializer.serialize_f64(*v),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MaxDepthOfCut {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Number(f64),
+            Token(String),
+        }
+        match Option::<Wire>::deserialize(deserializer)? {
+            None => Ok(Self::Off),
+            Some(Wire::Number(v)) => Ok(Self::Stated(v)),
+            Some(Wire::Token(t)) if t == MAX_DEPTH_OFF_TOKEN => Ok(Self::Off),
+            Some(Wire::Token(t)) if t == MAX_DEPTH_AUTO_TOKEN => Ok(Self::Auto),
+            // An MCP client that sends every number as text.
+            Some(Wire::Token(t)) => match t.trim().parse::<f64>() {
+                Ok(v) => Ok(Self::Stated(v)),
+                Err(_) => Err(serde::de::Error::custom(format!(
+                    "a max depth of cut is a number (mm), \"{MAX_DEPTH_AUTO_TOKEN}\" or \
+                     \"{MAX_DEPTH_OFF_TOKEN}\", not \"{t}\""
+                ))),
+            },
+        }
+    }
+}
+
+impl crate::compute::catalog::ParamType for MaxDepthOfCut {
+    // The schema publishes the depth as an optional number: absent is off.
+    // The two tokens are in the field help (`DressupConfig::FIELD_DEFS`).
+    const TYPE_NAME: &'static str = "option<f64>";
+    const OPTION_TYPE_NAME: &'static str = "option<f64>";
+    const KIND: crate::compute::catalog::ParamKind = crate::compute::catalog::ParamKind::Real;
+    const OPTIONAL: bool = true;
+}
+
 /// Configurable dressups applied after toolpath generation.
 ///
 /// CUT-13: five dressups carry their parameters inside an `Option` instead
@@ -1219,6 +1312,10 @@ pub struct DressupConfig {
     /// Rapid-order optimisation. A bool with no value field of its own, so
     /// there is no pair to fold.
     pub optimize_rapid_order: bool,
+    /// G-MAXDEPTH (B2b): the max depth of cut of a finishing op. `Off` by
+    /// default. Only an op whose row takes it
+    /// (`OperationTransformCapabilities::takes_max_depth_of_cut`) reads it.
+    pub max_depth_of_cut: MaxDepthOfCut,
 }
 
 /// The serialized shape of [`DressupConfig`]: one enable `bool` beside each
@@ -1274,6 +1371,9 @@ struct DressupConfigWire {
     feed_max_rate: Option<f64>,
     feed_ramp_rate: f64,
     optimize_rapid_order: bool,
+    /// G-MAXDEPTH (B2b): absent (or `"off"`) is off; the writer omits off.
+    #[serde(default, skip_serializing_if = "MaxDepthOfCut::is_off")]
+    max_depth_of_cut: MaxDepthOfCut,
 }
 
 impl From<DressupConfigWire> for DressupConfig {
@@ -1306,6 +1406,7 @@ impl From<DressupConfigWire> for DressupConfig {
             feed_max_rate: w.feed_max_rate,
             feed_ramp_rate: w.feed_ramp_rate,
             optimize_rapid_order: w.optimize_rapid_order,
+            max_depth_of_cut: w.max_depth_of_cut,
         }
     }
 }
@@ -1340,6 +1441,7 @@ impl From<DressupConfig> for DressupConfigWire {
             feed_max_rate: c.feed_max_rate,
             feed_ramp_rate: c.feed_ramp_rate,
             optimize_rapid_order: c.optimize_rapid_order,
+            max_depth_of_cut: c.max_depth_of_cut,
         }
     }
 }
@@ -1360,13 +1462,16 @@ pub enum DressupKey {
     SegmentMerge,
     FeedOptimization,
     OptimizeRapidOrder,
+    /// G-MAXDEPTH (B2b): the extra depth steps of a finishing op. On when
+    /// [`DressupConfig::max_depth_of_cut`] is not `Off`.
+    MaxDepthOfCut,
 }
 
 impl DressupKey {
     /// Every dressup, in the order the field table lists them.
-    pub const ALL: [Self; 8] = crate::all_variants!(DressupKey:
+    pub const ALL: [Self; 9] = crate::all_variants!(DressupKey:
         EntryStyle, Dogbone, LeadInOut, LinkMoves, ArcFitting, SegmentMerge, FeedOptimization,
-        OptimizeRapidOrder,
+        OptimizeRapidOrder, MaxDepthOfCut,
     );
 
     /// The wire key that turns the dressup on: a `DressupConfig` field name.
@@ -1381,6 +1486,7 @@ impl DressupKey {
             Self::SegmentMerge => "segment_merge",
             Self::FeedOptimization => "feed_optimization",
             Self::OptimizeRapidOrder => "optimize_rapid_order",
+            Self::MaxDepthOfCut => "max_depth_of_cut",
         }
     }
 }
@@ -1524,6 +1630,11 @@ impl DressupConfig {
             description: "reorder disconnected fragments to cut rapid travel",
             owner: None,
         },
+        DressupFieldDef {
+            name: "max_depth_of_cut",
+            description: "finishing ops only: the most stock one cut may meet (mm); where the stock before the op is thicker, extra cuts come first; \"auto\" = the vendor depth of the tool and the material; null or \"off\" = off",
+            owner: None,
+        },
     ];
 
     /// The published field names, in table order.
@@ -1559,6 +1670,7 @@ impl Default for DressupConfig {
             feed_max_rate: None,
             feed_ramp_rate: 200.0,
             optimize_rapid_order: true,
+            max_depth_of_cut: MaxDepthOfCut::Off,
         }
     }
 }
@@ -1599,6 +1711,7 @@ impl DressupConfig {
             DressupKey::SegmentMerge => self.segment_merge.is_some(),
             DressupKey::FeedOptimization => self.feed_optimization,
             DressupKey::OptimizeRapidOrder => self.optimize_rapid_order,
+            DressupKey::MaxDepthOfCut => !self.max_depth_of_cut.is_off(),
         }
     }
 
@@ -1932,6 +2045,8 @@ mod tests {
                 feed_rate: 500.0,
             }),
             feed_max_rate: Some(3000.0),
+            // G-MAXDEPTH: off is not written either.
+            max_depth_of_cut: MaxDepthOfCut::Stated(0.5),
             ..DressupConfig::default()
         };
         let value = serde_json::to_value(&full).unwrap();

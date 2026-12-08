@@ -54,6 +54,7 @@ pub fn diagnostics_from_generation(
     out.extend(region_cap_truncated(toolpath_id, stats));
     out.extend(rest_levels_fallback(toolpath_id, stats));
     out.extend(rough_left_stock(toolpath_id, stats));
+    out.extend(max_depth_steps(toolpath_id, stats));
     out.extend(cuts_into_model(toolpath_id, stats));
     out.extend(non_centre_cutting_plunge(toolpath_id, stats));
     out.extend(buried_face(toolpath_id, stats));
@@ -230,6 +231,46 @@ fn rough_left_stock(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagn
         source: Source::StaticValidation,
         face: crate::diagnostics::presentation::face(ids::GEOM_ROUGH_LEFT_STOCK),
         anchor: crate::diagnostics::presentation::anchor(ids::GEOM_ROUGH_LEFT_STOCK),
+        message: format!("{finding} [Recorded at generation. Report-only: no gate consumes this.]"),
+        evidence: None,
+        fix: None,
+        supersedes: vec![],
+        group: None,
+        suppressed_diagnostics: vec![],
+    }]
+}
+
+/// G-MAXDEPTH (B2b): what the max depth stage did. `load.max_depth.steps`
+/// (`Info`) when the stage ran; one `Caution` when the option is set and
+/// the stage could not run: no stock before the op, no vendor depth for
+/// `Auto`, or a row that does not take the option. Each warning says that
+/// the op cuts as with the option off. Silent when the option is off.
+fn max_depth_steps(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic> {
+    use crate::compute::toolpath_stats::MaxDepthStepsFinding;
+    let Some(finding) = stats.max_depth_steps.as_ref() else {
+        return Vec::new();
+    };
+    let (id, severity) = match finding {
+        MaxDepthStepsFinding::Planned { .. } => (ids::LOAD_MAX_DEPTH_STEPS, Severity::Info),
+        MaxDepthStepsFinding::NoPriorStock => {
+            (ids::LOAD_MAX_DEPTH_NO_PRIOR_STOCK, Severity::Caution)
+        }
+        MaxDepthStepsFinding::NoVendorDepth { .. } => {
+            (ids::LOAD_MAX_DEPTH_NO_VENDOR_DEPTH, Severity::Caution)
+        }
+        MaxDepthStepsFinding::NotTaken => (ids::LOAD_MAX_DEPTH_NOT_TAKEN, Severity::Caution),
+    };
+    vec![Diagnostic {
+        id: DiagnosticId::from(id),
+        scope: Scope::Toolpath { id: toolpath_id },
+        category: Category::ToolLoad,
+        severity,
+        // Read at generation, on the stock before the op.
+        confidence: Confidence::Verified,
+        state: DiagnosticState::Current,
+        source: Source::StaticValidation,
+        face: crate::diagnostics::presentation::face(id),
+        anchor: crate::diagnostics::presentation::anchor(id),
         message: format!("{finding} [Recorded at generation. Report-only: no gate consumes this.]"),
         evidence: None,
         fix: None,

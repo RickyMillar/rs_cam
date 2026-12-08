@@ -376,6 +376,10 @@ pub struct ToolpathStats {
     /// or the op is not a 3D Rough. Standing pieces raise
     /// `geom.rough_left_stock` (Caution, report-only).
     pub rough_left_stock: Option<RoughLeftStockFinding>,
+    /// G-MAXDEPTH (B2b): what the max depth stage did
+    /// ([`MaxDepthStepsFinding`]). `None` = the option is off. Report-only:
+    /// one `Info` row when the stage ran, one warning when it could not.
+    pub max_depth_steps: Option<MaxDepthStepsFinding>,
     /// UX-7b (SAFETY): what the model gouge guard measured on the emitted
     /// moves. `None` = not measured (the row is exempt, the toolpath model
     /// has no mesh, or the Profile compensates in the controller);
@@ -2214,6 +2218,103 @@ impl ClippedBandFinding {
 /// the detector traced at the same XY — the same quantity
 /// `pencil::reach_gap_at_point` computes for the rest-depth gate, sampled
 /// on every point instead of eight.
+/// G-MAXDEPTH (B2b): where the max depth of cut came from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MaxDepthSource {
+    /// The operator stated the depth.
+    Stated,
+    /// `Auto`: the vendor row of the tool and the material
+    /// (`tool_load::chip_envelope_row`, then
+    /// `feeds::cutter_constraints::vendor_ap_ceiling_mm`). `row` is the
+    /// `observation_id` of the row.
+    Auto { row: String },
+}
+
+/// G-MAXDEPTH (B2b): what the session stage `max_depth_steps` did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MaxDepthStepsFinding {
+    /// The stage ran. The numbers are the plan of
+    /// `finish::depth_steps::plan_depth_steps`. `runs == 0`: the stock
+    /// before the op is nowhere thicker than the depth, so the toolpath is
+    /// the toolpath of the option off.
+    Planned {
+        /// The depth, mm.
+        depth_mm: f64,
+        /// Where the depth came from.
+        source: MaxDepthSource,
+        /// The areas of the plan.
+        areas: usize,
+        /// The runs of the plan.
+        runs: usize,
+        /// The highest extra cut `k`, 0 when there is none.
+        highest_level: u32,
+        /// The fed length of the extra cuts, mm.
+        fed_length_mm: f64,
+        /// The thickest layer read over the finish, mm.
+        thickest_mm: f64,
+    },
+    /// The option is set and the op reads no stock before it (a `Fresh`
+    /// op). The op cuts as with the option off.
+    NoPriorStock,
+    /// `Auto` found no vendor depth for the tool and the material. The op
+    /// cuts as with the option off. `reason` says why, in words.
+    NoVendorDepth { reason: String },
+    /// The option is set on an op whose row does not take it
+    /// (`OperationTransformCapabilities::takes_max_depth_of_cut`). The op
+    /// cuts as with the option off.
+    NotTaken,
+}
+
+impl std::fmt::Display for MaxDepthStepsFinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Planned {
+                depth_mm,
+                source,
+                areas,
+                runs,
+                highest_level,
+                fed_length_mm,
+                thickest_mm,
+            } => {
+                let source = match source {
+                    MaxDepthSource::Stated => "stated".to_owned(),
+                    MaxDepthSource::Auto { row } => format!("auto, vendor row {row}"),
+                };
+                if *runs == 0 {
+                    write!(
+                        f,
+                        "Max depth of cut {depth_mm:.3} mm ({source}): the stock before the op \
+                         is at most {thickest_mm:.3} mm thick over the finish, so no extra cut \
+                         is needed."
+                    )
+                } else {
+                    write!(
+                        f,
+                        "Max depth of cut {depth_mm:.3} mm ({source}): {runs} extra-cut runs in \
+                         {areas} areas, up to {highest_level} levels over the finish, \
+                         {fed_length_mm:.1} mm of added fed length. The thickest layer over \
+                         the finish is {thickest_mm:.3} mm."
+                    )
+                }
+            }
+            Self::NoPriorStock => f.write_str(
+                "Max depth of cut is set, but this op reads no stock before it (stock source \
+                 Fresh). The op cuts as with the option off.",
+            ),
+            Self::NoVendorDepth { reason } => write!(
+                f,
+                "Max depth of cut is Auto, but {reason}. The op cuts as with the option off. \
+                 State a depth in mm."
+            ),
+            Self::NotTaken => f.write_str(
+                "Max depth of cut is set, but this operation does not take it (only the \
+                 finishing operations do). The op cuts as with the option off.",
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TipFloatFinding {
     /// Emitted centreline points examined (offset passes excluded — they are

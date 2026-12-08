@@ -224,6 +224,13 @@ pub struct OperationTransformCapabilities {
     /// `new` sets it to `true`; only an op with no finished edge clears
     /// it ([`Self::without_finished_edge`]).
     pub finished_edge: bool,
+    /// G-MAXDEPTH (B2b): the op reads `DressupConfig::max_depth_of_cut`.
+    /// The session stage `max_depth_steps` puts extra cuts before the
+    /// finish where the stock before the op is thicker than the depth. A
+    /// finishing op cuts to the final surface in one pass, so only the
+    /// nine finishing rows set it ([`Self::with_max_depth_of_cut`]). `new`
+    /// leaves it `false`.
+    pub takes_max_depth_of_cut: bool,
 }
 
 /// May cutting segments be reordered globally by XY proximity?
@@ -277,7 +284,21 @@ impl OperationTransformCapabilities {
             stock_aware_plunge: false,
             leads_on_closed_passes_only: false,
             finished_edge: true,
+            takes_max_depth_of_cut: false,
         }
+    }
+
+    /// The op takes the max depth of cut (G-MAXDEPTH B2b).
+    pub const fn with_max_depth_of_cut(self) -> Self {
+        Self {
+            takes_max_depth_of_cut: true,
+            ..self
+        }
+    }
+
+    /// True when the op reads `DressupConfig::max_depth_of_cut`.
+    pub fn takes_max_depth_of_cut(self) -> bool {
+        self.takes_max_depth_of_cut
     }
 
     /// The op has no finished edge for the segment merge to move (P6.0b):
@@ -1088,6 +1109,9 @@ impl OperationConfig {
             OperationConfig::Scallop(c) => Capabilities {
                 transform: if c.continuous {
                     row.transform
+                } else if row.transform.takes_max_depth_of_cut() {
+                    // G-MAXDEPTH: the row states the max depth of cut.
+                    TRANSFORM_DISCRETE_SCALLOP.with_max_depth_of_cut()
                 } else {
                     TRANSFORM_DISCRETE_SCALLOP
                 },
