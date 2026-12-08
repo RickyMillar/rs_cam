@@ -864,11 +864,43 @@ based on tool size or simmilar to make that a smaller overlap"):
   - OVERLAP BAND: the operator accepts a DEFAULT from the tool size that makes the band
     smaller. Lead plan: read the seam instrument on both reliefs, then propose the rule (first
     candidate: the tip radius of the finer tool), with a sentry, through the one planner door.
+STATE AFTER THE RESTART OF 2026-12-09 09:54 (a clean reboot; the operator freed the disk and
+RAM the same morning): the agents `extra-cut-order` and `seam-step` are gone, and the RAM
+scratchpad of the lead is empty. Their edits are in the working tree, NOT committed:
+  - task 4, links (`session/compute/max_depth.rs`, `compute/catalog.rs`, `catalog/tests.rs`,
+    `compute/operation_configs.rs`, `compute/execute/{curve_engrave,finish_3d,finish_raster}.rs`,
+    `session/CLAUDE.md`, the two `*_g_maxdepth` test files with S-HOP and S-LIVE). The old
+    agent stopped inside an injection proof: `max_depth.rs` held `true ||` in the argument
+    of `extra_cut_link_read`. The new agent `links-finish` removes it first, then runs the
+    sentries, the injection proofs, the relief instrument and clippy. Its notes:
+    `~/.cache/rs_cam_mt/task4/progress.md`; report `~/.cache/rs_cam_mt/extra_cut_links_report.md`.
+  - the seam instrument (`maps/tier_map.rs` `formed_surfaces`, `session/multitool.rs`
+    `preview_formed_surfaces`, `tests/tier_band_overlap_g_overlapfill.rs` the ignored
+    `seam_step_per_band_f2`). It ran green twice; its gates (fmt, clippy) are NOT yet
+    confirmed. The tables of run 1: `~/.cache/rs_cam_mt/seam_step/run1_tables.md`.
+SEAM STEP PER BAND, FIRST READING (cell 0.4 mm; the step is `formed[coarser] - formed[fine]`
+on the seam cells; share of seam cells over the 0.05 mm tolerance / machined area over owned):
+  | fine tier, relief       | band 0        | tip radius    | tip diameter  | 2.0 mm (today) |
+  | R0.5, rivmap100         | 100 % / 1.00x | 16.7 % / 1.82x | 14.3 % / 2.84x | 13.9 % / 4.74x |
+  | R0.5, wanaka three-tier | 100 % / 1.00x | 2.4 % / 1.55x  | 6.0 % / 2.19x  | 10.8 % / 3.41x |
+  | R1, rivmap100           | 83 % / 1.00x  | 19.5 % / 2.33x | 18.7 % / 3.21x | = diameter     |
+  | R1, wanaka three-tier   | 84.5 % / 1.00x | 17.1 % / 1.30x | 10.1 % / 1.46x | = diameter     |
+  A band is necessary. Most of the gain comes in the first tip radius. For R1 on wanaka the
+  p95 of the step is 0.770 mm at 1.0 mm and 0.095 mm at 2.0 mm, so R1 keeps 2.0 mm.
+  LEAD PROPOSAL (not yet built, not yet a default): per fine tier, band = min(2.0 mm, the tip
+  diameter of the tier's tool). 2.0 mm is the present default (`DEFAULT_OVERLAP_MM`), so no
+  tier gets a larger band than today; R0.5 gets 1.0 mm (40 % less machined area on rivmap100,
+  36 % less on wanaka, the seam equal or better). A stated `overlap_mm` stays one value for
+  every tier. The resolution goes in core behind the one planner command, so the GUI, MCP
+  and CLI agree by construction. Limit of the evidence: the 0.4 mm cell (a 0.5 mm band is
+  about one cell); a simulation of both reliefs at the new default must confirm it.
 MACHINE HAZARD FOUND 2026-12-09: the operator's global hook `~/.claude/hooks/pre-compact.sh`
 (lines 55 to 63) runs a bare `cargo test --no-run` at each context compaction in a Rust
 project. In this repo that is a workspace-wide build outside the cargo lane (91 `rustc`
 processes seen; free memory fell 7 GB in one minute; the disk loses space at each run). The
-lead stopped that one process with SIGTERM and told the operator. The hook is NOT changed.
+lead stopped that one process with SIGTERM and told the operator. RESOLVED 2026-12-09: the
+operator said to remove the hook; its entry in `~/.claude/settings.json` and the script are gone
+(backup `~/.claude/settings.json.bak_2026-12-09`).
 NEXT: (1) the links of the extra cuts (task 4, in work). (2) The three-tier proof job on wanaka (R3.175 > R1 >
 R0.5; rivmap100 is done at f4e7ee7c9, measure it again at 6df9289ec); measure phase 0b again on the fixed simulation. (3) The
 seam at a smaller overlap band, on both reliefs. (4) Speed work in this order: the lifted
