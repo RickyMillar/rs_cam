@@ -828,6 +828,25 @@ OVERLAP BAND, IN WORK: agent `seam-step` writes an ignored instrument: for each 
 0.25, 0.5, 1.0, 2.0 mm) the machined area and the height step at the seam (the residual of
 the coarser tool on the outer boundary of the fine territory), on both reliefs. Report
 `~/.cache/rs_cam_mt/seam_step_report.md`. No product change, no default change.
+THREE-TIER PROOF ON WANAKA: MEASURED 2026-12-09 (R3.175 > R1 > R0.5, Scallop per tier,
+Suggest feeds, cell 0.1 mm asked, 0.1066 mm used (the 16 M cell cap); CLI built from
+6df9289ec; `--memory-limit 16GiB` under an 18 GB cap; peak memory 17.2 GB; 10 to 11.5 min per
+run; evidence `~/.cache/rs_cam_mt/three_tier_wanaka/` (`run2.log`, `project/{radius,off}/`,
+`time_{radius,off}.log`)). Times at the a500 profile, per tool file:
+  | tier (tool)   | Off: time, thickest bite | max depth = tip radius: time, thickest bite |
+  | R3.175 (T7)   | 68 min 26 s, 4.38 mm     | 89 min 10 s (+20 min 44 s), 3.18 mm         |
+  | R1 (T5)       | 124 min 10 s, 2.13 mm    | 137 min 46 s (+13 min 36 s), 1.00 mm        |
+  | R0.5 (T43)    | 59 min 44 s, 1.30 mm     | 68 min 15 s (+8 min 31 s), 0.51 mm          |
+  The option adds 42 min 51 s to 252 min 20 s (17 %). Untouched and truncated material: 0 / 0
+  on each tier, in both runs. No failed step, no collision. The 0.51 mm of the R0.5 tier is
+  the rule plus the between-sample gap (`between_sample_gap_mm`), not a break of the rule.
+  The vendor depth finding stays critical on R1 (2.94 mm against 2.00) and R0.5 (2.74 mm
+  against 1.00): the DEFERRED point. Each run logs one caught panic of `cavalier_contours`
+  in the offset cascade of toolpath index 22 ("treating it as a ring that collapsed to a
+  point"); it is in both runs and is not from the option. The engagement of the two fine
+  tiers is NOT MEASURED at this cell (70 % and 83 % of the samples read zero engagement).
+  This job is not the two-tier job of the zigzag table above; do not compare the tier times
+  across the two tables.
 OPERATOR RULING 2026-12-09, second ("soudns like its worth looking at 4, the links. the vendor
 row stuff we can leave for another session. you can free ram if you want! overlap band. thats
 just tuning in-the-app right? im more focused on the code right now. happy for default to be
