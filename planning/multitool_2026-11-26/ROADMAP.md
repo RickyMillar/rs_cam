@@ -470,8 +470,19 @@ meets the analytic envelope).
     hashes of `the_six_cell_loops_write_the_bits_they_wrote_before_the_driver`, the rest rows
     of G-OPGOLDEN, FM1 (so bless FM1 ONCE, after this fix), and the wanaka rest chains. It
     makes the slope allowance of the G-MAXDEPTH S-SLOPE sentry stale.
-  - LEAD RECOMMENDATION: fix it, as its own package in `dexel_stock/`, after B2b is committed
-    (B2b needs G-OPGOLDEN unmoved to prove "off = no change"). It waits for the operator.
+  - RULED (operator, 2026-12-08): "yes to fix the sim. if its an issue then maybe first do a
+    quick scan for other issues in this area as its been a while since it was built. should
+    be a solid effort to fix. pinned tests I dont care to much, if they where based off non
+    good code." Lead reading: the fix is approved; a pin that moves because the old stamp was
+    wrong is re-blessed with the fix, and the lead reports each moved pin; every other
+    re-bless still asks.
+  - ORDER: (1) IN PROGRESS: the accuracy scan of the stamping, agent `phase-a-layer`,
+    measurement only (arcs, tool shapes, plunges, cell size, cut directions, seams, volume
+    conservation, playback against metric stock); report `<scratchpad>/sim_scan_report.md`,
+    instruments in `tests/the_simulation_meets_the_swept_volume_g_simscan.rs`. (2) The fix,
+    ONE shared per-cell rule in `dexel_stock/`, after B2b is committed (B2b needs G-OPGOLDEN
+    unmoved to prove "off = no change"). (3) The re-bless of the pins that the fix moves,
+    FM1 included, once.
 IN PROGRESS: B2b, agent `phase-b1-kernel`: the wiring in `rs_cam_core` (the `DressupConfig`
 field Off / Auto / value, the capability on nine rows, the stage in `run_stages` after the
 clip, the links through `surface_link`, the C1 door, the entry contract, the diagnostics,
