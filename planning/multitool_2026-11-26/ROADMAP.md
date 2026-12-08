@@ -483,6 +483,13 @@ meets the analytic envelope).
     ONE shared per-cell rule in `dexel_stock/`, after B2b is committed (B2b needs G-OPGOLDEN
     unmoved to prove "off = no change"). (3) The re-bless of the pins that the fix moves,
     FM1 included, once.
+  - SPLIT (proposed to the operator 2026-12-08): the fix can go to a second session.
+    That session owns `crates/rs_cam_core/src/dexel_stock/`, the stamp pins, the rest rows of
+    G-OPGOLDEN and FM1. This session keeps `compute/`, `session/`, `finish/`, `rs_cam_viz`,
+    `rs_cam_cli`, `rs_cam_mcp` and this folder. Sync points: (a) no product edit in
+    `dexel_stock/` and no G-OPGOLDEN re-bless before B2b is committed; (b) the phase D
+    numbers and pictures wait for the fix, because they read the simulated stock; (c) both
+    sessions use the cargo lane with `CARGO_LANE_SLOTS=1`, and no tree-wide git.
 IN PROGRESS: B2b, agent `phase-b1-kernel`: the wiring in `rs_cam_core` (the `DressupConfig`
 field Off / Auto / value, the capability on nine rows, the stage in `run_stages` after the
 clip, the links through `surface_link`, the C1 door, the entry contract, the diagnostics,
