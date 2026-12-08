@@ -18,6 +18,10 @@
 //! Why the rule holds: at level `k` the stock under the cutter is at most
 //! `(k + 1) x d` over the cutter surface of the finish point, because level
 //! `k + 1` was cut at the same point, or the stock was never thicker.
+//! This holds at the sample points. Between two neighbour samples of a
+//! line the layer is at most `d + G`, with `G` the chord gap of the tool
+//! profile ([`between_sample_gap_mm`]); a cell that enters full coverage
+//! between the samples is outside that bound.
 //!
 //! The kernel is pure: no session type, no link code. Phase B2 calls
 //! [`plan_depth_steps`] after the dressups and links the runs through the
@@ -740,4 +744,218 @@ pub fn extra_cuts_toolpath(plan: &DepthStepPlan, params: &DepthStepParams) -> To
         push_run(&mut toolpath, run, params);
     }
     toolpath
+}
+
+/// The largest centre distance (mm) of a cell that
+/// [`TriDexelStock::standing_layer_mm`] reads, for a cutter of radius
+/// `radius_mm` on cells of `cell_mm`: `R - (3 / 8) cell`.
+///
+/// Derivation. The query reads a cell when its 16 coverage sub-samples are
+/// inside `R`. The sub-samples sit at `e = (3 / 8) cell` from the centre on
+/// each axis (`stamping::SUBSAMPLE_HALF_EXTENT`, which
+/// [`crate::dexel_stock::unread_rim_mm`] gives as
+/// `cell (1 / sqrt 2 + e sqrt 2 / cell)`, so
+/// `e = (unread_rim_mm(cell) - cell / sqrt 2) / sqrt 2`). For a centre at
+/// `(u, v)` with `rho = |(u, v)|`, the sub-sample that points away from
+/// the axis is at a squared distance
+/// `(|u| + e)^2 + (|v| + e)^2 = rho^2 + 2 e (|u| + |v|) + 2 e^2 > (rho + e)^2`,
+/// because `|u| + |v| >= rho`. So a read cell has `rho < R - e`.
+#[must_use]
+pub fn full_coverage_radius_mm(radius_mm: f64, cell_mm: f64) -> f64 {
+    let e = (crate::dexel_stock::unread_rim_mm(cell_mm)
+        - cell_mm * std::f64::consts::FRAC_1_SQRT_2)
+        * std::f64::consts::FRAC_1_SQRT_2;
+    (radius_mm - e).max(0.0)
+}
+
+/// The grid of [`between_sample_gap_mm`]: steps in the perpendicular
+/// offset and in the chord position. The lib test
+/// `the_gap_does_not_move_on_a_finer_grid` shows that twice the steps
+/// change the result by under 1e-6 mm.
+const GAP_GRID_STEPS: usize = 256;
+
+/// G-MAXDEPTH: the bound `G` (mm) of the layer between two neighbour
+/// sample points of the depth-step kernel, for the cut table `lut`, a
+/// sample spacing of `spacing_mm` and a full-coverage radius of
+/// `covered_radius_mm` (use [`full_coverage_radius_mm`]).
+///
+/// # The statement
+///
+/// Two neighbour samples `a`, `b` on one straight move, and a point
+/// `m = (1 - L) a + L b`. For a cell `c` with top `T`, the layer that the
+/// cell gives at the tool position `p` is
+/// `V(p) = T - z(p) - g(x(p))`, where `x` is the position along the move
+/// line and `g(x) = h(sqrt(d*^2 + x^2))` with `d*` the perpendicular
+/// offset of the cell. `z` is linear along the move, so
+/// `V(m) = (1 - L) V(a) + L V(b) + [(1 - L) g(x_a) + L g(x_b) - g(x_m)]`
+/// exactly. The bracket is the chord gap of `g`; it is at least 0 when `h`
+/// is convex and non-decreasing. When the query reads `c` at `a` and at
+/// `b` (the cell is in full coverage at both), `V(a) <= layer(a)` and
+/// `V(b) <= layer(b)`, so
+/// `layer(m) <= max(layer(a), layer(b)) + G`, with `G` the largest chord
+/// gap over every offset `d*`, every chord position and every `L`. A chord
+/// is at most `spacing_mm` long in XY (the samples are `spacing_mm` apart
+/// in 3D) and its ends lie inside `covered_radius_mm`. A shorter chord
+/// inside a longer one has a smaller gap at each point (the chord of a
+/// convex function lies over the chord of a sub-interval), so the
+/// computation uses the longest chord that fits: `min(spacing, 2 X)` with
+/// `X = sqrt(Rc^2 - d*^2)`.
+///
+/// # The limits
+///
+/// - A cell that enters full coverage between the two samples (the rim,
+///   [`crate::dexel_stock::unread_rim_mm`]) is outside the bound.
+/// - An arc move is outside the bound: its points are not on a line.
+/// - The cut table interpolates linearly in `d^2`, so on a cone part `g`
+///   can be non-convex inside one table bin; the computation takes the
+///   gap of the table itself, so `G` holds for the table.
+///
+/// # The computation
+///
+/// A grid of [`GAP_GRID_STEPS`] steps in `d*` (0 to `Rc`) and in the chord
+/// start (`-X` to `X - chord`). At each grid point the gap is concave in
+/// `L` (a linear function minus a convex one), so a golden-section search
+/// of 60 steps finds its largest value to under `1e-12` of the interval.
+#[must_use]
+pub fn between_sample_gap_mm(
+    lut: &crate::stock::radial_profile::RadialProfileLUT,
+    spacing_mm: f64,
+    covered_radius_mm: f64,
+) -> f64 {
+    gap_on_grid(lut, spacing_mm, covered_radius_mm, GAP_GRID_STEPS)
+}
+
+fn gap_on_grid(
+    lut: &crate::stock::radial_profile::RadialProfileLUT,
+    spacing_mm: f64,
+    covered_radius_mm: f64,
+    steps: usize,
+) -> f64 {
+    let rc = covered_radius_mm.min(lut.radius_sq().sqrt());
+    if !(spacing_mm.is_finite() && spacing_mm > 0.0 && rc.is_finite() && rc > 0.0) {
+        return 0.0;
+    }
+    let n = steps.max(1);
+    let mut best = 0.0_f64;
+    for i in 0..=n {
+        let d = rc * i as f64 / n as f64;
+        let d_sq = d * d;
+        let half = (rc * rc - d_sq).max(0.0).sqrt();
+        let chord = spacing_mm.min(2.0 * half);
+        if chord <= 0.0 {
+            continue;
+        }
+        let g = |x: f64| lut.height_at_dist_sq((d_sq + x * x).min(rc * rc));
+        for j in 0..=n {
+            let xa = -half + (2.0 * half - chord) * j as f64 / n as f64;
+            let xb = xa + chord;
+            let (Some(ga), Some(gb)) = (g(xa), g(xb)) else {
+                continue;
+            };
+            let gap = |l: f64| {
+                g(xa + l * chord).map_or(f64::NEG_INFINITY, |gm| (1.0 - l) * ga + l * gb - gm)
+            };
+            best = best.max(golden_max(gap, 60));
+        }
+    }
+    best
+}
+
+/// The largest value of a concave `f` on `[0, 1]` by golden-section search.
+fn golden_max(f: impl Fn(f64) -> f64, iterations: usize) -> f64 {
+    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    let mut x1 = hi - ratio * (hi - lo);
+    let mut x2 = lo + ratio * (hi - lo);
+    let (mut f1, mut f2) = (f(x1), f(x2));
+    for _ in 0..iterations {
+        if f1 < f2 {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + ratio * (hi - lo);
+            f2 = f(x2);
+        } else {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - ratio * (hi - lo);
+            f1 = f(x1);
+        }
+    }
+    f1.max(f2).max(f(0.0)).max(f(1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stock::radial_profile::RadialProfileLUT;
+    use crate::tool::{BallEndmill, FlatEndmill};
+
+    fn table(cutter: &dyn MillingCutter) -> RadialProfileLUT {
+        crate::tool::body::cut_table(cutter, LUT_SAMPLES)
+    }
+
+    #[test]
+    fn a_flat_profile_has_no_gap() {
+        let flat = table(&FlatEndmill::new(6.0, 20.0));
+        assert_eq!(between_sample_gap_mm(&flat, 0.4, 2.9), 0.0);
+    }
+
+    /// A sphere of radius `r`: along a line at offset `d*`,
+    /// `g'' = (r^2 - d*^2) / (r^2 - rho^2)^(3/2)`, largest at `d* = 0` and at
+    /// the edge `rho = Rc`. A chord of length `s` whose curvature lies in
+    /// `[k_lo, k_hi]` has a largest gap in `[k_lo s^2 / 8, k_hi s^2 / 8]`.
+    /// The worst chord ends at `Rc`, so `k_lo = k(Rc - s)` and
+    /// `k_hi = k(Rc)`. At `Rc = 0` this is the sagitta `s^2 / (8 r)`.
+    #[test]
+    fn a_ball_gives_the_sagitta_of_its_curvature() {
+        let r = 3.0;
+        let ball = table(&BallEndmill::new(2.0 * r, 20.0));
+        let k = |rho: f64| r * r / (r * r - rho * rho).powf(1.5);
+        let s = 0.02;
+        for rc in [s, 1.5, 2.5] {
+            let g = between_sample_gap_mm(&ball, s, rc);
+            let lo = k((rc - s).max(0.0)) * s * s / 8.0;
+            let hi = k(rc) * s * s / 8.0;
+            // 2 %: the table interpolates `h` linearly in `d^2` (4096 bins
+            // over `r^2`); its chords differ from the sphere's by far less.
+            assert!(
+                g >= 0.98 * lo && g <= 1.02 * hi,
+                "rc {rc}: gap {g} outside [{lo}, {hi}]"
+            );
+        }
+        // At Rc = s the bracket is the sagitta to second order.
+        let sagitta = s * s / (8.0 * r);
+        let g = between_sample_gap_mm(&ball, s, s);
+        assert!(
+            (g - sagitta).abs() <= 0.02 * sagitta,
+            "{g} against {sagitta}"
+        );
+    }
+
+    #[test]
+    fn the_gap_grows_with_the_spacing() {
+        let ball = table(&BallEndmill::new(6.0, 20.0));
+        let rc = 2.0;
+        let [a, b, c] = [0.1, 0.2, 0.4].map(|s| between_sample_gap_mm(&ball, s, rc));
+        assert!(a > 0.0 && a < b && b < c, "{a} {b} {c}");
+    }
+
+    #[test]
+    fn the_gap_does_not_move_on_a_finer_grid() {
+        let ball = table(&BallEndmill::new(6.0, 20.0));
+        let rc = full_coverage_radius_mm(3.0, 0.2);
+        let coarse = gap_on_grid(&ball, 0.2, rc, GAP_GRID_STEPS);
+        let fine = gap_on_grid(&ball, 0.2, rc, 2 * GAP_GRID_STEPS);
+        assert!((fine - coarse).abs() < 1e-6, "{coarse} against {fine}");
+    }
+
+    #[test]
+    fn the_full_coverage_radius_is_r_less_three_eighths_of_a_cell() {
+        // `unread_rim_mm` is `(7 sqrt 2 / 8) cell`; less `cell / sqrt 2`
+        // is `(3 sqrt 2 / 8) cell`; over `sqrt 2` is `(3 / 8) cell`.
+        let rc = full_coverage_radius_mm(3.0, 0.4);
+        assert!((rc - (3.0 - 0.15)).abs() < 1e-12, "{rc}");
+    }
 }

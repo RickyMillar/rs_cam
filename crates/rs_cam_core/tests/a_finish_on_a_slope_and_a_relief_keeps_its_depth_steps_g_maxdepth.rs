@@ -34,12 +34,16 @@
 //!   `TriDexelStock::standing_layer_mm` (unpruned).
 //! - S-SLOPE: on slopes of 0.25, 0.577 and 1.0 (14, 30 and 45 deg), for a
 //!   ball of 3 mm and the R1 tapered ball: the `Points` cut meets at most
-//!   `d + eps` everywhere and at each run start; the `Swept` cut at most
+//!   `d + eps` at each kernel sample point and at each run start, and at
+//!   most `d + eps + G` at the lattice points between two samples (`G` =
+//!   `depth_steps::between_sample_gap_mm`, the chord gap of the tool
+//!   profile over one sample spacing); the `Swept` cut at most
 //!   `d + r (sec theta - 1) + eps`. Slope 1.0 goes under the stock bottom,
 //!   the case that needs the ray TOP in the query (a material length reads
 //!   at most 12 mm there, under a top that is 20 mm higher).
 //! - S-RELIEF: on the relief with the R1 tapered ball, the `Points` cut
-//!   meets at most `d + eps` at every lattice point and at each run start.
+//!   meets at most `d + eps` at each sample point and at each run start,
+//!   and at most `d + eps + G` between two samples.
 //!
 //! `cargo test -p rs_cam_core -q --test a_finish_on_a_slope_and_a_relief_keeps_its_depth_steps_g_maxdepth`
 
@@ -54,8 +58,8 @@ use std::path::PathBuf;
 
 use rs_cam_core::dexel_stock::{LayerProbe, StockCutDirection, TriDexelStock, unread_rim_mm};
 use rs_cam_core::finish::depth_steps::{
-    DepthStepParams, DepthStepPlan, extra_cut_count, finish_point_at, level_epsilon_mm,
-    plan_depth_steps, push_run,
+    DepthStepParams, DepthStepPlan, between_sample_gap_mm, extra_cut_count, finish_point_at,
+    full_coverage_radius_mm, level_epsilon_mm, plan_depth_steps, push_run,
 };
 use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
@@ -320,6 +324,17 @@ enum Cut {
     Points,
 }
 
+/// `G`, the bound of the layer between two kernel samples over the
+/// larger sample reading, for `cutter` on cells of `cell` mm
+/// (`depth_steps::between_sample_gap_mm`).
+fn between_gap(cutter: &dyn MillingCutter, cell: f64) -> f64 {
+    between_sample_gap_mm(
+        &lut(cutter),
+        cell,
+        full_coverage_radius_mm(cutter.radius(), cell),
+    )
+}
+
 /// The worst readings of a rule check, as `layer - d`, mm.
 #[derive(Debug, Clone, Copy)]
 struct Worst {
@@ -500,6 +515,45 @@ fn rim_layer(stock: &TriDexelStock, cutter: &dyn MillingCutter, p: P3) -> f64 {
 }
 
 #[test]
+#[ignore = "instrument: prints the between-sample bound G per tool and cell"]
+#[expect(
+    clippy::print_stderr,
+    reason = "instrument: the numbers are the output"
+)]
+fn instrument_between_gap_table() {
+    let taper = tapered_ball();
+    let ball6 = BallEndmill::new(6.0, 20.0);
+    let ball3 = BallEndmill::new(3.0, 20.0);
+    for (name, tool) in [
+        ("tapered R1", &taper as &dyn MillingCutter),
+        ("ball 6", &ball6),
+        ("ball 3", &ball3),
+    ] {
+        for cell in [0.1, 0.2, 0.4] {
+            let g = between_gap(tool, cell);
+            eprintln!(
+                "{name} cell {cell}: G {g:.5} mm = {:.2} % of d {D_MM}",
+                100.0 * g / D_MM
+            );
+        }
+    }
+    // Where the gap of the tapered ball comes from: G over a smaller
+    // covered radius (the sphere ends at 0.995 mm, the cone then rises 10 mm
+    // per mm up to the cutting length).
+    let table = lut(&taper);
+    for rc in [0.5, 0.9, 0.99, 1.1, 1.5, 2.0, 2.5, 2.8, 2.9, 2.95] {
+        let g = between_sample_gap_mm(&table, 0.2, rc);
+        eprintln!("tapered R1 spacing 0.2, covered radius {rc}: G {g:.5} mm");
+    }
+    for rho in [0.9, 0.99, 1.0, 1.5, 2.0, 2.5, 2.8, 2.85, 2.9, 2.95, 3.0] {
+        eprintln!(
+            "tapered R1 h({rho}) = {:?}",
+            table.height_at_dist_sq(rho * rho)
+        );
+    }
+}
+
+#[test]
 #[ignore = "instrument: prints the between-sample and the rim exposure on the relief (B2a)"]
 #[expect(
     clippy::print_stderr,
@@ -555,8 +609,11 @@ fn instrument_between_samples_and_rim() {
             }
         }
         eprintln!(
-            "{name}: {points} lattice points; under-planned between samples {under} (worst {worst_under:.4} mm over the cover); rim max {rim_max:.4} mm, rim needs more {rim_more} (worst {rim_worst:.4} mm over the cover); plan fed {:.1} mm, flagged {}, highest {}",
-            p.report.fed_length_mm, p.report.flagged_points, p.report.highest_level
+            "{name}: {points} lattice points; under-planned between samples {under} (worst {worst_under:.4} mm over the cover, G {:.4} mm); rim max {rim_max:.4} mm, rim needs more {rim_more} (worst {rim_worst:.4} mm over the cover); plan fed {:.1} mm, flagged {}, highest {}",
+            between_gap(tool, cell),
+            p.report.fed_length_mm,
+            p.report.flagged_points,
+            p.report.highest_level
         );
     }
 }
@@ -685,10 +742,11 @@ fn s_slope_the_rule_holds_on_a_slope() {
                 numeric <= bound + 1e-3,
                 "{name} slope {slope}: the profile gives {numeric} over the bound {bound}"
             );
+            let gap = between_gap(tool, SENTRY_CELL);
             let w = rule_check(&prior, &finish, &p, tool, Cut::Points);
             assert!(
-                w.worst() <= eps && w.entry <= D_MM + eps,
-                "{name} slope {slope}, point stamps: {w:?}"
+                w.at_sample <= eps && w.between <= eps + gap && w.entry <= D_MM + eps,
+                "{name} slope {slope}, point stamps (G {gap}): {w:?}"
             );
             let w = rule_check(&prior, &finish, &p, tool, Cut::Swept);
             assert!(
@@ -720,9 +778,10 @@ fn s_relief_the_rule_holds_on_a_real_relief() {
             }
         }
     }
+    let gap = between_gap(&taper, SENTRY_CELL);
     let w = rule_check(&r.prior, &r.finish, &p, &taper, Cut::Points);
     assert!(
-        w.worst() <= eps && w.entry <= D_MM + eps,
-        "the relief, point stamps: {w:?}"
+        w.at_sample <= eps && w.between <= eps + gap && w.entry <= D_MM + eps,
+        "the relief, point stamps (G {gap}): {w:?}"
     );
 }
