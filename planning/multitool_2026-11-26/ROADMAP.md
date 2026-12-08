@@ -687,11 +687,23 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
     (a) THE AREA ORDER. Tier 1: hop sum 13 017 mm in plan order (median 19.0, p90 150.6 mm)
     against 4 057 mm for a global nearest-start order; tier 0: 14 784 against 10 518 mm.
     Many small areas, cut "as the finish first meets them", go back and forth over the
-    relief. FIX IN WORK (agent `extra-cut-order`, task 2): the next area is the nearest
-    one. (b) THE RETRACT HEIGHT AND THE LINK CAP. Tier 0: 493 of 768 hops are between one
-    and two cutter diameters; each is a full retract to the safe plane (Z 30.5; the cuts
-    are at Z 16 to 25.5). A lifted link over the stock for such a hop is the speed lever.
-    NOT STARTED: it is link policy (speed work); the numbers are here for the ruling.
+    relief. FIXED (f4e7ee7c9, `depth_steps::cut_order`: the next area is the area nearest
+    to the end of the last run). Measured again (`project/radius2`): tier 1 hop sum 13 017
+    -> 3 880 mm, rapid 18 928 -> 9 625 mm, 93 min 44 s -> 93 min 01 s; tier 0 hop sum
+    14 784 -> 11 352 mm, rapid 30 510 -> 27 211 mm, 84 min 39 s -> 84 min 27 s; the bites
+    do not change. THE TIME GAIN IS SMALL: the count of retracts does not change.
+    (b) ONE-WAY RUNS (picture `wanaka_tier0_extra.png`). The extra cuts lie in bands of
+    parallel short runs. Each run keeps the finish direction, so the hop to the next run
+    goes back over the run length. Tier 0: 501 of 772 hops are between one and two cutter
+    diameters, over the link cap, so each is a full retract. A run cut against the finish
+    direction (zigzag) makes that hop one stepover. OPERATOR QUESTION (asked 2026-12-09):
+    the cut direction of half of the extra cuts then changes between climb and
+    conventional; the finish does not change. (c) THE RETRACT HEIGHT. Each such hop goes to
+    the safe plane (Z 30.5; the cuts are at Z 16 to 25.5). A lifted link over the stock is
+    the other lever. NOT STARTED: link policy (speed work, deferred by the brief).
+    WHERE THE TIME GOES (tier 0, `extra_time.py`): 713 s of fed moves at constant feed
+    (lateral 524 s, plunges 162 s) of the added 1 731 s; the rest is the rapid moves of the
+    retracts with their acceleration.
   - TWO READINGS OF "DEPTH" (the S-GATE question, now with relief numbers): with the rule on,
     the thickest bite of tier 0 is 1.96 mm, but the contact height at the same sample is
     3.49 mm (`load.depth.reported`; 3.96 mm with Off; inside the 4.00 mm vendor row). The option limits the
@@ -706,8 +718,8 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
 The stale slope allowance of the `Swept` arm of S-SLOPE and of S-RULE is REMOVED (c89398fcc,
 agent `phase-a-layer`): the swept cut has the limits of the point cut; the largest reading
 is 4.8e-7 mm over `d`.
-NEXT: (1) review and gate the area order (task 2), then run both reliefs again (the CLI
-runs take 3 min each on wanaka). (2) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 >
+NEXT: (1) the operator's answer on the run direction (zigzag), then that change and the
+retract height as speed work. (2) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 >
 R0.5), after the operator's `tier_feeds` choice; measure phase 0b again on the fixed
 simulation. (3) The operator's answers: which reading of "depth", and the overlap band.
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
