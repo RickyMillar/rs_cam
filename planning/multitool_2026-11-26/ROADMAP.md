@@ -809,6 +809,25 @@ tiers, cell 0.1 mm: the R0.5 tier refuses a coarser cell. Evidence in
   finding. Choices: (i) accept the flank contact where the width of cut is small, and make
   the vendor depth finding read the width too; (ii) clear a steep wall by Z levels or by a
   normal offset before the R0.5 finish. Not decided.
+THREE-TIER PROOF, SECOND RELIEF: BLOCKED BY MEMORY (2026-12-09). The plan is made (GUI at
+6df9289ec, the review job, setup "3 Front", tools 7 > 4 > the library R0.5, Scallop tiers,
+`"suggest"` feeds; job files `~/.cache/rs_cam_mt/three_tier_wanaka/jobs/{off,radius}.toml`,
+`run.sh`, logs beside them). The R0.5 tier needs a 0.1 mm cell (tip radius / 5). On the
+395 x 460 mm stock the CLI stops at the first simulation after tier 0: "the job needs about
+12.85 GiB, but the memory budget is 12.00 GiB" (12.01 GiB with the option off). The machine
+had 14 GB available: `/tmp` is RAM and held 14.6 GB of temp files of two other sessions
+(`/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-...` 8.0 GB,
+`/tmp/claude-1001/s/640759471866` 6.6 GB). NOT RUN with a larger limit: the operator
+decides (this machine has crashed from memory).
+  - SEEN: the dexel grid cap (16 M cells) changes the requested 0.1 mm cell to 0.1066 mm,
+    which is coarser than the 0.1 mm that the R0.5 tier needs; the cell check reads the
+    stored 0.1 mm and passes. Not analysed.
+  - PARITY: at a stored 0.2 mm cell the CLI refuses the job with the text of the GUI and
+    MCP ("coarser than the 0.1 mm the rest this project machines needs").
+OVERLAP BAND, IN WORK: agent `seam-step` writes an ignored instrument: for each band (0,
+0.25, 0.5, 1.0, 2.0 mm) the machined area and the height step at the seam (the residual of
+the coarser tool on the outer boundary of the fine territory), on both reliefs. Report
+`~/.cache/rs_cam_mt/seam_step_report.md`. No product change, no default change.
 NEXT: (1) the cause of the contact height over the vendor row (R0.5 on rivmap100, R1 on
 wanaka): inspect the peak samples. (2) The three-tier proof job on wanaka (R3.175 > R1 >
 R0.5; rivmap100 is done at f4e7ee7c9, measure it again at 6df9289ec); measure phase 0b again on the fixed simulation. (3) The
