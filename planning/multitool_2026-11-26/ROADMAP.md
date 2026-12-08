@@ -89,6 +89,13 @@ before the finish (section 4, P1).
   option is off by default at first; "Auto" is the vendor depth; a fresh-stock op warns in
   phase 1; the layer reading goes beside the contact height; Project Curve is not in phase 1;
   the name is "Max depth of cut".
+- 2026-12-08 (evening): THE PROOF JOB USES THE TOOL RADIUS AS THE MAX DEPTH OF CUT ("lets use
+  the radius as the max cutting depth"). Lead reading: each tier takes a stated value equal
+  to its tip radius (R3.175: 3.175 mm; R1: 1.0 mm; R0.5: 0.5 mm). The rule is generic (no
+  job number). It is a setting of the proof job, not yet a default: whether the planner
+  writes it per tier, or "Auto" means it, is a ruling after the measurement on two reliefs.
+  Known cost from the prototype: the R1 at 1.0 mm takes 9 211 points and about +10.4 min on
+  wanaka ("Auto", 2.0 mm, took +0.5 min). The R3 and R0.5 costs are not measured.
 - Pencil R0.5 rest finish: dropped for now (no visible gain; see FINDINGS night 2). The
   R0.5 returns as the third PLANNER TIER of the end goal (section 1).
 
