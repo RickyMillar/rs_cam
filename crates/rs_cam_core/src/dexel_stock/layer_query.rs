@@ -13,7 +13,7 @@ use super::stamping::{
 };
 use super::tile_mip::TileMaxTop;
 use crate::geo::P3;
-use crate::stock::dexel::ray_top;
+use crate::stock::dexel::{cover_fraction, ray_top};
 use crate::stock::radial_profile::RadialProfileLUT;
 
 /// The radial width (mm) of the outer ring of the footprint that
@@ -81,8 +81,8 @@ fn layer_over(stock: &TriDexelStock, tip: P3, lut: &RadialProfileLUT, cells: &Ce
     let ring = BladeRing::of(lut);
     let mut layer = 0.0_f64;
     walk_cell_box(cells, |row, col, cell_u, cell_v| {
-        let (coverage, dist_sq) = point_coverage(cell_u - tip.x, cell_v - tip.y, r_sq, cs, ring);
-        if coverage < PERP_COVERAGE_GATE {
+        let (mask, dist_sq) = point_coverage(cell_u - tip.x, cell_v - tip.y, r_sq, cs, ring);
+        if cover_fraction(mask) < PERP_COVERAGE_GATE {
             return;
         }
         let Some(h) = lut_h_with_edge_fallback(lut, dist_sq) else {

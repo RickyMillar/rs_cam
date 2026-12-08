@@ -570,14 +570,15 @@ fn swept_applies_to_a_single_band_grid() {
         auto.1.iter().filter(|s| s.is_cutting).count() > 10,
         "one-band fixture is vacuous"
     );
-    let removed =
-        |s: &[SimulationCutSample]| s.iter().map(|s| s.removed_volume_est_mm3).sum::<f64>();
+    // The witness that the swept driver ran is its dispatch record: a
+    // per-stamp run closes no batch. It was "the removed volume differs from
+    // the per-stamp volume" until G-SIMSCAN F4 (2026-12-08): the two routes
+    // now cut a partly covered cell to the same union, so the volumes agree.
     assert!(
-        (removed(&auto.1) - removed(&per.1)).abs() > 1e-9,
-        "one-band swept removal is bit-equal to per-stamp ({:.6} vs {:.6}) — the \
-         swept driver was skipped for this grid",
-        removed(&auto.1),
-        removed(&per.1)
+        auto.0.last_stamp_dispatch.batches > 0 && per.0.last_stamp_dispatch.batches == 0,
+        "the swept driver was skipped for this grid: Auto {:?}, PerStamp {:?}",
+        auto.0.last_stamp_dispatch,
+        per.0.last_stamp_dispatch
     );
 }
 

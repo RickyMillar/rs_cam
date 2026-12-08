@@ -9,13 +9,13 @@
 //! `simulation.rs` within the `dexel_stock` module, but do not leak out of
 //! the crate.
 
-use super::band::GridBand;
+use super::band::{BAND_ROWS, GridBand};
 use super::tile_mip::TileMaxTop;
 use crate::geo::P3;
 use crate::ids::ToolpathId;
 use crate::stock::dexel::{
-    DexelGrid, DexelRay, ray_blend_above, ray_blend_below, ray_material_length,
-    ray_material_length_above,
+    DexelGrid, DexelRay, ToolpathRecord, cover_fraction, ray_blend_above, ray_blend_below,
+    ray_material_length, ray_material_length_above, union_cut_height_above, union_cut_height_below,
 };
 use crate::stock::material_slot::{MaterialCut, SlotTally, tally_blend_above, tally_blend_below};
 use crate::stock::radial_profile::RadialProfileLUT;
@@ -65,14 +65,15 @@ pub(super) fn point_holds_cell_core(du: f64, dv: f64, r_sq: f64, cs: f64) -> boo
 /// Fractional coverage of a square cell by a disk centered at the origin
 /// (offsets pre-shifted so disk center is implicit zero).
 ///
-/// Returns `coverage ∈ [0, 1]` — the area fraction of the cell inside the
-/// disk. Fast-paths fully-inside (all 16 sub-samples inside) and fully-
+/// Returns the mask of the sub-samples inside the disk (bit `4 v + u`; its
+/// share, [`cover_fraction`], is the area fraction of the cell inside the
+/// disk). Fast-paths fully-inside (all 16 sub-samples inside) and fully-
 /// outside (all 16 sub-samples outside) using the *sub-sample* extent
 /// (not the cell corner) so the fast-path bounds match what the sub-
 /// sampling kernel would compute. Falls back to 4×4 sub-sampling for the
 /// boundary band.
 #[inline]
-pub(super) fn point_cell_coverage(du: f64, dv: f64, r_sq: f64, cs: f64) -> f32 {
+pub(super) fn point_cell_coverage(du: f64, dv: f64, r_sq: f64, cs: f64) -> u16 {
     let extent = cs * SUBSAMPLE_HALF_EXTENT;
     let abs_du = du.abs();
     let abs_dv = dv.abs();
@@ -83,7 +84,7 @@ pub(super) fn point_cell_coverage(du: f64, dv: f64, r_sq: f64, cs: f64) -> f32 {
     let far_v = abs_dv + extent;
     let far_sq = far_u * far_u + far_v * far_v;
     if far_sq <= r_sq {
-        return 1.0;
+        return u16::MAX;
     }
 
     // Nearest sub-sample position to disk center (clamped to 0 in any axis
@@ -93,22 +94,22 @@ pub(super) fn point_cell_coverage(du: f64, dv: f64, r_sq: f64, cs: f64) -> f32 {
     let near_v = (abs_dv - extent).max(0.0);
     let near_sq = near_u * near_u + near_v * near_v;
     if near_sq >= r_sq {
-        return 0.0;
+        return 0;
     }
 
     // Boundary cell: sub-sample.
-    let mut inside = 0u32;
-    for &v_off in &SUBSAMPLE_OFFSETS_FRAC {
+    let mut inside = 0u16;
+    for (v_bit, &v_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
         let py = dv + v_off * cs;
         let py_sq = py * py;
-        for &u_off in &SUBSAMPLE_OFFSETS_FRAC {
+        for (u_bit, &u_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
             let px = du + u_off * cs;
             if px * px + py_sq <= r_sq {
-                inside += 1;
+                inside |= 1 << (v_bit * COVERAGE_SUBSAMPLES_PER_AXIS + u_bit);
             }
         }
     }
-    inside as f32 / (COVERAGE_SUBSAMPLES_PER_AXIS * COVERAGE_SUBSAMPLES_PER_AXIS) as f32
+    inside
 }
 
 /// Bound on the ULP walk in [`CoverageFastPath::new`]. The naive squared
@@ -230,7 +231,8 @@ impl CoverageFastPath {
 /// [`CoverageFastPath`] bounds.
 ///
 /// Returns `(coverage, t_at_closest, near_dist_sq)`:
-/// - `coverage` ∈ [0, 1] — area fraction inside the stadium.
+/// - `coverage` — the mask of the sub-samples inside the stadium (its
+///   share, [`cover_fraction`], is the area fraction).
 /// - `t_at_closest` — parameter t ∈ [0, 1] at the closest point on segment
 ///   to cell center (used for per-cell depth interpolation).
 /// - `near_dist_sq` — squared distance from cell center's segment-projection
@@ -252,7 +254,7 @@ pub(super) fn segment_cell_coverage(
     r_sq: f64,
     cs: f64,
     fast: CoverageFastPath,
-) -> (f32, f64, f64) {
+) -> (u16, f64, f64) {
     // Project cell center onto segment.
     let pu = cu - su;
     let pv = cv - sv;
@@ -270,27 +272,27 @@ pub(super) fn segment_cell_coverage(
     // center_d + ext_diag]` of the cell-center's distance to the segment.
     // Both tests are done in squared space — see [`CoverageFastPath`].
     if center_d_sq >= fast.outer_sq {
-        return (0.0, t_center, center_d_sq);
+        return (0, t_center, center_d_sq);
     }
     if center_d_sq <= fast.inner_sq {
-        return (1.0, t_center, center_d_sq);
+        return (u16::MAX, t_center, center_d_sq);
     }
 
     // Boundary cell: sub-sample. Each sub-sample re-projects onto segment.
-    let mut inside = 0u32;
-    for &v_off in &SUBSAMPLE_OFFSETS_FRAC {
+    let mut inside = 0u16;
+    for (v_bit, &v_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
         let py = cv + v_off * cs - sv;
-        for &u_off in &SUBSAMPLE_OFFSETS_FRAC {
+        for (u_bit, &u_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
             let px = cu + u_off * cs - su;
             let t = ((px * seg_du + py * seg_dv) * inv_seg_len_sq).clamp(0.0, 1.0);
             let qu = px - t * seg_du;
             let qv = py - t * seg_dv;
             if qu * qu + qv * qv <= r_sq {
-                inside += 1;
+                inside |= 1 << (v_bit * COVERAGE_SUBSAMPLES_PER_AXIS + u_bit);
             }
         }
     }
-    let cov = inside as f32 / (COVERAGE_SUBSAMPLES_PER_AXIS * COVERAGE_SUBSAMPLES_PER_AXIS) as f32;
+    let cov = inside;
     (cov, t_center, center_d_sq)
 }
 
@@ -338,13 +340,13 @@ pub(super) fn point_coverage(
     r_sq: f64,
     cs: f64,
     ring: Option<BladeRing>,
-) -> (f32, f64) {
+) -> (u16, f64) {
     let d_sq = du * du + dv * dv;
     let outer = point_cell_coverage(du, dv, r_sq, cs);
     let Some(ring) = ring else {
         return (outer, d_sq);
     };
-    if outer <= 0.0 {
+    if outer == 0 {
         return (outer, d_sq);
     }
     let ext_diag = cs * SUBSAMPLE_HALF_EXTENT * std::f64::consts::SQRT_2;
@@ -353,20 +355,20 @@ pub(super) fn point_coverage(
         return (outer, d_sq);
     }
     if d + ext_diag < ring.core_r {
-        return (0.0, d_sq);
+        return (0, d_sq);
     }
-    let mut inside = 0u32;
-    for &v_off in &SUBSAMPLE_OFFSETS_FRAC {
+    let mut inside = 0u16;
+    for (v_bit, &v_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
         let y = dv + v_off * cs;
-        for &u_off in &SUBSAMPLE_OFFSETS_FRAC {
+        for (u_bit, &u_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
             let x = du + u_off * cs;
             let q = x * x + y * y;
             if q >= ring.core_sq && q <= r_sq {
-                inside += 1;
+                inside |= 1 << (v_bit * COVERAGE_SUBSAMPLES_PER_AXIS + u_bit);
             }
         }
     }
-    let cov = inside as f32 / (COVERAGE_SUBSAMPLES_PER_AXIS * COVERAGE_SUBSAMPLES_PER_AXIS) as f32;
+    let cov = inside;
     (cov, d_sq.max(ring.core_sq).min(r_sq))
 }
 
@@ -414,7 +416,7 @@ pub(super) fn swept_coverage(
     fast: CoverageFastPath,
     ring: Option<BladeRing>,
     deeper_at_end: bool,
-) -> (f32, f64, f64) {
+) -> (u16, f64, f64) {
     let shipped = segment_cell_coverage(
         cu,
         cv,
@@ -431,7 +433,7 @@ pub(super) fn swept_coverage(
         return shipped;
     };
     let (outer, t_center, center_d_sq) = shipped;
-    if outer <= 0.0 {
+    if outer == 0 {
         return shipped;
     }
     let pu = cu - su;
@@ -441,25 +443,25 @@ pub(super) fn swept_coverage(
     let coverage = if far - ext_diag >= ring.core_r {
         outer
     } else if far + ext_diag < ring.core_r {
-        0.0
+        0
     } else {
-        let mut inside = 0u32;
-        for &v_off in &SUBSAMPLE_OFFSETS_FRAC {
+        let mut inside = 0u16;
+        for (v_bit, &v_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
             let py = pv + v_off * cs;
-            for &u_off in &SUBSAMPLE_OFFSETS_FRAC {
+            for (u_bit, &u_off) in SUBSAMPLE_OFFSETS_FRAC.iter().enumerate() {
                 let px = pu + u_off * cs;
                 let t = ((px * seg_du + py * seg_dv) * inv_seg_len_sq).clamp(0.0, 1.0);
                 let qu = px - t * seg_du;
                 let qv = py - t * seg_dv;
                 if qu * qu + qv * qv <= r_sq && far_end_sq(px, py, seg_du, seg_dv) >= ring.core_sq {
-                    inside += 1;
+                    inside |= 1 << (v_bit * COVERAGE_SUBSAMPLES_PER_AXIS + u_bit);
                 }
             }
         }
-        inside as f32 / (COVERAGE_SUBSAMPLES_PER_AXIS * COVERAGE_SUBSAMPLES_PER_AXIS) as f32
+        inside
     };
-    if coverage <= 0.0 {
-        return (0.0, t_center, center_d_sq);
+    if coverage == 0 {
+        return (0, t_center, center_d_sq);
     }
     if center_d_sq >= ring.core_sq {
         return (coverage, t_center, center_d_sq);
@@ -642,6 +644,195 @@ pub(super) fn segment_tip_low(sd: f64, seg_dd: f64) -> f64 {
     if seg_dd < 0.0 { sd + seg_dd } else { sd }
 }
 
+/// G-SWEPTSLOPE (2026-12-08): THE per-cell surface rule of a straight stamp
+/// segment. Every segment kernel (`stamp_segment_on_grid`,
+/// `stamp_segment_on_band`, `stamp_segment_with_metrics`, the swept chunk)
+/// writes the surface that [`SegmentSurface::at`] returns; no kernel
+/// computes its own.
+///
+/// The surface over a cell is the LOWEST cutter surface over the cell
+/// centre along the segment: `min over x of z(x) + h(d(x))` (from below:
+/// the highest `z - h`). Before this rule each kernel took the tip depth at
+/// the projection of the cell on the segment (`t_center`). On a descent the
+/// lowest surface is ahead of that point, so the old rule left
+/// `r (sec theta - 1)` for a ball and `slope r` for a flat end mill on one
+/// long move (G-SWEPTSLOPE), the full depth of a near-vertical move whose
+/// planar step is under one cell, and stock at the end of a path
+/// (G-SIMSCAN F1, F2, F3, F7).
+///
+/// For a profile that is convex and non-decreasing in `d` (every shipped
+/// shape) the surface is convex along the segment, so the minimum is one
+/// stationary point, clamped to the segment
+/// ([`RadialProfileLUT::lowest_surface_dist_sq`]). Every candidate is a
+/// position the tool reaches, so the result is never under the true
+/// envelope; [`SegmentSurface::at`] also takes the lower of it and the
+/// projection value, so it is never above the old surface.
+///
+/// A level segment (`seg_dd == 0.0`) returns the projection value with the
+/// same floating-point operations as before, so a level move writes the bits
+/// it wrote before the G-SWEPTSLOPE fix (sentry `a_level_pass_keeps_its_pinned_bits_on_every_route`;
+/// G-SIMSCAN F4 later re-pinned it for the rim cut).
+/// The coverage, `t_center` (the metric bins) and the stadium do not change.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SegmentSurface {
+    su: f64,
+    sv: f64,
+    sd: f64,
+    seg_du: f64,
+    seg_dv: f64,
+    seg_dd: f64,
+    len: f64,
+    inv_len: f64,
+    /// The squared tip slope along the ray axis per mm of planar travel.
+    k_sq: f64,
+    /// `+1.0` when the cutter surface goes deeper toward the segment end,
+    /// else `-1.0`.
+    ahead: f64,
+    from_high: bool,
+    /// The segment has a planar length and a depth change.
+    sloped: bool,
+    /// The squared core radius of a blade-ring tool; `0.0` when the whole
+    /// disc cuts.
+    core_sq: f64,
+}
+
+impl SegmentSurface {
+    /// The rule of the segment from `start` by `(seg_du, seg_dv, seg_dd)`,
+    /// in the grid's decomposed frame.
+    #[inline]
+    pub(super) fn new(
+        lut: &RadialProfileLUT,
+        start: (f64, f64, f64),
+        delta: (f64, f64, f64),
+        from_high: bool,
+    ) -> Self {
+        let (su, sv, sd) = start;
+        let (seg_du, seg_dv, seg_dd) = delta;
+        let len_sq = seg_du * seg_du + seg_dv * seg_dv;
+        let len = len_sq.sqrt();
+        let sloped = seg_dd != 0.0 && len_sq >= 1e-20 && len > 0.0;
+        let inv_len = if sloped { 1.0 / len } else { 0.0 };
+        let k = seg_dd * inv_len;
+        Self {
+            su,
+            sv,
+            sd,
+            seg_du,
+            seg_dv,
+            seg_dd,
+            len,
+            inv_len,
+            k_sq: k * k,
+            ahead: if deeper_at_end(seg_dd, from_high) {
+                1.0
+            } else {
+                -1.0
+            },
+            from_high,
+            sloped,
+            core_sq: lut.blade_ring_core_sq().unwrap_or(0.0),
+        }
+    }
+
+    /// The surface this segment writes at the cell centre `(cell_u,
+    /// cell_v)`. `t_center` and `h` are the driver's projection and the
+    /// profile height at the projection distance.
+    #[inline]
+    pub(super) fn at(
+        &self,
+        lut: &RadialProfileLUT,
+        cell_u: f64,
+        cell_v: f64,
+        t_center: f64,
+        h: f64,
+    ) -> f64 {
+        let depth = self.sd + t_center * self.seg_dd;
+        let old = if self.from_high { depth + h } else { depth - h };
+        if !self.sloped {
+            return old;
+        }
+        let pu = cell_u - self.su;
+        let pv = cell_v - self.sv;
+        // The planar coordinate of the cell along the segment (not clamped)
+        // and its squared distance from the segment's line.
+        let x_c = (pu * self.seg_du + pv * self.seg_dv) * self.inv_len;
+        let p_sq = (pu * pu + pv * pv - x_c * x_c).max(0.0);
+        if p_sq >= lut.radius_sq() {
+            return old;
+        }
+        let Some(q) = lut.lowest_surface_dist_sq(p_sq, self.k_sq, p_sq.max(self.core_sq)) else {
+            return old;
+        };
+        let u = (q - p_sq).max(0.0).sqrt();
+        let x = (x_c + self.ahead * u).clamp(0.0, self.len);
+        let dx = x - x_c;
+        let d_sq = p_sq + dx * dx;
+        if d_sq < self.core_sq {
+            return old;
+        }
+        let Some(h_low) = lut_h_with_edge_fallback(lut, d_sq) else {
+            return old;
+        };
+        let z = self.sd + (x * self.inv_len) * self.seg_dd;
+        if self.from_high {
+            let s = z + h_low;
+            if s < old { s } else { old }
+        } else {
+            let s = z - h_low;
+            if s > old { s } else { old }
+        }
+    }
+}
+
+/// G-SIMSCAN F4 (2026-12-08): THE cut of one covered cell. Every stamp
+/// kernel cuts a cell through this function, and nowhere else.
+///
+/// `mask` is the set of the 16 sub-samples that the stamp covers. With a
+/// replay record each sub-sample keeps the lowest cut of the stamps of the
+/// replay that covered it, and the cell is cut to the area mean
+/// (`stock::dexel::union_cut_height_above`), so the count and the order of
+/// those stamps do not change the result. Without one (a single stamp
+/// outside a replay, or a ray that was empty when the replay started) it is
+/// the single-stamp blend `ray_blend_above(ray, surface, coverage)`, as
+/// before. `tally`: the per-slot share of the removal (S1), read before the
+/// cut.
+#[inline]
+pub(super) fn cut_cell(
+    ray: &mut DexelRay,
+    surface: f32,
+    mask: u16,
+    from_high: bool,
+    record: Option<ToolpathRecord<'_>>,
+    tally: Option<(&mut SlotTally, f64)>,
+) {
+    let (level, f) = match record {
+        Some(record) if !record.cell.base.is_nan() => {
+            let level = if from_high {
+                union_cut_height_above(ray, surface, mask, record.cell, record.pool)
+            } else {
+                union_cut_height_below(ray, surface, mask, record.cell, record.pool)
+            };
+            (level, 1.0)
+        }
+        Some(_) | None => (Some(surface), cover_fraction(mask)),
+    };
+    let Some(level) = level else {
+        return;
+    };
+    if let Some((out, cell_area)) = tally {
+        if from_high {
+            tally_blend_above(ray, level, f, cell_area, out);
+        } else {
+            tally_blend_below(ray, level, f, cell_area, out);
+        }
+    }
+    if from_high {
+        ray_blend_above(ray, level, f);
+    } else {
+        ray_blend_below(ray, level, f);
+    }
+}
+
 /// Can a stamp whose lowest tip position is `tip_lo` remove anything at a cell
 /// whose sliver-safe bound is `conservative_top`?
 ///
@@ -766,6 +957,8 @@ pub(super) trait StampTarget {
     fn top_at_index(&self, idx: usize) -> f32;
     fn ray_at_index(&mut self, idx: usize) -> &mut DexelRay;
     fn lower_top(&mut self, idx: usize, surface: f32);
+    /// The ray of the cell and, during a replay, its G-SIMSCAN F4 record.
+    fn cut_parts(&mut self, idx: usize) -> (&mut DexelRay, Option<ToolpathRecord<'_>>);
 }
 
 impl StampTarget for DexelGrid {
@@ -800,6 +993,22 @@ impl StampTarget for DexelGrid {
     #[inline]
     fn lower_top(&mut self, idx: usize, surface: f32) {
         self.lower_conservative_top(idx, surface);
+    }
+    #[inline]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "caller derives idx from clamped bounds"
+    )]
+    fn cut_parts(&mut self, idx: usize) -> (&mut DexelRay, Option<ToolpathRecord<'_>>) {
+        let band = idx / BAND_ROWS.saturating_mul(self.cols).max(1);
+        let record = match (
+            self.toolpath_cells.get_mut(idx),
+            self.toolpath_pools.get_mut(band),
+        ) {
+            (Some(cell), Some(pool)) => Some(ToolpathRecord { cell, pool }),
+            (Some(_) | None, _) => None,
+        };
+        (&mut self.rays[idx], record)
     }
 }
 
@@ -836,6 +1045,21 @@ impl StampTarget for GridBand<'_> {
     fn lower_top(&mut self, idx: usize, surface: f32) {
         self.lower_conservative_top(idx, surface);
     }
+    #[inline]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "caller derives idx from clamped bounds"
+    )]
+    fn cut_parts(&mut self, idx: usize) -> (&mut DexelRay, Option<ToolpathRecord<'_>>) {
+        let record = match (
+            self.toolpath_cells.get_mut(idx),
+            self.toolpath_pool.as_deref_mut(),
+        ) {
+            (Some(cell), Some(pool)) => Some(ToolpathRecord { cell, pool }),
+            (Some(_) | None, _) => None,
+        };
+        (&mut self.rays[idx], record)
+    }
 }
 
 /// What the driver hands one cell to the kernel's closure.
@@ -852,6 +1076,8 @@ pub(super) enum CellVisit {
         cell_u: f64,
         cell_v: f64,
         coverage: f32,
+        /// The covered sub-samples (`coverage` is their share).
+        mask: u16,
         /// Where along the segment the cell's closest approach sits. Zero for
         /// a point stamp.
         t_center: f64,
@@ -903,7 +1129,7 @@ pub(super) fn for_each_covered_cell<T, C, F>(
     mut visit: F,
 ) where
     T: StampTarget + ?Sized,
-    C: Fn(f64, f64) -> (f32, f64, f64),
+    C: Fn(f64, f64) -> (u16, f64, f64),
     F: FnMut(&mut T, CellVisit),
 {
     let cs = scan.cell_size;
@@ -918,10 +1144,11 @@ pub(super) fn for_each_covered_cell<T, C, F>(
         row_hi: scan.row_hi,
     };
     walk_cell_box(&cells, |row, col, cell_u, cell_v| {
-        let (coverage, t_center, dist_sq) = coverage_of(cell_u, cell_v);
-        if coverage <= 0.0 {
+        let (mask, t_center, dist_sq) = coverage_of(cell_u, cell_v);
+        if mask == 0 {
             return;
         }
+        let coverage = cover_fraction(mask);
         let idx = target.cell_index(row, col);
         if scan.air_skip && !cell_can_remove(target.top_at_index(idx), scan.reject_depth) {
             visit(target, CellVisit::Inert { idx });
@@ -937,6 +1164,7 @@ pub(super) fn for_each_covered_cell<T, C, F>(
                 cell_u,
                 cell_v,
                 coverage,
+                mask,
                 t_center,
                 h,
             },
@@ -1070,24 +1298,20 @@ pub(super) fn stamp_point_on_grid(
         |cell_u, cell_v| {
             let du = cell_u - cu;
             let dv = cell_v - cv;
-            let (coverage, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
-            (coverage, 0.0, dist_sq)
+            let (mask, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
+            (mask, 0.0, dist_sq)
         },
         |grid, visit| {
-            let CellVisit::Covered {
-                idx, coverage, h, ..
-            } = visit
-            else {
+            let CellVisit::Covered { idx, mask, h, .. } = visit else {
                 return;
             };
-            let ray = grid.ray_at_index(idx);
-            if from_high {
-                let surface = (tip_depth + h) as f32;
-                ray_blend_above(ray, surface, coverage);
+            let surface = if from_high {
+                tip_depth + h
             } else {
-                let surface = (tip_depth - h) as f32;
-                ray_blend_below(ray, surface, coverage);
-            }
+                tip_depth - h
+            } as f32;
+            let (ray, cell) = grid.cut_parts(idx);
+            cut_cell(ray, surface, mask, from_high, cell, None);
         },
     );
 }
@@ -1181,6 +1405,7 @@ pub(super) fn stamp_segment_on_grid(
     };
     let ring = BladeRing::of(lut);
     let deep_end = deeper_at_end(seg_dd, from_high);
+    let rule = SegmentSurface::new(lut, (su, sv, sd), (seg_du, seg_dv, seg_dd), from_high);
     for_each_covered_cell(
         grid,
         &scan,
@@ -1203,7 +1428,9 @@ pub(super) fn stamp_segment_on_grid(
         |grid, visit| {
             let CellVisit::Covered {
                 idx,
-                coverage,
+                cell_u,
+                cell_v,
+                mask,
                 t_center,
                 h,
                 ..
@@ -1211,15 +1438,9 @@ pub(super) fn stamp_segment_on_grid(
             else {
                 return;
             };
-            let depth = sd + t_center * seg_dd;
-            let ray = grid.ray_at_index(idx);
-            if from_high {
-                let surface = (depth + h) as f32;
-                ray_blend_above(ray, surface, coverage);
-            } else {
-                let surface = (depth - h) as f32;
-                ray_blend_below(ray, surface, coverage);
-            }
+            let surface = rule.at(lut, cell_u, cell_v, t_center, h) as f32;
+            let (ray, cell) = grid.cut_parts(idx);
+            cut_cell(ray, surface, mask, from_high, cell, None);
         },
     );
 }
@@ -1398,24 +1619,16 @@ pub(super) fn stamp_segment_on_band(
             |cell_u, cell_v| {
                 let du = cell_u - su;
                 let dv = cell_v - sv;
-                let (coverage, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
-                (coverage, 0.0, dist_sq)
+                let (mask, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
+                (mask, 0.0, dist_sq)
             },
             |band, visit| {
-                let CellVisit::Covered {
-                    idx, coverage, h, ..
-                } = visit
-                else {
+                let CellVisit::Covered { idx, mask, h, .. } = visit else {
                     return;
                 };
-                let ray = band.ray_at_index(idx);
-                if from_high {
-                    let surface = (d + h) as f32;
-                    ray_blend_above(ray, surface, coverage);
-                } else {
-                    let surface = (d - h) as f32;
-                    ray_blend_below(ray, surface, coverage);
-                }
+                let surface = if from_high { d + h } else { d - h } as f32;
+                let (ray, cell) = band.cut_parts(idx);
+                cut_cell(ray, surface, mask, from_high, cell, None);
             },
         );
         return out;
@@ -1472,6 +1685,7 @@ pub(super) fn stamp_segment_on_band(
     };
     let ring = BladeRing::of(lut);
     let deep_end = deeper_at_end(seg_dd, from_high);
+    let rule = SegmentSurface::new(lut, (su, sv, sd), (seg_du, seg_dv, seg_dd), from_high);
     for_each_covered_cell(
         band,
         &scan,
@@ -1494,7 +1708,9 @@ pub(super) fn stamp_segment_on_band(
         |band, visit| {
             let CellVisit::Covered {
                 idx,
-                coverage,
+                cell_u,
+                cell_v,
+                mask,
                 t_center,
                 h,
                 ..
@@ -1502,15 +1718,9 @@ pub(super) fn stamp_segment_on_band(
             else {
                 return;
             };
-            let depth = sd + t_center * seg_dd;
-            let ray = band.ray_at_index(idx);
-            if from_high {
-                let surface = (depth + h) as f32;
-                ray_blend_above(ray, surface, coverage);
-            } else {
-                let surface = (depth - h) as f32;
-                ray_blend_below(ray, surface, coverage);
-            }
+            let surface = rule.at(lut, cell_u, cell_v, t_center, h) as f32;
+            let (ray, cell) = band.cut_parts(idx);
+            cut_cell(ray, surface, mask, from_high, cell, None);
         },
     );
 
@@ -2046,57 +2256,34 @@ pub(super) fn stamp_segment_with_metrics(
             |cell_u, cell_v| {
                 let du = cell_u - su;
                 let dv = cell_v - sv;
-                let (coverage, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
-                (coverage, 0.0, dist_sq)
+                let (mask, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
+                (mask, 0.0, dist_sq)
             },
             |band, visit| {
-                let (idx, coverage, h) = match visit {
+                let (idx, mask, h) = match visit {
                     CellVisit::Inert { .. } => {
                         out.cells_skipped += 1;
                         return;
                     }
-                    CellVisit::Covered {
-                        idx, coverage, h, ..
-                    } => (idx, coverage, h),
+                    CellVisit::Covered { idx, mask, h, .. } => (idx, mask, h),
                 };
                 let tally = band.has_added_material;
-                let ray = band.ray_at_index(idx);
-                if from_high {
-                    let surface = (d + h) as f32;
-                    if tally {
-                        tally_blend_above(
-                            ray,
-                            surface,
-                            coverage,
-                            cell_area,
-                            &mut out.removed_by_slot,
-                        );
-                    }
-                    let above = ray_material_length_above(ray, surface) as f64;
-                    ray_blend_above(ray, surface, coverage);
-                    // §6.F gap 1: scale per-cell removed volume by coverage so
-                    // the annular-cell rebalance under fractional stamping is
-                    // accounted for. The non-degenerate branch is self-
-                    // correcting (pre/post diff); the degenerate branch
-                    // accumulates `above` directly and would otherwise
-                    // overcount by 1/f for boundary cells.
-                    out.removed_volume += coverage as f64 * above * cell_area;
-                } else {
-                    let surface = (d - h) as f32;
-                    if tally {
-                        tally_blend_below(
-                            ray,
-                            surface,
-                            coverage,
-                            cell_area,
-                            &mut out.removed_by_slot,
-                        );
-                    }
-                    let total_before = ray_material_length(ray) as f64;
-                    ray_blend_below(ray, surface, coverage);
-                    let total_after = ray_material_length(ray) as f64;
-                    out.removed_volume += (total_before - total_after) * cell_area;
-                }
+                let surface = if from_high { d + h } else { d - h } as f32;
+                let (ray, cell) = band.cut_parts(idx);
+                // The removed volume is the cell's own length difference
+                // (G-SIMSCAN F4: a partial cut from the replay base is not
+                // `coverage * above`).
+                let total_before = ray_material_length(ray) as f64;
+                cut_cell(
+                    ray,
+                    surface,
+                    mask,
+                    from_high,
+                    cell,
+                    tally.then_some((&mut out.removed_by_slot, cell_area)),
+                );
+                let total_after = ray_material_length(ray) as f64;
+                out.removed_volume += (total_before - total_after) * cell_area;
             },
         );
 
@@ -2204,6 +2391,7 @@ pub(super) fn stamp_segment_with_metrics(
     };
     let ring = BladeRing::of(lut);
     let deep_end = deeper_at_end(seg_dd, from_high);
+    let rule = SegmentSurface::new(lut, (su, sv, sd), (seg_du, seg_dv, seg_dd), from_high);
     for_each_covered_cell(
         band,
         &scan,
@@ -2224,7 +2412,7 @@ pub(super) fn stamp_segment_with_metrics(
             )
         },
         |band, visit| {
-            let (idx, cell_u, cell_v, coverage, t_center, h) = match visit {
+            let (idx, cell_u, cell_v, coverage, mask, t_center, h) = match visit {
                 // S2 per-cell early-out. The two volume accumulators still
                 // take their (identical) addends — see the function docs for
                 // why dropping them would move `removed_volume_est_mm3`.
@@ -2240,10 +2428,10 @@ pub(super) fn stamp_segment_with_metrics(
                     cell_u,
                     cell_v,
                     coverage,
+                    mask,
                     t_center,
                     h,
-                    ..
-                } => (idx, cell_u, cell_v, coverage, t_center, h),
+                } => (idx, cell_u, cell_v, coverage, mask, t_center, h),
             };
 
             let ray = band.ray_at_index(idx);
@@ -2257,8 +2445,7 @@ pub(super) fn stamp_segment_with_metrics(
             //    territory see pre_fresh ≈ 0.
             let pre_len = ray_material_length(ray) as f64;
             pre_volume += pre_len * cell_area;
-            let depth = sd + t_center * seg_dd;
-            let cell_tool_surface = if from_high { depth + h } else { depth - h };
+            let cell_tool_surface = rule.at(lut, cell_u, cell_v, t_center, h);
             let above = ray_material_length_above(ray, cell_tool_surface as f32) as f64;
             let pre_fresh = if from_high { above } else { pre_len - above };
 
@@ -2266,31 +2453,16 @@ pub(super) fn stamp_segment_with_metrics(
             //    covered) is identical to the prior subtract-above call;
             //    f<1 leaves (1-f) of the above-surface slice intact. S1: on a
             //    stock with added material, sum the removal per slot first.
-            if from_high {
-                if band.has_added_material {
-                    tally_blend_above(
-                        band.ray_at_index(idx),
-                        cell_tool_surface as f32,
-                        coverage,
-                        cell_area,
-                        &mut out.removed_by_slot,
-                    );
-                }
-                let ray = band.ray_at_index(idx);
-                ray_blend_above(ray, cell_tool_surface as f32, coverage);
-            } else {
-                if band.has_added_material {
-                    tally_blend_below(
-                        band.ray_at_index(idx),
-                        cell_tool_surface as f32,
-                        coverage,
-                        cell_area,
-                        &mut out.removed_by_slot,
-                    );
-                }
-                let ray = band.ray_at_index(idx);
-                ray_blend_below(ray, cell_tool_surface as f32, coverage);
-            }
+            let tally = band.has_added_material;
+            let (ray, cell) = band.cut_parts(idx);
+            cut_cell(
+                ray,
+                cell_tool_surface as f32,
+                mask,
+                from_high,
+                cell,
+                tally.then_some((&mut out.removed_by_slot, cell_area)),
+            );
             let ray = band.ray_at_index(idx);
             // 3. Post-stamp material height. The pre/post diff naturally
             //    scales with coverage — no separate volume correction needed
@@ -2854,6 +3026,11 @@ mod tests {
     /// (`EngagedSpan`), not the largest per-cell removal. The `flat6` rows
     /// and every grid row (`on_grid`, `on_band`) did not move: the change
     /// writes no grid bit, and a flat end mill gives the old depth here.
+    ///
+    /// G-SIMSCAN F4 (2026-12-08) changed the two `ball6` `with_metrics` rows:
+    /// the removed volume of a vertical stamp is now the length difference of
+    /// the ray (`cut_cell` cuts to a level), not `coverage * above`. Every
+    /// grid row kept its bits.
     #[test]
     fn the_six_cell_loops_write_the_bits_they_wrote_before_the_driver() {
         const PINNED: [(&str, u64); 18] = [
@@ -2865,10 +3042,10 @@ mod tests {
             ("flat6/mip/with_metrics", 13765166122266273719),
             ("ball6/nomip/on_grid", 2877188092313091237),
             ("ball6/nomip/on_band", 2877188092313091237),
-            ("ball6/nomip/with_metrics", 6380422528773471284),
+            ("ball6/nomip/with_metrics", 18022645682894865257),
             ("ball6/mip/on_grid", 2877188092313091237),
             ("ball6/mip/on_band", 2877188092313091237),
-            ("ball6/mip/with_metrics", 6380422528773471284),
+            ("ball6/mip/with_metrics", 18022645682894865257),
             ("vbit60/nomip/on_grid", 2591068941031782879),
             ("vbit60/nomip/on_band", 2591068941031782879),
             ("vbit60/nomip/with_metrics", 3269415557503514673),

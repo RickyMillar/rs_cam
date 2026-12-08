@@ -158,6 +158,15 @@ impl TriDexelStock {
         };
 
         let mut arc_buf = Vec::new();
+        // G-SIMSCAN F4: a replay from the first move starts the toolpath's
+        // base; a range that continues the toolpath (the scrub of the viewer
+        // replays move ranges in order on one stock) keeps the base it has.
+        {
+            let grid = self.ensure_grid(direction);
+            if first_move <= 1 || grid.toolpath_cells.len() != grid.rays.len() {
+                grid.begin_toolpath(direction.cuts_from_high_side(), super::band::BAND_ROWS);
+            }
+        }
         // S2 — same air-skip as the metric path. This is the playback stamp
         // `compute/simulate.rs` runs against `global_stock` for EVERY toolpath,
         // so it is a second full replay of the whole project.
@@ -481,6 +490,11 @@ impl TriDexelStock {
         // makes the skip exact, so the mip is simply not built otherwise and
         // every early-out downstream degrades to "never fires".
         let mut air_mip = self.build_air_mip(lut, direction);
+        // G-SIMSCAN F4: the replay base of this toolpath. Every partial cut
+        // of the toolpath cuts toward its surface from this height, so a cell
+        // that many stamps cover in part is cut once (`stamping::cut_cell`).
+        self.ensure_grid(direction)
+            .begin_toolpath(direction.cuts_from_high_side(), super::band::BAND_ROWS);
         // S3: reused across every stamp so the band fan-out costs no
         // allocation. `collect_into_vec` writes into it in band order.
         let mut band_scratch: Vec<StampPartial> = Vec::new();
@@ -1089,17 +1103,14 @@ impl TriDexelStock {
             params.flute_count,
         );
 
-        // Subdivision must be Z-AWARE, not just length-based: the per-cell
-        // stamp surface is `z(t_closest_approach) + h(d)`, which ignores Z
-        // variation along the subsegment, so a subsegment descending (or
-        // crossing a slope) under-removes by up to its own Z-drop. Capping
-        // per-subsegment Z-drop at 0.02 mm bounds that error below the
-        // finish-cusp scale (P2.g stamper probe, 2026-07-09: 0.25 mm
-        // subsegments left 5–35 µm above the true envelope on ~25 % of
-        // steep-finish columns, and biased move streams with longer
-        // descending segments — the false fine-tier matrix verdict). Flat
-        // segments (dz ≈ 0) keep the pure length-based count, so roughing
-        // cost is unchanged where it dominates.
+        // The subdivision is Z-AWARE (a 0.02 mm Z-drop cap) because the
+        // per-cell surface was once `z(t_closest_approach) + h(d)`, which
+        // under-removed by up to the Z-drop of a subsegment (P2.g, 2026-07-09).
+        // G-SWEPTSLOPE (2026-12-08): every kernel now writes the lowest
+        // surface along the segment (`stamping::SegmentSurface`), so the
+        // stamp no longer needs the cap; it still sets the SAMPLE rate, and
+        // the per-sample streams (`plunge_descent_mm`, the removed volume per
+        // sample) depend on it.
         // The 0.02 mm cap is `sample_coalesce::MAX_SUBSEGMENT_Z_DROP_MM`; the
         // arithmetic is shared with the coalescer (G-SIMMEM).
         let (subsegments, _) =

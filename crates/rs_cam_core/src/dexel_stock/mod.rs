@@ -227,6 +227,9 @@ impl TriDexelStock {
         let (cu, cv, cd) = direction.decompose(cx, cy, tip_z);
         let from_high = direction.cuts_from_high_side();
         let grid = self.ensure_grid(direction);
+        // A single stamp is not part of a replay: it blends on its own
+        // (G-SIMSCAN F4, `stamping::cut_cell`).
+        grid.end_toolpath();
         stamp_point_on_grid(grid, lut, radius, cu, cv, cd, from_high, None);
     }
 
@@ -244,6 +247,8 @@ impl TriDexelStock {
         end: P3,
         direction: StockCutDirection,
     ) {
+        // A single stamp is not part of a replay (G-SIMSCAN F4).
+        self.ensure_grid(direction).end_toolpath();
         self.stamp_linear_segment_with_mip(lut, radius, start, end, direction, &mut None);
     }
 
@@ -331,7 +336,9 @@ impl TriDexelStock {
     /// predict what one stamp removes from a cell (adaptive3d `one_pass`).
     #[must_use]
     pub(crate) fn disc_cell_coverage(du: f64, dv: f64, r_sq: f64, cs: f64) -> f64 {
-        f64::from(stamping::point_cell_coverage(du, dv, r_sq, cs))
+        f64::from(crate::stock::dexel::cover_fraction(
+            stamping::point_cell_coverage(du, dv, r_sq, cs),
+        ))
     }
 
     /// Whether a disc of squared radius `r_sq` holds the centre of a square

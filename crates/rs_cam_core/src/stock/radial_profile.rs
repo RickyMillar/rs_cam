@@ -175,6 +175,81 @@ impl RadialProfileLUT {
     pub fn radius_sq(&self) -> f64 {
         self.radius_sq
     }
+
+    /// G-SWEPTSLOPE: the squared distance `q` from the tool axis at which
+    /// the cutter surface over a cell is lowest while the tool moves along a
+    /// straight sloped line.
+    ///
+    /// The cell lies at the perpendicular distance `sqrt(p_sq)` from the
+    /// line in the plane, and the tip moves `k` along the ray axis per mm of
+    /// planar travel (`k_sq = k^2`). With `u` the planar distance from the
+    /// foot of the perpendicular, the surface over the cell is
+    /// `k u + H(p_sq + u^2)` (`H` is this table, linear in `q` between two
+    /// samples). For a profile `h(d)` that is convex and non-decreasing the
+    /// surface is convex in `u`, so its lowest point is the first `q` where
+    /// `4 H'(q)^2 (q - p_sq) >= k_sq` (the slope of `H(p_sq + u^2)` meets
+    /// `|k|`). Inside one bin `H'` is constant, so the stationary point
+    /// there is exact for the table: `u^2 = k_sq / (4 H'^2)`.
+    ///
+    /// The search covers `q` in `[q_lo, radius_sq]` (`q_lo >= p_sq`; a
+    /// blade ring starts at its core). No bin meets the condition (a flat
+    /// end mill; a cone steeper than its flank): the lowest point is at the
+    /// edge of reach, `radius_sq`. The result is always a point the cutter
+    /// reaches, so a caller that evaluates the surface there never reads a
+    /// surface under the true one. `None`: the table is not total (the
+    /// stamp kernels then keep the projection rule) or `q_lo` is out of
+    /// reach.
+    pub fn lowest_surface_dist_sq(&self, p_sq: f64, k_sq: f64, q_lo: f64) -> Option<f64> {
+        // Written so that a NaN argument also returns `None`.
+        let in_reach = q_lo <= self.radius_sq && q_lo >= p_sq;
+        if !self.nonneg_total || !in_reach {
+            return None;
+        }
+        // `heights` holds the samples 0..=n and one sentinel.
+        let n = self.heights.len().checked_sub(2)?;
+        if n == 0 {
+            return None;
+        }
+        let step = 1.0 / self.inv_step;
+        // The slope of `H` in bin `i` (between samples `i` and `i + 1`).
+        let slope = |i: usize| -> f64 {
+            match (self.heights.get(i), self.heights.get(i + 1)) {
+                (Some(h0), Some(h1)) => (h1 - h0) * self.inv_step,
+                _ => 0.0,
+            }
+        };
+        let holds = |i: usize| -> bool {
+            let b = slope(i);
+            let q1 = (i + 1) as f64 * step;
+            4.0 * b * b * (q1 - p_sq) >= k_sq
+        };
+        // The first bin in `first..n` where the condition holds.
+        let first = ((q_lo * self.inv_step) as usize).min(n - 1);
+        let (mut lo, mut hi) = (first, n);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if holds(mid) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        if lo >= n {
+            return Some(self.radius_sq);
+        }
+        let b = slope(lo);
+        let bin_lo = (lo as f64 * step).max(q_lo);
+        let bin_hi = ((lo + 1) as f64 * step).min(self.radius_sq);
+        if bin_lo > bin_hi {
+            return Some(bin_hi.max(q_lo).min(self.radius_sq));
+        }
+        let q = if b > 0.0 {
+            p_sq + k_sq / (4.0 * b * b)
+        } else {
+            bin_lo
+        };
+        Some(q.clamp(bin_lo, bin_hi))
+    }
 }
 
 #[cfg(test)]

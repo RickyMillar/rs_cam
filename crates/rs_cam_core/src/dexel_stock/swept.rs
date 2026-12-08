@@ -35,10 +35,13 @@
 //!    Per-sample `removed_volume_est_mm3` and `axial_doc_mm` therefore lag by
 //!    up to `R` of travel relative to the per-stamp stream. Sums over a
 //!    toolpath are unaffected except by (3).
-//! 3. **The tip depth is evaluated at the cell's own `t_center` instead of at
-//!    the subsegment's.** On a descending move this is *more* accurate, not
-//!    less — it is the limit the `MAX_SUBSEGMENT_Z_DROP_MM = 0.02` subdivision
-//!    was approximating — but it is a different number.
+//! 3. **The surface is the one per-cell rule over the whole chunk**
+//!    ([`super::stamping::SegmentSurface`], G-SWEPTSLOPE 2026-12-08): the
+//!    lowest cutter surface over the cell along the chunk. Until that rule,
+//!    this item said that the tip depth at the cell's own `t_center` was
+//!    "more accurate" on a descent. It was false: the lowest surface is
+//!    ahead of `t_center`, and one chunk left `r (sec theta - 1)` for a
+//!    ball and `slope r` for a flat end mill.
 //!
 //! The pure-vertical arm below is a separate story: it is **bit-identical** to
 //! the per-stamp path. See [`stamp_plunge_chunk`].
@@ -48,17 +51,17 @@ use rayon::prelude::*;
 use super::band::{self, BAND_ROWS, GridBand};
 use super::stamping::{
     BladeRing, CoverageFastPath, EngagedSpan, FRESH_MATERIAL_THRESHOLD_MM, FULL_COVERAGE,
-    PERP_COVERAGE_GATE, SUBSAMPLE_HALF_EXTENT, StampPartial, cell_can_remove,
-    cell_upper_bound_height, cell_upper_bound_surface, clamped_cell_bbox, deeper_at_end,
-    lut_h_with_edge_fallback, point_coverage, segment_tip_low, stamp_segment_with_metrics,
-    swept_coverage,
+    PERP_COVERAGE_GATE, SUBSAMPLE_HALF_EXTENT, SegmentSurface, StampPartial, StampTarget,
+    cell_can_remove, cell_upper_bound_height, cell_upper_bound_surface, clamped_cell_bbox,
+    cut_cell, deeper_at_end, lut_h_with_edge_fallback, point_coverage, segment_tip_low,
+    stamp_segment_with_metrics, swept_coverage,
 };
 use super::tile_mip::TileMaxTop;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
 use crate::stock::dexel::{
-    DexelGrid, ray_blend_above, ray_blend_below, ray_material_length, ray_material_length_above,
+    DexelGrid, cover_fraction, ray_material_length, ray_material_length_above,
 };
-use crate::stock::material_slot::{MaterialCut, SlotTally, tally_blend_above, tally_blend_below};
+use crate::stock::material_slot::{MaterialCut, SlotTally};
 use crate::stock::radial_profile::RadialProfileLUT;
 use crate::tool::MillingCutter;
 
@@ -342,10 +345,11 @@ fn stamp_plunge_chunk(
             let cell_u = band.origin_u + col as f64 * cs;
             let du = cell_u - su;
             // ── the three hoisted invariants ──
-            let (coverage, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
-            if coverage <= 0.0 {
+            let (mask, dist_sq) = point_coverage(du, dv, r_sq, cs, ring);
+            if mask == 0 {
                 continue;
             }
+            let coverage = cover_fraction(mask);
             let Some(h) = lut_h_with_edge_fallback(lut, dist_sq) else {
                 continue;
             };
@@ -366,37 +370,21 @@ fn stamp_plunge_chunk(
                     continue;
                 }
                 let tally = band.has_added_material;
-                let ray = &mut band.rays[idx];
-                if from_high {
-                    let surface = (d + h) as f32;
-                    if tally {
-                        tally_blend_above(
-                            ray,
-                            surface,
-                            coverage,
-                            cell_area,
-                            &mut out[b].removed_by_slot,
-                        );
-                    }
-                    let above = ray_material_length_above(ray, surface) as f64;
-                    ray_blend_above(ray, surface, coverage);
-                    out[b].removed_volume += coverage as f64 * above * cell_area;
-                } else {
-                    let surface = (d - h) as f32;
-                    if tally {
-                        tally_blend_below(
-                            ray,
-                            surface,
-                            coverage,
-                            cell_area,
-                            &mut out[b].removed_by_slot,
-                        );
-                    }
-                    let total_before = ray_material_length(ray) as f64;
-                    ray_blend_below(ray, surface, coverage);
-                    let total_after = ray_material_length(ray) as f64;
-                    out[b].removed_volume += (total_before - total_after) * cell_area;
-                }
+                let surface = if from_high { d + h } else { d - h } as f32;
+                let (ray, cell) = band.cut_parts(idx);
+                // As the per-stamp degenerate branch: the removed volume is
+                // the length difference (G-SIMSCAN F4).
+                let total_before = ray_material_length(ray) as f64;
+                cut_cell(
+                    ray,
+                    surface,
+                    mask,
+                    from_high,
+                    cell,
+                    tally.then_some((&mut out[b].removed_by_slot, cell_area)),
+                );
+                let total_after = ray_material_length(ray) as f64;
+                out[b].removed_volume += (total_before - total_after) * cell_area;
                 if let Some(uh) = ub_h {
                     band.lower_conservative_top(idx, (d + uh) as f32);
                 }
@@ -501,6 +489,7 @@ fn stamp_swept_chunk(
     let fast = CoverageFastPath::new(radius_sq, cs);
     let ring = BladeRing::of(lut);
     let deep_end = deeper_at_end(seg_dd, from_high);
+    let rule = SegmentSurface::new(lut, (su, sv, sd), (seg_du, seg_dv, seg_dd), from_high);
     let seg_len = seg_len_sq.sqrt();
     let inv_seg_len = if seg_len > 1e-9 { 1.0 / seg_len } else { 0.0 };
     let bins_f = bins as f64;
@@ -569,7 +558,7 @@ fn stamp_swept_chunk(
         let cell_v = band.origin_v + row as f64 * cs;
         for col in col_lo..=col_hi {
             let cell_u = band.origin_u + col as f64 * cs;
-            let (coverage, t_center, center_d_sq) = swept_coverage(
+            let (mask, t_center, center_d_sq) = swept_coverage(
                 cell_u,
                 cell_v,
                 su,
@@ -583,9 +572,10 @@ fn stamp_swept_chunk(
                 ring,
                 deep_end,
             );
-            if coverage <= 0.0 {
+            if mask == 0 {
                 continue;
             }
+            let coverage = cover_fraction(mask);
             // The cell's own subsegment: `t_center` is clamped to [0, 1], so
             // `t_center == 1.0` has to fold into the last bin rather than run
             // off the end.
@@ -651,7 +641,14 @@ fn stamp_swept_chunk(
                 }
             };
 
-            if air_skip && !cell_can_remove(band.conservative_top[idx], depth) {
+            // G-SWEPTSLOPE: the surface of the one per-cell rule. On a sloped
+            // chunk it can lie under the tip at `t_center`, so the skip compares
+            // against the lower of the two; on a level chunk that is `depth`,
+            // as before (`h >= 0` when the skip runs: a total profile).
+            let h_center = lut_h_with_edge_fallback(lut, center_d_sq);
+            let surface = h_center.map(|h| rule.at(lut, cell_u, cell_v, t_center, h));
+            let reject = surface.map_or(depth, |s| depth.min(s));
+            if air_skip && !cell_can_remove(band.conservative_top[idx], reject) {
                 let inert = ray_material_length(&band.rays[idx]) as f64 * cell_area;
                 if single {
                     out[0].pre_volume += inert;
@@ -673,43 +670,27 @@ fn stamp_swept_chunk(
                 out[0].cells_skipped += 1;
                 continue;
             }
-            let Some(h) = lut_h_with_edge_fallback(lut, center_d_sq) else {
+            let Some(cell_tool_surface) = surface else {
                 continue;
             };
 
-            let ray = &mut band.rays[idx];
+            let tally = band.has_added_material;
+            let (ray, cell) = band.cut_parts(idx);
             let pre_len = ray_material_length(ray) as f64;
-            let cell_tool_surface = if from_high { depth + h } else { depth - h };
             let above = ray_material_length_above(ray, cell_tool_surface as f32) as f64;
             let pre_fresh = if from_high { above } else { pre_len - above };
 
             // S1: on a stock with added material, the per-slot share of the
             // removal, weighted per bin like the volume sums below.
             let mut by_slot = SlotTally::default();
-            let tally = band.has_added_material;
-            if from_high {
-                if tally {
-                    tally_blend_above(
-                        ray,
-                        cell_tool_surface as f32,
-                        coverage,
-                        cell_area,
-                        &mut by_slot,
-                    );
-                }
-                ray_blend_above(ray, cell_tool_surface as f32, coverage);
-            } else {
-                if tally {
-                    tally_blend_below(
-                        ray,
-                        cell_tool_surface as f32,
-                        coverage,
-                        cell_area,
-                        &mut by_slot,
-                    );
-                }
-                ray_blend_below(ray, cell_tool_surface as f32, coverage);
-            }
+            cut_cell(
+                ray,
+                cell_tool_surface as f32,
+                mask,
+                from_high,
+                cell,
+                tally.then_some((&mut by_slot, cell_area)),
+            );
             let post_len = ray_material_length(ray) as f64;
             if tally {
                 if single {

@@ -37,7 +37,7 @@
 
 use rayon::prelude::*;
 
-use crate::stock::dexel::{DexelGrid, DexelRay};
+use crate::stock::dexel::{DexelGrid, DexelRay, SubSampleLevels, ToolpathCell};
 
 /// A contiguous run of rows of a [`DexelGrid`].
 pub(super) struct GridBand<'a> {
@@ -62,6 +62,12 @@ pub(super) struct GridBand<'a> {
     /// S1: the grid's [`DexelGrid::has_added_material`]. The metric kernels
     /// sum the removed volume per material slot only when it is set.
     pub(super) has_added_material: bool,
+    /// G-SIMSCAN F4: this band's rows of [`DexelGrid::toolpath_cells`];
+    /// empty when the grid has no replay base.
+    pub(super) toolpath_cells: &'a mut [ToolpathCell],
+    /// The sub-sample level pool of this band (G-SIMSCAN F4); `None`
+    /// outside a replay.
+    pub(super) toolpath_pool: Option<&'a mut Vec<SubSampleLevels>>,
 }
 
 impl GridBand<'_> {
@@ -157,6 +163,13 @@ impl DexelGrid {
         let (origin_u, origin_v, cell_size) = (self.origin_u, self.origin_v, self.cell_size);
         let has_added_material = self.has_added_material;
         let chunk = BAND_ROWS.saturating_mul(cols).max(1);
+        let cells = band_records(
+            &mut self.toolpath_cells,
+            &mut self.toolpath_pools,
+            chunk,
+            skip,
+            take,
+        );
         self.rays
             .chunks_mut(chunk)
             .zip(self.conservative_top.chunks_mut(chunk))
@@ -164,19 +177,27 @@ impl DexelGrid {
             .enumerate()
             .skip(skip)
             .take(take)
-            .map(move |(i, ((rays, conservative_top), machined))| GridBand {
-                rows: rays.len().checked_div(cols).unwrap_or(0),
-                grid_rows,
-                row_offset: i * BAND_ROWS,
-                cols,
-                origin_u,
-                origin_v,
-                cell_size,
-                has_added_material,
-                rays,
-                conservative_top,
-                machined,
-            })
+            .zip(cells)
+            .map(
+                move |(
+                    (i, ((rays, conservative_top), machined)),
+                    (toolpath_cells, toolpath_pool),
+                )| GridBand {
+                    rows: rays.len().checked_div(cols).unwrap_or(0),
+                    grid_rows,
+                    row_offset: i * BAND_ROWS,
+                    cols,
+                    origin_u,
+                    origin_v,
+                    cell_size,
+                    has_added_material,
+                    toolpath_cells,
+                    toolpath_pool,
+                    rays,
+                    conservative_top,
+                    machined,
+                },
+            )
     }
 
     /// Split into row bands of [`BAND_ROWS`] rows for parallel stamping.
@@ -194,6 +215,13 @@ impl DexelGrid {
         let (origin_u, origin_v, cell_size) = (self.origin_u, self.origin_v, self.cell_size);
         let has_added_material = self.has_added_material;
         let chunk = BAND_ROWS.saturating_mul(cols).max(1);
+        let cells = band_records(
+            &mut self.toolpath_cells,
+            &mut self.toolpath_pools,
+            chunk,
+            skip,
+            take,
+        );
         self.rays
             .par_chunks_mut(chunk)
             .zip(self.conservative_top.par_chunks_mut(chunk))
@@ -201,19 +229,56 @@ impl DexelGrid {
             .enumerate()
             .skip(skip)
             .take(take)
-            .map(move |(i, ((rays, conservative_top), machined))| GridBand {
-                rows: rays.len().checked_div(cols).unwrap_or(0),
-                grid_rows,
-                row_offset: i * BAND_ROWS,
-                cols,
-                origin_u,
-                origin_v,
-                cell_size,
-                has_added_material,
-                rays,
-                conservative_top,
-                machined,
-            })
+            .zip(cells)
+            .map(
+                move |(
+                    (i, ((rays, conservative_top), machined)),
+                    (toolpath_cells, toolpath_pool),
+                )| GridBand {
+                    rows: rays.len().checked_div(cols).unwrap_or(0),
+                    grid_rows,
+                    row_offset: i * BAND_ROWS,
+                    cols,
+                    origin_u,
+                    origin_v,
+                    cell_size,
+                    has_added_material,
+                    toolpath_cells,
+                    toolpath_pool,
+                    rays,
+                    conservative_top,
+                    machined,
+                },
+            )
+    }
+}
+
+/// The bands `skip..skip + take` of a toolpath record (`chunk` cells per
+/// band) with the level pool of each, or an empty slice and no pool for each
+/// band when the grid has no record.
+fn band_records<'g>(
+    cells: &'g mut [ToolpathCell],
+    pools: &'g mut [Vec<SubSampleLevels>],
+    chunk: usize,
+    skip: usize,
+    take: usize,
+) -> Vec<(&'g mut [ToolpathCell], Option<&'g mut Vec<SubSampleLevels>>)> {
+    if cells.is_empty() {
+        (0..take)
+            .map(|_| (<&mut [ToolpathCell]>::default(), None))
+            .collect()
+    } else {
+        cells
+            .chunks_mut(chunk)
+            .zip(
+                pools
+                    .iter_mut()
+                    .map(Some)
+                    .chain(std::iter::repeat_with(|| None)),
+            )
+            .skip(skip)
+            .take(take)
+            .collect()
     }
 }
 

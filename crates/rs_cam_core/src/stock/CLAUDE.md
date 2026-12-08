@@ -5,7 +5,7 @@ The entry point for an operator answer: `stock::sim_triage::SimulationTriage`.
 
 ## Files
 
-- `mod.rs`, `dexel.rs` — the facade and the core tri-dexel data types (`LatticeWindow`: a grid window, G-RESTLEVELS).
+- `mod.rs`, `dexel.rs` — the facade and the core tri-dexel data types (`LatticeWindow`: a grid window, G-RESTLEVELS; `ToolpathCell` and `union_cut_height_above`: the G-SIMSCAN F4 replay record and its cut).
 - `simulation_cut.rs` + `simulation_cut/` — the cut trace, assembly, reports.
 - `sim_triage.rs` — "what should I act on?" (P29-10: `DedupKey::group`, a group load finding is its own entry); `sim_measurability.rs` — can it be measured?
 - `collision.rs` — three-state `HolderCollisionCheck`, the result types (`CollisionEvent::segment` is a `tool::body::ZoneKind`); the mesh holder check `check_collisions*` (P22-0c-5: `MountedBody` zones through `ZoneProbe::on_mesh` and `zone_top_at` on `ModelMesh`: whole disc, no probe for a zone no wider than the envelope); `RapidClearanceCheck` = the rapid arm only. `contact.rs` (P22-0c-3; P35 G: `flute_top_zone`, the flute-top footprint for a reader that keeps a tool within its flute) — THE contact kernel `zone_contact` / `zone_top_at` (a body contact zone vs a `ContactSolid`: the dexel stock, `ModelMesh`): `StockContactCheck` (`Core` with `MoveSweep`; `FluteTop`, P22-0c-4 `Shank`/`Holder`/`Shoe` by `SHIPPED_RULE` = pre-move, `DiscSweep` = in-move, ruling Q2; a zone above the flutes no wider than the envelope is shadowed; rapids test the zones above the flutes), `WalkChecks::mounted` (rapid + contact), `drill_flute_overreach`; `radial_profile.rs` — the LUT.

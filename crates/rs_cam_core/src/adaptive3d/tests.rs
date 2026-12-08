@@ -83,6 +83,8 @@ pub(super) fn make_stock_with_cells(
         conservative_top,
         has_added_material: false,
         machined: vec![false; rows * cols],
+        toolpath_cells: Vec::new(),
+        toolpath_pools: Vec::new(),
     };
     TriDexelStock {
         z_grid: grid,

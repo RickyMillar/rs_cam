@@ -147,6 +147,171 @@ pub fn ray_blend_above(ray: &mut DexelRay, surface: f32, f: f32) {
     }
 }
 
+/// G-SIMSCAN F4 (2026-12-08): the levels of the 4 x 4 sub-samples of one
+/// cell (index `4 v + u`, the bit order of a coverage mask).
+pub type SubSampleLevels = [f32; 16];
+
+/// The `slot` of a [`ToolpathCell`] that has no levels.
+pub const NO_SLOT: u32 = u32::MAX;
+
+/// G-SIMSCAN F4 (2026-12-08): the per-cell record of one toolpath replay
+/// ([`DexelGrid::toolpath_cells`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolpathCell {
+    /// The material end on the cut side of the ray when the replay started
+    /// (the top for a cut from the high side, the bottom from the low side);
+    /// NaN for an empty ray.
+    pub base: f32,
+    /// The index of the cell's [`SubSampleLevels`] in the pool of its row
+    /// band, or [`NO_SLOT`]. Without levels all 16 sub-samples are at the
+    /// ray end: no partial stamp of the replay has cut the cell yet.
+    pub slot: u32,
+}
+
+impl ToolpathCell {
+    /// The record of a ray when a replay starts.
+    #[must_use]
+    pub fn start(ray: &[DexelSegment], from_high: bool) -> Self {
+        let end = if from_high {
+            ray.last().map(|s| s.exit)
+        } else {
+            ray.first().map(|s| s.enter)
+        };
+        Self {
+            base: end.unwrap_or(f32::NAN),
+            slot: NO_SLOT,
+        }
+    }
+}
+
+/// One cell's part of the replay record: its [`ToolpathCell`] and the level
+/// pool of its row band.
+pub struct ToolpathRecord<'a> {
+    pub cell: &'a mut ToolpathCell,
+    pub pool: &'a mut Vec<SubSampleLevels>,
+}
+
+/// The area share of a sub-sample mask (`n / 16`).
+#[inline]
+#[must_use]
+pub fn cover_fraction(mask: u16) -> f32 {
+    mask.count_ones() as f32 / 16.0
+}
+
+/// G-SIMSCAN F4 (2026-12-08): the height to which a stamp cuts a cell from
+/// the high side. `mask`: the sub-samples the stamp covers. `None`: nothing
+/// to cut.
+///
+/// Each sub-sample keeps the lowest floor (the higher of `surface` and the
+/// bottom of the material) of the stamps of the replay that covered it, and
+/// the cell is cut to the area mean of the 16 levels. A min does not depend
+/// on the count or the order of the stamps, so a repeated stamp changes no
+/// bit, stamps that each cover a different part of a cell remove their
+/// union, and the playback route and the metric route (which slice a move
+/// into different stamps) agree. [`ray_blend_above`] instead shrinks what is
+/// left on each stamp: `n` stamps leave `(1 - f)^n`, and a wall cut in short
+/// moves is cut far into its rim (0.185 mm at a 0.4 mm cell).
+///
+/// The levels exist only for a cell that a partial stamp cut (the pool of
+/// the row band, 64 B each); a full stamp on a cell without levels cuts to
+/// `surface`, as [`ray_blend_above`] does. The first partial stamp on a
+/// single-segment column writes the f32 value that `ray_blend_above` writes.
+#[must_use]
+pub fn union_cut_height_above(
+    ray: &[DexelSegment],
+    surface: f32,
+    mask: u16,
+    cell: &mut ToolpathCell,
+    pool: &mut Vec<SubSampleLevels>,
+) -> Option<f32> {
+    let top = ray.last()?.exit;
+    let floor = ray.first()?.enter.max(surface);
+    let Some(levels) = sub_sample_levels(cell, pool, mask, top, floor < top) else {
+        return (mask == u16::MAX).then_some(surface);
+    };
+    for (bit, level) in levels.iter_mut().enumerate() {
+        if mask & (1 << bit) != 0 && floor < *level {
+            *level = floor;
+        }
+    }
+    Some(area_mean_level(cell.base, levels))
+}
+
+/// The mirror of [`union_cut_height_above`] for a cut from the low side:
+/// each sub-sample keeps the highest ceiling (the lower of `surface` and the
+/// top of the material).
+#[must_use]
+pub fn union_cut_height_below(
+    ray: &[DexelSegment],
+    surface: f32,
+    mask: u16,
+    cell: &mut ToolpathCell,
+    pool: &mut Vec<SubSampleLevels>,
+) -> Option<f32> {
+    let bottom = ray.first()?.enter;
+    let ceiling = ray.last()?.exit.min(surface);
+    let Some(levels) = sub_sample_levels(cell, pool, mask, bottom, ceiling > bottom) else {
+        return (mask == u16::MAX).then_some(surface);
+    };
+    for (bit, level) in levels.iter_mut().enumerate() {
+        if mask & (1 << bit) != 0 && ceiling > *level {
+            *level = ceiling;
+        }
+    }
+    Some(area_mean_level(cell.base, levels))
+}
+
+/// The levels of a cell for a stamp of `mask`. A cell without levels has all
+/// 16 sub-samples at `end` (the ray end on the cut side). It gets levels
+/// from the pool only when a partial stamp cuts it (`cuts`); a full stamp
+/// on it, or a stamp that cuts nothing, returns `None` and the caller's
+/// default applies (the full stamp cuts to its surface).
+fn sub_sample_levels<'p>(
+    cell: &mut ToolpathCell,
+    pool: &'p mut Vec<SubSampleLevels>,
+    mask: u16,
+    end: f32,
+    cuts: bool,
+) -> Option<&'p mut SubSampleLevels> {
+    if cell.slot == NO_SLOT {
+        if mask == u16::MAX || !cuts {
+            return None;
+        }
+        cell.slot = u32::try_from(pool.len()).ok()?;
+        pool.push([end; 16]);
+    }
+    pool.get_mut(cell.slot as usize)
+}
+
+/// The area mean of 16 sub-sample levels, written as `base` plus the sum of
+/// each group of equal levels, `n / 16 (level - base)`, in ascending order of
+/// level. The groups and their order depend only on the set of levels, so
+/// the result does not depend on the order in which the stamps set them.
+/// With one group the mean is that level, and with the two groups of a first
+/// stamp it is the f32 value of the single-stamp blend.
+fn area_mean_level(base: f32, levels: &SubSampleLevels) -> f32 {
+    let mut sorted = *levels;
+    sorted.sort_unstable_by(f32::total_cmp);
+    let (Some(&lowest), Some(&highest)) = (sorted.first(), sorted.last()) else {
+        return base;
+    };
+    if lowest.total_cmp(&highest).is_eq() {
+        return lowest;
+    }
+    let mut mean = base;
+    let mut i = 0;
+    while let Some(&level) = sorted.get(i) {
+        let n = sorted
+            .iter()
+            .skip(i)
+            .take_while(|l| l.total_cmp(&level).is_eq())
+            .count();
+        mean += n as f32 / 16.0 * (level - base);
+        i += n;
+    }
+    mean
+}
+
 #[expect(
     clippy::indexing_slicing,
     reason = "bounded indexing in algorithmic code"
@@ -431,6 +596,16 @@ pub struct DexelGrid {
     /// the box top, and a stock can stand below its box top with no cut.
     /// It costs one byte for each cell.
     pub machined: Vec<bool>,
+    /// G-SIMSCAN F4 (2026-12-08): one [`ToolpathCell`] per ray for the
+    /// current toolpath replay; empty outside a replay. The stamp kernels cut
+    /// a partly covered cell to the area mean of its sub-sample levels
+    /// ([`union_cut_height_above`]), so the count and the order of the stamps
+    /// do not change the cell. [`Self::begin_toolpath`] fills it; a clone
+    /// does not copy it (8 bytes per cell, only while a replay needs it).
+    pub toolpath_cells: Vec<ToolpathCell>,
+    /// The sub-sample levels of the partly cut cells of the replay, one pool
+    /// per row band of `band_rows` rows (64 bytes per partly cut cell).
+    pub toolpath_pools: Vec<Vec<SubSampleLevels>>,
 }
 
 /// G-RESTLEVELS: a rectangle of cells on the lattice of a [`DexelGrid`].
@@ -510,6 +685,8 @@ impl Clone for DexelGrid {
             conservative_top: self.conservative_top.clone(),
             has_added_material: self.has_added_material,
             machined: self.machined.clone(),
+            toolpath_cells: Vec::new(),
+            toolpath_pools: Vec::new(),
         }
     }
 }
@@ -587,7 +764,29 @@ impl DexelGrid {
             conservative_top: vec![depth_max as f32; rows * cols],
             has_added_material: false,
             machined: vec![false; rows * cols],
+            toolpath_cells: Vec::new(),
+            toolpath_pools: Vec::new(),
         }
+    }
+
+    /// G-SIMSCAN F4: start the record of a toolpath replay
+    /// ([`ToolpathCell::start`] for every ray, and one empty level pool for
+    /// each row band of `band_rows` rows).
+    pub fn begin_toolpath(&mut self, from_high: bool, band_rows: usize) {
+        self.toolpath_cells.clear();
+        self.toolpath_cells.extend(
+            self.rays
+                .iter()
+                .map(|ray| ToolpathCell::start(ray, from_high)),
+        );
+        let bands = self.rows.div_ceil(band_rows.max(1));
+        self.toolpath_pools = (0..bands).map(|_| Vec::new()).collect();
+    }
+
+    /// End the record: later stamps blend as single stamps.
+    pub fn end_toolpath(&mut self) {
+        self.toolpath_cells = Vec::new();
+        self.toolpath_pools = Vec::new();
     }
 
     /// Create a Z-grid from a bounding box.
