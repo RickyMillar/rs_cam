@@ -727,10 +727,37 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
 The stale slope allowance of the `Swept` arm of S-SLOPE and of S-RULE is REMOVED (c89398fcc,
 agent `phase-a-layer`): the swept cut has the limits of the point cut; the largest reading
 is 4.8e-7 mm over `d`.
-NEXT: (1) the operator's answer on the run direction (zigzag), then that change and the
-retract height as speed work. (2) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 >
-R0.5), after the operator's `tier_feeds` choice; measure phase 0b again on the fixed
-simulation. (3) The operator's answers: which reading of "depth", and the overlap band.
+OPERATOR RULING 2026-12-09 ("ill take your leads on these"; "+42 min seems like a lot at the
+moment. but lets keep chugging here"). The lead's answers to the four questions, now in force:
+  1. FEEDS of the three-tier proof job: `"suggest"` for each tier.
+  2. DEPTH READING: the option limits the layer thickness (the thickest bite). The contact
+     height stays the subject of the vendor depth finding (`load.depth.reported`). No change.
+  3. OVERLAP BAND: measure the seam at a smaller band (a band per tier) on both reliefs,
+     AFTER the proof job. No default changes before that measurement and a new yes.
+  4. ZIGZAG: an extra cut may run against the finish direction. Reason: the extra cut is not
+     the final surface; the unchanged finish cuts each point again. No new control.
+     IN WORK: agent `extra-cut-order`, task 3 (report `~/.cache/rs_cam_mt/extra_cut_zigzag_report.md`).
+THE +42 MIN ON WANAKA, SPLIT (`project/radius2`, script `extra_runs.py` in `~/.cache/rs_cam_mt/radius_depth_wanaka/`, feeds as
+emitted, the rapid share by difference from the a500 time):
+
+  | | R3.175 tier (+1 719 s) | R1 tier (+815 s) |
+  |---|---|---|
+  | retracts to the safe plane | about 1 007 s (770) | about 361 s (238) |
+  | the runs | 499 s (1 720 runs, 18.5 m, median 7.9 mm) | 119 s (1 325 runs, 3.2 m, median 1.65 mm) |
+  | plunges at the plunge feed | 162 s (1 443) | 272 s (1 094) |
+  | fed links and lifts | 51 s | 63 s |
+
+  What-if for the zigzag (`extra_flip.py`, chains of the exported program): R3.175
+  tier, hops at or under the 6.35 mm cap: 0 of 769 today; 463 with a flip in the plan order;
+  568 with a greedy order with a flip. R1 tier (cap 2.0 mm): 0 of 238 today; 12; 23. So the
+  zigzag serves the coarse tier (estimate: 8 to 9 min). The R1 tier has many small places
+  about 10 mm apart: its levers are (c) a lifted link in place of the retract and (d) the
+  entry (1 094 plunges of about 1 mm at 240 mm/min). (c) and (d) are speed work, NOT STARTED.
+NEXT: (1) the zigzag change (in work), then measure both reliefs again. (2) The three-tier
+proof job: rivmap100 (R2 > R1 > R0.5, in work, cell 0.1 mm because the R0.5 tier needs it)
+and wanaka (R3.175 > R1 > R0.5); measure phase 0b again on the fixed simulation. (3) The
+seam at a smaller overlap band, on both reliefs. (4) Speed work in this order: the lifted
+link for a hop over the cap (c), the entry of an extra cut (d).
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
 restated censoring fixture (the R1 tapered ball between two rims of a 0.10 mm skim); green.
 - Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
