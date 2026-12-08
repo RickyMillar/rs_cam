@@ -716,7 +716,13 @@ scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
     2 774 mm2 and machines 8 915 mm2 (the 2 mm overlap band: 3.2 times); R0.5 owns 829 mm2
     and machines 3 930 mm2 (4.7 times); the island cap gave 630 mm2 of R0.5 back to R1 (97 ->
     24 islands). The band is in tension with "bits only hit the things they really need
-    to". TELL THE OPERATOR. The three-tier plan also needs the operator's `tier_feeds`
+    to". TOLD THE OPERATOR (2026-12-09). The same preview at a smaller band (machined
+    area and its ratio to the owned area; R1 / R0.5): 2.0 mm: 8 915 (3.2) / 3 930 (4.7);
+    1.0 mm: 6 473 (2.33) / 2 358 (2.84); 0.5 mm: 4 559 (1.64) / 1 511 (1.82). The
+    advisory of the tool names 0.58 mm for R1 and 0.24 mm for R0.5 (half of the median
+    sliver width of the tier), so a band per tier fits better than one value. The seam
+    quality at a smaller band is NOT measured; the default does not change without that
+    measurement on two reliefs and the operator's yes. The three-tier plan also needs the operator's `tier_feeds`
     choice per tier (ruling 2026-12-06: the tool does not pick).
 The stale slope allowance of the `Swept` arm of S-SLOPE and of S-RULE is REMOVED (c89398fcc,
 agent `phase-a-layer`): the swept cut has the limits of the point cut; the largest reading
