@@ -11,14 +11,19 @@
 //! 3. A point with `D(p) > d` gets `n(p) = ceil(D(p) / d) - 1` extra cuts.
 //!    Extra cut `k` (`k = 1..n`) is the same point lifted `k x d` along +Z.
 //! 4. Consecutive pieces with extra cut `k` are one run of level `k`.
-//! 5. Runs nearer than `area_join_mm` are one area. The cut order: area by
-//!    area, in the order the finish first meets them; in one area the
-//!    highest level first. In one level of one area the runs go by place
-//!    ([`order_by_place`]): the first run is the run nearest to the end of
-//!    the run before it (in the first group of the plan, the run of that
-//!    group that the finish meets first). Each next run is the run whose
-//!    start is nearest to the end of the last run. A tie goes to the run
-//!    that the finish meets first. A run keeps the finish direction.
+//! 5. Runs nearer than `area_join_mm` are one area. The cut order
+//!    ([`cut_order`]) goes by place:
+//!    - area by area. The first area is the area that the finish meets
+//!      first. Each next area is the area with a run start in its highest
+//!      level nearest to the end of the last run cut. A tie goes to the
+//!      area that the finish meets first. `ExtraRun::area` numbers the
+//!      areas in this cut order.
+//!    - in one area, the highest level first.
+//!    - in one level of one area, by place ([`order_by_place`]): each next
+//!      run is the run whose start is nearest to the end of the last run.
+//!      The first run of the plan is the run of its group that the finish
+//!      meets first. A tie goes to the run that the finish meets first. A
+//!      run keeps the finish direction.
 //!
 //! Why the rule holds: at level `k` the stock under the cutter is at most
 //! `(k + 1) x d` over the cutter surface of the finish point, because level
@@ -93,7 +98,7 @@ pub struct ExtraMove {
 pub struct ExtraRun {
     /// The extra cut `k` (1 = the lowest level, over the finish).
     pub level: u32,
-    /// The area index, in cut order (0 = the first area).
+    /// The area index, in cut order (0 = the first area cut).
     pub area: u32,
     /// The lift over the finish, mm: `level x d`.
     pub lift_mm: f64,
@@ -515,6 +520,9 @@ type GroupKey = (u32, std::cmp::Reverse<u32>);
 /// index, parameter) and the run.
 type GroupMember = ((usize, f64), ExtraRun);
 
+/// The XY start and the XY end of one run.
+pub type RunEnds = ((f64, f64), (f64, f64));
+
 /// Join the runs whose points are nearer than `join_mm` in XY. The points
 /// of a run are at most one sample spacing apart, so the test reads the
 /// polyline distance to within one spacing.
@@ -665,6 +673,8 @@ pub fn plan_depth_steps(
         if draft.moves.is_empty() {
             continue;
         }
+        // The area that the finish meets first is area 0 here. The cut
+        // order below numbers the areas again.
         let area = area_of_root.get(&root).copied().unwrap_or(u32::MAX);
         let run = ExtraRun {
             level: draft.level,
@@ -677,40 +687,79 @@ pub fn plan_depth_steps(
             .or_default()
             .push((draft.first_meet, run));
     }
-    // Area by area; in one area the highest level first (rule 1: each
-    // higher level of an area is complete before a lower level starts). In
-    // one group the runs go by place, from the end of the last run.
-    let mut runs: Vec<ExtraRun> = Vec::new();
-    let mut at: Option<(f64, f64)> = None;
-    for (_, mut members) in groups {
+    // The areas in the order the finish first meets them; in each area the
+    // groups from the highest level down; in each group the runs in the
+    // finish order (the index is the tie rule of `order_by_place`).
+    let mut areas: Vec<Vec<Vec<ExtraRun>>> = Vec::new();
+    let mut last_area: Option<u32> = None;
+    for ((area, _), mut members) in groups {
         check_cancel(cancel)?;
-        // The finish order: the index in this list is the tie rule.
         members.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
-        let starts: Vec<(f64, f64)> = members
-            .iter()
-            .map(|(_, run)| {
-                run.moves
-                    .first()
-                    .map_or((0.0, 0.0), |m| (m.start.x, m.start.y))
-            })
-            .collect();
-        let ends: Vec<(f64, f64)> = members
-            .iter()
-            .map(|(_, run)| run.moves.last().map_or((0.0, 0.0), |m| (m.end.x, m.end.y)))
-            .collect();
-        let order = order_by_place(&starts, &ends, at);
-        let mut slots: Vec<Option<ExtraRun>> =
-            members.into_iter().map(|(_, run)| Some(run)).collect();
-        for j in order {
-            if let Some(run) = slots.get_mut(j).and_then(Option::take) {
-                at = run.moves.last().map(|m| (m.end.x, m.end.y));
-                runs.push(run);
-            }
+        let runs: Vec<ExtraRun> = members.into_iter().map(|(_, run)| run).collect();
+        match areas.last_mut() {
+            Some(groups_of_area) if last_area == Some(area) => groups_of_area.push(runs),
+            Some(_) | None => areas.push(vec![runs]),
         }
+        last_area = Some(area);
+    }
+    let ends_of = |run: &ExtraRun| -> RunEnds {
+        (
+            run.moves
+                .first()
+                .map_or((0.0, 0.0), |m| (m.start.x, m.start.y)),
+            run.moves.last().map_or((0.0, 0.0), |m| (m.end.x, m.end.y)),
+        )
+    };
+    let places: Vec<Vec<Vec<RunEnds>>> = areas
+        .iter()
+        .map(|groups| {
+            groups
+                .iter()
+                .map(|runs| runs.iter().map(ends_of).collect())
+                .collect()
+        })
+        .collect();
+    check_cancel(cancel)?;
+    let sequence = cut_order(&places);
+    // Take the runs out in the cut order. The areas get their numbers in
+    // that order: 0 is the first area cut.
+    let mut slots: Vec<Vec<Vec<Option<ExtraRun>>>> = areas
+        .into_iter()
+        .map(|groups| {
+            groups
+                .into_iter()
+                .map(|runs| runs.into_iter().map(Some).collect())
+                .collect()
+        })
+        .collect();
+    let mut area_number: Vec<Option<u32>> = vec![None; slots.len()];
+    let mut next_number = 0_u32;
+    let mut runs: Vec<ExtraRun> = Vec::with_capacity(sequence.len());
+    for (a, g, m) in sequence {
+        let Some(mut run) = slots
+            .get_mut(a)
+            .and_then(|groups| groups.get_mut(g))
+            .and_then(|members| members.get_mut(m))
+            .and_then(Option::take)
+        else {
+            continue;
+        };
+        let number = match area_number.get_mut(a) {
+            Some(Some(number)) => *number,
+            Some(slot @ None) => {
+                let number = next_number;
+                next_number = next_number.saturating_add(1);
+                *slot = Some(number);
+                number
+            }
+            None => u32::MAX,
+        };
+        run.area = number;
+        runs.push(run);
     }
 
     report.runs = runs.len();
-    report.areas = area_of_root.len();
+    report.areas = usize::try_from(next_number).unwrap_or(usize::MAX);
     report.highest_level = runs.iter().map(|r| r.level).max().unwrap_or(0);
     report.fed_length_mm = runs
         .iter()
@@ -720,6 +769,70 @@ pub fn plan_depth_steps(
     plan.runs = runs;
     plan.report = report;
     Ok(plan)
+}
+
+/// G-MAXDEPTH: the cut order of the runs of a plan, by place.
+///
+/// `areas[a][g][m]` is run `m` of group `g` of area `a`. The areas are in
+/// the order that the finish first meets them; the groups of an area go
+/// from its highest level down; the runs of a group are in the finish
+/// order. The result is the cut order as `(a, g, m)`.
+///
+/// - The first area is area 0 (the area that the finish meets first).
+/// - Each next area is the area with a run start in its FIRST group
+///   nearest to the end of the last run cut. A tie goes to the lowest area
+///   index (the area that the finish meets first).
+/// - In an area the groups go in their order (rule 1: each higher level is
+///   complete before a lower level starts). Each group goes by
+///   [`order_by_place`] from the end of the last run cut.
+///
+/// The area search is the shared picker `geometry::nn_order::NearestPicker`
+/// with the area as the owner and one point per run start of its first
+/// group. The build is O(n) for n runs, and one query is O(1) expected,
+/// so the whole order costs O(n) expected.
+#[must_use]
+pub fn cut_order(areas: &[Vec<Vec<RunEnds>>]) -> Vec<(usize, usize, usize)> {
+    use crate::geometry::nn_order::{Metric, NearestPicker};
+    let mut picker = NearestPicker::new(Metric::EuclidSq, areas.len());
+    for (a, groups) in areas.iter().enumerate() {
+        for &((x, y), _) in groups.first().map_or(&[][..], Vec::as_slice) {
+            picker.push(a, x, y);
+        }
+    }
+    picker.build();
+    let mut taken = vec![false; areas.len()];
+    let mut sequence = Vec::new();
+    let mut at: Option<(f64, f64)> = None;
+    loop {
+        let nearest = at
+            .and_then(|(x, y)| picker.nearest(x, y))
+            .map(|(a, _)| a)
+            .filter(|&a| taken.get(a) == Some(&false));
+        // With no position (the first area), or no answer from the picker
+        // (an area with no run, or a start that is not finite), the next
+        // area is the first area not taken.
+        let Some(a) = nearest.or_else(|| taken.iter().position(|t| !t)) else {
+            break;
+        };
+        picker.remove(a);
+        if let Some(slot) = taken.get_mut(a) {
+            *slot = true;
+        }
+        for (g, group) in areas
+            .get(a)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .enumerate()
+        {
+            let starts: Vec<(f64, f64)> = group.iter().map(|r| r.0).collect();
+            let ends: Vec<(f64, f64)> = group.iter().map(|r| r.1).collect();
+            for m in order_by_place(&starts, &ends, at) {
+                at = ends.get(m).copied().or(at);
+                sequence.push((a, g, m));
+            }
+        }
+    }
+    sequence
 }
 
 /// G-MAXDEPTH: the order by place of the runs of one (area, level) group.
@@ -1017,14 +1130,18 @@ mod tests {
 
     /// The join puts both places in one area: it is larger than the gap
     /// between the places (`PLACE_B.0 - PLACE_A.1`).
+    fn order_plan(finish: &Toolpath) -> DepthStepPlan {
+        order_plan_with_join(finish, 2.0 * (PLACE_B.0 - PLACE_A.1))
+    }
+
     #[expect(
         clippy::expect_used,
         reason = "test: a panic is how a test reports a failure"
     )]
-    fn order_plan(finish: &Toolpath) -> DepthStepPlan {
+    fn order_plan_with_join(finish: &Toolpath, join_mm: f64) -> DepthStepPlan {
         let params = DepthStepParams {
             max_depth_mm: ORDER_D,
-            area_join_mm: 2.0 * (PLACE_B.0 - PLACE_A.1),
+            area_join_mm: join_mm,
             safe_z: 10.0,
             feed_rate: 1000.0,
             plunge_rate: 300.0,
@@ -1118,6 +1235,45 @@ mod tests {
         assert_eq!(levels.iter().filter(|&&l| l == 1).count(), 2 * ORDER_ROWS);
     }
 
+    /// Three areas in a line along X: near (X 2..6), middle (X 12..16) and
+    /// far (X 22..26), one row each at Y 10, gaps of 6 mm, a join of 3 mm.
+    /// The finish meets them in the order near, far, middle. The plan cuts
+    /// near, middle, far: each next area is the nearest to the end of the
+    /// last run. The hops are the two gaps.
+    #[test]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+    fn the_next_area_is_the_nearest_area() {
+        const NEAR: (f64, f64) = (2.0, 6.0);
+        const MIDDLE: (f64, f64) = (12.0, 16.0);
+        const FAR: (f64, f64) = (22.0, 26.0);
+        const Y: f64 = 10.0;
+        let mut finish = Toolpath::new();
+        for (x0, x1) in [NEAR, FAR, MIDDLE] {
+            finish.rapid_to_with_intent(P3::new(x0, Y, 10.0), MoveIntent::Linking);
+            finish.feed_to_with_intent(P3::new(x0, Y, -3.0), 300.0, MoveIntent::EntryPlunge);
+            finish.feed_to_with_intent(P3::new(x1, Y, -3.0), 1000.0, MoveIntent::FinishingCut);
+            finish.rapid_to_with_intent(P3::new(x1, Y, 10.0), MoveIntent::Retract);
+        }
+        let gap = MIDDLE.0 - NEAR.1;
+        assert_eq!(FAR.0 - MIDDLE.1, gap, "the fixture has equal gaps");
+        let plan = order_plan_with_join(&finish, gap / 2.0);
+        assert_eq!(plan.report.areas, 3, "{:?}", plan.report);
+        assert_eq!(plan.runs.len(), 3);
+        let starts: Vec<f64> = plan.runs.iter().map(|r| r.moves[0].start.x).collect();
+        assert_eq!(starts, vec![NEAR.0, MIDDLE.0, FAR.0]);
+        let areas: Vec<u32> = plan.runs.iter().map(|r| r.area).collect();
+        assert_eq!(areas, vec![0, 1, 2], "the areas are numbered in cut order");
+        let sum: f64 = hops(&plan).iter().sum();
+        assert!(
+            (sum - 2.0 * gap).abs() < 1e-9,
+            "sum {sum}, expected {}",
+            2.0 * gap
+        );
+    }
+
     #[test]
     fn the_order_by_place_is_deterministic() {
         let finish = alternating_finish(-5.0, -3.0);
@@ -1153,7 +1309,7 @@ mod tests {
     /// lattice of short runs in a shuffled index order. Prints the time for
     /// n = 12 500, 25 000 and 50 000.
     #[test]
-    #[ignore = "instrument: prints the time of the order by place for up to 50 000 runs"]
+    #[ignore = "instrument: prints the time of the order by place for up to 50 000 runs, and of the cut order for 50 000 runs in 5 000 areas"]
     #[expect(
         clippy::print_stderr,
         clippy::indexing_slicing,
@@ -1189,6 +1345,32 @@ mod tests {
                 .sum();
             eprintln!("order_by_place n {n}: {secs:.4} s, hop sum {hop:.1} mm");
         }
+        // `cut_order`: 5 000 areas of 10 runs (two levels of 5 runs) on a
+        // lattice of 10 mm, the area index order shuffled.
+        let n_areas = 5_000_usize;
+        let side = (n_areas as f64).sqrt().ceil() as usize;
+        let mul = (1..n_areas)
+            .rev()
+            .find(|m| gcd(*m, n_areas) == 1 && *m > n_areas / 2)
+            .unwrap_or(1);
+        let mut areas: Vec<Vec<Vec<RunEnds>>> = vec![Vec::new(); n_areas];
+        for k in 0..n_areas {
+            let (ox, oy) = ((k % side) as f64 * 10.0, (k / side) as f64 * 10.0);
+            let group = |dy: f64| -> Vec<RunEnds> {
+                (0..5)
+                    .map(|r| {
+                        let y = oy + dy + r as f64;
+                        ((ox, y), (ox + 3.0, y))
+                    })
+                    .collect()
+            };
+            areas[(k * mul) % n_areas] = vec![group(0.0), group(0.5)];
+        }
+        let t = std::time::Instant::now();
+        let sequence = cut_order(&areas);
+        let secs = t.elapsed().as_secs_f64();
+        assert_eq!(sequence.len(), 10 * n_areas);
+        eprintln!("cut_order 50000 runs in {n_areas} areas: {secs:.4} s");
     }
 
     fn gcd(a: usize, b: usize) -> usize {

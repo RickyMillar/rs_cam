@@ -668,8 +668,9 @@ fn hops(runs: &[&rs_cam_core::finish::depth_steps::ExtraRun], join_mm: f64) -> H
 }
 
 /// The order of the extra cuts on the relief: the XY hops between the runs
-/// in the old order (area, level, finish order) and in the plan order
-/// (area, level, place; `depth_steps::order_by_place`).
+/// in the old order (areas as the finish first meets them, level, finish
+/// order) and in the plan order (`depth_steps::cut_order`: the nearest
+/// area, level, place).
 #[test]
 #[ignore = "instrument: prints the hops of the extra cuts on the relief, finish order against place order"]
 #[expect(
@@ -680,9 +681,10 @@ fn instrument_extra_cut_hops_on_the_relief() {
     let cell = 0.2;
     let r = relief(cell);
     let tool = tapered_ball();
-    // The join of the stage (the tool diameter plus the stepover), and the
-    // tip diameter plus the stepover, which gives more areas.
-    let joins = [tool.diameter() + 0.3, 2.0 + 0.3];
+    // The join of the stage (the tool diameter plus the stepover), the
+    // tip diameter plus the stepover, and 0.5 mm, which gives more areas
+    // (11 at d = 1 mm) and so shows the area order.
+    let joins = [tool.diameter() + 0.3, 2.0 + 0.3, 0.5];
     for (d, join) in [0.5, 1.0].into_iter().flat_map(|d| joins.map(|j| (d, j))) {
         let params = DepthStepParams {
             max_depth_mm: d,
@@ -696,13 +698,24 @@ fn instrument_extra_cut_hops_on_the_relief() {
             .expect("not cancelled");
         let secs = t.elapsed().as_secs_f64();
         let placed: Vec<_> = plan.runs.iter().collect();
-        // The old order: area, level (highest first), finish order. A
-        // stable sort of the plan order by that key.
+        // The old order: the areas in the order the finish first meets
+        // them, then level (highest first), then finish order. A stable
+        // sort of the plan order by that key.
+        let mut first_meet: BTreeMap<u32, (usize, f64)> = BTreeMap::new();
+        for run in &plan.runs {
+            let meet = (run.moves[0].finish_move, run.moves[0].t_start);
+            let slot = first_meet.entry(run.area).or_insert(meet);
+            if meet.0 < slot.0 || (meet.0 == slot.0 && meet.1 < slot.1) {
+                *slot = meet;
+            }
+        }
+        let meet_of = |area: u32| first_meet[&area];
         let mut old: Vec<_> = plan.runs.iter().collect();
         old.sort_by(|a, b| {
             let (ma, mb) = (&a.moves[0], &b.moves[0]);
-            a.area
-                .cmp(&b.area)
+            let (fa, fb) = (meet_of(a.area), meet_of(b.area));
+            fa.0.cmp(&fb.0)
+                .then(fa.1.total_cmp(&fb.1))
                 .then(b.level.cmp(&a.level))
                 .then(ma.finish_move.cmp(&mb.finish_move))
                 .then(ma.t_start.total_cmp(&mb.t_start))

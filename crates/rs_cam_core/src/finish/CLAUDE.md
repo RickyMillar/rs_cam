@@ -12,7 +12,7 @@ Every 3D finishing strategy and the unified planner. The entry point is
 - `scallop*.rs`, `scallop/` — rings, height formulas, iso-field. `pencil*.rs`, `pencil/` —
   detectors, chaining, emission. `crest_lines.rs`, `crease_paths.rs`, `classify_probe.rs`.
 - `steep_shallow.rs`, `horizontal_finish.rs`, `ramp_finish.rs` (P22-0c-3: a core tool laps at `max_ring_slope`; P22-0c-4: a ring inside the core is a `HelixCore` `NoPass` row), `radial_finish.rs`, `spiral_finish*.rs`
-  — single-strategy finishes. `surface_link.rs` — `relink_fragments`, `shape_under_ceiling`. `depth_steps.rs` — G-MAXDEPTH extra cuts over thick stock (`plan_depth_steps`, the `before` form; pure, B2 wires it; the rule holds at the samples, between them `d + G`, `between_sample_gap_mm`; order: area, level descending, then place by `order_by_place` on `nn_order::NearestPicker`): `--test a_finish_through_thick_stock_takes_depth_steps_g_maxdepth`, `--lib finish::depth_steps`.
+  — single-strategy finishes. `surface_link.rs` — `relink_fragments`, `shape_under_ceiling`. `depth_steps.rs` — G-MAXDEPTH extra cuts over thick stock (`plan_depth_steps`, the `before` form; pure, B2 wires it; the rule holds at the samples, between them `d + G`, `between_sample_gap_mm`; order `cut_order`: the nearest area, level descending, then place by `order_by_place`; both on `nn_order::NearestPicker`): `--test a_finish_through_thick_stock_takes_depth_steps_g_maxdepth`, `--lib finish::depth_steps`.
 - Research (`--features research,test-support`, `-- --ignored`): `conformal_spiral*.rs`, `direction_field.rs`, `spiral_finish_compact.rs`.
 
 ## Invariants
