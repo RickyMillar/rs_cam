@@ -596,9 +596,63 @@ checkout of HEAD plus the diff): the surfaces. Report: `~/.cache/rs_cam_mt/phase
     `variants.rs` constructs rows that the table marks as not reached by the CLI).
   - MOVES WITH THE SIMULATION FIX (the other session's pin list): `rest_cascade_parity_
     g_restres` in `rs_cam_cli` and in the viz lib (the stock digest of "Rest pocket").
-NEXT: (1) the GUI look, after the simulation session's step 2. (2) After the simulation fix
-is committed: remove the stale slope allowance of the `Swept` arm of S-SLOPE; measure phase
-0b and the proof numbers again. (3) Phase D: the R3 > R1 > R0.5 proof job.
+Simulation fix COMMITTED (e038bb5d2, 2026-12-08; session `rs-cam-a4`): G-SWEPTSLOPE (the
+stamp cuts the swept envelope, `stamping::SegmentSurface`) and G-SIMSCAN F4/F5 (16 sub-samples
+per cell keep their lowest cut, once per toolpath). That commit re-blessed the level pin, the
+six-cell rows, the rest cascade digest, 100 fields in 23 arms of G-OPGOLDEN and 25 FM1 values.
+STILL RED after it and not from it: G-OPGOLDEN 36 rows, FM1 50 values (G-VDEPTH, see below),
+`transform_provenance_fingerprints` 2 pins. The split of files with that session is over.
+Planner panel kit debt FIXED (7da92129f): `component_contracts_up2` is green again. Viz reds
+that stay on master, not from this campaign: `effects_are_stamped_wp19` (2),
+`production_writes_go_through_apply_wp15a` (1).
+GUI look DONE (2026-12-08, GUI binary built from 7da92129f): the row reads Off, Auto
+("2.00 mm"), Value ("1.0 mm"), and an op that does not take the option shows the Caution
+outline. One line each, no sentence. Pictures: `~/.cache/rs_cam_mt/phase_c_gui/`.
+
+**Phase D, first measurement (2026-12-08, rivmap100, 7da92129f, cell 0.2 mm, the two tiers
+of `rivmap100_tiered_finish.toml`; the option set in the GUI session, not saved).** Rule of
+the ruling: max depth = tip radius (R2.0: 2.0 mm; R1.0: 1.0 mm). Replies:
+`~/.cache/rs_cam_mt/rivmap100_{baseline,radius_depth}_sim_7da92129f.json`; pictures and
+scripts: `~/.cache/rs_cam_mt/radius_depth_riv/`.
+
+| | Off | radius rule |
+|---|---|---|
+| total run time (s) | 5 334 | 6 373 (+17.3 min) |
+| tier 0 (R2.0): moves / cut mm / rapid mm | 49 982 / 26 436 / 446 | 57 411 / 30 232 / 24 531 |
+| tier 0: thickest bite of the finish (mm) | 2.31 | 1.96 |
+| tier 1 (R1.0): moves / cut mm / rapid mm | 90 646 / 37 313 / 693 | 91 107 / 37 530 / 1 410 |
+| tier 1: thickest bite of the finish (mm) | 1.03 | 0.96 |
+| untouched / truncated area (mm2), each tier | 0 / 0 | 0 / 0 |
+
+  - THE RULE HOLDS in the simulation: the thickest bite of each finish is under its radius.
+    Tier 0 plans 838 runs in 15 areas (1 level, 1 619 mm fed; thickest layer 3.388 mm);
+    tier 1 plans 57 runs in 9 areas (59.5 mm fed; thickest layer 1.610 mm). The extra cuts
+    sit only on the ridges that the rough left (picture `riv_tier0_extra_cuts_plan.png`).
+  - DEFECT FOUND: the order of the extra cuts. `plan_depth_steps` cuts one area in the
+    finish order. An area is a single-linkage group and can span much of the relief, and a
+    scallop ring visits distant places of it in turn. Result on tier 0: 543 fed chains,
+    542 full retracts, 23 990 mm of rapid moves (the finish alone has 541 mm); the hop
+    between two chains has a median of 16.2 mm and none is under the link cap (4.69 mm). A
+    nearest-start order of the same chains (a what-if, `riv_extra_order.py`) gives a hop sum
+    of 2 046 mm against 10 972 mm, and 400 of 542 hops under the link cap. The added
+    17.3 min is link time, not cut time. This breaks "link by area" and "without many
+    links". FIX IN WORK (agent `extra-cut-order`): in one (area, level) group the runs go by
+    place; the key (area, level descending) stays. Then measure again.
+  - TWO READINGS OF "DEPTH" (the S-GATE question, now with relief numbers): with the rule on,
+    the thickest bite of tier 0 is 1.96 mm, but the contact height at the same sample is
+    3.49 mm (`load.depth.reported`; inside the 4.00 mm vendor row). The option limits the
+    layer thickness; a flank on a slope still touches higher. Tier 1: 0.96 mm against
+    1.91 mm. ASK THE OPERATOR which reading "never cut too deep" means.
+  - THREE-TIER PREVIEW (R2 > R1 > R0.5, default dials, `preview_tier_map`): R1 owns
+    2 774 mm2 and machines 8 915 mm2 (the 2 mm overlap band: 3.2 times); R0.5 owns 829 mm2
+    and machines 3 930 mm2 (4.7 times); the island cap gave 630 mm2 of R0.5 back to R1 (97 ->
+    24 islands). The band is in tension with "bits only hit the things they really need
+    to". TELL THE OPERATOR. The three-tier plan also needs the operator's `tier_feeds`
+    choice per tier (ruling 2026-12-06: the tool does not pick).
+NEXT: (1) review and gate the order fix, then measure rivmap100 again (rebuild the GUI
+first). (2) Agent `phase-a-layer`: the stale slope allowance of the `Swept` arm of S-SLOPE
+(in work). (3) The three-tier proof job on rivmap100 and on wanaka (R3.175 > R1 > R0.5),
+after the operator's `tier_feeds` choice; measure phase 0b again on the fixed simulation.
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
 restated censoring fixture (the R1 tapered ball between two rims of a 0.10 mm skim); green.
 - Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
