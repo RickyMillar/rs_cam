@@ -535,7 +535,63 @@ Phase B2b DONE (80d06a666, 2026-12-08; agent `b2b-wiring`, gated by the lead): t
     so their runs join at one cutter diameter; (4) the fresh twin cycle time does not hold
     the extra cuts; (5) S-RULE through the session runs on a flat plate, so its slope
     allowance is not exercised there (the kernel sentries cover slopes).
-NEXT: phase C (GUI row, MCP help and schema, CLI parity sentry, `FEATURE_CATALOG.md`).
+Between-sample bound DONE (9fc92f284, 2026-12-08; agent `phase-a-layer`, gated by the lead).
+  The relief sentry asserted the strict limit between two sample points. That held only on
+  the old stock, which is too high on steep walls (G-SWEPTSLOPE): with the simulation fix a
+  point between two samples reads 0.00076 mm over `d`. Now the rule is strict at each sample
+  point and `d + G` between two neighbour samples of a straight move
+  (`finish::depth_steps::between_sample_gap_mm`: the largest chord gap of the tool profile
+  over one sample spacing; `full_coverage_radius_mm` = `R - (3/8) cell`). Report:
+  `~/.cache/rs_cam_mt/between_gap_report.md`.
+  - G IS LOOSE (a worst case of the tool shape). R1 tapered ball: 0.146 / 0.338 / 0.765 mm
+    at cells 0.1 / 0.2 / 0.4 (the cone starts at a kink at radius 0.995 mm). Ball D6: 0.035
+    / 0.050 / 0.074 mm. The relief at cell 0.2 reads 0.00076 mm, 1/450 of G. The worst case
+    needs a move that descends at about 80 degrees with the kink over a stock edge.
+  - LEAD DECISION: the tolerance. A finer sample step lowers G only linearly at the kink.
+    PHASE D: measure the real excess between samples on wanaka (the ignored instruments
+    `instrument_between_samples_and_rim` and `instrument_between_gap_table` of the sentry).
+  - Outside the bound, stated in the doc: a cell that enters full coverage between two
+    samples (the rim), and an arc move.
+Phase C DONE (c13a72aba, 2026-12-08; agent `b2b-wiring`, gated by the lead in a separate
+checkout of HEAD plus the diff): the surfaces. Report: `~/.cache/rs_cam_mt/phase_c_report.md`.
+  - BUILT: (C1) `session/max_depth_state.rs`: `resolve_auto_depth` and `resolve_max_depth`,
+    THE resolution that the stage calls, and the `Peek` read
+    `ProjectSession::max_depth_of_cut_state` (takes the option, the setting, what Auto
+    resolves to, reads the remaining stock; `warning()` in the rule order of the stage).
+    (C2) ONE row "Max depth of cut", the first row of Links on the Linking tab: a dropdown
+    Off / Auto / Value; Auto shows the resolved depth ("2.00 mm", the vendor row on hover);
+    Value is a number in mm. A warning is the row state (Caution outline) with the reason on
+    hover, before a generation too; the row prints no sentence. It draws where the op takes
+    the option, or where a value is stored. The three warnings anchor to the field. (C3)
+    MCP: `set_dressup_field` and `set_dressup_config` take a number, "auto", "off" or null;
+    the help text names the field. (C4) CLI: the `project` command gives the session moves;
+    the job key is checked. (C6) `FEATURE_CATALOG.md`, `toolpath_stress_test/SHARED_SYSTEMS.md`.
+  - PROVEN: (C5) `three_doors_give_one_max_depth_toolpath_g_maxdepth` (viz lib): 2 mm
+    through the GUI draft write, the MCP field row and the project file give one toolpath,
+    move for move, and it ends with the option-off toolpath. Viz `--lib g_maxdepth` (6),
+    cli `the_cli_takes_the_max_depth_of_cut_g_maxdepth` (2), core lib
+    `the_stage_and_the_read_resolve_auto_alike_c1`.
+  - THE TEXT CAP MOVED: `the_inspector_text_is_bounded_ic1`, 3D Finish Linking 14 -> 15
+    lines (the one approved row; lead decision, told to the operator).
+  - OPEN, FOR THE OPERATOR: (a) the `job` command generates each op alone as a Fresh op, so
+    a job file takes the key but only warns (`load.max_depth.no_prior_stock`); `project`
+    cuts the extra passes. This is a gap against "GUI, MCP and CLI give the same answer" for
+    the job door. (b) MCP `get_toolpath_params` has no dressups block, so a client reads the
+    field only in the two setter replies. (c) "Reset to recommended" sets the row to Off.
+  - NOT DONE: the look at the running GUI (7 checks, report section 6). It needs a GUI
+    build; it waits until the simulation session has the machine free.
+  - RED ON MASTER, viz (seen in the clean checkout; not caused by phase C; log
+    `~/.cache/rs_cam_mt/viz_tests_head_plus_phase_c_2026-12-08.log`):
+    `component_contracts_up2` (4 tests: `ui/multitool_planner.rs` holds 9 raw `DragValue`
+    sites against 8 and 13 hand-rolled header chains against 12, since G-PLANFEEDS
+    7f0413060: a debt of THIS campaign); `effects_are_stamped_wp19` (2: 44 test module files
+    against a bar of 43); `production_writes_go_through_apply_wp15a` (1: `rs_cam_cli`
+    `variants.rs` constructs rows that the table marks as not reached by the CLI).
+  - MOVES WITH THE SIMULATION FIX (the other session's pin list): `rest_cascade_parity_
+    g_restres` in `rs_cam_cli` and in the viz lib (the stock digest of "Rest pocket").
+NEXT: (1) the GUI look, after the simulation session's step 2. (2) After the simulation fix
+is committed: remove the stale slope allowance of the `Swept` arm of S-SLOPE; measure phase
+0b and the proof numbers again. (3) Phase D: the R3 > R1 > R0.5 proof job.
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
 restated censoring fixture (the R1 tapered ball between two rims of a 0.10 mm skim); green.
 - Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
@@ -709,3 +765,19 @@ S = `/tmp/claude-1001/-home-ricky-personal-repos-rs-cam/ce846d39-41d4-4e44-be56-
   generated the prep A job (11.7 GB) and an agent started one `cargo build -p rs_cam_cli`.
   `/tmp` is a tmpfs that holds about 17 GB of RAM, and other sessions build too. Put the jobs
   in sequence. An agent that works during a GUI run writes code only; the lead runs the gates.
+- A second checkout that shares `target/` gives wrong binaries in BOTH directions
+  (2026-12-08). Cargo gives a workspace crate one artefact hash in each checkout and reads
+  "fresh" from file times. A binary that one checkout builds after the last edit in the
+  other checkout reads as fresh there. Confirmed: a test in the shared tree ran a binary
+  from the clean checkout and did not see its own edit. Rules: (1) no other cargo job in
+  the shared tree while a second checkout builds; (2) after the last build of the second
+  checkout, remove it and `touch` the root file of each workspace crate in the shared tree;
+  (3) or give the second checkout its own target directory on the real disk (not `/tmp`),
+  still through the lane.
+- Three builders on one tree fill the disk in hours (37 GB free to 208 MB in two hours,
+  2026-12-08). `cargo sweep --time 1` finds nothing when the bloat is from the same day;
+  `cargo sweep --maxsize 165GB` (dry run first) removes the oldest artefacts. Put a `df`
+  line in each gate script.
+- Run the WHOLE crate once before a commit (`cargo test -p rs_cam_viz --no-fail-fast`).
+  The named sentries of a phase passed while two scan tests of the crate were red from it
+  (the text cap, and a second `fn label` that a scan read in place of the tab labels).
