@@ -480,8 +480,8 @@ meets the analytic envelope).
     only). Report: `~/.cache/rs_cam_mt/sim_scan_report.md`; instruments (9, ignored) in
     `tests/the_simulation_meets_the_swept_volume_g_simscan.rs`. (2) The fix, ONE shared
     per-cell rule in `dexel_stock/`, after B2b is committed (B2b needs G-OPGOLDEN unmoved to
-    prove "off = no change"). B2b IS NOT COMMITTED YET (2026-12-08 13:40); this line changes
-    when it is. (3) The re-bless of the pins that the fix moves, FM1 included, once.
+    prove "off = no change"). B2B IS COMMITTED (80d06a666, 2026-12-08): the simulation session may
+    edit `dexel_stock/` now. (3) The re-bless of the pins that the fix moves, FM1 included, once.
   - SCAN RESULT (agent report; the lead confirmed the slope part, and runs cases 4 and 9):
     two families. (A) the `t_center` rule: F1 a near-vertical move (XY 0.02 mm, 2 mm down)
     leaves the full 2 mm, 50 % of the hole volume (the degenerate test `seg_len_sq < 1e-20`,
@@ -503,10 +503,39 @@ meets the analytic envelope).
     `dexel_stock/` and no G-OPGOLDEN re-bless before B2b is committed; (b) the phase D
     numbers and pictures wait for the fix, because they read the simulated stock; (c) both
     sessions use the cargo lane with `CARGO_LANE_SLOTS=1`, and no tree-wide git.
-IN PROGRESS: B2b, agent `phase-b1-kernel`: the wiring in `rs_cam_core` (the `DressupConfig`
-field Off / Auto / value, the capability on nine rows, the stage in `run_stages` after the
-clip, the links through `surface_link`, the C1 door, the entry contract, the diagnostics,
-seven surface sentries). Report: `<scratchpad>/phase_b2b_report.md`.
+Phase B2b DONE (80d06a666, 2026-12-08; agent `b2b-wiring`, gated by the lead): the wiring in
+`rs_cam_core`. Report: `~/.cache/rs_cam_mt/phase_b2b_report.md`.
+  - BUILT: `DressupConfig::max_depth_of_cut` (`MaxDepthOfCut`: Off default / Auto / Stated;
+    wire: absent, null or "off"; "auto"; a number; Off writes no key); `DressupKey::
+    MaxDepthOfCut`; the capability `takes_max_depth_of_cut` on the nine rows; the stage
+    `session/compute/max_depth.rs` in `run_stages` after `clip_and_split_entries`; findings
+    `load.max_depth.steps` (info), `.no_prior_stock`, `.no_vendor_depth`, `.not_taken`
+    (warnings; none refuses). A stated value that is not finite and positive is refused at
+    the domain door (`validate_dressups`), at the setters and at load (the W6b rule).
+  - PROVEN: S-TAIL (1256 extra moves, then the 700 moves of "off" unchanged); S-RULE (the
+    finish alone meets 5.75 mm; with the extra cuts the worst layer is 2.000000 mm = d);
+    S-WALK, S-FRESH, S-AUTO, S-SET; two red-on-injection proofs. "Off = no change" on the
+    goldens: `every_op_keeps_its_toolpath_g_opgolden` and `transform_provenance_fingerprints`
+    print the same output at HEAD (6205b7f0a, a separate checkout) and with B2b.
+  - RED ON MASTER BEFORE B2B (not caused by it; baselines in `~/.cache/rs_cam_mt/
+    opgolden_at_6205b7f0a.out` and `provenance_fingerprints_at_6205b7f0a.out`): G-OPGOLDEN
+    has 78 red rows, and the known-rows file (46, dated 2026-11-03) is stale: the
+    `unified_finish/*` rows moved with G-RINGLIMIT (3f56065c9), rest rows with G-LIVELINK
+    (226db817b). `transform_provenance_fingerprints`: 2 pins (`three_pass` 42 against 41
+    moves, `arc_raster` 65 against 62). `every_op_conforms_w4` `check6` (known).
+  - FOUND: S-GATE. The vendor depth finding does NOT clear with the option on. On the
+    fixture (R1 tapered ball beside a 5.75 mm wall of stock) it reads 5.75 mm with Off and
+    with Auto: the layer of each cut is 2.0 mm, but the finding reads the contact height,
+    and the taper flank touches the full wall as a thin sliver. This is the open ruling
+    "which reading the depth gate uses". Measure it on wanaka in phase D, then ask.
+  - FOLLOW-UPS (accepted for now by the lead; none is a default): (1) Ramp, Spiral, Radial
+    and Horizontal finish have no link ceiling (`LinkCeilingNeed::NoLink`), so their extra
+    runs link with a retract (safe, slower); (2) the extra cuts enter with a plunge, not the
+    ramp or helix of the op; (3) Scallop, Unified Finish, Ramp and Radial state no stepover,
+    so their runs join at one cutter diameter; (4) the fresh twin cycle time does not hold
+    the extra cuts; (5) S-RULE through the session runs on a flat plate, so its slope
+    allowance is not exercised there (the kernel sentries cover slopes).
+NEXT: phase C (GUI row, MCP help and schema, CLI parity sentry, `FEATURE_CATALOG.md`).
 COMMITTED (972af2092, operator's yes 2026-12-08): `tests/engagement_denominator_m3.rs`, the
 restated censoring fixture (the R1 tapered ball between two rims of a 0.10 mm skim); green.
 - Trial DONE (agent `phase-a-layer`, 2026-12-08; nothing committed). Result:
