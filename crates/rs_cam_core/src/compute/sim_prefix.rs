@@ -1033,8 +1033,10 @@ impl PrefixState {
     }
 
     fn estimated_bytes_with(&self, loop_group_stock: Option<&TriDexelStock>) -> usize {
+        // W2.2: the cell arrays by `column_bytes`, plus the overflow pools.
         let grid = |stock: &TriDexelStock| {
             stock.z_grid.cell_count() * crate::stock::dexel::DexelGrid::column_bytes()
+                + stock.z_grid.overflow_bytes()
         };
         self.cut_samples.len() * std::mem::size_of::<SimulationCutSample>()
             + self.cut_samples.len() * 16

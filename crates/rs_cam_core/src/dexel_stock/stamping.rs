@@ -9,7 +9,7 @@
 //! `simulation.rs` within the `dexel_stock` module, but do not leak out of
 //! the crate.
 
-use super::band::{BAND_ROWS, GridBand};
+use super::band::GridBand;
 use super::tile_mip::TileMaxTop;
 use crate::geo::P3;
 use crate::ids::ToolpathId;
@@ -1160,7 +1160,7 @@ impl StampTarget for DexelGrid {
     }
     #[inline]
     fn cut_parts(&mut self, idx: usize) -> (RayMut<'_>, Option<ToolpathRecord<'_>>) {
-        let band = idx / BAND_ROWS.saturating_mul(self.cols).max(1);
+        let band = crate::stock::dexel::band_of(idx, self.cols);
         let parts = self.parts_mut();
         let record = match (
             parts.toolpath_cells.get_mut(idx),

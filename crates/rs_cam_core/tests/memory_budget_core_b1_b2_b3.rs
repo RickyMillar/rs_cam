@@ -33,7 +33,7 @@ use rs_cam_core::budget::{
     estimate_simulation_bytes, grid_cells, largest_cell_that_fits,
 };
 use rs_cam_core::interrupt::{CancelCheck, FlagCancel};
-use rs_cam_core::stock::dexel::{DexelGrid, DexelRay};
+use rs_cam_core::stock::dexel::{DexelGrid, DexelSegment};
 use rs_cam_core::stock::simulation_cut::SimulationCutSample;
 use rs_cam_core::toolpath::Move;
 
@@ -42,11 +42,12 @@ use rs_cam_core::toolpath::Move;
 #[test]
 fn per_element_sizes_come_from_the_real_types() {
     // G-LIVELINK (226db817b) added the `machined` flag: one `bool` per cell.
-    // W2.1: the grid gives its cell cost; today a cell holds one `DexelRay`.
+    // W2.1: the grid gives its cell cost. W2.2: a cell holds one
+    // `DexelSegment` (a ray of more segments is in the overflow pool).
     assert_eq!(dexel_cell_bytes(), DexelGrid::column_bytes() as u64);
     assert_eq!(
         DexelGrid::column_bytes(),
-        size_of::<DexelRay>() + size_of::<f32>() + size_of::<bool>()
+        size_of::<DexelSegment>() + size_of::<f32>() + size_of::<bool>()
     );
     // Marching cubes reserves, per corner, top + bottom vertices of three
     // f32 for position and three for colour, one material slot per vertex

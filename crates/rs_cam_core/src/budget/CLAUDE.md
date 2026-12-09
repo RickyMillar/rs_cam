@@ -10,7 +10,7 @@ Plan: `planning/memory_budget_2026-10-01/PLAN.md` (B1, B2, B3, B5).
 - `guard.rs` — `BudgetGuard`: one per job, shared by `Arc`. The cancel flag,
   the first stop reason, a rate-limited RSS probe. Implements `CancelCheck`.
 - `runaway.rs` — `RunawayRule`, the rise test after a stop (CLI exit only).
-- `estimate.rs` — the formula R term by term (`SimulationEstimate`), the preflight,
+- `estimate.rs` — the formula R term by term (`SimulationEstimate`; `dexel_cell_bytes` = `DexelGrid::column_bytes`, the W2.2 ray cell, without the overflow pools), the preflight,
   `preflight_display_stride` (item D: a stated display stride, never the grid), `largest_cell_that_fits`.
 - `grid.rs` — the ONE source of every dexel grid cap (`GridCapRole`) and the
   dexel rounding (`grid_cells`).

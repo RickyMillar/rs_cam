@@ -5,7 +5,7 @@ The entry point for an operator answer: `stock::sim_triage::SimulationTriage`.
 
 ## Files
 
-- `mod.rs`, `dexel.rs` — the facade and the core tri-dexel data types (`LatticeWindow`: a grid window, G-RESTLEVELS; `ToolpathCell` and `union_cut_height_above`: the G-SIMSCAN F4 replay record and its cut).
+- `mod.rs`, `dexel.rs` — the facade and the core tri-dexel data types (`LatticeWindow`: a grid window, G-RESTLEVELS; `ToolpathCell` and `union_cut_height_above`: the G-SIMSCAN F4 replay record and its cut). W2.2 ray storage: a grid cell is one 12-byte segment with a tag in the slot byte; a ray of 2+ segments is a run in the overflow pool of its band of `BAND_ROWS` rows (the ONE row partition, defined here). Only `RayCell::kind` decodes and `store` encodes; compare grids by `rays_eq` / `rays()`, never by storage. Sentry `dexel_storage_tests.rs` (`--lib -- storage_tests`).
 - `simulation_cut.rs` + `simulation_cut/` — the cut trace, assembly, reports.
 - `sim_triage.rs` — "what should I act on?" (P29-10: `DedupKey::group`, a group load finding is its own entry); `sim_measurability.rs` — can it be measured?
 - `collision.rs` — three-state `HolderCollisionCheck`, the result types (`CollisionEvent::segment` is a `tool::body::ZoneKind`); the mesh holder check `check_collisions*` (P22-0c-5: `MountedBody` zones through `ZoneProbe::on_mesh` and `zone_top_at` on `ModelMesh`: whole disc, no probe for a zone no wider than the envelope); `RapidClearanceCheck` = the rapid arm only. `contact.rs` (P22-0c-3; P35 G: `flute_top_zone`, the flute-top footprint for a reader that keeps a tool within its flute) — THE contact kernel `zone_contact` / `zone_top_at` (a body contact zone vs a `ContactSolid`: the dexel stock, `ModelMesh`): `StockContactCheck` (`Core` with `MoveSweep`; `FluteTop`, P22-0c-4 `Shank`/`Holder`/`Shoe` by `SHIPPED_RULE` = pre-move, `DiscSweep` = in-move, ruling Q2; a zone above the flutes no wider than the envelope is shadowed; rapids test the zones above the flutes), `WalkChecks::mounted` (rapid + contact), `drill_flute_overreach`; `radial_profile.rs` — the LUT.
@@ -24,7 +24,7 @@ The entry point for an operator answer: `stock::sim_triage::SimulationTriage`.
   pass or fail. On a non-flat tool it uses the engaged radius.
 - In a cascade, `claims_reference` must be `machined_stock`. Re-simulating
   does not stale a toolpath; regenerate the rest operations afterwards.
-- Only a union writes a `MaterialSlot` (0 = stock); it never merges two. G-LIVELINK: `DexelGrid::machined` is true where a stamp lowered `conservative_top` and no union came after; only `lower_conservative_top` sets it (one byte per cell).
+- Only a union writes a `MaterialSlot` (0 = stock); it never merges two. A slot at or above `MATERIAL_SLOT_CAPACITY` is a storage tag: every grid door refuses it. G-LIVELINK: `DexelGrid::machined` is true where a stamp lowered `conservative_top` and no union came after; only `lower_conservative_top` sets it (one byte per cell).
 - `SimulationCutArtifact.trace` is an `Arc` SHARED with the result: pass
   `Arc::clone`, never a deep copy of the trace (G-SIMMEM).
 - `crosses_standing_material` (G-OVERCUTREF): a stepped op is read against its

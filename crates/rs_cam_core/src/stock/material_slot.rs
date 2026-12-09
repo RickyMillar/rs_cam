@@ -23,8 +23,14 @@ use crate::material::Material;
 pub const MATERIAL_SLOT_CAPACITY: usize = 8;
 
 /// The material of one dexel segment: an index into the stock's
-/// [`MaterialSlotTable`]. One byte, so a segment stays 12 bytes and a
-/// one-segment ray stays inline (`size_of::<DexelRay>() == 24`).
+/// [`MaterialSlotTable`]. One byte, so a segment stays 12 bytes.
+///
+/// W2.2: a grid cell is one segment, and the grid uses two slot values at or
+/// above [`MATERIAL_SLOT_CAPACITY`] as tags (`stock/dexel.rs`, "Ray
+/// storage"). So a slot that enters a grid ray must be valid
+/// ([`Self::is_valid`]). The doors of a grid ray (`RayMut::union_interval`,
+/// `RayMut::set`, `DexelGrid::set_ray`, `DexelGrid::from_rays`,
+/// `DexelGrid::union_interval_at`) refuse any other slot.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -40,6 +46,23 @@ impl MaterialSlot {
     #[must_use]
     pub fn is_stock(self) -> bool {
         self.0 == 0
+    }
+
+    /// The slot `k`, or `None` when `k` is at or above
+    /// [`MATERIAL_SLOT_CAPACITY`].
+    #[inline]
+    #[must_use]
+    pub const fn checked(k: u8) -> Option<Self> {
+        let slot = Self(k);
+        if slot.is_valid() { Some(slot) } else { None }
+    }
+
+    /// `true` when the slot is below [`MATERIAL_SLOT_CAPACITY`]: a slot that
+    /// a grid ray can hold.
+    #[inline]
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
+        (self.0 as usize) < MATERIAL_SLOT_CAPACITY
     }
 
     /// The slot as an index into a per-slot array of length

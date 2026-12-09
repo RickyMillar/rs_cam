@@ -7,10 +7,10 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry point:
 
 - `mod.rs`, `simulation.rs` — the stock type, the facade, `simulate_*`.
 - `stamping.rs`, `swept.rs` — the stamping helpers and swept-volume stamping.
-- `band.rs`, `band_batch.rs`, `tile_mip.rs` — row bands, the ONE batch
+- `band.rs` (re-exports `BAND_ROWS` from `stock/dexel.rs`: one partition for bands, level pools, overflow pools), `band_batch.rs`, `tile_mip.rs` — row bands, the ONE batch
   dispatcher, the coarse mip. `cut_direction.rs` — `StockCutDirection`.
 - `whole_path.rs`, `playback.rs` — each route's caps, job shape and serial tail.
-- `sample_coalesce.rs` — the trace sample step (G-SIMMEM). `stock_edit.rs` — S3 scans. `layer_query.rs` — G-MAXDEPTH `standing_layer_mm`: read-only, the ray top over the cutter surface (the stamp's `pre_fresh` on a solid column), full-coverage cells only; `LayerProbe` prunes it to the same bits.
+- `sample_coalesce.rs` — the trace sample step (G-SIMMEM; its 28 B staging column is a pinned policy on `DexelRay`, not the grid cost). `stock_edit.rs` — S3 scans. `layer_query.rs` — G-MAXDEPTH `standing_layer_mm`: read-only, the ray top over the cutter surface (the stamp's `pre_fresh` on a solid column), full-coverage cells only; `LayerProbe` prunes it to the same bits.
 
 ## Invariants
 

@@ -619,8 +619,12 @@ fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
         .map(|cp| {
             // M2: a checkpoint holds no mesh. It holds two grids: the playback
             // stock and the local stock its mesh is built from.
+            // W2.2: the cell arrays plus the overflow pools of each grid.
             let per_cell = rs_cam_core::stock::dexel::DexelGrid::column_bytes();
-            cp.mesh_stock.z_grid.cell_count() * per_cell + cp.stock.z_grid.cell_count() * per_cell
+            cp.mesh_stock.z_grid.cell_count() * per_cell
+                + cp.mesh_stock.z_grid.overflow_bytes()
+                + cp.stock.z_grid.cell_count() * per_cell
+                + cp.stock.z_grid.overflow_bytes()
         })
         .sum();
     let held = cache.stats().held_bytes;

@@ -296,9 +296,10 @@ fn a_plain_cell_costs_the_same_bytes_and_only_a_filled_cell_pays_on_the_heap() {
     assert_eq!(size_of::<DexelSegment>(), 12);
     assert_eq!(size_of::<DexelRay>(), 24);
     // G-LIVELINK (226db817b) added the `machined` flag, one byte per cell:
-    // ray 24 + conservative_top 4 + machined 1.
-    assert_eq!(DexelGrid::column_bytes(), 29);
-    assert_eq!(dexel_cell_bytes(), 29);
+    // ray 24 + conservative_top 4 + machined 1 = 29. W2.2: a grid cell is
+    // one segment, not a `DexelRay`: 12 + 4 + 1.
+    assert_eq!(DexelGrid::column_bytes(), 17);
+    assert_eq!(dexel_cell_bytes(), 17);
     // The two sample fields of S1 (a slot byte and a flag) fit in the
     // padding. G-LAYER (5594fccad) added `axial_layer_mm`, one f64: 280 + 8.
     assert_eq!(size_of::<SimulationCutSample>(), 288);

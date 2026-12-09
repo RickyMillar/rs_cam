@@ -60,7 +60,7 @@
 //! bounded by the GRID, not by the path.
 
 use crate::geo::P3;
-use crate::stock::dexel::DexelGrid;
+use crate::stock::dexel::{DexelGrid, DexelRay};
 use crate::stock::material_slot::SlotVolumes;
 use crate::stock::simulation_cut::SimulationCutSample;
 
@@ -92,10 +92,8 @@ pub(super) fn coalesce_group(subsegments: usize, by_length: usize) -> usize {
 }
 
 /// The most raw samples the walk holds above what it will keep before it
-/// coalesces: as many samples as fit in the bytes of ONE dexel grid of the
-/// stock being cut (`rows · cols` columns of one ray plus one
-/// `conservative_top` each: [`DexelGrid::column_bytes`] less the `machined`
-/// byte). The simulation already holds several grids
+/// coalesces: as many samples as fit in `rows · cols` staging columns
+/// ([`staging_column_bytes`]). The simulation already holds several grids
 /// (the stock, its playback twin, a snapshot per operation), so this bounds
 /// the transient by the grid instead of by the toolpath length.
 pub(super) fn staging_budget(grid: &DexelGrid) -> usize {
@@ -104,10 +102,15 @@ pub(super) fn staging_budget(grid: &DexelGrid) -> usize {
     (grid_bytes / std::mem::size_of::<SimulationCutSample>()).max(1)
 }
 
-/// The bytes of one column that [`staging_budget`] counts: the ray and its
-/// `conservative_top`.
+/// The bytes of one column that [`staging_budget`] counts: one standalone
+/// [`DexelRay`] and one `f32`.
+///
+/// W2.2: this is the pinned compaction policy, not the grid cost. It sets
+/// when the walk coalesces, and the cut trace is part of the identity
+/// check. So it stays on the standalone ray type and does not read
+/// [`DexelGrid::column_bytes`], which fell with the W2.2 cell.
 fn staging_column_bytes() -> usize {
-    DexelGrid::column_bytes() - std::mem::size_of::<bool>()
+    std::mem::size_of::<DexelRay>() + std::mem::size_of::<f32>()
 }
 
 /// One Z-subdivided segment's run of raw samples, `first..first + len`, to be
@@ -415,8 +418,10 @@ mod tests {
             0.5,
         );
         let columns = grid.rows * grid.cols;
-        let per_column = DexelGrid::column_bytes() - std::mem::size_of::<bool>();
+        // W2.2: the policy of W2.1 (24 B ray + 4 B bound), not the grid cell.
+        let per_column = std::mem::size_of::<DexelRay>() + std::mem::size_of::<f32>();
         assert_eq!(per_column, staging_column_bytes());
+        assert_eq!(per_column, 28);
         let budget = staging_budget(&grid);
         assert_eq!(
             budget,

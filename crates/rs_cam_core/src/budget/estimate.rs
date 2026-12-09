@@ -49,9 +49,11 @@ fn bytes(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// Bytes of one dexel column: the ray, one `f32` in
+/// Bytes of one dexel column: the ray cell, one `f32` in
 /// `DexelGrid::conservative_top` and one `bool` in `DexelGrid::machined`
-/// ([`DexelGrid::column_bytes`]).
+/// ([`DexelGrid::column_bytes`]). W2.2: the ray cell is one segment. The
+/// overflow pools (the rays of two or more segments) are not in it: a plan
+/// does not know them before the simulation runs.
 #[must_use]
 pub fn dexel_cell_bytes() -> u64 {
     bytes(DexelGrid::column_bytes())

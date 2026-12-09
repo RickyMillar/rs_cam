@@ -37,7 +37,7 @@
 
 use rayon::prelude::*;
 
-use crate::stock::dexel::{DexelGrid, LevelPool, NO_SLOT, RayBandMut, ToolpathCell};
+use crate::stock::dexel::{DexelGrid, LevelPool, NO_SLOT, RayBandMut, ToolpathCell, band_cells};
 
 /// A contiguous run of rows of a [`DexelGrid`].
 pub(super) struct GridBand<'a> {
@@ -110,22 +110,10 @@ impl GridBand<'_> {
     }
 }
 
-/// Rows per band. **A constant, deliberately, and not a function of the
-/// thread count.**
-///
-/// The band boundaries decide how the per-stamp volume sums are reassociated
-/// (see the module docs). If they moved with `rayon::current_num_threads()`
-/// the simulator would return a different `removed_volume_est_mm3` on a
-/// 4-core machine than on a 32-core one, and a golden captured on one would
-/// be un-reproducible on the other. Fixing the granularity instead means
-/// rayon may run the bands on any number of threads — including one — and get
-/// the same answer, which is what the determinism sentry checks.
-///
-/// 8 rows keeps a typical stamp footprint (a Ø6 tool on a 0.1 mm grid spans
-/// ~63 rows) spread across ~8 bands, which is enough to feed a desktop core
-/// count without cutting the footprint so fine that each task is smaller than
-/// a rayon dispatch.
-pub(super) const BAND_ROWS: usize = 8;
+/// Rows per band. W2.2: the constant lives in `stock/dexel.rs`, because the
+/// overflow pools of the ray storage use the same partition. Its doc gives
+/// the reason for the value.
+pub(super) use crate::stock::dexel::BAND_ROWS;
 
 // Coarsening the rayon split with `with_min_len` was tried and is NOT here.
 // Grouping the 16 bands of a `flat12/cs0.1` stamp into 4 fatter tasks made
@@ -172,7 +160,7 @@ impl DexelGrid {
         let grid_rows = self.rows;
         let (origin_u, origin_v, cell_size) = (self.origin_u, self.origin_v, self.cell_size);
         let has_added_material = self.has_added_material;
-        let chunk = BAND_ROWS.saturating_mul(cols).max(1);
+        let chunk = band_cells(cols);
         let parts = self.parts_mut();
         let cells = band_records(
             parts.toolpath_cells,
@@ -183,7 +171,7 @@ impl DexelGrid {
         );
         parts
             .rays
-            .bands(BAND_ROWS)
+            .bands()
             .zip(parts.conservative_top.chunks_mut(chunk))
             .zip(parts.machined.chunks_mut(chunk))
             .enumerate()
@@ -226,7 +214,7 @@ impl DexelGrid {
         let grid_rows = self.rows;
         let (origin_u, origin_v, cell_size) = (self.origin_u, self.origin_v, self.cell_size);
         let has_added_material = self.has_added_material;
-        let chunk = BAND_ROWS.saturating_mul(cols).max(1);
+        let chunk = band_cells(cols);
         let parts = self.parts_mut();
         let cells = band_records(
             parts.toolpath_cells,
@@ -237,7 +225,7 @@ impl DexelGrid {
         );
         parts
             .rays
-            .par_bands(BAND_ROWS)
+            .par_bands()
             .zip(parts.conservative_top.par_chunks_mut(chunk))
             .zip(parts.machined.par_chunks_mut(chunk))
             .enumerate()
