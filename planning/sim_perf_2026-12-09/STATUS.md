@@ -12,6 +12,7 @@ Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 | Quiet timing of HEAD (`head_quiet/`) | done | none | wall 1:45.9 and 1:46.0; `simulate_s` 55.7 and 56.9; `generate_s` 43.0 and 42.0; plan simulations 0.85, 11.4, 16.1 s | 1.525 GB and 1.531 GB | IDENTICAL, two runs | this pair is the "before" of K0 |
 | K0 | done | `4401ef085` | wall 1:45.9 to 1:38.2; `simulate_s` 55.7 to 49.1 | 1.525 to 1.523 GB | IDENTICAL, two runs; nets green | 8 core `--lib` tests are red at HEAD too (list in `K0_REPORT.md`) |
 | K2 | done | `545893944` | wall 1:38.2 to 1:36.8; `simulate_s` 49.1 to 47.7 | 1.523 GB, no change | IDENTICAL, two runs; nets green; G-OPGOLDEN and FM1 as at HEAD | `rs_cam_viz --lib` is not stable (one hang, one file race; see `K2_REPORT.md`) |
+| K1 | done | `7f4ac7572` | wall 1:36.8 to 1:20.5; `simulate_s` 47.7 to 32.3 (HEAD: 55.7) | 1.523 GB, no change | IDENTICAL, two runs; nets green | a band with added material takes the old path; the level-slot condition can be more than is necessary |
 
 ## Operator rulings (2026-12-09, evening)
 
