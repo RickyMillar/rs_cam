@@ -37,11 +37,11 @@
 
 use rayon::prelude::*;
 
-use crate::stock::dexel::{DexelGrid, DexelRay, LevelPool, NO_SLOT, ToolpathCell};
+use crate::stock::dexel::{DexelGrid, LevelPool, NO_SLOT, RayBandMut, ToolpathCell};
 
 /// A contiguous run of rows of a [`DexelGrid`].
 pub(super) struct GridBand<'a> {
-    pub(super) rays: &'a mut [DexelRay],
+    pub(super) rays: RayBandMut<'a>,
     pub(super) conservative_top: &'a mut [f32],
     /// G-LIVELINK: the rows of [`DexelGrid::machined`], as `conservative_top`.
     pub(super) machined: &'a mut [bool],
@@ -173,17 +173,19 @@ impl DexelGrid {
         let (origin_u, origin_v, cell_size) = (self.origin_u, self.origin_v, self.cell_size);
         let has_added_material = self.has_added_material;
         let chunk = BAND_ROWS.saturating_mul(cols).max(1);
+        let parts = self.parts_mut();
         let cells = band_records(
-            &mut self.toolpath_cells,
-            &mut self.toolpath_pools,
+            parts.toolpath_cells,
+            parts.toolpath_pools,
             chunk,
             skip,
             take,
         );
-        self.rays
-            .chunks_mut(chunk)
-            .zip(self.conservative_top.chunks_mut(chunk))
-            .zip(self.machined.chunks_mut(chunk))
+        parts
+            .rays
+            .bands(BAND_ROWS)
+            .zip(parts.conservative_top.chunks_mut(chunk))
+            .zip(parts.machined.chunks_mut(chunk))
             .enumerate()
             .skip(skip)
             .take(take)
@@ -225,17 +227,19 @@ impl DexelGrid {
         let (origin_u, origin_v, cell_size) = (self.origin_u, self.origin_v, self.cell_size);
         let has_added_material = self.has_added_material;
         let chunk = BAND_ROWS.saturating_mul(cols).max(1);
+        let parts = self.parts_mut();
         let cells = band_records(
-            &mut self.toolpath_cells,
-            &mut self.toolpath_pools,
+            parts.toolpath_cells,
+            parts.toolpath_pools,
             chunk,
             skip,
             take,
         );
-        self.rays
-            .par_chunks_mut(chunk)
-            .zip(self.conservative_top.par_chunks_mut(chunk))
-            .zip(self.machined.par_chunks_mut(chunk))
+        parts
+            .rays
+            .par_bands(BAND_ROWS)
+            .zip(parts.conservative_top.par_chunks_mut(chunk))
+            .zip(parts.machined.par_chunks_mut(chunk))
             .enumerate()
             .skip(skip)
             .take(take)

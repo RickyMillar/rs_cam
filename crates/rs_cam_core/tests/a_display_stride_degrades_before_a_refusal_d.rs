@@ -258,8 +258,8 @@ fn stock_bits(stock: &TriDexelStock) -> u64 {
     g.rows.hash(&mut h);
     g.cols.hash(&mut h);
     g.cell_size.to_bits().hash(&mut h);
-    g.rays.len().hash(&mut h);
-    for ray in &g.rays {
+    g.cell_count().hash(&mut h);
+    for ray in g.rays() {
         ray.len().hash(&mut h);
         for seg in ray.iter() {
             seg.enter.to_bits().hash(&mut h);

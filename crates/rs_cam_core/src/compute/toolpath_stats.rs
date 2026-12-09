@@ -641,9 +641,9 @@ impl StockSnapshotStamp {
             eat(grid.cell_size.to_bits());
             eat(grid.origin_u.to_bits());
             eat(grid.origin_v.to_bits());
-            // `DexelRay` IS the segment list (a `SmallVec<[DexelSegment; 1]>`),
-            // so the ray's own length is its segment count.
-            for ray in &grid.rays {
+            // The read view of a ray is its segment list, so the length of
+            // the view is the segment count.
+            for ray in grid.rays() {
                 eat(ray.len() as u64);
                 for seg in ray {
                     eat(u64::from(seg.enter.to_bits()));

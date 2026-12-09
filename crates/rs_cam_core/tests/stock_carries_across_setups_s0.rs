@@ -481,8 +481,7 @@ fn a_lateral_setup_starts_fresh_and_the_next_z_setup_carries_past_it() {
     assert!(
         lateral_start
             .z_grid
-            .rays
-            .iter()
+            .rays()
             .all(|ray| ray.len() == 1 && (ray[0].enter, ray[0].exit) == full),
         "the lateral setup's start stock is a full block"
     );
@@ -584,8 +583,7 @@ fn run_memo(req: &SimulationRequest, cache: &mut SimPrefixCache) -> SimulationRe
 fn rays(stock: &TriDexelStock) -> Vec<Vec<(u32, u32)>> {
     stock
         .z_grid
-        .rays
-        .iter()
+        .rays()
         .map(|ray| {
             ray.iter()
                 .map(|s| (s.enter.to_bits(), s.exit.to_bits()))
@@ -712,8 +710,7 @@ fn a_memo_resume_after_a_lateral_setup_carries_as_a_full_replay_does() {
 fn lengths(stock: &TriDexelStock) -> Vec<f32> {
     stock
         .z_grid
-        .rays
-        .iter()
+        .rays()
         .map(|ray| ray.iter().map(|s| s.exit - s.enter).sum::<f32>())
         .collect()
 }

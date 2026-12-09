@@ -252,8 +252,8 @@ fn hash_stock(h: &mut std::collections::hash_map::DefaultHasher, stock: &TriDexe
     g.rows.hash(h);
     g.cols.hash(h);
     g.cell_size.to_bits().hash(h);
-    g.rays.len().hash(h);
-    for ray in &g.rays {
+    g.cell_count().hash(h);
+    for ray in g.rays() {
         ray.len().hash(h);
         for seg in ray.iter() {
             seg.enter.to_bits().hash(h);
@@ -619,7 +619,8 @@ fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
         .map(|cp| {
             // M2: a checkpoint holds no mesh. It holds two grids: the playback
             // stock and the local stock its mesh is built from.
-            cp.mesh_stock.z_grid.rays.len() * 32 + cp.stock.z_grid.rays.len() * 32
+            let per_cell = rs_cam_core::stock::dexel::DexelGrid::column_bytes();
+            cp.mesh_stock.z_grid.cell_count() * per_cell + cp.stock.z_grid.cell_count() * per_cell
         })
         .sum();
     let held = cache.stats().held_bytes;

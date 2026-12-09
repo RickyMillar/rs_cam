@@ -82,10 +82,10 @@ fn observed_coverage(grid: &DexelGrid, row: usize, col: usize, depth: f64) -> f6
 fn total_volume_removed(pre: &TriDexelStock, post: &TriDexelStock) -> f64 {
     let pg = &pre.z_grid;
     let qg = &post.z_grid;
-    assert_eq!(pg.rays.len(), qg.rays.len());
+    assert_eq!(pg.cell_count(), qg.cell_count());
     let cell_area = pg.cell_size * pg.cell_size;
     let mut removed = 0.0_f64;
-    for (a, b) in pg.rays.iter().zip(qg.rays.iter()) {
+    for (a, b) in pg.rays().zip(qg.rays()) {
         let pre_len = ray_material_length(a) as f64;
         let post_len = ray_material_length(b) as f64;
         removed += (pre_len - post_len).max(0.0) * cell_area;

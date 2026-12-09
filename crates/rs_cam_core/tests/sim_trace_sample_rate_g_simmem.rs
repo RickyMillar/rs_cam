@@ -91,8 +91,7 @@ fn length_bound_and_time(tp: &Toolpath) -> (usize, f64) {
 fn material_volume(stock: &TriDexelStock) -> f64 {
     let grid = &stock.z_grid;
     let area = grid.cell_size * grid.cell_size;
-    grid.rays
-        .iter()
+    grid.rays()
         .map(|ray| f64::from(ray_material_length(ray)) * area)
         .sum()
 }

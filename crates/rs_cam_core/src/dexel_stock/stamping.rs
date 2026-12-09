@@ -14,8 +14,8 @@ use super::tile_mip::TileMaxTop;
 use crate::geo::P3;
 use crate::ids::ToolpathId;
 use crate::stock::dexel::{
-    DexelGrid, DexelRay, ToolpathRecord, cover_fraction, ray_blend_above, ray_blend_below,
-    ray_material_length, ray_material_length_above, union_cut_height_above, union_cut_height_below,
+    DexelGrid, RayMut, ToolpathRecord, cover_fraction, ray_material_length,
+    ray_material_length_above, union_cut_height_above, union_cut_height_below,
 };
 use crate::stock::material_slot::{MaterialCut, SlotTally, tally_blend_above, tally_blend_below};
 use crate::stock::radial_profile::RadialProfileLUT;
@@ -970,7 +970,7 @@ pub(super) mod surface_skip_probe {
 /// cut.
 #[inline]
 pub(super) fn cut_cell(
-    ray: &mut DexelRay,
+    ray: &mut RayMut<'_>,
     surface: f32,
     mask: u16,
     from_high: bool,
@@ -980,9 +980,9 @@ pub(super) fn cut_cell(
     let (level, f) = match record {
         Some(record) if !record.cell.base.is_nan() => {
             let level = if from_high {
-                union_cut_height_above(ray, surface, mask, record.cell, record.pool)
+                union_cut_height_above(ray.segments(), surface, mask, record.cell, record.pool)
             } else {
-                union_cut_height_below(ray, surface, mask, record.cell, record.pool)
+                union_cut_height_below(ray.segments(), surface, mask, record.cell, record.pool)
             };
             (level, 1.0)
         }
@@ -993,15 +993,15 @@ pub(super) fn cut_cell(
     };
     if let Some((out, cell_area)) = tally {
         if from_high {
-            tally_blend_above(ray, level, f, cell_area, out);
+            tally_blend_above(ray.segments(), level, f, cell_area, out);
         } else {
-            tally_blend_below(ray, level, f, cell_area, out);
+            tally_blend_below(ray.segments(), level, f, cell_area, out);
         }
     }
     if from_high {
-        ray_blend_above(ray, level, f);
+        ray.blend_above(level, f);
     } else {
-        ray_blend_below(ray, level, f);
+        ray.blend_below(level, f);
     }
 }
 
@@ -1127,10 +1127,10 @@ pub(super) trait StampTarget {
     /// Flat index for a GLOBAL `(row, col)`.
     fn cell_index(&self, row: usize, col: usize) -> usize;
     fn top_at_index(&self, idx: usize) -> f32;
-    fn ray_at_index(&mut self, idx: usize) -> &mut DexelRay;
     fn lower_top(&mut self, idx: usize, surface: f32);
-    /// The ray of the cell and, during a replay, its G-SIMSCAN F4 record.
-    fn cut_parts(&mut self, idx: usize) -> (&mut DexelRay, Option<ToolpathRecord<'_>>);
+    /// The write handle of the ray of the cell and, during a replay, its
+    /// G-SIMSCAN F4 record.
+    fn cut_parts(&mut self, idx: usize) -> (RayMut<'_>, Option<ToolpathRecord<'_>>);
 }
 
 impl StampTarget for DexelGrid {
@@ -1155,32 +1155,21 @@ impl StampTarget for DexelGrid {
         self.conservative_top[idx]
     }
     #[inline]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "caller derives idx from clamped bounds"
-    )]
-    fn ray_at_index(&mut self, idx: usize) -> &mut DexelRay {
-        &mut self.rays[idx]
-    }
-    #[inline]
     fn lower_top(&mut self, idx: usize, surface: f32) {
         self.lower_conservative_top(idx, surface);
     }
     #[inline]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "caller derives idx from clamped bounds"
-    )]
-    fn cut_parts(&mut self, idx: usize) -> (&mut DexelRay, Option<ToolpathRecord<'_>>) {
+    fn cut_parts(&mut self, idx: usize) -> (RayMut<'_>, Option<ToolpathRecord<'_>>) {
         let band = idx / BAND_ROWS.saturating_mul(self.cols).max(1);
+        let parts = self.parts_mut();
         let record = match (
-            self.toolpath_cells.get_mut(idx),
-            self.toolpath_pools.get_mut(band),
+            parts.toolpath_cells.get_mut(idx),
+            parts.toolpath_pools.get_mut(band),
         ) {
             (Some(cell), Some(pool)) => Some(ToolpathRecord { cell, pool }),
             (Some(_) | None, _) => None,
         };
-        (&mut self.rays[idx], record)
+        (parts.rays.into_ray_mut(idx), record)
     }
 }
 
@@ -1206,23 +1195,11 @@ impl StampTarget for GridBand<'_> {
         self.conservative_top[idx]
     }
     #[inline]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "caller derives idx from clamped bounds"
-    )]
-    fn ray_at_index(&mut self, idx: usize) -> &mut DexelRay {
-        &mut self.rays[idx]
-    }
-    #[inline]
     fn lower_top(&mut self, idx: usize, surface: f32) {
         self.lower_conservative_top(idx, surface);
     }
     #[inline]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "caller derives idx from clamped bounds"
-    )]
-    fn cut_parts(&mut self, idx: usize) -> (&mut DexelRay, Option<ToolpathRecord<'_>>) {
+    fn cut_parts(&mut self, idx: usize) -> (RayMut<'_>, Option<ToolpathRecord<'_>>) {
         let record = match (
             self.toolpath_cells.get_mut(idx),
             self.toolpath_pool.as_deref_mut(),
@@ -1230,7 +1207,7 @@ impl StampTarget for GridBand<'_> {
             (Some(cell), Some(pool)) => Some(ToolpathRecord { cell, pool }),
             (Some(_) | None, _) => None,
         };
-        (&mut self.rays[idx], record)
+        (self.rays.get_mut(idx), record)
     }
 }
 
@@ -1482,8 +1459,8 @@ pub(super) fn stamp_point_on_grid(
             } else {
                 tip_depth - h
             } as f32;
-            let (ray, cell) = grid.cut_parts(idx);
-            cut_cell(ray, surface, mask, from_high, cell, None);
+            let (mut ray, cell) = grid.cut_parts(idx);
+            cut_cell(&mut ray, surface, mask, from_high, cell, None);
         },
     );
 }
@@ -1611,8 +1588,8 @@ pub(super) fn stamp_segment_on_grid(
                 return;
             };
             let surface = rule.at(lut, cell_u, cell_v, t_center, h) as f32;
-            let (ray, cell) = grid.cut_parts(idx);
-            cut_cell(ray, surface, mask, from_high, cell, None);
+            let (mut ray, cell) = grid.cut_parts(idx);
+            cut_cell(&mut ray, surface, mask, from_high, cell, None);
         },
     );
 }
@@ -1800,8 +1777,8 @@ pub(super) fn stamp_segment_on_band(
                     return;
                 };
                 let surface = if from_high { d + h } else { d - h } as f32;
-                let (ray, cell) = band.cut_parts(idx);
-                cut_cell(ray, surface, mask, from_high, cell, None);
+                let (mut ray, cell) = band.cut_parts(idx);
+                cut_cell(&mut ray, surface, mask, from_high, cell, None);
             },
         );
         return out;
@@ -1916,8 +1893,8 @@ pub(super) fn stamp_segment_on_band(
                 return;
             }
             let surface = rule.at(lut, cell_u, cell_v, t_center, h) as f32;
-            let (ray, cell) = band.cut_parts(idx);
-            cut_cell(ray, surface, mask, from_high, cell, None);
+            let (mut ray, cell) = band.cut_parts(idx);
+            cut_cell(&mut ray, surface, mask, from_high, cell, None);
         },
     );
 
@@ -2466,20 +2443,20 @@ pub(super) fn stamp_segment_with_metrics(
                 };
                 let tally = band.has_added_material;
                 let surface = if from_high { d + h } else { d - h } as f32;
-                let (ray, cell) = band.cut_parts(idx);
+                let (mut ray, cell) = band.cut_parts(idx);
                 // The removed volume is the cell's own length difference
                 // (G-SIMSCAN F4: a partial cut from the replay base is not
                 // `coverage * above`).
-                let total_before = ray_material_length(ray) as f64;
+                let total_before = ray_material_length(ray.segments()) as f64;
                 cut_cell(
-                    ray,
+                    &mut ray,
                     surface,
                     mask,
                     from_high,
                     cell,
                     tally.then_some((&mut out.removed_by_slot, cell_area)),
                 );
-                let total_after = ray_material_length(ray) as f64;
+                let total_after = ray_material_length(ray.segments()) as f64;
                 out.removed_volume += (total_before - total_after) * cell_area;
             },
         );
@@ -2614,7 +2591,7 @@ pub(super) fn stamp_segment_with_metrics(
                 // take their (identical) addends — see the function docs for
                 // why dropping them would move `removed_volume_est_mm3`.
                 CellVisit::Inert { idx } => {
-                    let inert = ray_material_length(band.ray_at_index(idx)) as f64 * cell_area;
+                    let inert = ray_material_length(band.rays.get(idx)) as f64 * cell_area;
                     pre_volume += inert;
                     post_volume += inert;
                     out.cells_skipped += 1;
@@ -2631,7 +2608,7 @@ pub(super) fn stamp_segment_with_metrics(
                 } => (idx, cell_u, cell_v, coverage, mask, t_center, h),
             };
 
-            let ray = band.ray_at_index(idx);
+            let ray = band.rays.get(idx);
 
             // 1. Pre-stamp material totals (read before mutation). pre_len
             //    is total material height; pre_fresh is material above the
@@ -2651,16 +2628,16 @@ pub(super) fn stamp_segment_with_metrics(
             //    f<1 leaves (1-f) of the above-surface slice intact. S1: on a
             //    stock with added material, sum the removal per slot first.
             let tally = band.has_added_material;
-            let (ray, cell) = band.cut_parts(idx);
+            let (mut ray, cell) = band.cut_parts(idx);
             cut_cell(
-                ray,
+                &mut ray,
                 cell_tool_surface as f32,
                 mask,
                 from_high,
                 cell,
                 tally.then_some((&mut out.removed_by_slot, cell_area)),
             );
-            let ray = band.ray_at_index(idx);
+            let ray = band.rays.get(idx);
             // 3. Post-stamp material height. The pre/post diff naturally
             //    scales with coverage — no separate volume correction needed
             //    (unlike the degenerate branch, §6.F gap 1).
@@ -3006,8 +2983,8 @@ mod tests {
     fn grid_bit_hash(grid: &DexelGrid) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        grid.rays.len().hash(&mut h);
-        for ray in &grid.rays {
+        grid.cell_count().hash(&mut h);
+        for ray in grid.rays() {
             ray.len().hash(&mut h);
             for seg in ray.iter() {
                 seg.enter.to_bits().hash(&mut h);
@@ -3277,8 +3254,8 @@ mod tests {
     }
 
     fn assert_grids_bit_identical(a: &DexelGrid, b: &DexelGrid, what: &str) {
-        assert_eq!(a.rays.len(), b.rays.len(), "{what}: ray count");
-        for (i, (ra, rb)) in a.rays.iter().zip(b.rays.iter()).enumerate() {
+        assert_eq!(a.cell_count(), b.cell_count(), "{what}: ray count");
+        for (i, (ra, rb)) in a.rays().zip(b.rays()).enumerate() {
             assert_eq!(ra.len(), rb.len(), "{what}: cell {i} segment count");
             for (sa, sb) in ra.iter().zip(rb.iter()) {
                 assert_eq!(

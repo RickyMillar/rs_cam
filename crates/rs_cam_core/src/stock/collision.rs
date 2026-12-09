@@ -1033,8 +1033,8 @@ mod tests {
         clear_z: f32,
     ) -> crate::stock::dexel::DexelGrid {
         let mut grid = grid_from_bbox(bbox);
-        for ray in &mut grid.rays {
-            crate::stock::dexel::ray_subtract_above(ray, clear_z);
+        for idx in 0..grid.cell_count() {
+            grid.ray_mut_at(idx).subtract_above(clear_z);
         }
         grid
     }

@@ -34,7 +34,6 @@
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::indexing_slicing,
     reason = "test code: a panic is how a test reports a failure"
 )]
 
@@ -43,7 +42,6 @@ use rs_cam_core::geo::P3;
 use rs_cam_core::ids::ToolpathId;
 use rs_cam_core::stock::collision::RapidClearanceCheck;
 use rs_cam_core::stock::contact::WalkChecks;
-use rs_cam_core::stock::dexel::ray_subtract_above;
 use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
 use rs_cam_core::tool::{FlatEndmill, MillingCutter, TaperedBallEndmill};
 use rs_cam_core::toolpath::Toolpath;
@@ -103,8 +101,10 @@ fn board(cs: f64, state: impl Fn(f64, f64) -> Cell) -> TriDexelStock {
                 Cell::Full => {}
                 Cell::Floor => stock.clear_above_at(row, col, FLOOR_Z as f32),
                 Cell::Sliver => {
-                    let ray = &mut stock.z_grid.rays[row * cols + col];
-                    ray_subtract_above(ray, FLOOR_Z as f32);
+                    stock
+                        .z_grid
+                        .ray_mut(row, col)
+                        .subtract_above(FLOOR_Z as f32);
                 }
             }
         }

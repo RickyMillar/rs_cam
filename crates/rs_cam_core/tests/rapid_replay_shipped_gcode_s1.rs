@@ -483,11 +483,7 @@ fn p3(v: [f64; 3]) -> P3 {
 fn stock_volume_mm3(stock: &TriDexelStock) -> f64 {
     let grid = &stock.z_grid;
     let cell_area = grid.cell_size * grid.cell_size;
-    let total: f64 = grid
-        .rays
-        .iter()
-        .map(|r| f64::from(ray_material_length(r)))
-        .sum();
+    let total: f64 = grid.rays().map(|r| f64::from(ray_material_length(r))).sum();
     total * cell_area
 }
 

@@ -313,7 +313,7 @@ fn stock_bits(stock: &TriDexelStock) -> u64 {
         }
     };
     let g = &stock.z_grid;
-    for ray in &g.rays {
+    for ray in g.rays() {
         eat(ray.len() as u32);
         for seg in ray.iter() {
             eat(seg.enter.to_bits());

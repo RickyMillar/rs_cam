@@ -2564,7 +2564,7 @@ mod tests {
         // floor; piece 2 keeps its stock.
         for piece in [&pieces[0], &pieces[2]] {
             for (row, col) in super::super::left_stock::cells_inside(piece, &stock) {
-                crate::stock::dexel::ray_subtract_above(stock.z_grid.ray_mut(row, col), 0.0);
+                stock.z_grid.ray_mut(row, col).subtract_above(0.0);
             }
         }
         for piece in &pieces {
@@ -2652,7 +2652,7 @@ mod tests {
         for i in 0..rows * cols {
             let (row, col) = (i / cols, i % cols);
             if stock.z_grid.cell_to_world(row, col).0 >= half_x {
-                crate::stock::dexel::ray_subtract_above(stock.z_grid.ray_mut(row, col), 5.0);
+                stock.z_grid.ray_mut(row, col).subtract_above(5.0);
             }
         }
         assert!(super::keeps_to_region(

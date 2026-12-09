@@ -166,7 +166,7 @@ pub fn outline_fill_edits(
     outline_cell_indices(grid, outlines)
         .into_iter()
         .filter_map(|idx| {
-            let t = grid.rays.get(idx).and_then(ray_top).unwrap_or(floor_z);
+            let t = grid.ray_at(idx).and_then(ray_top).unwrap_or(floor_z);
             (t < level_z).then(|| ColumnEdit {
                 idx,
                 intervals: SmallVec::from_buf_and_len([(t, level_z), (0.0, 0.0)], 1),
@@ -317,7 +317,7 @@ pub fn apply_column_edits(grid: &mut DexelGrid, edits: &[ColumnEdit], op: Column
     let area = grid.cell_size * grid.cell_size;
     let mut delta = 0.0_f64;
     for edit in edits {
-        let Some(before) = grid.rays.get(edit.idx).map(ray_material_length) else {
+        let Some(before) = grid.ray_at(edit.idx).map(ray_material_length) else {
             continue;
         };
         for &(a, b) in &edit.intervals {
@@ -326,7 +326,7 @@ pub fn apply_column_edits(grid: &mut DexelGrid, edits: &[ColumnEdit], op: Column
                 ColumnEditOp::Subtract => grid.subtract_interval_at(edit.idx, a, b),
             }
         }
-        let after = grid.rays.get(edit.idx).map_or(before, ray_material_length);
+        let after = grid.ray_at(edit.idx).map_or(before, ray_material_length);
         delta += f64::from(after - before) * area;
     }
     delta

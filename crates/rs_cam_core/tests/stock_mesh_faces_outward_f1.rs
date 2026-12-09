@@ -34,7 +34,6 @@ use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::material::Material;
 use rs_cam_core::ops::drill::DrillCycle;
 use rs_cam_core::ops::drill_op::{DrillHole, DrillOp, HoleSource, ToolProfile};
-use rs_cam_core::stock::dexel::{ray_subtract_above, ray_subtract_interval};
 use rs_cam_core::stock::dexel_mesh::{
     append_drill_cylinders, dexel_stock_to_entry_surface_mesh, dexel_stock_to_mesh,
     dexel_stock_to_mesh_strided,
@@ -181,7 +180,7 @@ fn a_cut_block_keeps_a_positive_volume_below_the_uncut_one() {
         for col in 0..grid.cols {
             // A pocket 8 mm deep, and a through-hole inside it.
             if (5..15).contains(&row) && (5..20).contains(&col) {
-                ray_subtract_above(grid.ray_mut(row, col), (TOP - 8.0) as f32);
+                grid.ray_mut(row, col).subtract_above((TOP - 8.0) as f32);
             }
             if (8..12).contains(&row) && (8..12).contains(&col) {
                 grid.ray_mut(row, col).clear();
@@ -221,7 +220,7 @@ fn the_cavity_pass_gives_a_floor_up_and_a_ceiling_down() {
     let grid = &mut stock.z_grid;
     for row in 5..15 {
         for col in 5..20 {
-            ray_subtract_interval(grid.ray_mut(row, col), gap_bot, gap_top);
+            grid.ray_mut(row, col).subtract_interval(gap_bot, gap_top);
         }
     }
     let mesh = dexel_stock_to_mesh(&stock);

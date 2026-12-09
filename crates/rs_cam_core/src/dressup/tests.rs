@@ -3566,7 +3566,7 @@ fn a_restored_replay_is_the_prior_stock_g_livelink() {
         got.machined, want.machined,
         "every machined cell is restored"
     );
-    for (i, (a, b)) in got.rays.iter().zip(&want.rays).enumerate() {
+    for (i, (a, b)) in got.rays().zip(want.rays()).enumerate() {
         assert_eq!(a.len(), b.len(), "ray {i}");
         for (sa, sb) in a.iter().zip(b.iter()) {
             assert_eq!(sa.enter.to_bits(), sb.enter.to_bits(), "ray {i}");

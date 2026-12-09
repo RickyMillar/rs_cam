@@ -16,7 +16,7 @@ use crate::dexel_stock::StockCutDirection;
 use crate::geo::P3;
 use crate::ids::ToolpathId;
 use crate::mesh::SpatialIndex;
-use crate::stock::dexel::{DexelSegment, MaterialSlot, ray_subtract_above};
+use crate::stock::dexel::{DexelSegment, MaterialSlot};
 use crate::stock::radial_profile::RadialProfileLUT;
 use crate::surface::slope::SurfaceHeightmap;
 use crate::tool::FlatEndmill;
@@ -72,20 +72,15 @@ pub(super) fn make_stock_with_cells(
     // values rather than to the bbox top, which would make every descent
     // over this fixture clear the full stock height.
     let conservative_top: Vec<f32> = cell_top_z.iter().map(|&z| z as f32).collect();
-    let grid = crate::stock::dexel::DexelGrid {
-        rays,
+    let grid = crate::stock::dexel::DexelGrid::from_rays(
         rows,
         cols,
-        origin_u: origin_x,
-        origin_v: origin_y,
+        (origin_x, origin_y),
         cell_size,
-        axis: crate::stock::dexel::DexelAxis::Z,
+        crate::stock::dexel::DexelAxis::Z,
+        rays,
         conservative_top,
-        has_added_material: false,
-        machined: vec![false; rows * cols],
-        toolpath_cells: Vec::new(),
-        toolpath_pools: Vec::new(),
-    };
+    );
     TriDexelStock {
         z_grid: grid,
         x_grid: None,
@@ -779,7 +774,9 @@ fn test_detect_regions_two_islands() {
             let (x, _y) = hm.z_grid.cell_to_world(row, col);
             if (13.0..=17.0).contains(&x) {
                 // Clear the gap — remove all material
-                ray_subtract_above(hm.z_grid.ray_mut(row, col), hm.stock_bbox.min.z as f32);
+                hm.z_grid
+                    .ray_mut(row, col)
+                    .subtract_above(hm.stock_bbox.min.z as f32);
             }
         }
     }
@@ -2497,7 +2494,7 @@ fn level_anchor_reads_the_top_of_the_prior_stock() {
     // A Face took the stock to Z 12: the levels start at Z 12.
     for row in 0..stock.z_grid.rows {
         for col in 0..stock.z_grid.cols {
-            crate::stock::dexel::ray_subtract_above(stock.z_grid.ray_mut(row, col), 12.0);
+            stock.z_grid.ray_mut(row, col).subtract_above(12.0);
         }
     }
     assert!((anchor(&stock, true) - 12.0).abs() < 1e-6);
@@ -2505,7 +2502,7 @@ fn level_anchor_reads_the_top_of_the_prior_stock() {
     // Nothing left above the leave: the anchor falls back to the box top.
     for row in 0..stock.z_grid.rows {
         for col in 0..stock.z_grid.cols {
-            crate::stock::dexel::ray_subtract_above(stock.z_grid.ray_mut(row, col), 0.5);
+            stock.z_grid.ray_mut(row, col).subtract_above(0.5);
         }
     }
     assert_eq!(anchor(&stock, true), 14.0);
@@ -2540,10 +2537,10 @@ fn a_rest_ceiling_keeps_one_depth_per_pass_d50() {
         for col in 0..stock.z_grid.cols {
             let (x, _) = stock.z_grid.cell_to_world(row, col);
             if x < 0.0 {
-                crate::stock::dexel::ray_subtract_above(
-                    stock.z_grid.ray_mut(row, col),
-                    skin_top as f32,
-                );
+                stock
+                    .z_grid
+                    .ray_mut(row, col)
+                    .subtract_above(skin_top as f32);
             }
         }
     }
@@ -2936,7 +2933,7 @@ fn rest_two_leftovers() -> TriDexelStock {
             let broad = in_y && (-24.0..=4.0).contains(&x);
             let narrow = in_y && (14.0..=20.0).contains(&x);
             if !broad && !narrow {
-                ray_subtract_above(grid.ray_mut(row, col), 0.3);
+                grid.ray_mut(row, col).subtract_above(0.3);
             }
         }
     }

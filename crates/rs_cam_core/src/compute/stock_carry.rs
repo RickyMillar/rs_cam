@@ -38,7 +38,7 @@ use crate::compute::simulate::{SimGroupEntry, global_point_to_group, group_point
 use crate::compute::transform::SetupTransformInfo;
 use crate::dexel_stock::TriDexelStock;
 use crate::geo::{BoundingBox3, P3};
-use crate::stock::dexel::{DexelRay, DexelSegment};
+use crate::stock::dexel::DexelSegment;
 
 /// How a simulation group got the stock it started from.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,13 +181,9 @@ pub fn carry_stock_into_group(
 
     let mut max_node_offset_mm = 0.0_f64;
     let dst_grid = &mut dst.z_grid;
-    for (idx, ((ray, top), machined)) in dst_grid
-        .rays
-        .iter_mut()
-        .zip(dst_grid.conservative_top.iter_mut())
-        .zip(dst_grid.machined.iter_mut())
-        .enumerate()
-    {
+    // The mapped segments of one cell. One buffer serves every cell.
+    let mut segs: Vec<DexelSegment> = Vec::new();
+    for idx in 0..dst_grid.cell_count() {
         let (row, col) = (idx / cols, idx % cols);
         let u = dst_origin_u + col as f64 * dst_cell;
         let v = dst_origin_v + row as f64 * dst_cell;
@@ -198,24 +194,32 @@ pub fn carry_stock_into_group(
         max_node_offset_mm = max_node_offset_mm.max((at.x - node_u).hypot(at.y - node_v));
 
         let src_ray = src_grid.ray(src_row, src_col);
-        *ray = if z_flipped {
-            src_ray
-                .iter()
-                .rev()
-                .map(|seg| DexelSegment::new(map_z(seg.exit), map_z(seg.enter), seg.material))
-                .collect::<DexelRay>()
+        segs.clear();
+        if z_flipped {
+            segs.extend(
+                src_ray
+                    .iter()
+                    .rev()
+                    .map(|seg| DexelSegment::new(map_z(seg.exit), map_z(seg.enter), seg.material)),
+            );
         } else {
-            src_ray
-                .iter()
-                .map(|seg| DexelSegment::new(map_z(seg.enter), map_z(seg.exit), seg.material))
-                .collect::<DexelRay>()
-        };
+            segs.extend(
+                src_ray
+                    .iter()
+                    .map(|seg| DexelSegment::new(map_z(seg.enter), map_z(seg.exit), seg.material)),
+            );
+        }
+        dst_grid.set_ray(idx, &segs);
         if !z_flipped {
-            *top = map_z(src_grid.conservative_top_at(src_row, src_col));
+            if let Some(top) = dst_grid.conservative_top.get_mut(idx) {
+                *top = map_z(src_grid.conservative_top_at(src_row, src_col));
+            }
             // G-LIVELINK: the cell keeps the record of its source cell, as
             // it keeps the bound. After a flip the top of a cell is the old
             // bottom, which no tool of this record cut: it stays `false`.
-            *machined = src_grid.machined_at(src_row, src_col);
+            if let Some(machined) = dst_grid.machined.get_mut(idx) {
+                *machined = src_grid.machined_at(src_row, src_col);
+            }
         }
     }
 
@@ -280,8 +284,7 @@ pub fn map_stock_to_global(
 fn recompute_conservative_top(grid: &mut crate::stock::dexel::DexelGrid, floor: f32) {
     let (rows, cols) = (grid.rows, grid.cols);
     let tops: Vec<f32> = grid
-        .rays
-        .iter()
+        .rays()
         .map(|ray| ray.last().map_or(floor, |seg| seg.exit))
         .collect();
     for (idx, top) in grid.conservative_top.iter_mut().enumerate() {

@@ -39,7 +39,7 @@ use super::MemoryBudget;
 use super::grid::{effective_cell, effective_grid_cells, floor_cell, grid_cells};
 use crate::compute::simulate::SimulationRequest;
 use crate::geo::BoundingBox3;
-use crate::stock::dexel::DexelRay;
+use crate::stock::dexel::DexelGrid;
 use crate::stock::simulation_cut::SimulationCutSample;
 use crate::toolpath::{Move, Toolpath};
 
@@ -49,12 +49,12 @@ fn bytes(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// Bytes of one dexel column: one [`DexelRay`] in `DexelGrid::rays`, one
-/// `f32` in `DexelGrid::conservative_top` and one `bool` in
-/// `DexelGrid::machined` (`stock/dexel.rs`, the `DexelGrid` fields).
+/// Bytes of one dexel column: the ray, one `f32` in
+/// `DexelGrid::conservative_top` and one `bool` in `DexelGrid::machined`
+/// ([`DexelGrid::column_bytes`]).
 #[must_use]
 pub fn dexel_cell_bytes() -> u64 {
-    bytes(size_of::<DexelRay>() + size_of::<f32>() + size_of::<bool>())
+    bytes(DexelGrid::column_bytes())
 }
 
 /// Bytes of the display mesh per grid column.

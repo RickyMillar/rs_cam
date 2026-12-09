@@ -88,7 +88,7 @@ fn layer_over(stock: &TriDexelStock, tip: P3, lut: &RadialProfileLUT, cells: &Ce
         let Some(h) = lut_h_with_edge_fallback(lut, dist_sq) else {
             return;
         };
-        let Some(ray) = grid.rays.get(row * grid.cols + col) else {
+        let Some(ray) = grid.ray_at(row * grid.cols + col) else {
             return;
         };
         let surface = (tip.z + h) as f32;

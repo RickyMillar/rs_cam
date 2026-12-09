@@ -431,9 +431,8 @@ fn tridexel_simulation_modifies_stock() {
     let mut modified_count = 0;
     for (i, (before_ray, after_ray)) in stock_before
         .z_grid
-        .rays
-        .iter()
-        .zip(stock.z_grid.rays.iter())
+        .rays()
+        .zip(stock.z_grid.rays())
         .enumerate()
     {
         let before_top = rs_cam_core::stock::dexel::ray_top(before_ray);
@@ -486,7 +485,7 @@ fn tridexel_simulation_two_toolpaths_carry_forward() {
 
     // Verify: the first cut should still be present (carry-forward)
     // Check a ray along the first slot
-    let first_slot_modified = stock_after_first.z_grid.rays.iter().any(|ray| {
+    let first_slot_modified = stock_after_first.z_grid.rays().any(|ray| {
         rs_cam_core::stock::dexel::ray_top(ray).is_some_and(|t| (t - 20.0_f32).abs() > 0.01)
     });
     assert!(first_slot_modified, "First slot should have modified stock");
@@ -497,9 +496,9 @@ fn tridexel_simulation_two_toolpaths_carry_forward() {
 
     for row in 0..stock.z_grid.rows {
         for col in 0..stock.z_grid.cols {
-            let idx = row * stock.z_grid.cols + col;
-            let top = rs_cam_core::stock::dexel::ray_top(&stock.z_grid.rays[idx]);
-            let first_top = rs_cam_core::stock::dexel::ray_top(&stock_after_first.z_grid.rays[idx]);
+            let top = rs_cam_core::stock::dexel::ray_top(stock.z_grid.ray(row, col));
+            let first_top =
+                rs_cam_core::stock::dexel::ray_top(stock_after_first.z_grid.ray(row, col));
             if let Some(t) = top
                 && (t - 20.0_f32).abs() > 0.01
                 && t < 20.0

@@ -74,8 +74,8 @@ fn block() -> DexelGrid {
 // ── Bit compares ────────────────────────────────────────────────────────
 
 fn assert_grids_equal(a: &DexelGrid, b: &DexelGrid, what: &str) {
-    assert_eq!(a.rays.len(), b.rays.len(), "{what}: ray count");
-    for (i, (ra, rb)) in a.rays.iter().zip(b.rays.iter()).enumerate() {
+    assert_eq!(a.cell_count(), b.cell_count(), "{what}: ray count");
+    for (i, (ra, rb)) in a.rays().zip(b.rays()).enumerate() {
         assert_eq!(ra.len(), rb.len(), "{what}: cell {i} segment count");
         for (sa, sb) in ra.iter().zip(rb.iter()) {
             assert_eq!(
@@ -615,7 +615,9 @@ fn the_cells_at_the_bound_change_no_bit_k1() {
                 for (value_name, c, expect_skip) in values {
                     let mut grid = grid0.clone();
                     let idx = row * grid.cols + col;
-                    grid.rays[idx][0].exit = c;
+                    let mut segs = grid.ray(row, col).to_vec();
+                    segs[0].exit = c;
+                    grid.set_ray(idx, &segs);
                     grid.conservative_top[idx] = c;
                     let what = format!("{name} {s:?}->{e:?} {cell_name} {value_name}");
                     for kernel in [Kernel::Swept, Kernel::Playback] {

@@ -316,7 +316,7 @@ mod tests {
         let mut g = grid(8.0, 8.0, 0.25);
         let mip = TileMaxTop::build(&g);
         let before = mip.max_over(0, g.rows - 1, 0, g.cols - 1);
-        for idx in 0..g.rays.len() {
+        for idx in 0..g.cell_count() {
             g.lower_conservative_top(idx, -5.0);
         }
         // Not refreshed: still the old (higher) value, still an upper bound.
@@ -331,7 +331,7 @@ mod tests {
     fn a_refresh_tightens_the_bound() {
         let mut g = grid(8.0, 8.0, 0.25);
         let mut mip = TileMaxTop::build(&g);
-        for idx in 0..g.rays.len() {
+        for idx in 0..g.cell_count() {
             g.lower_conservative_top(idx, -5.0);
         }
         // Charge more than the whole budget so the refresh is due.
@@ -357,7 +357,7 @@ mod tests {
         // the only thing that can tighten them is a refresh.
         let mut lazy = TileMaxTop::build(&g);
         let mut due = TileMaxTop::build(&g);
-        for idx in 0..g.rays.len() {
+        for idx in 0..g.cell_count() {
             g.lower_conservative_top(idx, -5.0);
         }
 

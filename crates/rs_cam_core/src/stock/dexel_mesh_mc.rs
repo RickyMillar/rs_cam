@@ -40,7 +40,7 @@
 //! with no added material writes no slot, so its mesh is the same bit for
 //! bit as before S5.
 
-use crate::stock::dexel::{DexelGrid, DexelRay, ray_bottom, ray_top};
+use crate::stock::dexel::{DexelGrid, DexelSegment, ray_bottom, ray_top};
 // Wood colors live in `dexel_mesh`, which is their home for the preview,
 // side-grid and drill paths; this module reads them rather than keeping a
 // second copy in step by hand.
@@ -81,7 +81,7 @@ pub fn z_grid_marching_cubes(grid: &DexelGrid, stock_top_z: f64, stock_bottom_z:
         Vec::with_capacity(if with_slots { cells } else { 0 });
     let mut cell_bot_slot: Vec<MaterialSlot> =
         Vec::with_capacity(if with_slots { cells } else { 0 });
-    for ray in &grid.rays {
+    for ray in grid.rays() {
         if with_slots {
             cell_top_slot.push(top_slot(ray));
             cell_bot_slot.push(bottom_slot(ray));
@@ -147,7 +147,7 @@ pub fn z_grid_marching_cubes(grid: &DexelGrid, stock_top_z: f64, stock_bottom_z:
     // ── 7. Multi-segment cavity fallback (per-gap pass). Only runs when at
     //       least one ray has >1 segment.
     if max_segments > 1 {
-        let cell_gaps: Vec<Vec<Gap>> = grid.rays.iter().map(ray_gaps).collect();
+        let cell_gaps: Vec<Vec<Gap>> = grid.rays().map(ray_gaps).collect();
         emit_cavity_surfaces(
             rows,
             cols,
@@ -270,7 +270,7 @@ fn marching_cubes_on_blocks(
             for r in (bi * k)..r_end {
                 for c in (bj * k)..c_end {
                     let idx = r * cols + c;
-                    let ray = &grid.rays[idx];
+                    let ray = grid.ray(r, c);
                     let (Some(top), Some(bot)) = (ray_top(ray), ray_bottom(ray)) else {
                         continue;
                     };
@@ -302,12 +302,16 @@ fn marching_cubes_on_blocks(
             }
             if with_slots {
                 let top_idx = highest.map(|(_, idx)| idx);
-                cell_top_slot
-                    .push(top_idx.map_or(MaterialSlot::STOCK, |i| top_slot(&grid.rays[i])));
-                cell_bot_slot
-                    .push(lowest_idx.map_or(MaterialSlot::STOCK, |i| bottom_slot(&grid.rays[i])));
+                cell_top_slot.push(top_idx.map_or(MaterialSlot::STOCK, |i| {
+                    top_slot(grid.ray(i / cols, i % cols))
+                }));
+                cell_bot_slot.push(lowest_idx.map_or(MaterialSlot::STOCK, |i| {
+                    bottom_slot(grid.ray(i / cols, i % cols))
+                }));
             }
-            let rep_len = representative.last().map_or(0, |&idx| grid.rays[idx].len());
+            let rep_len = representative
+                .last()
+                .map_or(0, |&idx| grid.ray(idx / cols, idx % cols).len());
             max_segments = max_segments.max(rep_len);
         }
     }
@@ -363,7 +367,7 @@ fn marching_cubes_on_blocks(
     if max_segments > 1 {
         let cell_gaps: Vec<Vec<Gap>> = representative
             .iter()
-            .map(|&idx| ray_gaps(&grid.rays[idx]))
+            .map(|&idx| ray_gaps(grid.ray(idx / cols, idx % cols)))
             .collect();
         emit_cavity_surfaces(
             block_rows,
@@ -510,12 +514,12 @@ fn corner_envelope(
 }
 
 /// The slot of the top segment of a ray; slot 0 for an empty ray.
-fn top_slot(ray: &DexelRay) -> MaterialSlot {
+fn top_slot(ray: &[DexelSegment]) -> MaterialSlot {
     ray.last().map_or(MaterialSlot::STOCK, |s| s.material)
 }
 
 /// The slot of the bottom segment of a ray; slot 0 for an empty ray.
-fn bottom_slot(ray: &DexelRay) -> MaterialSlot {
+fn bottom_slot(ray: &[DexelSegment]) -> MaterialSlot {
     ray.first().map_or(MaterialSlot::STOCK, |s| s.material)
 }
 
@@ -841,7 +845,7 @@ struct Gap {
     clippy::indexing_slicing,
     reason = "`windows(2)` gives slices of length two."
 )]
-fn ray_gaps(ray: &DexelRay) -> Vec<Gap> {
+fn ray_gaps(ray: &[DexelSegment]) -> Vec<Gap> {
     if ray.len() < 2 {
         return Vec::new();
     }
@@ -1003,7 +1007,6 @@ mod stride_tests;
 mod tests {
     use super::*;
     use crate::dexel_stock::TriDexelStock;
-    use crate::stock::dexel::{ray_subtract_above, ray_subtract_interval};
 
     /// Position-based watertightness: every undirected edge (by quantised
     /// endpoint positions) appears exactly twice. Degenerate (zero-length)
@@ -1098,7 +1101,7 @@ mod tests {
     fn mc_partial_cut_lowers_top_near_centre() {
         let mut stock = TriDexelStock::from_stock(0.0, 0.0, 4.0, 4.0, 0.0, 5.0, 1.0);
         // Lower the center cell only.
-        ray_subtract_above(stock.z_grid.ray_mut(2, 2), 2.0);
+        stock.z_grid.ray_mut(2, 2).subtract_above(2.0);
         let mesh = z_grid_marching_cubes(&stock.z_grid, 5.0, 0.0);
 
         let mut found_low = false;
@@ -1167,8 +1170,8 @@ mod tests {
         let mut stock = TriDexelStock::from_stock(0.0, 0.0, 8.0, 8.0, 0.0, 10.0, 1.0);
         for r in 3..=5 {
             for c in 3..=5 {
-                ray_subtract_above(stock.z_grid.ray_mut(r, c), 7.0);
-                ray_subtract_interval(stock.z_grid.ray_mut(r, c), 0.0, 3.0);
+                stock.z_grid.ray_mut(r, c).subtract_above(7.0);
+                stock.z_grid.ray_mut(r, c).subtract_interval(0.0, 3.0);
             }
         }
         let mesh = z_grid_marching_cubes(&stock.z_grid, 10.0, 0.0);

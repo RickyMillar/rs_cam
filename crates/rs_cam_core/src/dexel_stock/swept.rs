@@ -376,19 +376,19 @@ fn stamp_plunge_chunk(
                 }
                 let tally = band.has_added_material;
                 let surface = if from_high { d + h } else { d - h } as f32;
-                let (ray, cell) = band.cut_parts(idx);
+                let (mut ray, cell) = band.cut_parts(idx);
                 // As the per-stamp degenerate branch: the removed volume is
                 // the length difference (G-SIMSCAN F4).
-                let total_before = ray_material_length(ray) as f64;
+                let total_before = ray_material_length(ray.segments()) as f64;
                 cut_cell(
-                    ray,
+                    &mut ray,
                     surface,
                     mask,
                     from_high,
                     cell,
                     tally.then_some((&mut out[b].removed_by_slot, cell_area)),
                 );
-                let total_after = ray_material_length(ray) as f64;
+                let total_after = ray_material_length(ray.segments()) as f64;
                 out[b].removed_volume += (total_before - total_after) * cell_area;
                 if let Some(uh) = ub_h {
                     band.lower_conservative_top(idx, (d + uh) as f32);
@@ -693,7 +693,7 @@ fn stamp_swept_chunk(
                 super::stamping::surface_skip_probe::bump();
             }
             if air_skip && !cell_can_remove(band.conservative_top[idx], reject) {
-                let inert = ray_material_length(&band.rays[idx]) as f64 * cell_area;
+                let inert = ray_material_length(band.rays.get(idx)) as f64 * cell_area;
                 if single {
                     out[0].pre_volume += inert;
                     out[0].post_volume += inert;
@@ -719,7 +719,7 @@ fn stamp_swept_chunk(
                 // `post_len == pre_len`, the same expressions. The cut writes
                 // nothing, so the slot tally (off: no added material), the
                 // conservative top and the engagement block add nothing.
-                let pre_len = ray_material_length(&band.rays[idx]) as f64;
+                let pre_len = ray_material_length(band.rays.get(idx)) as f64;
                 if single {
                     out[0].pre_volume += pre_len * cell_area;
                     out[0].post_volume += pre_len * cell_area;
@@ -744,23 +744,23 @@ fn stamp_swept_chunk(
             };
 
             let tally = band.has_added_material;
-            let (ray, cell) = band.cut_parts(idx);
-            let pre_len = ray_material_length(ray) as f64;
-            let above = ray_material_length_above(ray, cell_tool_surface as f32) as f64;
+            let (mut ray, cell) = band.cut_parts(idx);
+            let pre_len = ray_material_length(ray.segments()) as f64;
+            let above = ray_material_length_above(ray.segments(), cell_tool_surface as f32) as f64;
             let pre_fresh = if from_high { above } else { pre_len - above };
 
             // S1: on a stock with added material, the per-slot share of the
             // removal, weighted per bin like the volume sums below.
             let mut by_slot = SlotTally::default();
             cut_cell(
-                ray,
+                &mut ray,
                 cell_tool_surface as f32,
                 mask,
                 from_high,
                 cell,
                 tally.then_some((&mut by_slot, cell_area)),
             );
-            let post_len = ray_material_length(ray) as f64;
+            let post_len = ray_material_length(ray.segments()) as f64;
             if tally {
                 if single {
                     out[0].removed_by_slot.merge(&by_slot);
@@ -1395,7 +1395,7 @@ mod tests {
                     fb.2.map(f64::to_bits),
                     "arc diverged at one bin"
                 );
-                for (i, (ra, rb)) in g_ref.rays.iter().zip(g_new.rays.iter()).enumerate() {
+                for (i, (ra, rb)) in g_ref.rays().zip(g_new.rays()).enumerate() {
                     assert_eq!(ra.len(), rb.len(), "cell {i} segment count");
                     for (sa, sb) in ra.iter().zip(rb.iter()) {
                         assert_eq!(

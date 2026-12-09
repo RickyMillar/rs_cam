@@ -559,7 +559,10 @@ struct Diff {
 type RayBits = Vec<(f32, f32, u8)>;
 
 fn ray(stock: &TriDexelStock, idx: usize) -> RayBits {
-    stock.z_grid.rays[idx]
+    stock
+        .z_grid
+        .ray_at(idx)
+        .unwrap()
         .iter()
         .map(|s| (s.enter, s.exit, s.material.0))
         .collect()
@@ -604,7 +607,7 @@ fn compare(twin: &TriDexelStock, mapped: &TriDexelStock) -> Diff {
     assert_eq!(a.origin_v.to_bits(), b.origin_v.to_bits(), "origin v");
     assert_eq!(a.cell_size.to_bits(), b.cell_size.to_bits(), "cell size");
     let mut d = Diff::default();
-    for idx in 0..a.rays.len() {
+    for idx in 0..a.cell_count() {
         let (ra, rb) = (ray(twin, idx), ray(mapped, idx));
         if ra != rb {
             d.cells_differ += 1;
@@ -672,8 +675,7 @@ fn compare(twin: &TriDexelStock, mapped: &TriDexelStock) -> Diff {
 fn digest(stock: &TriDexelStock) -> u64 {
     let g = &stock.z_grid;
     let rays: Vec<Vec<(u32, u32, u8)>> = g
-        .rays
-        .iter()
+        .rays()
         .map(|r| {
             r.iter()
                 .map(|s| (s.enter.to_bits(), s.exit.to_bits(), s.material.0))
@@ -772,14 +774,14 @@ fn the_scrub_stock_is_the_mapped_local_stock() {
             result.checkpoints.len(),
             grid.rows,
             grid.cols,
-            grid.rays.len()
+            grid.cell_count()
         )
         .unwrap();
         for ((i, cp), class) in result.checkpoints.iter().enumerate().zip(expect) {
             let mut fail =
                 |what: String| failures.push(format!("{name} cp {i} ({class:?}): {what}"));
             if cp.stock_local_to_global.is_some() {
-                let same = cp.stock.z_grid.rays == cp.mesh_stock.z_grid.rays;
+                let same = cp.stock.z_grid.rays_eq(&cp.mesh_stock.z_grid);
                 writeln!(
                     table,
                     "  cp {i} (group {}) lateral: scrub stock is a clone of mesh_stock: {same}",

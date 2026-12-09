@@ -110,8 +110,7 @@ fn level_line(z: f64, seg: f64, passes: usize) -> Toolpath {
 fn ray_bits(stock: &TriDexelStock) -> Vec<Vec<(u32, u32)>> {
     stock
         .z_grid
-        .rays
-        .iter()
+        .rays()
         .map(|r| {
             r.iter()
                 .map(|s| (s.enter.to_bits(), s.exit.to_bits()))

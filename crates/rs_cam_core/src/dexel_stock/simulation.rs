@@ -163,7 +163,7 @@ impl TriDexelStock {
         // replays move ranges in order on one stock) keeps the base it has.
         {
             let grid = self.ensure_grid(direction);
-            if first_move <= 1 || grid.toolpath_cells.len() != grid.rays.len() {
+            if first_move <= 1 || grid.toolpath_cells.len() != grid.cell_count() {
                 grid.begin_toolpath(direction.cuts_from_high_side(), super::band::BAND_ROWS);
             }
         }

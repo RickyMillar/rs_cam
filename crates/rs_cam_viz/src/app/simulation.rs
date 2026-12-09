@@ -1045,13 +1045,12 @@ mod tests {
 
         let start = carried_group_start_stock(&results, 1, &bbox).expect("a carried start");
         let top_final = &core.checkpoints[0].mesh_stock;
-        assert_eq!(start.z_grid.rays.len(), top_final.z_grid.rays.len());
+        assert_eq!(start.z_grid.cell_count(), top_final.z_grid.cell_count());
         assert!(
             start
                 .z_grid
-                .rays
-                .iter()
-                .zip(top_final.z_grid.rays.iter())
+                .rays()
+                .zip(top_final.z_grid.rays())
                 .all(|(a, b)| a == b),
             "the Bottom setup's scrub start is the Top setup's final stock"
         );

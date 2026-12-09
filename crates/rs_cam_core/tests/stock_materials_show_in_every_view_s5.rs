@@ -131,7 +131,7 @@ fn a_one_material_stock_records_no_slot_and_keeps_its_colours() {
     // A cut, so the wood ramp has more than one shade.
     for row in 10..20 {
         for col in 10..20 {
-            rs_cam_core::stock::dexel::ray_subtract_above(stock.z_grid.ray_mut(row, col), 6.0);
+            stock.z_grid.ray_mut(row, col).subtract_above(6.0);
         }
     }
     for mesh in [

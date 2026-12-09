@@ -21,7 +21,6 @@ use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
 use rs_cam_core::material::Material;
 use rs_cam_core::ops::drill::DrillCycle;
 use rs_cam_core::ops::drill_op::{DrillHole, DrillOp, HoleSource, ToolProfile};
-use rs_cam_core::stock::dexel::ray_subtract_above;
 use rs_cam_core::stock::dexel_mesh::{
     append_drill_cylinders, dexel_stock_to_mesh, dexel_stock_to_top_surface_mesh,
 };
@@ -82,7 +81,7 @@ fn partial_cut_block_is_watertight() {
     // Cut a rectangular pocket.
     for r in 10..30 {
         for c in 10..30 {
-            ray_subtract_above(stock.z_grid.ray_mut(r, c), 4.0);
+            stock.z_grid.ray_mut(r, c).subtract_above(4.0);
         }
     }
     let mesh = dexel_stock_to_mesh(&stock);
@@ -97,7 +96,7 @@ fn mesh_vertices_stay_in_stock_envelope() {
     let mut stock = TriDexelStock::from_stock(0.0, 0.0, 10.0, 10.0, 0.0, 8.0, 0.5);
     for r in 5..15 {
         for c in 5..15 {
-            ray_subtract_above(stock.z_grid.ray_mut(r, c), 3.0);
+            stock.z_grid.ray_mut(r, c).subtract_above(3.0);
         }
     }
     let mesh = dexel_stock_to_mesh(&stock);
@@ -145,7 +144,7 @@ fn pocket_walls_are_steep_under_mc() {
     let cut_top = 3.0_f32;
     for r in 10..=20 {
         for c in 10..=20 {
-            ray_subtract_above(stock.z_grid.ray_mut(r, c), cut_top);
+            stock.z_grid.ray_mut(r, c).subtract_above(cut_top);
         }
     }
     let mesh = dexel_stock_to_mesh(&stock);

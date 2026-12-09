@@ -198,8 +198,8 @@ fn assert_grids_bit_identical(a: &TriDexelStock, b: &TriDexelStock, what: &str) 
     let mut total_spans = 0usize;
     for (axis, pair) in grids {
         let Some((ga, gb)) = pair else { continue };
-        assert_eq!(ga.rays.len(), gb.rays.len(), "{what}/{axis}: ray count");
-        for (i, (ra, rb)) in ga.rays.iter().zip(gb.rays.iter()).enumerate() {
+        assert_eq!(ga.cell_count(), gb.cell_count(), "{what}/{axis}: ray count");
+        for (i, (ra, rb)) in ga.rays().zip(gb.rays()).enumerate() {
             assert_eq!(ra.len(), rb.len(), "{what}/{axis}: cell {i} segment count");
             total_spans += ra.len();
             for (sa, sb) in ra.iter().zip(rb.iter()) {

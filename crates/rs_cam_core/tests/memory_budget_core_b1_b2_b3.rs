@@ -42,9 +42,11 @@ use rs_cam_core::toolpath::Move;
 #[test]
 fn per_element_sizes_come_from_the_real_types() {
     // G-LIVELINK (226db817b) added the `machined` flag: one `bool` per cell.
+    // W2.1: the grid gives its cell cost; today a cell holds one `DexelRay`.
+    assert_eq!(dexel_cell_bytes(), DexelGrid::column_bytes() as u64);
     assert_eq!(
-        dexel_cell_bytes(),
-        (size_of::<DexelRay>() + size_of::<f32>() + size_of::<bool>()) as u64
+        DexelGrid::column_bytes(),
+        size_of::<DexelRay>() + size_of::<f32>() + size_of::<bool>()
     );
     // Marching cubes reserves, per corner, top + bottom vertices of three
     // f32 for position and three for colour, one material slot per vertex

@@ -83,7 +83,7 @@ pub fn dexel_stock_to_entry_surface_mesh(
     let mut material_slots: Vec<MaterialSlot> =
         Vec::with_capacity(if with_slots { cells } else { 0 });
 
-    for ray in &grid.rays {
+    for ray in grid.rays() {
         if with_slots {
             let seg = if from_high { ray.last() } else { ray.first() };
             material_slots.push(seg.map_or(MaterialSlot::STOCK, |s| s.material));
@@ -312,7 +312,7 @@ fn side_grid_to_mesh(grid: &DexelGrid, stock_top_depth: f64, stock_bottom_depth:
     // For multi-segment rays, we emit one surface per segment boundary.
 
     // Phase 1: collect per-cell segment data.
-    let cell_segs: Vec<&[DexelSegment]> = grid.rays.iter().map(|r| r.as_slice()).collect();
+    let cell_segs: Vec<&[DexelSegment]> = grid.rays().collect();
 
     // Compute depth range for coloring.
     let mut d_min = f64::INFINITY;
@@ -569,7 +569,6 @@ pub fn append_drill_cylinders(
 mod tests {
     use super::*;
     use crate::dexel_stock::{StockCutDirection, TriDexelStock};
-    use crate::stock::dexel::{ray_subtract_above, ray_subtract_below};
     use crate::tool::{FlatEndmill, MillingCutter};
 
     /// A Ø6 through hole drilled from the top of a 25.5 mm block, the shape
@@ -604,7 +603,10 @@ mod tests {
         for row in 0..stock.z_grid.rows {
             for col in 0..stock.z_grid.cols {
                 let (x, _) = stock.z_grid.cell_to_world(row, col);
-                ray_subtract_below(stock.z_grid.ray_mut(row, col), (2.0 + 0.1 * x) as f32);
+                stock
+                    .z_grid
+                    .ray_mut(row, col)
+                    .subtract_below((2.0 + 0.1 * x) as f32);
             }
         }
         stock
@@ -789,7 +791,7 @@ mod tests {
         let mut stock = TriDexelStock::from_stock(0.0, 0.0, 6.0, 6.0, 0.0, 5.0, 1.0);
         for r in 2..=4 {
             for c in 2..=4 {
-                ray_subtract_above(stock.z_grid.ray_mut(r, c), 0.1);
+                stock.z_grid.ray_mut(r, c).subtract_above(0.1);
             }
         }
         let mesh = dexel_stock_to_mesh(&stock);
@@ -929,11 +931,10 @@ mod tests {
         let mut stock_with_gap = stock;
         for r in 2..=3 {
             for c in 2..=3 {
-                crate::stock::dexel::ray_subtract_interval(
-                    stock_with_gap.z_grid.ray_mut(r, c),
-                    2.0,
-                    3.0,
-                );
+                stock_with_gap
+                    .z_grid
+                    .ray_mut(r, c)
+                    .subtract_interval(2.0, 3.0);
             }
         }
         let gap_mesh = dexel_stock_to_mesh(&stock_with_gap);
@@ -948,8 +949,6 @@ mod tests {
 
     #[test]
     fn multi_segment_through_cut_produces_internal_surfaces() {
-        use crate::stock::dexel::ray_subtract_interval;
-
         // Create a 4x4 grid (5x5 cells), cut a through-slot in the middle.
         let mut stock = TriDexelStock::from_stock(0.0, 0.0, 4.0, 4.0, 0.0, 10.0, 1.0);
         let cells = stock.z_grid.rows * stock.z_grid.cols;
@@ -959,11 +958,11 @@ mod tests {
         // per ray: [0,3] and [7,10].
         for row in 1..=3 {
             for col in 1..=3 {
-                let ray = stock.z_grid.ray_mut(row, col);
-                ray_subtract_interval(ray, 3.0, 7.0);
+                let mut ray = stock.z_grid.ray_mut(row, col);
+                ray.subtract_interval(3.0, 7.0);
                 // Verify we now have 2 segments.
                 assert_eq!(
-                    ray.len(),
+                    ray.segments().len(),
                     2,
                     "Ray ({row},{col}) should have 2 segments after interval subtract"
                 );
@@ -1018,14 +1017,12 @@ mod tests {
 
     #[test]
     fn empty_ray_next_to_multi_segment_produces_walls() {
-        use crate::stock::dexel::ray_subtract_interval;
-
         // Create a 3x3 grid (4x4 cells).
         let mut stock = TriDexelStock::from_stock(0.0, 0.0, 3.0, 3.0, 0.0, 10.0, 1.0);
 
         // Create multi-segment ray at (1,1) and (1,2).
         for col in 1..=2 {
-            ray_subtract_interval(stock.z_grid.ray_mut(1, col), 3.0, 7.0);
+            stock.z_grid.ray_mut(1, col).subtract_interval(3.0, 7.0);
         }
         // Clear ray at (1,0) — empty next to multi-segment.
         stock.z_grid.ray_mut(1, 0).clear();
@@ -1047,8 +1044,6 @@ mod tests {
 
     #[test]
     fn vertex_count_increases_with_segment_count() {
-        use crate::stock::dexel::ray_subtract_interval;
-
         // Create a 3x3 grid (4x4 cells).
         let stock_1seg = TriDexelStock::from_stock(0.0, 0.0, 3.0, 3.0, 0.0, 10.0, 1.0);
         let mesh_1seg = dexel_stock_to_mesh(&stock_1seg);
@@ -1057,7 +1052,10 @@ mod tests {
         let mut stock_2seg = TriDexelStock::from_stock(0.0, 0.0, 3.0, 3.0, 0.0, 10.0, 1.0);
         for row in 1..=2 {
             for col in 1..=2 {
-                ray_subtract_interval(stock_2seg.z_grid.ray_mut(row, col), 3.0, 7.0);
+                stock_2seg
+                    .z_grid
+                    .ray_mut(row, col)
+                    .subtract_interval(3.0, 7.0);
             }
         }
         let mesh_2seg = dexel_stock_to_mesh(&stock_2seg);
@@ -1066,8 +1064,14 @@ mod tests {
         let mut stock_3seg = TriDexelStock::from_stock(0.0, 0.0, 3.0, 3.0, 0.0, 10.0, 1.0);
         for row in 1..=2 {
             for col in 1..=2 {
-                ray_subtract_interval(stock_3seg.z_grid.ray_mut(row, col), 2.0, 4.0);
-                ray_subtract_interval(stock_3seg.z_grid.ray_mut(row, col), 6.0, 8.0);
+                stock_3seg
+                    .z_grid
+                    .ray_mut(row, col)
+                    .subtract_interval(2.0, 4.0);
+                stock_3seg
+                    .z_grid
+                    .ray_mut(row, col)
+                    .subtract_interval(6.0, 8.0);
             }
         }
         let mesh_3seg = dexel_stock_to_mesh(&stock_3seg);
@@ -1129,11 +1133,11 @@ mod tests {
             let mut inside = vec![false; rows * cols];
             for r in 4..16 {
                 for c in 4..16 {
-                    let ray = stock.z_grid.ray_mut(r, c);
+                    let mut ray = stock.z_grid.ray_mut(r, c);
                     if direction == StockCutDirection::FromTop {
-                        ray_subtract_above(ray, 3.0);
+                        ray.subtract_above(3.0);
                     } else {
-                        ray_subtract_below(ray, 7.0);
+                        ray.subtract_below(7.0);
                     }
                     inside[r * cols + c] = true;
                     if (8..12).contains(&r) && (8..12).contains(&c) {
@@ -1172,7 +1176,7 @@ mod tests {
         let cols = stock.z_grid.cols;
         let mut empty = vec![false; stock.z_grid.rows * cols];
         // A 0.01 mm sliver at the bottom of cell (3, 3).
-        ray_subtract_above(stock.z_grid.ray_mut(3, 3), 0.01);
+        stock.z_grid.ray_mut(3, 3).subtract_above(0.01);
         empty[3 * cols + 3] = true;
         let mesh = dexel_stock_to_entry_surface_mesh(&stock, StockCutDirection::FromTop);
         let inside = vec![true; empty.len()];

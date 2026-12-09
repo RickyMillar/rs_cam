@@ -549,10 +549,7 @@ impl TriDexelStock {
         }
         for row in *rows.start()..=row_hi {
             let span = row * dst.cols + col_lo..=row * dst.cols + col_hi;
-            if let (Some(d), Some(s)) = (dst.rays.get_mut(span.clone()), src.rays.get(span.clone()))
-            {
-                d.clone_from_slice(s);
-            }
+            dst.copy_rays_from(src, *span.start()..*span.end() + 1);
             if let (Some(d), Some(s)) = (
                 dst.conservative_top.get_mut(span.clone()),
                 src.conservative_top.get(span.clone()),
@@ -728,7 +725,7 @@ impl TriDexelStock {
                 if let (Some(lut), Some(inner_r)) = (lut, inner_r) {
                     let far = dist + half_diag;
                     if far <= inner_r
-                        && let Some(top) = grid.rays.get(row * grid.cols + col).and_then(ray_top)
+                        && let Some(top) = grid.ray_at(row * grid.cols + col).and_then(ray_top)
                         && let Some(h) = lut.height_at_dist_sq((far * far).min(lut.radius_sq()))
                     {
                         let floor = f64::from(top) - h;
@@ -749,10 +746,6 @@ impl TriDexelStock {
         max_tip_z.map(|high| (low, high))
     }
 
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "bounded indexing in algorithmic code"
-    )]
     /// Clear all material above `z` at the given cell on the Z-grid.
     ///
     /// After this call, no material exists above `z` at (row, col).
@@ -760,8 +753,7 @@ impl TriDexelStock {
     /// footprint are set to the surface height.
     pub fn clear_above_at(&mut self, row: usize, col: usize, z: f32) {
         let idx = row * self.z_grid.cols + col;
-        let ray = &mut self.z_grid.rays[idx];
-        crate::stock::dexel::ray_subtract_above(ray, z);
+        self.z_grid.ray_mut_at(idx).subtract_above(z);
         // A/M10: a whole-cell clear is exactly the case the sliver-safe
         // bound trusts — no partial coverage, no sub-cell remainder.
         // G-LIVELINK: this door is not a tool (a planner border clear), so
@@ -769,10 +761,6 @@ impl TriDexelStock {
         self.z_grid.lower_conservative_top_no_cut(idx, z);
     }
 
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "bounded indexing in algorithmic code"
-    )]
     /// Clear all material **below** `z` at the given cell on the Z-grid.
     ///
     /// The mirror of [`Self::clear_above_at`], for a tool entering from the
@@ -795,8 +783,7 @@ impl TriDexelStock {
     /// cell-centre sample, and the bound's contract is over the whole cell.
     pub(crate) fn clear_below_at(&mut self, row: usize, col: usize, z: f32) {
         let idx = row * self.z_grid.cols + col;
-        let ray = &mut self.z_grid.rays[idx];
-        crate::stock::dexel::ray_subtract_below(ray, z);
+        self.z_grid.ray_mut_at(idx).subtract_below(z);
     }
 
     /// Analytical drill removal — DEXEL roadmap §6.E Step 3.
@@ -1218,7 +1205,7 @@ mod tests {
         stock.simulate_toolpath(&tp, &tool, StockCutDirection::FromTop);
 
         // All rays should still have full stock.
-        for ray in &stock.z_grid.rays {
+        for ray in stock.z_grid.rays() {
             assert_eq!(ray.len(), 1);
             assert!((ray[0].exit - 5.0).abs() < 1e-4);
         }

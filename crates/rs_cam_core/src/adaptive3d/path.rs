@@ -5,7 +5,6 @@ use crate::dexel_stock::TriDexelStock;
 use crate::geo::P3;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
 use crate::mesh::{SpatialIndex, TriangleMesh};
-use crate::stock::dexel::ray_subtract_above;
 use crate::stock::radial_profile::RadialProfileLUT;
 use crate::surface::chord_lift::lift_chords_to_leave;
 use crate::surface::slope::SurfaceHeightmap;
@@ -1226,7 +1225,10 @@ fn adaptive_3d_segments_probed(
                 .z_at_index(i)
                 .covered()
                 .map_or(material_stock.stock_bbox.min.z as f32, |z| z as f32);
-            ray_subtract_above(material_stock.z_grid.ray_mut(row, col), clear_z);
+            material_stock
+                .z_grid
+                .ray_mut(row, col)
+                .subtract_above(clear_z);
             border_cleared += 1;
         }
     }
@@ -1302,7 +1304,10 @@ fn adaptive_3d_segments_probed(
                         .z_at_index(i)
                         .covered()
                         .map_or(material_stock.stock_bbox.min.z as f32, |z| z as f32);
-                    ray_subtract_above(material_stock.z_grid.ray_mut(row, col), clear_z);
+                    material_stock
+                        .z_grid
+                        .ray_mut(row, col)
+                        .subtract_above(clear_z);
                     boundary_cleared += 1;
                 }
             }

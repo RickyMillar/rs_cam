@@ -142,8 +142,8 @@ fn simulate_small_stock(
 
 fn assert_grids_bit_identical(a: &TriDexelStock, b: &TriDexelStock, what: &str) {
     let (ga, gb) = (&a.z_grid, &b.z_grid);
-    assert_eq!(ga.rays.len(), gb.rays.len(), "{what}: ray count");
-    for (i, (ra, rb)) in ga.rays.iter().zip(gb.rays.iter()).enumerate() {
+    assert_eq!(ga.cell_count(), gb.cell_count(), "{what}: ray count");
+    for (i, (ra, rb)) in ga.rays().zip(gb.rays()).enumerate() {
         assert_eq!(ra.len(), rb.len(), "{what}: cell {i} segment count");
         for (sa, sb) in ra.iter().zip(rb.iter()) {
             assert_eq!(

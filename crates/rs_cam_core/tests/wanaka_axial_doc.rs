@@ -311,7 +311,7 @@ fn wanaka_final_surface_vs_mesh() {
         let y = g.origin_v + row as f64 * cs;
         for col in (0..g.cols).step_by(6) {
             let x = g.origin_u + col as f64 * cs;
-            let ray = &g.rays[row * g.cols + col];
+            let ray = g.ray(row, col);
             let top = ray.iter().map(|s| s.exit).fold(f32::NEG_INFINITY, f32::max);
             if !top.is_finite() {
                 continue; // fully cut away / empty
@@ -696,7 +696,7 @@ fn wanaka_back_rough_axial_doc() {
                 if d > radius {
                     continue;
                 }
-                let ray = &probe.z_grid.rays[row * probe.z_grid.cols + col];
+                let ray = probe.z_grid.ray(row, col);
                 let top = ray.iter().map(|s| s.exit).fold(f32::NEG_INFINITY, f32::max);
                 if top > max_top_in_fp {
                     max_top_in_fp = top;

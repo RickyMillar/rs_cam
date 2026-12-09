@@ -528,24 +528,24 @@ fn ray_merge_touching(ray: &mut DexelRay) {
 
 /// The slot of the highest segment, or `None` if the ray is empty.
 #[inline]
-pub fn ray_top_material(ray: &DexelRay) -> Option<MaterialSlot> {
+pub fn ray_top_material(ray: &[DexelSegment]) -> Option<MaterialSlot> {
     ray.last().map(|s| s.material)
 }
 
 /// Total material length along this ray.
-pub fn ray_material_length(ray: &DexelRay) -> f32 {
+pub fn ray_material_length(ray: &[DexelSegment]) -> f32 {
     ray.iter().map(|s| s.length()).sum()
 }
 
 /// Return the highest material coordinate on this ray, or `None` if empty.
 #[inline]
-pub fn ray_top(ray: &DexelRay) -> Option<f32> {
+pub fn ray_top(ray: &[DexelSegment]) -> Option<f32> {
     ray.last().map(|s| s.exit)
 }
 
 /// Return the lowest material coordinate on this ray, or `None` if empty.
 #[inline]
-pub fn ray_bottom(ray: &DexelRay) -> Option<f32> {
+pub fn ray_bottom(ray: &[DexelSegment]) -> Option<f32> {
     ray.first().map(|s| s.enter)
 }
 
@@ -554,7 +554,7 @@ pub fn ray_bottom(ray: &DexelRay) -> Option<f32> {
 /// Used by simulation metrics to estimate volume removed when a cutter
 /// subtracts material above a surface. Each segment contributes
 /// `max(0, exit - max(z, enter))`.
-pub fn ray_material_length_above(ray: &DexelRay, z: f32) -> f32 {
+pub fn ray_material_length_above(ray: &[DexelSegment], z: f32) -> f32 {
     let mut sum = 0.0;
     for seg in ray.iter() {
         if seg.exit <= z {
@@ -603,7 +603,10 @@ impl DexelAxis {
 /// the heightmap layout — and each ray stores segments
 /// along the Z axis.
 pub struct DexelGrid {
-    pub rays: Vec<DexelRay>,
+    /// One ray per cell, row-major. W2.1: private. A reader uses
+    /// [`Self::ray`], [`Self::ray_at`] or [`Self::rays()`]; a writer uses
+    /// [`Self::ray_mut`], [`Self::ray_mut_at`] or [`Self::set_ray`].
+    rays: Vec<DexelRay>,
     pub rows: usize,
     pub cols: usize,
     /// Grid origin in the first planar axis (X for a Z-grid).
@@ -910,20 +913,22 @@ impl DexelGrid {
         clippy::indexing_slicing,
         reason = "bounded indexing in algorithmic code"
     )]
-    /// Borrow the ray at (row, col).
+    /// The segments of the ray at (row, col).
     #[inline]
-    pub fn ray(&self, row: usize, col: usize) -> &DexelRay {
-        &self.rays[row * self.cols + col]
+    pub fn ray(&self, row: usize, col: usize) -> &[DexelSegment] {
+        self.rays[row * self.cols + col].as_slice()
     }
 
     #[expect(
         clippy::indexing_slicing,
         reason = "bounded indexing in algorithmic code"
     )]
-    /// Mutably borrow the ray at (row, col).
+    /// The write handle of the ray at (row, col).
     #[inline]
-    pub fn ray_mut(&mut self, row: usize, col: usize) -> &mut DexelRay {
-        &mut self.rays[row * self.cols + col]
+    pub fn ray_mut(&mut self, row: usize, col: usize) -> RayMut<'_> {
+        RayMut {
+            ray: &mut self.rays[row * self.cols + col],
+        }
     }
 
     #[expect(
@@ -1141,6 +1146,285 @@ impl DexelGrid {
     }
 }
 
+// ── Ray access (W2.1) ───────────────────────────────────────────────────
+//
+// The ray storage of a grid is private. Every reader gets a ray as a plain
+// `&[DexelSegment]`. Every writer gets a `RayMut` (one cell) or a
+// `RayBandMut` (the rays of one band). No method gives the storage type, so
+// the storage can change without a change at a call site.
+
+impl DexelGrid {
+    /// Make a grid from a list of rays, row-major, and the sliver-safe bound
+    /// of each cell. The grid has no added material, no machined cell and
+    /// no replay record. A fixture uses it to build a stock cell by cell.
+    #[must_use]
+    pub fn from_rays(
+        rows: usize,
+        cols: usize,
+        origin_uv: (f64, f64),
+        cell_size: f64,
+        axis: DexelAxis,
+        rays: Vec<DexelRay>,
+        conservative_top: Vec<f32>,
+    ) -> Self {
+        debug_assert_eq!(rays.len(), rows * cols, "one ray for each cell");
+        debug_assert_eq!(
+            conservative_top.len(),
+            rows * cols,
+            "one bound for each cell"
+        );
+        Self {
+            rays,
+            rows,
+            cols,
+            origin_u: origin_uv.0,
+            origin_v: origin_uv.1,
+            cell_size,
+            axis,
+            conservative_top,
+            has_added_material: false,
+            machined: vec![false; rows * cols],
+            toolpath_cells: Vec::new(),
+            toolpath_pools: Vec::new(),
+        }
+    }
+
+    /// The bytes of one cell in the arrays that every grid holds: the ray,
+    /// [`Self::conservative_top`] and [`Self::machined`]. Each size comes
+    /// from `size_of`. The replay record is not in it: it exists only during
+    /// a replay.
+    #[must_use]
+    pub const fn column_bytes() -> usize {
+        std::mem::size_of::<DexelRay>() + std::mem::size_of::<f32>() + std::mem::size_of::<bool>()
+    }
+
+    /// The number of cells (`rows * cols`).
+    #[inline]
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.rays.len()
+    }
+
+    /// The segments of the ray at a flat cell index, or `None` off the grid.
+    #[inline]
+    #[must_use]
+    pub fn ray_at(&self, idx: usize) -> Option<&[DexelSegment]> {
+        self.rays.get(idx).map(|ray| ray.as_slice())
+    }
+
+    /// The segments of each ray, row-major.
+    #[inline]
+    pub fn rays(&self) -> impl ExactSizeIterator<Item = &[DexelSegment]> + '_ {
+        self.rays.iter().map(|ray| ray.as_slice())
+    }
+
+    /// Do the two grids hold the same segments in each cell? It compares the
+    /// segments (`enter`, `exit` and the slot), not the storage.
+    #[must_use]
+    pub fn rays_eq(&self, other: &Self) -> bool {
+        self.rays.len() == other.rays.len() && self.rays().eq(other.rays())
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "bounded indexing in algorithmic code"
+    )]
+    /// The write handle of the ray at a flat cell index.
+    #[inline]
+    pub fn ray_mut_at(&mut self, idx: usize) -> RayMut<'_> {
+        RayMut {
+            ray: &mut self.rays[idx],
+        }
+    }
+
+    /// Replace the ray at a flat cell index with `segs` (sorted, without
+    /// overlap).
+    #[inline]
+    pub fn set_ray(&mut self, idx: usize, segs: &[DexelSegment]) {
+        self.ray_mut_at(idx).set(segs);
+    }
+
+    /// Copy the rays of the flat cell span `span` from `src`. A span that is
+    /// off either grid copies nothing.
+    pub(crate) fn copy_rays_from(&mut self, src: &Self, span: std::ops::Range<usize>) {
+        if let (Some(d), Some(s)) = (self.rays.get_mut(span.clone()), src.rays.get(span)) {
+            d.clone_from_slice(s);
+        }
+    }
+
+    /// Borrow every per-cell array at one time, for the band split.
+    #[inline]
+    pub(crate) fn parts_mut(&mut self) -> GridPartsMut<'_> {
+        GridPartsMut {
+            rays: RayStoreMut {
+                rays: &mut self.rays,
+                cols: self.cols,
+            },
+            conservative_top: &mut self.conservative_top,
+            machined: &mut self.machined,
+            toolpath_cells: &mut self.toolpath_cells,
+            toolpath_pools: &mut self.toolpath_pools,
+        }
+    }
+}
+
+/// The write handle of one ray of a grid.
+///
+/// W2.1: it holds the ray. Each operation calls the free helper of this
+/// module, so a write through the handle gives the same bits as the helper.
+pub struct RayMut<'a> {
+    ray: &'a mut DexelRay,
+}
+
+impl RayMut<'_> {
+    /// The segments of the ray.
+    #[inline]
+    #[must_use]
+    pub fn segments(&self) -> &[DexelSegment] {
+        self.ray.as_slice()
+    }
+
+    /// [`ray_subtract_above`].
+    #[inline]
+    pub fn subtract_above(&mut self, z: f32) {
+        ray_subtract_above(self.ray, z);
+    }
+
+    /// [`ray_subtract_below`].
+    #[inline]
+    pub fn subtract_below(&mut self, z: f32) {
+        ray_subtract_below(self.ray, z);
+    }
+
+    /// [`ray_blend_above`].
+    #[inline]
+    pub fn blend_above(&mut self, surface: f32, f: f32) {
+        ray_blend_above(self.ray, surface, f);
+    }
+
+    /// [`ray_blend_below`].
+    #[inline]
+    pub fn blend_below(&mut self, surface: f32, f: f32) {
+        ray_blend_below(self.ray, surface, f);
+    }
+
+    /// [`ray_subtract_interval`].
+    #[inline]
+    pub fn subtract_interval(&mut self, a: f32, b: f32) {
+        ray_subtract_interval(self.ray, a, b);
+    }
+
+    /// [`ray_union_interval`].
+    #[inline]
+    pub fn union_interval(&mut self, a: f32, b: f32, slot: MaterialSlot) {
+        ray_union_interval(self.ray, a, b, slot);
+    }
+
+    /// Remove every segment.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.ray.clear();
+    }
+
+    /// Replace the segments with `segs` (sorted, without overlap).
+    #[inline]
+    pub fn set(&mut self, segs: &[DexelSegment]) {
+        *self.ray = segs.iter().copied().collect();
+    }
+}
+
+/// The rays of one band of rows of a grid.
+///
+/// W2.1: it holds the rays of the band.
+pub(crate) struct RayBandMut<'a> {
+    rays: &'a mut [DexelRay],
+}
+
+impl RayBandMut<'_> {
+    /// The number of cells in the band.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.rays.len()
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "caller derives idx from clamped bounds"
+    )]
+    /// The segments of the ray at a band-local flat index.
+    #[inline]
+    pub(crate) fn get(&self, idx: usize) -> &[DexelSegment] {
+        self.rays[idx].as_slice()
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "caller derives idx from clamped bounds"
+    )]
+    /// The write handle of the ray at a band-local flat index.
+    #[inline]
+    pub(crate) fn get_mut(&mut self, idx: usize) -> RayMut<'_> {
+        RayMut {
+            ray: &mut self.rays[idx],
+        }
+    }
+}
+
+/// The rays of a whole grid, writable, as [`DexelGrid::parts_mut`] gives
+/// them.
+pub(crate) struct RayStoreMut<'a> {
+    rays: &'a mut [DexelRay],
+    cols: usize,
+}
+
+impl<'a> RayStoreMut<'a> {
+    /// The cells in one band of `band_rows` rows (at least one cell).
+    #[inline]
+    fn band_cells(&self, band_rows: usize) -> usize {
+        band_rows.saturating_mul(self.cols).max(1)
+    }
+
+    /// The bands of `band_rows` rows, in row order.
+    pub(crate) fn bands(self, band_rows: usize) -> impl Iterator<Item = RayBandMut<'a>> {
+        let chunk = self.band_cells(band_rows);
+        self.rays.chunks_mut(chunk).map(|rays| RayBandMut { rays })
+    }
+
+    /// [`Self::bands`] as a parallel iterator.
+    pub(crate) fn par_bands(
+        self,
+        band_rows: usize,
+    ) -> impl rayon::iter::IndexedParallelIterator<Item = RayBandMut<'a>> {
+        use rayon::prelude::*;
+        let chunk = self.band_cells(band_rows);
+        self.rays
+            .par_chunks_mut(chunk)
+            .map(|rays| RayBandMut { rays })
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "caller derives idx from clamped bounds"
+    )]
+    /// The write handle of the ray at a flat cell index.
+    #[inline]
+    pub(crate) fn into_ray_mut(self, idx: usize) -> RayMut<'a> {
+        RayMut {
+            ray: &mut self.rays[idx],
+        }
+    }
+}
+
+/// Every per-cell array of a grid, borrowed at one time
+/// ([`DexelGrid::parts_mut`]).
+pub(crate) struct GridPartsMut<'a> {
+    pub(crate) rays: RayStoreMut<'a>,
+    pub(crate) conservative_top: &'a mut [f32],
+    pub(crate) machined: &'a mut [bool],
+    pub(crate) toolpath_cells: &'a mut [ToolpathCell],
+    pub(crate) toolpath_pools: &'a mut [LevelPool],
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1265,17 +1549,14 @@ mod tests {
         let mut g = DexelGrid::z_grid_from_bounds(&bbox, 1.0);
         assert!(!g.has_added_material);
         let idx = g.cols + 1;
-        ray_subtract_above(&mut g.rays[idx], 2.0);
+        g.ray_mut_at(idx).subtract_above(2.0);
         g.lower_conservative_top(idx, 2.0);
         g.union_interval_at(idx, 1.0, 6.0, MaterialSlot(1));
         assert!(g.has_added_material);
         assert_eq!(g.top_material_at(1, 1), Some(MaterialSlot(1)));
         assert_eq!(g.top_material_at(0, 0), Some(MaterialSlot::STOCK));
         assert_eq!(g.conservative_top_at(1, 1), 6.0);
-        assert_eq!(
-            g.ray(1, 1).as_slice(),
-            &[mseg(0.0, 2.0, 0), mseg(2.0, 6.0, 1)]
-        );
+        assert_eq!(g.ray(1, 1), &[mseg(0.0, 2.0, 0), mseg(2.0, 6.0, 1)]);
     }
 
     fn ray_from(segs: &[(f32, f32)]) -> DexelRay {
@@ -1523,7 +1804,7 @@ mod tests {
         let grid = DexelGrid::z_grid_from_bounds(&bbox, 1.0);
         assert_eq!(grid.cols, 11);
         assert_eq!(grid.rows, 11);
-        assert_eq!(grid.rays.len(), 121);
+        assert_eq!(grid.cell_count(), 121);
         assert_eq!(grid.axis, DexelAxis::Z);
     }
 
@@ -1534,7 +1815,7 @@ mod tests {
             max: P3::new(5.0, 5.0, 10.0),
         };
         let grid = DexelGrid::z_grid_from_bounds(&bbox, 1.0);
-        for ray in &grid.rays {
+        for ray in grid.rays() {
             assert_eq!(ray.len(), 1);
             assert!((ray[0].enter - 0.0).abs() < 1e-6);
             assert!((ray[0].exit - 10.0).abs() < 1e-6);
@@ -1575,7 +1856,7 @@ mod tests {
         };
         let mut grid = DexelGrid::z_grid_from_bounds(&bbox, 1.0);
         // Cut one ray
-        ray_subtract_above(grid.ray_mut(2, 3), 5.0);
+        grid.ray_mut(2, 3).subtract_above(5.0);
         assert_eq!(grid.ray(2, 3)[0].exit, 5.0);
         // Neighbors untouched
         assert_eq!(grid.ray(2, 2)[0].exit, 10.0);
@@ -1635,7 +1916,7 @@ mod tests {
         // cols = Y-cells, rows = Z-cells
         assert_eq!(grid.cols, 11); // (10-0)/1 + 1
         assert_eq!(grid.rows, 9); // (8-0)/1 + 1
-        assert_eq!(grid.rays.len(), 9 * 11);
+        assert_eq!(grid.cell_count(), 9 * 11);
         assert_eq!(grid.axis, DexelAxis::X);
         assert!((grid.origin_u - 0.0).abs() < 1e-10); // y_min
         assert!((grid.origin_v - 0.0).abs() < 1e-10); // z_min
@@ -1648,7 +1929,7 @@ mod tests {
             max: P3::new(15.0, 10.0, 8.0),
         };
         let grid = DexelGrid::x_grid_from_bounds(&bbox, 1.0);
-        for ray in &grid.rays {
+        for ray in grid.rays() {
             assert_eq!(ray.len(), 1);
             assert!((ray[0].enter - (-5.0_f32)).abs() < 1e-6);
             assert!((ray[0].exit - 15.0).abs() < 1e-6);
@@ -1667,7 +1948,7 @@ mod tests {
         // cols = X-cells, rows = Z-cells
         assert_eq!(grid.cols, 11); // (10-0)/1 + 1
         assert_eq!(grid.rows, 7); // (6-0)/1 + 1
-        assert_eq!(grid.rays.len(), 7 * 11);
+        assert_eq!(grid.cell_count(), 7 * 11);
         assert_eq!(grid.axis, DexelAxis::Y);
         assert!((grid.origin_u - 0.0).abs() < 1e-10); // x_min
         assert!((grid.origin_v - 0.0).abs() < 1e-10); // z_min
@@ -1680,7 +1961,7 @@ mod tests {
             max: P3::new(10.0, 12.0, 6.0),
         };
         let grid = DexelGrid::y_grid_from_bounds(&bbox, 1.0);
-        for ray in &grid.rays {
+        for ray in grid.rays() {
             assert_eq!(ray.len(), 1);
             assert!((ray[0].enter - (-3.0_f32)).abs() < 1e-6);
             assert!((ray[0].exit - 12.0).abs() < 1e-6);
@@ -1780,7 +2061,7 @@ mod tests {
         assert_eq!(grid.top_z_at(0, 0), Some(10.0));
 
         // Cut a cell and verify top lowered.
-        ray_subtract_above(grid.ray_mut(2, 3), 5.0);
+        grid.ray_mut(2, 3).subtract_above(5.0);
         assert_eq!(grid.top_z_at(2, 3), Some(5.0));
 
         // Neighboring cell untouched.
@@ -1806,7 +2087,7 @@ mod tests {
         assert!(!grid.has_material_above(0, 0, 10.0));
 
         // Cut to z=6: material above 5 still exists (exit=6 > 5).
-        ray_subtract_above(grid.ray_mut(1, 1), 6.0);
+        grid.ray_mut(1, 1).subtract_above(6.0);
         assert!(grid.has_material_above(1, 1, 5.0));
 
         // But no material above 6.
@@ -1829,11 +2110,293 @@ mod tests {
         assert!((grid.material_length_at(0, 0) - 10.0).abs() < 1e-6);
 
         // Cut a gap: subtract interval [3, 7] leaves [0,3] + [7,10] = 6.
-        crate::stock::dexel::ray_subtract_interval(grid.ray_mut(1, 1), 3.0, 7.0);
+        grid.ray_mut(1, 1).subtract_interval(3.0, 7.0);
         assert!((grid.material_length_at(1, 1) - 6.0).abs() < 1e-6);
 
         // Empty ray: length = 0.
         grid.ray_mut(0, 1).clear();
         assert!((grid.material_length_at(0, 1) - 0.0).abs() < 1e-6);
+    }
+
+    // ── W2.1: the ray access interface ──────────────────────────────────
+
+    /// The bits of a segment list: `enter`, `exit` and the slot.
+    fn seg_bits(segs: &[DexelSegment]) -> Vec<(u32, u32, u8)> {
+        segs.iter()
+            .map(|s| (s.enter.to_bits(), s.exit.to_bits(), s.material.0))
+            .collect()
+    }
+
+    /// A 3 x 4 grid with a different ray in each cell: empty, one segment,
+    /// two and three segments, and two slots.
+    fn mixed_grid() -> DexelGrid {
+        let bbox = BoundingBox3 {
+            min: P3::new(0.0, 0.0, 0.0),
+            max: P3::new(3.0, 2.0, 10.0),
+        };
+        let mut g = DexelGrid::z_grid_from_bounds(&bbox, 1.0);
+        assert_eq!((g.rows, g.cols), (3, 4));
+        for idx in 0..g.rays.len() {
+            let k = idx as f32;
+            match idx % 4 {
+                0 => g.rays[idx].clear(),
+                1 => ray_subtract_above(&mut g.rays[idx], 3.0 + 0.25 * k),
+                2 => ray_subtract_interval(&mut g.rays[idx], 2.0, 4.0 + 0.1 * k),
+                _ => {
+                    ray_subtract_interval(&mut g.rays[idx], 1.0, 2.0);
+                    ray_union_interval(&mut g.rays[idx], 10.0, 11.0 + k, MaterialSlot(3));
+                    ray_subtract_interval(&mut g.rays[idx], 5.0, 6.0);
+                }
+            }
+        }
+        g
+    }
+
+    #[test]
+    fn the_read_views_give_the_bits_of_the_storage() {
+        let g = mixed_grid();
+        assert_eq!(g.cell_count(), g.rays.len());
+        assert_eq!(g.rays().len(), g.rays.len());
+        for (idx, view) in g.rays().enumerate() {
+            assert_eq!(seg_bits(view), seg_bits(&g.rays[idx]), "rays() cell {idx}");
+            let at = g.ray_at(idx).expect("on the grid");
+            assert_eq!(seg_bits(at), seg_bits(&g.rays[idx]), "ray_at cell {idx}");
+            let (row, col) = (idx / g.cols, idx % g.cols);
+            assert_eq!(
+                seg_bits(g.ray(row, col)),
+                seg_bits(&g.rays[idx]),
+                "ray cell {idx}"
+            );
+        }
+        assert!(g.ray_at(g.rays.len()).is_none());
+        // The grid holds a ray of each kind.
+        let lens: Vec<usize> = g.rays.iter().map(|r| r.len()).collect();
+        for n in [0, 1, 2, 4] {
+            assert!(lens.contains(&n), "no ray of {n} segments: {lens:?}");
+        }
+        assert!(
+            g.rays
+                .iter()
+                .flatten()
+                .any(|s| s.material == MaterialSlot(3))
+        );
+    }
+
+    #[test]
+    fn rays_eq_compares_the_segments_and_the_slot() {
+        let a = mixed_grid();
+        let mut b = mixed_grid();
+        assert!(a.rays_eq(&b));
+        assert!(a.rays_eq(&a.clone()));
+        // A changed slot is a different ray.
+        let idx = 3;
+        let at = b.rays[idx]
+            .iter()
+            .position(|s| s.material == MaterialSlot(3))
+            .expect("slot 3 segment");
+        b.rays[idx][at].material = MaterialSlot(4);
+        assert!(!a.rays_eq(&b));
+        // A changed bit is a different ray.
+        let mut c = mixed_grid();
+        c.rays[1][0].exit = f32::from_bits(c.rays[1][0].exit.to_bits() + 1);
+        assert!(!a.rays_eq(&c));
+        // A different cell count is a different grid.
+        let bbox = BoundingBox3 {
+            min: P3::new(0.0, 0.0, 0.0),
+            max: P3::new(2.0, 2.0, 10.0),
+        };
+        assert!(!a.rays_eq(&DexelGrid::z_grid_from_bounds(&bbox, 1.0)));
+    }
+
+    #[test]
+    fn each_ray_mut_operation_gives_the_bits_of_its_helper() {
+        type Op = (&'static str, fn(&mut DexelRay), fn(&mut RayMut<'_>));
+        let ops: [Op; 10] = [
+            (
+                "subtract_above",
+                |r| ray_subtract_above(r, 4.5),
+                |r| r.subtract_above(4.5),
+            ),
+            (
+                "subtract_below",
+                |r| ray_subtract_below(r, 2.5),
+                |r| r.subtract_below(2.5),
+            ),
+            (
+                "blend_above",
+                |r| ray_blend_above(r, 3.3, 0.37),
+                |r| r.blend_above(3.3, 0.37),
+            ),
+            (
+                "blend_above full",
+                |r| ray_blend_above(r, 3.3, 1.0),
+                |r| r.blend_above(3.3, 1.0),
+            ),
+            (
+                "blend_below",
+                |r| ray_blend_below(r, 6.1, 0.61),
+                |r| r.blend_below(6.1, 0.61),
+            ),
+            (
+                "subtract_interval",
+                |r| ray_subtract_interval(r, 7.0, 8.0),
+                |r| r.subtract_interval(7.0, 8.0),
+            ),
+            (
+                "union_interval",
+                |r| ray_union_interval(r, 1.5, 12.0, MaterialSlot(2)),
+                |r| r.union_interval(1.5, 12.0, MaterialSlot(2)),
+            ),
+            ("clear", |r| r.clear(), |r| r.clear()),
+            (
+                "set",
+                |r| *r = mray(&[(0.5, 1.5, 1), (2.0, 3.0, 0)]),
+                |r| r.set(&[mseg(0.5, 1.5, 1), mseg(2.0, 3.0, 0)]),
+            ),
+            ("set empty", |r| *r = DexelRay::new(), |r| r.set(&[])),
+        ];
+        for (name, helper, handle) in ops {
+            let mut want = mixed_grid();
+            let mut got = mixed_grid();
+            for idx in 0..want.rays.len() {
+                helper(&mut want.rays[idx]);
+                let mut ray = got.ray_mut_at(idx);
+                handle(&mut ray);
+                assert_eq!(
+                    seg_bits(ray.segments()),
+                    seg_bits(&want.rays[idx]),
+                    "{name} cell {idx}: segments()"
+                );
+            }
+            let (row, col) = (2, 3);
+            let mut by_row = mixed_grid();
+            handle(&mut by_row.ray_mut(row, col));
+            let idx = row * by_row.cols + col;
+            assert_eq!(
+                seg_bits(&by_row.rays[idx]),
+                seg_bits(&want.rays[idx]),
+                "{name}: ray_mut"
+            );
+            assert!(got.rays_eq(&want), "{name}");
+            for idx in 0..want.rays.len() {
+                assert_eq!(
+                    seg_bits(&got.rays[idx]),
+                    seg_bits(&want.rays[idx]),
+                    "{name} {idx}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn set_ray_copy_rays_from_and_from_rays_write_the_same_bits() {
+        let src = mixed_grid();
+        // set_ray against a direct write of the storage.
+        let mut g = mixed_grid();
+        let segs = [mseg(1.0, 2.0, 0), mseg(3.0, 4.0, 5)];
+        g.set_ray(5, &segs);
+        assert_eq!(seg_bits(&g.rays[5]), seg_bits(&segs));
+        g.set_ray(6, &[]);
+        assert!(g.rays[6].is_empty());
+
+        // copy_rays_from: the span gets the rays of the source; the rest stays.
+        let bbox = BoundingBox3 {
+            min: P3::new(0.0, 0.0, 0.0),
+            max: P3::new(3.0, 2.0, 10.0),
+        };
+        let fresh = DexelGrid::z_grid_from_bounds(&bbox, 1.0);
+        let mut dst = fresh.clone();
+        dst.copy_rays_from(&src, 5..9);
+        for idx in 0..dst.rays.len() {
+            let want = if (5..9).contains(&idx) {
+                &src.rays[idx]
+            } else {
+                &fresh.rays[idx]
+            };
+            assert_eq!(seg_bits(&dst.rays[idx]), seg_bits(want), "cell {idx}");
+        }
+        // A span off the grid copies nothing.
+        let before = dst.clone();
+        dst.copy_rays_from(&src, 10..13);
+        assert!(dst.rays_eq(&before));
+
+        // from_rays keeps each ray and each bound.
+        let tops: Vec<f32> = (0..src.rays.len()).map(|i| i as f32 * 0.5).collect();
+        let built = DexelGrid::from_rays(
+            src.rows,
+            src.cols,
+            (src.origin_u, src.origin_v),
+            src.cell_size,
+            src.axis,
+            src.rays.clone(),
+            tops.clone(),
+        );
+        assert!(built.rays_eq(&src));
+        for idx in 0..src.rays.len() {
+            assert_eq!(seg_bits(&built.rays[idx]), seg_bits(&src.rays[idx]));
+        }
+        assert_eq!(built.conservative_top, tops);
+        assert!(built.machined.iter().all(|m| !m));
+        assert!(!built.has_added_material);
+        assert!(built.toolpath_cells.is_empty() && built.toolpath_pools.is_empty());
+        assert_eq!(
+            (built.rows, built.cols, built.axis),
+            (src.rows, src.cols, src.axis)
+        );
+    }
+
+    #[test]
+    fn the_bands_of_parts_mut_cover_each_cell_once_in_order() {
+        use rayon::prelude::*;
+        let want = mixed_grid();
+        for band_rows in [1, 2, 3, 8] {
+            let mut g = mixed_grid();
+            let cols = g.cols;
+            let mut seen = Vec::new();
+            for band in g.parts_mut().rays.bands(band_rows) {
+                assert!(band.len() <= band_rows * cols);
+                for i in 0..band.len() {
+                    seen.push(seg_bits(band.get(i)));
+                }
+            }
+            let all: Vec<_> = want.rays.iter().map(|r| seg_bits(r)).collect();
+            assert_eq!(seen, all, "serial bands of {band_rows} rows");
+
+            let par: Vec<Vec<_>> = g
+                .parts_mut()
+                .rays
+                .par_bands(band_rows)
+                .map(|band| (0..band.len()).map(|i| seg_bits(band.get(i))).collect())
+                .collect();
+            assert_eq!(par.concat(), all, "parallel bands of {band_rows} rows");
+
+            // A write through a band handle lands on its own cell.
+            let mut offset = 0;
+            for mut band in g.parts_mut().rays.bands(band_rows) {
+                let n = band.len();
+                band.get_mut(n - 1).subtract_above(0.75);
+                offset += n;
+                let mut want_ray = want.rays[offset - 1].clone();
+                ray_subtract_above(&mut want_ray, 0.75);
+                assert_eq!(seg_bits(band.get(n - 1)), seg_bits(&want_ray));
+            }
+            assert_eq!(offset, g.rays.len());
+        }
+        // into_ray_mut writes the cell of its flat index.
+        let mut g = mixed_grid();
+        g.parts_mut().rays.into_ray_mut(7).subtract_below(9.0);
+        let mut want_ray = want.rays[7].clone();
+        ray_subtract_below(&mut want_ray, 9.0);
+        assert_eq!(seg_bits(&g.rays[7]), seg_bits(&want_ray));
+    }
+
+    #[test]
+    fn column_bytes_is_the_size_of_the_cell_arrays() {
+        assert_eq!(
+            DexelGrid::column_bytes(),
+            std::mem::size_of::<DexelRay>()
+                + std::mem::size_of::<f32>()
+                + std::mem::size_of::<bool>()
+        );
     }
 }

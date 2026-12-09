@@ -24,9 +24,7 @@ use super::{
     z_grid_marching_cubes_strided,
 };
 use crate::dexel_stock::TriDexelStock;
-use crate::stock::dexel::{
-    DexelGrid, ray_bottom, ray_subtract_above, ray_subtract_interval, ray_top,
-};
+use crate::stock::dexel::{DexelGrid, ray_bottom, ray_top};
 use crate::stock::stock_mesh::StockMesh;
 
 // ── The legacy oracle: from `b3a4a7ac`, renamed, plus the F1 winding swap. ─
@@ -56,7 +54,7 @@ fn legacy_z_grid_marching_cubes(
     let mut cell_bot: Vec<f32> = Vec::with_capacity(cells);
     let mut cell_empty: Vec<bool> = Vec::with_capacity(cells);
     let mut max_segments = 1usize;
-    for ray in &grid.rays {
+    for ray in grid.rays() {
         let top = ray_top(ray);
         let bot = ray_bottom(ray);
         let effectively_empty = match (top, bot) {
@@ -353,7 +351,7 @@ fn legacy_emit_cavity_surfaces(
     let rows = grid.rows;
     let cols = grid.cols;
     // Phase 1: per-cell gap intervals.
-    let cell_gaps: Vec<Vec<super::Gap>> = grid.rays.iter().map(super::ray_gaps).collect();
+    let cell_gaps: Vec<Vec<super::Gap>> = grid.rays().map(super::ray_gaps).collect();
 
     // Phase 2: 2x2 quad floors/ceilings.
     for row in 0..rows.saturating_sub(1) {
@@ -436,7 +434,7 @@ fn fixtures() -> Vec<(&'static str, TriDexelStock, f64, f64)> {
 
     let mut partial = TriDexelStock::from_stock(0.0, 0.0, 9.0, 7.0, 0.0, 5.0, 1.0);
     for (r, c, z) in [(2, 2, 2.0_f32), (2, 3, 3.5), (3, 4, 1.25), (5, 8, 4.0)] {
-        ray_subtract_above(partial.z_grid.ray_mut(r, c), z);
+        partial.z_grid.ray_mut(r, c).subtract_above(z);
     }
     out.push(("partial", partial, 5.0, 0.0));
 
@@ -448,8 +446,8 @@ fn fixtures() -> Vec<(&'static str, TriDexelStock, f64, f64)> {
     let mut both = TriDexelStock::from_stock(0.0, 0.0, 8.0, 8.0, 0.0, 10.0, 1.0);
     for r in 3..=5 {
         for c in 3..=5 {
-            ray_subtract_above(both.z_grid.ray_mut(r, c), 7.0);
-            ray_subtract_interval(both.z_grid.ray_mut(r, c), 0.0, 3.0);
+            both.z_grid.ray_mut(r, c).subtract_above(7.0);
+            both.z_grid.ray_mut(r, c).subtract_interval(0.0, 3.0);
         }
     }
     out.push(("top_and_bottom", both, 10.0, 0.0));
@@ -457,7 +455,7 @@ fn fixtures() -> Vec<(&'static str, TriDexelStock, f64, f64)> {
     let mut cavity = TriDexelStock::from_stock(0.0, 0.0, 8.0, 8.0, 0.0, 10.0, 1.0);
     for r in 2..=5 {
         for c in 2..=5 {
-            ray_subtract_interval(cavity.z_grid.ray_mut(r, c), 4.0, 6.0);
+            cavity.z_grid.ray_mut(r, c).subtract_interval(4.0, 6.0);
         }
     }
     out.push(("cavity", cavity, 10.0, 0.0));
@@ -507,7 +505,7 @@ fn the_refactored_full_build_matches_the_legacy_body() {
         let now = z_grid_marching_cubes(&stock.z_grid, top, bot);
         assert!(!legacy.indices.is_empty(), "{name}: vacuous fixture");
         assert_bit_identical(name, &legacy, &now);
-        cavity_seen |= stock.z_grid.rays.iter().any(|r| r.len() > 1);
+        cavity_seen |= stock.z_grid.rays().any(|r| r.len() > 1);
     }
     assert!(
         cavity_seen,
@@ -538,7 +536,7 @@ fn stride_two_keeps_about_a_quarter_of_the_vertices_and_the_bbox() {
     let mut stock = TriDexelStock::from_stock(0.0, 0.0, 40.0, 30.0, 0.0, 5.0, 1.0);
     for r in 10..20 {
         for c in 10..30 {
-            ray_subtract_above(stock.z_grid.ray_mut(r, c), 2.0);
+            stock.z_grid.ray_mut(r, c).subtract_above(2.0);
         }
     }
     let full = z_grid_marching_cubes(&stock.z_grid, 5.0, 0.0);
@@ -575,7 +573,7 @@ fn a_thin_rib_survives_the_stride_at_full_height() {
     for r in 0..grid.rows {
         for c in 0..grid.cols {
             if c != 9 {
-                ray_subtract_above(grid.ray_mut(r, c), 1.0);
+                grid.ray_mut(r, c).subtract_above(1.0);
             }
         }
     }
@@ -597,7 +595,7 @@ fn a_thin_rib_survives_the_stride_at_full_height() {
 #[test]
 fn the_strided_mesh_is_watertight() {
     for (name, stock, top, bot) in fixtures() {
-        if stock.z_grid.rays.iter().any(|r| r.len() > 1) {
+        if stock.z_grid.rays().any(|r| r.len() > 1) {
             // Cavity faces are open sheets in the full build too.
             continue;
         }

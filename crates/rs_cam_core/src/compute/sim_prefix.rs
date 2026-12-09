@@ -1033,7 +1033,9 @@ impl PrefixState {
     }
 
     fn estimated_bytes_with(&self, loop_group_stock: Option<&TriDexelStock>) -> usize {
-        let grid = |stock: &TriDexelStock| stock.z_grid.rays.len() * 32;
+        let grid = |stock: &TriDexelStock| {
+            stock.z_grid.cell_count() * crate::stock::dexel::DexelGrid::column_bytes()
+        };
         self.cut_samples.len() * std::mem::size_of::<SimulationCutSample>()
             + self.cut_samples.len() * 16
             + self.drill_samples_all.len()

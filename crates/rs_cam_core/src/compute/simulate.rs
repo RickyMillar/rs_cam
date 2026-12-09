@@ -3510,8 +3510,11 @@ mod tests {
         );
         assert_eq!(full.checkpoints.len(), strided.checkpoints.len());
         for (a, b) in full.checkpoints.iter().zip(&strided.checkpoints) {
-            assert_eq!(a.mesh_stock.z_grid.rays, b.mesh_stock.z_grid.rays);
-            assert_eq!(a.stock.z_grid.rays, b.stock.z_grid.rays);
+            assert!(
+                a.mesh_stock.z_grid.rays_eq(&b.mesh_stock.z_grid),
+                "mesh stock rays"
+            );
+            assert!(a.stock.z_grid.rays_eq(&b.stock.z_grid), "stock rays");
         }
         let mut keys: Vec<_> = full.prior_stocks.keys().copied().collect();
         keys.sort_unstable_by_key(|id| id.raw());
@@ -3519,9 +3522,11 @@ mod tests {
         strided_keys.sort_unstable_by_key(|id| id.raw());
         assert_eq!(keys, strided_keys);
         for id in keys {
-            assert_eq!(
-                full.prior_stocks[&id].z_grid.rays,
-                strided.prior_stocks[&id].z_grid.rays
+            assert!(
+                full.prior_stocks[&id]
+                    .z_grid
+                    .rays_eq(&strided.prior_stocks[&id].z_grid),
+                "prior stock rays"
             );
         }
     }

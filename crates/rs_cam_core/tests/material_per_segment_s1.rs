@@ -14,7 +14,6 @@
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::indexing_slicing,
     clippy::print_stderr,
     reason = "test code: a panic is how a test reports a failure; the test prints its measurements for the reader"
 )]
@@ -29,7 +28,7 @@ use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::ids::ToolpathId;
 use rs_cam_core::material::Material;
 use rs_cam_core::stock::dexel::{
-    DexelRay, DexelSegment, MaterialSlot, ray_subtract_above, ray_union_interval,
+    DexelGrid, DexelRay, DexelSegment, MaterialSlot, ray_subtract_above, ray_union_interval,
 };
 use rs_cam_core::stock::simulation_cut::{CutKinematics, SimulationCutSample};
 use rs_cam_core::tool::FlatEndmill;
@@ -67,7 +66,7 @@ fn filled_block(cell: f64) -> (TriDexelStock, MaterialSlot) {
             let (x, _) = grid.cell_to_world(row, col);
             if (FILL_X0..=FILL_X1).contains(&x) {
                 let idx = row * grid.cols + col;
-                ray_subtract_above(&mut grid.rays[idx], FILL_FLOOR as f32);
+                grid.ray_mut_at(idx).subtract_above(FILL_FLOOR as f32);
                 grid.union_interval_at(idx, FILL_FLOOR as f32, H as f32, slot);
             }
         }
@@ -201,13 +200,13 @@ fn a_one_material_stock_gives_the_stock_slot_and_the_same_samples() {
     let mut plain = TriDexelStock::from_bounds(&bbox, 0.25);
     let mut refilled = TriDexelStock::from_bounds(&bbox, 0.25);
     let grid = &mut refilled.z_grid;
-    for idx in 0..grid.rays.len() {
-        ray_subtract_above(&mut grid.rays[idx], FILL_FLOOR as f32);
+    for idx in 0..grid.cell_count() {
+        grid.ray_mut_at(idx).subtract_above(FILL_FLOOR as f32);
         grid.union_interval_at(idx, FILL_FLOOR as f32, H as f32, MaterialSlot::STOCK);
     }
     assert!(!refilled.z_grid.has_added_material);
-    assert_eq!(
-        refilled.z_grid.rays, plain.z_grid.rays,
+    assert!(
+        refilled.z_grid.rays_eq(&plain.z_grid),
         "a stock union merges back"
     );
     let a = simulate(&mut plain);
@@ -233,7 +232,7 @@ fn the_carry_keeps_the_slots_through_a_top_bottom_flip() {
     // One cell at (x, y) = (3, 2): stock 0..3, the added material 3..5.
     let (row, col) = src.z_grid.world_to_cell(3.0, 2.0).unwrap();
     let idx = row * src.z_grid.cols + col;
-    ray_subtract_above(&mut src.z_grid.rays[idx], 3.0);
+    src.z_grid.ray_mut_at(idx).subtract_above(3.0);
     src.z_grid.union_interval_at(idx, 3.0, 5.0, slot);
 
     let bottom = SetupTransformInfo {
@@ -255,7 +254,7 @@ fn the_carry_keeps_the_slots_through_a_top_bottom_flip() {
     // now at the bottom of the ray: [0, 2] in slot 1, [2, 5] in the stock.
     let (r, c) = dst.z_grid.world_to_cell(3.0, d - 2.0).unwrap();
     assert_eq!(
-        dst.z_grid.ray(r, c).as_slice(),
+        dst.z_grid.ray(r, c),
         &[
             DexelSegment::new(0.0, 2.0, slot),
             DexelSegment::new(2.0, 5.0, MaterialSlot::STOCK),
@@ -265,15 +264,14 @@ fn the_carry_keeps_the_slots_through_a_top_bottom_flip() {
     // No other ray holds the added material.
     let holders = dst
         .z_grid
-        .rays
-        .iter()
+        .rays()
         .filter(|ray| ray.iter().any(|s| s.material == slot))
         .count();
     assert_eq!(holders, 1);
 
     // A clone (a checkpoint, a snapshot) keeps the slots and the table.
     let snap = dst.checkpoint();
-    assert_eq!(snap.z_grid.rays, dst.z_grid.rays);
+    assert!(snap.z_grid.rays_eq(&dst.z_grid));
     assert_eq!(snap.materials, dst.materials);
     assert!(snap.z_grid.has_added_material);
 }
@@ -299,6 +297,7 @@ fn a_plain_cell_costs_the_same_bytes_and_only_a_filled_cell_pays_on_the_heap() {
     assert_eq!(size_of::<DexelRay>(), 24);
     // G-LIVELINK (226db817b) added the `machined` flag, one byte per cell:
     // ray 24 + conservative_top 4 + machined 1.
+    assert_eq!(DexelGrid::column_bytes(), 29);
     assert_eq!(dexel_cell_bytes(), 29);
     // The two sample fields of S1 (a slot byte and a flag) fit in the
     // padding. G-LAYER (5594fccad) added `axial_layer_mm`, one f64: 280 + 8.
@@ -307,26 +306,36 @@ fn a_plain_cell_costs_the_same_bytes_and_only_a_filled_cell_pays_on_the_heap() {
     let (stock, slot) = filled_block(1.0);
     let grid = &stock.z_grid;
     let filled_cells = grid
-        .rays
-        .iter()
+        .rays()
         .filter(|ray| ray.iter().any(|s| s.material == slot))
         .count();
-    let spilled = grid.rays.iter().filter(|ray| ray.spilled()).count();
-    let heap: usize = grid.rays.iter().map(heap_bytes).sum();
+    let multi = grid.rays().filter(|ray| ray.len() > 1).count();
     eprintln!(
-        "S1 memory: {} cells, {filled_cells} filled, {spilled} spilled, \
-         {heap} heap bytes ({} per filled cell), {} bytes per plain cell",
-        grid.rays.len(),
-        heap / filled_cells.max(1),
+        "S1 memory: {} cells, {filled_cells} filled, {multi} with more than one \
+         segment, {} bytes per plain cell",
+        grid.cell_count(),
         dexel_cell_bytes()
     );
     assert!(filled_cells > 0);
-    assert_eq!(
-        spilled, filled_cells,
-        "only a filled cell leaves the inline slot"
-    );
+    assert_eq!(multi, filled_cells, "only a filled cell holds two segments");
     // A filled cell holds two segments: the stock and the added material.
-    assert_eq!(heap, filled_cells * 2 * size_of::<DexelSegment>());
+    assert!(
+        grid.rays()
+            .filter(|ray| ray.iter().any(|s| s.material == slot))
+            .all(|ray| ray.len() == 2)
+    );
+    // The storage of a filled cell, on a standalone ray with the same writes
+    // as `filled_block`: it leaves the inline slot and holds the two
+    // segments on the heap. A plain ray stays inline.
+    let mut filled: DexelRay = [DexelSegment::new(0.0, H as f32, MaterialSlot::STOCK)]
+        .into_iter()
+        .collect();
+    assert_eq!(heap_bytes(&filled), 0);
+    ray_subtract_above(&mut filled, FILL_FLOOR as f32);
+    ray_union_interval(&mut filled, FILL_FLOOR as f32, H as f32, slot);
+    assert_eq!(filled.len(), 2);
+    assert!(filled.spilled(), "a filled cell leaves the inline slot");
+    assert_eq!(heap_bytes(&filled), 2 * size_of::<DexelSegment>());
 
     // A union into a gap of one inline ray: two segments of different
     // slots never merge, so the ray spills; one of the same slot merges.
