@@ -460,4 +460,4 @@ two-argument `apply_group_stock_changes` of item A.
 - Benchmark job with A and P2: wall 1:08.7 and 1:08.5; `simulate_s` 10.8;
   `carve_s` 5.8; peak RSS 1.21 GB. The output is identical to the P2 runs
   before item A (G-code, cut trace, reports).
-- New baseline for later items: `~/.cache/rs_cam_simperf/p2b/run1`.
+- New baseline for later items: `~/.cache/rs_cam_simperf/p2b/run_01`.

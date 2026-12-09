@@ -29,7 +29,7 @@ Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 | W2.2 | done | `554fce95c` | no change (`simulate_s` 31.8) | peak RSS 1.519 GB to 1.34 GB; 29 B to 17 B per dexel cell | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | reference test: 204 000 steps against the old storage, 6 injections red |
 | Core full gate (OR3) | NOT RUN: the disk stop fired | none | | | | The build of all core test binaries with the heavy features wrote 39 GiB in 3 minutes and took the disk from 49 GB to 9.5 GB free before a test ran. The lead stopped it and deleted only the files that this build wrote (49 GB free again). `cargo sweep --time 2` finds nothing to clean. The gate needs about 60 GB free, or a ruling to prune `target/debug/deps` (145 GB). The evidence in its place: for each item the 6.1 nets, G-OPGOLDEN and FM1 against HEAD, core `--lib` (the same 8 red), viz `--lib`, mcp, the full lint, and the benchmark identity. |
 | A | done | `d4ded85ef` | `simulate_s` 30.5 to 21.5; wall 1:20 to 1:10.4 | peak RSS 1.34 GB to 1.21 GB; budget 634 to 502 B per cell (E = 9, G = 1) | IDENTICAL, four runs; G-OPGOLDEN and FM1 as at HEAD | a backward scrub maps one grid on the UI thread (0.3 to 0.5 s at 16 M cells) |
-| P2 | done (operator ruling 2026-12-10), on top of A | `5dba09fff` | `simulate_s` 21.5 to 10.8 + 5.8 of carves; wall 1:10.4 to 1:08.6 | 1.21 GB | not identical to `base_e2089b491` by design: 3 header run comments, 16 summary values, the cut trace. Identical to the P2 runs before A. New baseline: `p2b/run1` | a carve step's progress line says "simulating"; the carve uses the simulation preflight |
+| P2 | done (operator ruling 2026-12-10), on top of A | `5dba09fff` | `simulate_s` 21.5 to 10.8 + 5.8 of carves; wall 1:10.4 to 1:08.6 | 1.21 GB | not identical to `base_e2089b491` by design: 3 header run comments, 16 summary values, the cut trace. Identical to the P2 runs before A. New baseline: `p2b/run_01` | a carve step's progress line says "simulating"; the carve uses the simulation preflight |
 
 ## Operator rulings (2026-12-09, evening)
 
@@ -44,3 +44,75 @@ Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 
 - 2026-12-09: a second lead session took the work. The first session wrote
   `HANDOVER.md` and stopped before the first work item.
+
+## State after the committed items (2026-12-10)
+
+Benchmark job at `5dba09fff` (rivmap100 tiered finish, 0.1 mm), against the
+quiet pair of HEAD at the start of the run:
+
+| | Start | Now |
+|---|---|---|
+| Wall | 1:45.9 | 1:05.5 |
+| `simulate_s` | 55.7 (4 simulations) | 10.4 (1 simulation) + `carve_s` 5.5 |
+| `generate_s` | 43.0 | 43.5 |
+| Peak RSS | 1.525 GB | 1.21 GB |
+| Bytes for each dexel cell | 29 | 17 |
+| Budget bytes for each cell (E = 9, G = 1, stride 1) | 874 | 502 |
+| Cells that fit 12 GiB by the estimate (E = 9, G = 1) | 14.7 M | 25.7 M |
+
+CPU profile (`~/.cache/rs_cam_simperf/final_perf/top.txt`, `perf record -F 199`):
+swept stamp batch 19.3 %; `push_cutter_triangle_hull` 17.6 %;
+`edge_drop_by_profile` (tapered ball) 13.6 %; `SpatialIndex::query_rect_into`
+5.5 %; tapered ball `width_at_height` 5.4 %; `SpatialIndex::with_query` 5.2 %;
+tapered ball `facet_drop` 4.8 %; tapered ball `drop_cutter` 4.7 %;
+`swept_coverage` 4.5 %; `Polygon2::contains_point` 1.9 %. The table search
+(`SegmentSurface::at`) is 1.0 %. Generation is now the larger part of the job.
+
+## The wanaka 0.1 mm run (OR8)
+
+Job `planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml`,
+`--resolution 0.1 --memory-limit 12GiB`, in a 12 GB scope with no swap.
+
+- After A (no P2): the budget guard stops the run at 4:56, "the job needs
+  about 12.12 GiB". Peak RSS 12.3 GB.
+- After A and P2: the kernel stops the process in its scope at 4:50, at
+  12 GB, during the generation that follows the carve of `upto=45`. The plan
+  carves take 0.07 to 18 s each. One panic of `cavalier_contours`
+  (`pline.rs:139`, index out of bounds) is in the log before the stop.
+- So the plan simulations are not what fills the memory of this job. The
+  consumer is not known. Next step: the same run with an RSS sample every
+  5 s and a larger scope, when the operator does not need the machine.
+- The grid is clamped to 16 M cells (0.1066 mm) in both runs.
+
+## Open decisions and open points
+
+1. R3 (closed-form surface rule): the lead recommends "do not do it". The
+   search is 1.0 % of the CPU after K1. The stock change is up to 39 µm for
+   a V-bit, not below a micron (`T_R3_DESIGN.md`).
+2. T (more bands): only the small variant, and only where it saves 3 % or
+   more (`T_R3_DESIGN.md`). Estimate: 0.5 to 1.5 s of 10.4 s.
+3. R1: the full split gains nothing after P2 (the memo cannot hit). The
+   design proposes R1-lite for the GUI edit loop (`R1_R2_DESIGN.md`).
+4. R2: frees no memory after item A as the review states it. Deferred
+   behind the session-door preflight (`R1_R2_DESIGN.md`).
+5. The ceiling, W3 and the preflight door: in work
+   (`CEILING_W3_W6_DESIGN.md`; the five recommended defaults O1 to O5).
+6. W6 and W7: the design recommends no design phase for either.
+7. The surface table understates a V-bit near its tip axis by 43 to 61 µm,
+   on every route, today (`T_R3_DESIGN.md`). It needs its own ruling.
+8. The two stamp routes differ on a sloped move (up to 0.011 mm). After A
+   only the viewer's forward replay still uses the playback route.
+9. A backward scrub maps one grid on the UI thread (0.3 to 0.5 s at 16 M
+   cells). Follow-up: move the map to a worker.
+10. The core full gate did not run (disk). It needs about 60 GB free.
+11. `rs_cam_viz --lib`: `with_no_settings_the_budget_is_half_of_the_system_memory`
+    can hang; `import_model_with_options_matches_the_dialog_p4_8` can fail in
+    a parallel run.
+12. 8 `rs_cam_core --lib` tests are red at the start of the run and now
+    (`~/.cache/rs_cam_simperf/base_nets/core_lib_red_at_head.txt`).
+13. K1: a band with added material takes the old path; the level-slot
+    condition can be stricter than is necessary.
+14. Items D and P2 (GUI plan carve) are not seen on screen.
+15. Generation is 43.5 s of the 65 s wall; about half of the job CPU is
+    push-cutter and drop-cutter work for the tapered ball. Not in the scope
+    of this campaign.

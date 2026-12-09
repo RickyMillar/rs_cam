@@ -14,6 +14,15 @@
 > with `git show planning-pre-purge-2026-09-17:<path>`, and read
 > `planning/DELETED_INDEX.md` for what each package decided and why it went.
 
+## Update 2026-12-10 — simulation perf campaign
+
+`planning/sim_perf_2026-12-09/STATUS.md` is the entry point: one row for each item, the
+operator rulings and the open decisions. On the benchmark job (rivmap100 tiered finish,
+0.1 mm cell) the simulation time goes from 55.7 s to 10.4 s plus 5.5 s of plan carves, the
+wall time from 1:45.9 to 1:05.5 and the peak memory from 1.52 GB to 1.21 GB. A dexel cell
+costs 17 bytes, not 29. Items: K0, K2, K1 (stamp kernel), P0, P1, P2 (plan carve), A (no
+playback twin), D (display stride), W2 (ray storage). Generation is now 43.5 s of the wall.
+
 ## Update 2026-12-07 — multi-tool finishing (wanaka front): roadmap
 
 `planning/multitool_2026-11-26/ROADMAP.md` is the entry point: state, operator rulings,
