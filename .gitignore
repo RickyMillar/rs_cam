@@ -40,3 +40,10 @@ crates/*/target/
 # (reference_plate_contract -> e_impl/, the D16 run-off test -> w8/).
 /planning/review_2026-08-04/artifacts/e_impl/
 /planning/review_2026-08-04/artifacts/w8/
+
+# Scratch output of research scripts (token review 2026-12-10, F7)
+__pycache__/
+*.pyc
+*.npz
+*.npy
+planning/**/simulation.json
