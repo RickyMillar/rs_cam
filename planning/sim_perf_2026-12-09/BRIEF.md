@@ -1,6 +1,7 @@
 # Simulation perf campaign: brief (2026-12-09)
 
-Status: brief only. Nothing here is measured unless a line says "[M]" and
+Status: brief only. `REVIEW.md` (2026-12-09) holds the first measurement and
+replaces the order of section 5. `HANDOVER.md` is the entry point of the work. Nothing here is measured unless a line says "[M]" and
 names its source. Written by the session that made the G-SWEPTSLOPE and
 G-SIMSCAN F4/F5 fix (`e038bb5d2`, `35a48c8d8`). Candidates in more detail:
 `planning/sim_engine_candidates_2026-12-08.md`.
