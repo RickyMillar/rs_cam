@@ -12,7 +12,9 @@ use crate::tool::MillingCutter;
 /// probe, 2026-07-09) — the dexel sim under-cuts terrain-parallel finish
 /// passes by that amount. 4096 samples bound the same error at < 0.1 µm
 /// through 80° for that geometry (error scales with the SQUARE of bin
-/// width). Cost: 32 KB per LUT, built once per simulated toolpath.
+/// width). Cost: about 64 KB per LUT (4098 heights and, K2, 4096 slope
+/// terms of 8 bytes: (4098 + 4096) * 8 = 65 552 bytes), built once per
+/// simulated toolpath.
 pub const LUT_SAMPLES: usize = 4096;
 
 /// Precomputed radial profile lookup table for a cutter.
@@ -37,6 +39,11 @@ pub struct RadialProfileLUT {
     /// for `i` in `0..num_samples` (a flat end mill). The sentinel is not
     /// part of it. See [`RadialProfileLUT::lowest_surface_dist_sq`].
     all_bins_flat: bool,
+    /// K2: the term `4.0 * b * b` of the search condition for each bin `i`
+    /// in `0..num_samples`, with `b = (h[i + 1] - h[i]) * inv_step`. The
+    /// search reads one value for each probe. See
+    /// [`RadialProfileLUT::lowest_surface_dist_sq`].
+    slope_terms: Vec<f64>,
 }
 
 impl RadialProfileLUT {
@@ -77,6 +84,19 @@ impl RadialProfileLUT {
         let all_bins_flat = heights
             .windows(2)
             .all(|w| matches!(w, [h0, h1] if (h1 - h0) * inv_step == 0.0));
+        // K2: the same windows give the slope term of each bin. `b` is the
+        // slope expression of the search, and `4.0 * b * b` parses as
+        // `(4.0 * b) * b`, the order of the condition of the search.
+        let slope_terms = heights
+            .windows(2)
+            .map(|w| match w {
+                [h0, h1] => {
+                    let b = (h1 - h0) * inv_step;
+                    4.0 * b * b
+                }
+                _ => 0.0,
+            })
+            .collect();
         // Extra sentinel for interpolation past the last sample
         heights.push(f64::INFINITY);
         Self {
@@ -86,6 +106,7 @@ impl RadialProfileLUT {
             nonneg_total,
             core_radius_sq: None,
             all_bins_flat,
+            slope_terms,
         }
     }
 
@@ -239,10 +260,13 @@ impl RadialProfileLUT {
                 _ => 0.0,
             }
         };
+        // K2: `slope_terms[i]` holds the bits of `4.0 * b * b` with
+        // `b = slope(i)`. A missing entry reads `0.0`, the term of the
+        // slope `0.0` that `slope` gives for a missing sample.
         let holds = |i: usize| -> bool {
-            let b = slope(i);
+            let c = self.slope_terms.get(i).copied().unwrap_or(0.0);
             let q1 = (i + 1) as f64 * step;
-            4.0 * b * b * (q1 - p_sq) >= k_sq
+            c * (q1 - p_sq) >= k_sq
         };
         // The first bin in `first..n` where the condition holds.
         let first = ((q_lo * self.inv_step) as usize).min(n - 1);
@@ -549,6 +573,229 @@ mod tests {
         }
         assert!(triples >= 100_000, "only {triples} input triples");
         assert!(fast_hits > 0, "the fast path was never taken");
+    }
+
+    /// K2 count helper: the bin where the search of the reference function
+    /// ends, or `None` when the reference returns before the search. The
+    /// body is the guard and the search of
+    /// [`reference_lowest_surface_dist_sq`], with no change.
+    fn reference_search_bin(
+        lut: &RadialProfileLUT,
+        p_sq: f64,
+        k_sq: f64,
+        q_lo: f64,
+    ) -> Option<usize> {
+        let in_reach = q_lo <= lut.radius_sq && q_lo >= p_sq;
+        if !lut.nonneg_total || !in_reach {
+            return None;
+        }
+        let n = lut.heights.len().checked_sub(2)?;
+        if n == 0 {
+            return None;
+        }
+        let step = 1.0 / lut.inv_step;
+        let slope = |i: usize| -> f64 {
+            match (lut.heights.get(i), lut.heights.get(i + 1)) {
+                (Some(h0), Some(h1)) => (h1 - h0) * lut.inv_step,
+                _ => 0.0,
+            }
+        };
+        let holds = |i: usize| -> bool {
+            let b = slope(i);
+            let q1 = (i + 1) as f64 * step;
+            4.0 * b * b * (q1 - p_sq) >= k_sq
+        };
+        let first = ((q_lo * lut.inv_step) as usize).min(n - 1);
+        let (mut lo, mut hi) = (first, n);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if holds(mid) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        Some(lo)
+    }
+
+    /// A small deterministic generator for the K2 sentry (xorshift64).
+    struct XorShift64(u64);
+
+    impl XorShift64 {
+        fn next_u64(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        /// A uniform value in `[0, 1)` from the top 53 bits.
+        fn unit(&mut self) -> f64 {
+            (self.next_u64() >> 11) as f64 / (1_u64 << 53) as f64
+        }
+    }
+
+    /// K2 sentry: the slope table of `lowest_surface_dist_sq` returns the
+    /// bits of the reference search for pseudo-random inputs on every
+    /// non-flat shape. Each table gets `TRIPLES` triples: half with
+    /// `k_sq = tan(angle)^2` (angle uniform in 0 to 89.9 degrees) and half
+    /// with `k_sq` log-uniform in `1e-12..1e6`. One `q_lo` in eight is
+    /// `p_sq`; the others are uniform in `[p_sq, radius_sq]`. Each table
+    /// also gets `3 * BOUNDARY` triples on the edge of the condition of one
+    /// bin.
+    #[test]
+    fn the_slope_table_returns_the_bits_of_the_search_k2() {
+        const TRIPLES: usize = 200_000;
+        const BOUNDARY: usize = 50_000;
+        let shapes: Vec<(&str, Box<dyn MillingCutter>)> = vec![
+            ("ball_6", Box::new(BallEndmill::new(6.0, 25.0))),
+            ("ball_4", Box::new(BallEndmill::new(4.0, 12.0))),
+            ("ball_2", Box::new(BallEndmill::new(2.0, 10.0))),
+            ("ball_1", Box::new(BallEndmill::new(1.0, 8.0))),
+            (
+                "bullnose_6r1",
+                Box::new(BullNoseEndmill::new(6.0, 1.0, 25.0).unwrap()),
+            ),
+            (
+                "bullnose_12r3",
+                Box::new(BullNoseEndmill::new(12.0, 3.0, 40.0).unwrap()),
+            ),
+            (
+                "vbit_60",
+                Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
+            ),
+            (
+                "vbit_90",
+                Box::new(VBitEndmill::new(25.4, 90.0, 20.0).unwrap()),
+            ),
+            (
+                "tapered_ball_1_7deg",
+                Box::new(TaperedBallEndmill::new(1.0, 7.0, 6.0, 25.0).unwrap()),
+            ),
+            (
+                "tapered_ball_0p5_3deg",
+                Box::new(TaperedBallEndmill::new(0.5, 3.0, 6.0, 30.0).unwrap()),
+            ),
+        ];
+        let mut tables: Vec<(String, RadialProfileLUT)> = shapes
+            .iter()
+            .map(|(name, cutter)| {
+                (
+                    (*name).to_owned(),
+                    RadialProfileLUT::from_cutter(cutter.as_ref(), LUT_SAMPLES),
+                )
+            })
+            .collect();
+        let ball = BallEndmill::new(6.0, 25.0);
+        tables.push((
+            "ball_6_ring1".to_owned(),
+            RadialProfileLUT::from_cutter(&ball, LUT_SAMPLES).with_blade_ring(1.0),
+        ));
+
+        let max_angle = 89.9_f64.to_radians();
+        let (log_lo, log_hi) = (-12.0_f64, 6.0_f64);
+        let mut rng = XorShift64(0x9E37_79B9_7F4A_7C15);
+        // The boundary part has its own generator, so the random part sees
+        // the same stream with or without it.
+        let mut edge_rng = XorShift64(0xD1B5_4A32_D192_ED03);
+        let mut total = 0_usize;
+        let mut inner = 0_usize;
+        let mut boundary = 0_usize;
+        for (name, lut) in &tables {
+            assert!(
+                !lut.all_bins_flat,
+                "{name}: a non-flat table sets the K0 flag"
+            );
+            let r_sq = lut.radius_sq;
+            let n = lut.heights.len() - 2;
+            // The two orders `(4.0 * b) * b` and `4.0 * (b * b)` give the
+            // same bits for every bin of this table (see `K2_REPORT.md`).
+            for w in lut.heights.get(..=n).unwrap().windows(2) {
+                let [h0, h1] = w else { unreachable!() };
+                let b = (h1 - h0) * lut.inv_step;
+                assert_eq!(
+                    (4.0 * b * b).to_bits(),
+                    (4.0 * (b * b)).to_bits(),
+                    "{name}: the two orders differ for the slope {b:e}"
+                );
+            }
+            let mut table_inner = 0_usize;
+            for t in 0..TRIPLES {
+                let p_sq = rng.unit() * r_sq;
+                let q_lo = if t % 8 == 0 {
+                    p_sq
+                } else {
+                    (p_sq + rng.unit() * (r_sq - p_sq)).min(r_sq)
+                };
+                let k_sq = if t % 2 == 0 {
+                    let k = (rng.unit() * max_angle).tan();
+                    k * k
+                } else {
+                    10.0_f64.powf(log_lo + rng.unit() * (log_hi - log_lo))
+                };
+                let got = lut.lowest_surface_dist_sq(p_sq, k_sq, q_lo);
+                let want = reference_lowest_surface_dist_sq(lut, p_sq, k_sq, q_lo);
+                assert_eq!(
+                    got.map(f64::to_bits),
+                    want.map(f64::to_bits),
+                    "{name}: p_sq={p_sq:e} k_sq={k_sq:e} q_lo={q_lo:e}: \
+                     got {got:?}, want {want:?}"
+                );
+                if reference_search_bin(lut, p_sq, k_sq, q_lo).is_some_and(|lo| lo < n) {
+                    table_inner += 1;
+                }
+            }
+            // Each table must exercise the search, not only the exit at
+            // `radius_sq`. At this seed the lowest share is 50.4 % (vbit_90).
+            assert!(
+                table_inner * 5 >= TRIPLES * 2,
+                "{name}: only {table_inner} of {TRIPLES} searches end in an inner bin"
+            );
+            total += TRIPLES;
+            inner += table_inner;
+
+            // Boundary triples: `k_sq` is the left side of the reference
+            // condition at a bin `i` (`4.0 * b * b * (q1 - p_sq)`), and one
+            // ulp each side. A slope term one ulp away from the reference
+            // moves the bin that the search finds, so these triples see the
+            // bits of each term. Random `k_sq` almost never does.
+            let step = 1.0 / lut.inv_step;
+            for t in 0..BOUNDARY {
+                let p_sq = edge_rng.unit() * r_sq;
+                let q_lo = if t % 2 == 0 {
+                    p_sq
+                } else {
+                    (p_sq + edge_rng.unit() * (r_sq - p_sq)).min(r_sq)
+                };
+                let first = ((q_lo * lut.inv_step) as usize).min(n - 1);
+                let i =
+                    first + ((edge_rng.unit() * (n - first) as f64) as usize).min(n - 1 - first);
+                let b =
+                    (lut.heights.get(i + 1).unwrap() - lut.heights.get(i).unwrap()) * lut.inv_step;
+                let q1 = (i + 1) as f64 * step;
+                let edge = 4.0 * b * b * (q1 - p_sq);
+                for k_sq in [edge, edge.next_up(), edge.next_down()] {
+                    let got = lut.lowest_surface_dist_sq(p_sq, k_sq, q_lo);
+                    let want = reference_lowest_surface_dist_sq(lut, p_sq, k_sq, q_lo);
+                    assert_eq!(
+                        got.map(f64::to_bits),
+                        want.map(f64::to_bits),
+                        "{name} (boundary, bin {i}): p_sq={p_sq:e} k_sq={k_sq:e} \
+                         q_lo={q_lo:e}: got {got:?}, want {want:?}"
+                    );
+                    boundary += 1;
+                }
+            }
+        }
+        assert!(total >= 2_000_000, "only {total} input triples");
+        assert!(boundary >= 1_500_000, "only {boundary} boundary triples");
+        // At this seed the share is 84.3 %.
+        assert!(
+            inner * 4 >= total * 3,
+            "only {inner} of {total} searches end in an inner bin"
+        );
     }
 
     /// P2.g sentry (2026-07-09): the dist²-uniform LUT must stay accurate
