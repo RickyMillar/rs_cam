@@ -3,30 +3,13 @@
 Entry point of the work: `HANDOVER.md`. This file has one row for each step.
 Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 
-## Question for the operator (item A)
+## Operator rulings of 2026-12-10 (morning)
 
-Item A stopped at its stop rule. The scrub stock after A comes from the
-metric route (the local stock). The scrub stock of today comes from the
-playback route. On a sloped move the two routes differ, and this is older
-than this campaign (the same numbers with the kernel files of `e2089b491`):
-
-- 18 cells of the test ramp differ by up to 0.011 mm (6 mm flat tool, 0.5 mm
-  cell), in both senses;
-- on about 515 cells the playback route leaves `conservative_top` at the
-  stock top and `machined` false.
-
-OR4 accepts only the map differences (one `f32` rounding; one cell row on a
-fractional flip, up to 2.15 mm in the test). The checkpoint meshes, the rest
-stock, the gates and the carry already read the metric route. No viz file
-reads `machined` of a checkpoint stock.
-
-**Accept this difference for the scrub stock (yes or no)?** With "yes", the
-lead applies `A.patch`. With "no", the two routes must agree first (a stock
-change of the playback route; it needs its own ruling).
-
-Section 8 of the hand-over says to stop the run for a missing ruling. The
-lead parked item A and continued, because the operator asked for the most
-work possible without supervision and no other item needs this ruling.
+- Item A: commit. The operator accepts the route difference of the scrub
+  stock and the scrub pause (`A_REPORT.md`).
+- P2: commit. The operator accepts the moved report numbers (`P_REPORT.md`).
+- T, R1, R2, R3, the 16 M cell ceiling, W3, W6 and W7 are approved, "as long
+  as it is architected well".
 
 ## Steps
 
@@ -46,6 +29,7 @@ work possible without supervision and no other item needs this ruling.
 | W2.2 | done | `554fce95c` | no change (`simulate_s` 31.8) | peak RSS 1.519 GB to 1.34 GB; 29 B to 17 B per dexel cell | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | reference test: 204 000 steps against the old storage, 6 injections red |
 | P2 | patch file `P2.patch`, not committed (OR5) | none | simulate 30.5 s to 14.9 s + 5.7 s of carves; wall 1:19 to 1:12.7 | 1.34 GB to 1.30 GB | NOT identical: 3 header run comments in the G-code, 16 summary values (4 time-weighted numbers), the cut trace | operator decision: accept the moved numbers or not; see `P_REPORT.md` |
 | Core full gate (OR3) | NOT RUN: the disk stop fired | none | | | | The build of all core test binaries with the heavy features wrote 39 GiB in 3 minutes and took the disk from 49 GB to 9.5 GB free before a test ran. The lead stopped it and deleted only the files that this build wrote (49 GB free again). `cargo sweep --time 2` finds nothing to clean. The gate needs about 60 GB free, or a ruling to prune `target/debug/deps` (145 GB). The evidence in its place: for each item the 6.1 nets, G-OPGOLDEN and FM1 against HEAD, core `--lib` (the same 8 red), viz `--lib`, mcp, the full lint, and the benchmark identity. |
+| A | done | `d4ded85ef` | `simulate_s` 30.5 to 21.5; wall 1:20 to 1:10.4 | peak RSS 1.34 GB to 1.21 GB; budget 634 to 502 B per cell (E = 9, G = 1) | IDENTICAL, four runs; G-OPGOLDEN and FM1 as at HEAD | a backward scrub maps one grid on the UI thread (0.3 to 0.5 s at 16 M cells) |
 
 ## Operator rulings (2026-12-09, evening)
 
