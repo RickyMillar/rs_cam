@@ -893,7 +893,7 @@ fn bench_sim_e2e_small(c: &mut Criterion) {
             |b| {
                 b.iter(|| {
                     let sim = session
-                        .run_simulation(&opts, &cancel)
+                        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
                         .expect("simulation completes");
                     black_box(sim.total_moves)
                 })
@@ -983,7 +983,6 @@ fn ladder_request(
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -1020,6 +1019,7 @@ fn bench_sim_fixpoint_ladder(c: &mut Criterion) {
                 for request in &rounds {
                     let result = run_simulation_memoized(
                         request,
+                        rs_cam_core::budget::estimate::Admission::unbudgeted(),
                         &cancel,
                         |_p| {},
                         Some(SimMemo {

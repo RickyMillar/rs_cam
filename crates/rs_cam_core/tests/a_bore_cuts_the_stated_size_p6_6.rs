@@ -156,6 +156,7 @@ fn simulate(s: &mut ProjectSession) -> Arc<TriDexelStock> {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .unwrap();
     s.simulation_result()

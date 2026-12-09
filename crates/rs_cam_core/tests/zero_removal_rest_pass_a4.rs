@@ -207,6 +207,7 @@ fn run(finish_stepover: f64) -> RestArmResult {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation of the finish pass");
     generate(&mut session, 1);

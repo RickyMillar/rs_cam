@@ -80,7 +80,11 @@ fn the_summary_prints_the_limit_rows_p29_10() {
             .generate_toolpath(index, &cancel)
             .expect("the op generates");
         session
-            .run_simulation(&options, &cancel)
+            .run_simulation(
+                &options,
+                &cancel,
+                &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+            )
             .expect("the session simulates");
     }
     let trace = session

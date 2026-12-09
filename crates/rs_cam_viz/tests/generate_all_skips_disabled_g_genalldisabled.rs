@@ -44,6 +44,9 @@ struct RecordingBackend {
 }
 
 impl ComputeBackend for RecordingBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, request: ComputeRequest) -> ToolpathSubmitOutcome {
         self.submitted
             .lock()

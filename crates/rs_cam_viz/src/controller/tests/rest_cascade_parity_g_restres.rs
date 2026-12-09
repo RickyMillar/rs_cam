@@ -36,6 +36,9 @@ struct InlineBackend {
 }
 
 impl ComputeBackend for InlineBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, request: ComputeRequest) -> ToolpathSubmitOutcome {
         let outcome = crate::compute::worker::execute::run_compute_inline(&request);
         self.drained.push(ComputeMessage::Toolpath(Box::new(
@@ -67,6 +70,7 @@ impl ComputeBackend for InlineBackend {
         let cancel = AtomicBool::new(false);
         let result = rs_cam_core::compute::plan_carve::carve_prior_stock(
             &request.core,
+            rs_cam_core::budget::estimate::Admission::unbudgeted(),
             request.upto,
             &mut self.plan_cache,
             &cancel,

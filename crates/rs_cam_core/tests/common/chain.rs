@@ -90,8 +90,12 @@ pub fn run_fixpoint_ladder(label: &str, s: &mut ProjectSession) {
             ladder_rounds <= enabled.len() + 2,
             "[{label}] ladder failed to converge; still pending: {pending:?}"
         );
-        s.run_simulation(&SimulationOptions::default(), &cancel)
-            .expect("ladder simulation");
+        s.run_simulation(
+            &SimulationOptions::default(),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
+        .expect("ladder simulation");
         let before = pending.len();
         pending.retain(|&i| s.generate_toolpath(i, &cancel).is_err());
         assert!(
@@ -107,8 +111,12 @@ pub fn run_fixpoint_ladder(label: &str, s: &mut ProjectSession) {
         modulation_feed_scale: 1.0,
         ..Default::default()
     };
-    s.run_simulation(&final_opts, &cancel)
-        .expect("final simulation");
+    s.run_simulation(
+        &final_opts,
+        &cancel,
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+    )
+    .expect("final simulation");
 }
 
 /// Re-simulate at measurement resolution (0.25 mm — the default 0.5 mm
@@ -128,6 +136,6 @@ pub fn run_measurement_sim(s: &mut ProjectSession) {
         resolution: rs_cam_core::session::SimulationResolution::Fixed(0.25),
         ..Default::default()
     };
-    s.run_simulation(&opts, &cancel)
+    s.run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("hi-res measurement simulation");
 }

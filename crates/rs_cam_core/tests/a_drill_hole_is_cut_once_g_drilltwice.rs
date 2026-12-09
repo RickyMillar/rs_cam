@@ -313,8 +313,12 @@ fn a_drill_hole_is_cut_once_after_a_simulation() {
     let mut s = session(live_dressups);
     let _ = generate(&mut s);
     let cancel = AtomicBool::new(false);
-    s.run_simulation(&SimulationOptions::default(), &cancel)
-        .expect("simulation");
+    s.run_simulation(
+        &SimulationOptions::default(),
+        &cancel,
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+    )
+    .expect("simulation");
     let tp = generate(&mut s);
     assert_each_hole_cut_once(&tp, "live dressups after a simulation");
 }

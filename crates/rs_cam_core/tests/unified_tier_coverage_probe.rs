@@ -96,6 +96,7 @@ fn unified_tier_coverage_probe() {
                             cache: &mut cache,
                             store: true,
                         }),
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
                     )
                     .unwrap();
             }
@@ -118,6 +119,7 @@ fn unified_tier_coverage_probe() {
                 cache: &mut cache,
                 store: false,
             }),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .unwrap();
     drop(cache);

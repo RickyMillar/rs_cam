@@ -232,7 +232,11 @@ fn run_session(attach_kinematics: bool, modulate: bool) -> ProjectSession {
         .generate_toolpath(0, &cancel)
         .expect("generate pocket toolpath");
     session
-        .run_simulation(&opts(modulate), &cancel)
+        .run_simulation(
+            &opts(modulate),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
     session
 }
@@ -664,7 +668,11 @@ fn modulation_caps_cutting_chipload_at_the_point() {
         .map(|mv| mv.move_type.feed_rate())
         .collect();
     session_on
-        .run_simulation(&opts(true), &cancel)
+        .run_simulation(
+            &opts(true),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
     let trace_on = session_on
         .simulation_result()
@@ -871,7 +879,11 @@ fn modulated_path_never_emits_below_min_chipload() {
         .map(|mv| mv.move_type.feed_rate())
         .collect();
     session
-        .run_simulation(&opts(true), &cancel)
+        .run_simulation(
+            &opts(true),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
 
     let trace = session

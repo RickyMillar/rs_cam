@@ -132,7 +132,7 @@ fn drill_session_produces_drill_summary_with_pecks() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");
@@ -245,7 +245,7 @@ fn drill_session_oversize_peck_trips_peck_adequacy_gate() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let trace = session

@@ -205,10 +205,14 @@ fn run(group: SimGroupEntry) -> SimulationResult {
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     };
     let cancel = AtomicBool::new(false);
-    run_simulation(&request, &cancel).expect("simulation completes")
+    run_simulation(
+        &request,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &cancel,
+    )
+    .expect("simulation completes")
 }
 
 /// Material volume still standing in the stock's **closed solid** — the Z

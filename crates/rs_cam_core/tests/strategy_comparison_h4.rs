@@ -73,8 +73,8 @@
 //!    the column population common to **all three arms** — never on an
 //!    arm's own population (`classification_columns_ab_m3.rs`'s rule,
 //!    extended from two arms to three). Indexed by `(row, col)`, never XY
-//!    (`MEMORY.md`, P2.g Task 1). `!sim.resolution_clamped` is asserted for
-//!    every arm.
+//!    (`MEMORY.md`, P2.g Task 1). Every arm asserts that its grid ran at
+//!    the requested cell (`column_grid_cell_mm`).
 //! 2. **Honest swept-footprint mm²/s** (`measurement::swept_footprint_area`
 //!    / `swept_footprint_mm2_per_s`), radius = the cutter's
 //!    `envelope_radius_mm()` (NOT the tip/cusp radius — the module doc is
@@ -685,7 +685,8 @@ struct ArmResult {
     label: String,
     columns: Vec<ColumnDeviation>,
     collisions: usize,
-    resolution_clamped: bool,
+    /// True when the grid ran at a cell other than the requested one.
+    cell_moved: bool,
     ops: Vec<OpReport>,
     /// Whole-arm footprint (mm²). For the cascade arm this is `op0 + op1`
     /// and is an UPPER BOUND — see `whole_arm_footprint_is_upper_bound`.
@@ -729,11 +730,11 @@ fn run_single_op_arm(
         ..Default::default()
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .unwrap_or_else(|e| panic!("{label}: measurement simulation failed: {e:?}"));
 
     let sim = session.simulation_result().expect("simulation result");
-    let resolution_clamped = sim.resolution_clamped;
+    let cell_moved = sim.column_grid_cell_mm.to_bits() != sim_mm.to_bits();
     let collisions = sim.rapid_collisions.len();
     let columns = sim
         .column_deviations
@@ -751,7 +752,7 @@ fn run_single_op_arm(
         label: label.to_owned(),
         columns,
         collisions,
-        resolution_clamped,
+        cell_moved,
         whole_arm_footprint_mm2: op_report.footprint_mm2,
         whole_arm_time_s: runtime_s,
         whole_arm_mm2_per_s: op_report.mm2_per_s,
@@ -822,7 +823,7 @@ fn run_cascade_arm(
         .unwrap_or_else(|e| panic!("{label}: op0 generation failed: {e:?}"));
     let gen0_s = t0.elapsed().as_secs_f64();
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .unwrap_or_else(|e| panic!("{label}: op0 simulation failed: {e:?}"));
 
     // At this point only op0 has a result, so this diagnostics snapshot's
@@ -846,7 +847,7 @@ fn run_cascade_arm(
         .unwrap_or_else(|e| panic!("{label}: op1 generation failed: {e:?}"));
     let gen1_s = t1.elapsed().as_secs_f64();
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .unwrap_or_else(|e| panic!("{label}: final simulation failed: {e:?}"));
 
     let whole_arm_time_s = session
@@ -888,7 +889,7 @@ fn run_cascade_arm(
     let sim = session
         .simulation_result()
         .expect("final simulation result");
-    let resolution_clamped = sim.resolution_clamped;
+    let cell_moved = sim.column_grid_cell_mm.to_bits() != sim_mm.to_bits();
     let collisions = sim.rapid_collisions.len();
     let columns = sim
         .column_deviations
@@ -914,7 +915,7 @@ fn run_cascade_arm(
         label: label.to_owned(),
         columns,
         collisions,
-        resolution_clamped,
+        cell_moved,
         whole_arm_footprint_mm2,
         whole_arm_time_s,
         whole_arm_mm2_per_s,
@@ -1044,13 +1045,13 @@ fn report_arm(arm: &ArmResult, columns_on_common: Columns) {
     };
     eprintln!(
         "  WHOLE ARM: footprint {:.1} mm²{bound_note} | time {:.1}s | {:.4} mm²/s | trips {:?} | \
-         rapid collisions {} | resolution_clamped {}",
+         rapid collisions {} | cell_moved {}",
         arm.whole_arm_footprint_mm2,
         arm.whole_arm_time_s,
         arm.whole_arm_mm2_per_s,
         arm.whole_trips_total,
         arm.collisions,
-        arm.resolution_clamped,
+        arm.cell_moved,
     );
     eprintln!(
         "  COLUMNS (common population) n={} p50 {:.1}µm p90 {:.1}µm max {:.1}µm | on-size ±10µm \
@@ -1247,8 +1248,8 @@ fn adjudicate(fixture_label: &str, run: &FixtureRun, min_mix_combos: usize) {
             arm.label, arm.collisions, MAX_RAPID_COLLISIONS_PER_ARM,
         );
         assert!(
-            !arm.resolution_clamped,
-            "{fixture_label}: arm {} — the measurement grid was resolution-clamped, so its \
+            !arm.cell_moved,
+            "{fixture_label}: arm {} — the measurement grid ran at another cell, so its \
              column population is not at the requested resolution and the cross-arm comparison \
              is unsound",
             arm.label,
@@ -1664,6 +1665,7 @@ fn run_probe_arm(label: &str, op: OperationConfig, sim_mm: f64) -> ProbeArm {
                 ..Default::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .unwrap_or_else(|e| panic!("{label}: measurement simulation failed: {e:?}"));
     let columns = session

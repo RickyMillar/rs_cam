@@ -341,7 +341,11 @@ fn run(kinematics: Option<MachineKinematics>, modulate: bool) -> ProjectSession 
         .generate_toolpath(1, &cancel)
         .expect("generate drill toolpath");
     session
-        .run_simulation(&opts(modulate), &cancel)
+        .run_simulation(
+            &opts(modulate),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
     session
 }

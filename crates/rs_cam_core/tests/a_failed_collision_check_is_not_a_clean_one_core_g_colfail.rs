@@ -338,7 +338,11 @@ fn the_triage_reports_a_failed_check_as_a_safety_finding_g_colfail() {
     let mut session = two_toolpaths_one_model();
     let cancel = AtomicBool::new(false);
     session
-        .run_simulation(&rs_cam_core::session::SimulationOptions::default(), &cancel)
+        .run_simulation(
+            &rs_cam_core::session::SimulationOptions::default(),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
 
     let cancelled = AtomicBool::new(true);

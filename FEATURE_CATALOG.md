@@ -297,6 +297,29 @@ values and the remedies, before the system kills the process. The flag
 overrides `[memory] limit` in the settings file. With neither, the limit is
 half of the system RAM.
 
+Before the walk generates, the `project` command takes the memory preflight
+of the GUI (sim perf item C, 2026-12-10): one core decision
+(`budget::estimate::admit`) on the plan need (`plan_simulation_need`) and the
+room of the process (the limit, the idle size of the process before the
+project loads, the system memory). A plan that no display stride makes fit
+stops with the core sentence "Generate All refused before it started: ...",
+and no G-code is written. The closing simulation runs at the display stride
+of its admission; above stride 1 `summary.json` carries `display_degrade`
+(`{stride, message}`, the shape of the MCP reply key) and `--summary` prints
+the message. At stride 1 the key is absent.
+
+The simulation grid has no cell cap (sim perf item A, 2026-12-10, operator
+ruling O1): every surface simulates at the cell the project asks for, or the
+preflight refuses with the finest cell that fits. Before, a grid over 16 M
+cells was coarsened with only a log line, and the GUI showed "Grid too large
+— resolution will be coarsened" and the toast "Sim resolution was coarsened
+to fit grid limits"; the label and the toast are gone, and every report
+states the one cell that every grid of the run uses (W3). With `--memory-limit
+unlimited` (or `[memory] limit = "unlimited"`), a run whose need passes the
+memory of the computer is refused (ruling O2). The display stride also rises
+when a display mesh vertex id would pass `u32`, which needs a grid of about
+700 M cells.
+
 The MCP `generation_status` reply carries the GUI's budget as `budget`:
 `limit_bytes` (null for no limit), `source` (`default half of RAM`,
 `settings file` or `unlimited`), `reserved_bytes` and `process_rss_bytes`.

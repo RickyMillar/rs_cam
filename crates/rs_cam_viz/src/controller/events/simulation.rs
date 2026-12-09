@@ -418,7 +418,6 @@ impl<B: ComputeBackend> AppController<B> {
                 .rapid_feed_mm_min(machine),
             model_mesh,
             kinematics,
-            display_stride: 1,
         }
     }
 
@@ -440,36 +439,36 @@ impl<B: ComputeBackend> AppController<B> {
     ) -> bool {
         let _ = all_tools_flat;
 
-        let mut core = self.core_simulation_request(groups, stock_bbox);
+        let core = self.core_simulation_request(groups, stock_bbox);
 
         // Memory programme wave 3, the preflight: refuse a run that even an
         // otherwise idle process cannot hold, BEFORE anything is released
         // or allocated. The view of the previous run stays, and the grid is
         // never coarsened in silence: the message names the cell that fits.
         // The default limit is half of the RAM (operator ruling
-        // 2026-10-02); File > Preferences sets it. With no limit nothing is
-        // counted and nothing changes.
+        // 2026-10-02); File > Preferences sets it.
         //
         // Sim perf item D (operator ruling OR6): before a refusal, a larger
-        // display stride is tried. When one fits, the request takes it; the
-        // result states it (`display_degrade`), and the timeline banner and
-        // the MCP reply show it. The grid, the stock, the cut trace and the
-        // rest stock do not read the stride. A run that fits at stride 1
-        // keeps stride 1.
-        if self.compute.memory_budget().is_limited() {
-            let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core);
-            match self.compute.preflight_display_stride(&need) {
-                Ok(stride) => core.display_stride = stride,
+        // display stride is tried. When one fits, the admission takes it;
+        // the result states it (`display_degrade`), and the timeline banner
+        // and the MCP reply show it. The grid, the stock, the cut trace and
+        // the rest stock do not read the stride. A run that fits at stride
+        // 1 keeps stride 1.
+        //
+        // Sim perf item C: the decision is the one core preflight, `admit`,
+        // over the room of the backend. It runs with no limit too, so every
+        // run holds an `Admission`.
+        let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core);
+        let admission =
+            match rs_cam_core::budget::estimate::admit(&self.compute.memory_room(), &need) {
+                Ok(admission) => admission,
                 Err(refusal) => {
-                    let message = crate::compute::ComputeError::preflight_refusal_message(
-                        "Simulation",
-                        &refusal,
-                    );
+                    let message =
+                        refusal.describe(rs_cam_core::budget::estimate::PreflightJob::Simulation);
                     self.report_simulation_over_budget(message);
                     return true;
                 }
-            }
-        }
+            };
 
         // M1 (memory programme 2026-10-01): release the view artifacts of
         // the previous run BEFORE the new run starts, so the old and the new
@@ -503,6 +502,7 @@ impl<B: ComputeBackend> AppController<B> {
             artifacts: crate::compute::ArtifactPolicy::from_settings(
                 &self.state.app_settings.diagnostics,
             ),
+            admission,
         });
         true
     }
@@ -574,17 +574,23 @@ impl<B: ComputeBackend> AppController<B> {
             return false;
         };
         let core = self.core_simulation_request(groups, stock_bbox);
-        if self.compute.memory_budget().is_limited() {
-            let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core);
-            if let Err(refusal) = self.compute.preflight_display_stride(&need) {
-                let message =
-                    crate::compute::ComputeError::preflight_refusal_message("Plan carve", &refusal);
-                self.plan_carve_failed(message);
-                return true;
-            }
-        }
+        let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core);
+        let admission =
+            match rs_cam_core::budget::estimate::admit(&self.compute.memory_room(), &need) {
+                Ok(admission) => admission,
+                Err(refusal) => {
+                    let message =
+                        refusal.describe(rs_cam_core::budget::estimate::PreflightJob::PlanCarve);
+                    self.plan_carve_failed(message);
+                    return true;
+                }
+            };
         self.compute
-            .submit_plan_carve(crate::compute::PlanCarveRequest { core, upto });
+            .submit_plan_carve(crate::compute::PlanCarveRequest {
+                core,
+                upto,
+                admission,
+            });
         true
     }
 
@@ -846,6 +852,9 @@ mod release_for_new_run_m1 {
     }
 
     impl ComputeBackend for QueueBackend {
+        fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+            rs_cam_core::budget::MemoryRoom::UNLIMITED
+        }
         fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
             ToolpathSubmitOutcome::Queued
         }
@@ -900,7 +909,6 @@ mod release_for_new_run_m1 {
             rapid_collision_move_indices: Vec::new(),
             cut_trace: None,
             column_grid_cell_mm: 1.0,
-            resolution_clamped: false,
             prior_stocks: prior_stocks.clone(),
             prior_stock_sources: HashMap::new(),
             display_degrade: None,

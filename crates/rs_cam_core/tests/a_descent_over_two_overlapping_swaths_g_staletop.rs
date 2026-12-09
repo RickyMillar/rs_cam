@@ -271,7 +271,7 @@ fn probe_cell(session: &mut ProjectSession, index: usize, dpp: f64, stepover: f6
     );
     let opts = probe_sim_options(session);
     let _ = session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("the project simulates");
 
     let tc = session.toolpath_configs()[index].clone();
@@ -735,7 +735,7 @@ fn regen_with_the_simulation_standing(session: &mut ProjectSession, index: usize
     }
     let opts = probe_sim_options(session);
     let _ = session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("the project simulates");
     let tc = session.toolpath_configs()[index].clone();
     let sim = session.simulation_result().expect("the sim result");

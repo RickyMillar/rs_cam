@@ -215,7 +215,11 @@ fn issue_channel_census_synthetic_2d() {
         ))
         .expect("a positive cell");
     session
-        .run_simulation(&sim_options(0.5), &cancel)
+        .run_simulation(
+            &sim_options(0.5),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");
@@ -371,7 +375,11 @@ fn engagement_is_unmeasurable_below_the_fresh_material_floor() {
         ))
         .expect("a positive cell");
     session
-        .run_simulation(&sim_options(0.5), &cancel)
+        .run_simulation(
+            &sim_options(0.5),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");
@@ -533,7 +541,11 @@ fn rivers_b4_probe_project_curve_on_remaining_stock() {
         ))
         .expect("a positive cell");
     session
-        .run_simulation(&sim_options(0.5), &cancel)
+        .run_simulation(
+            &sim_options(0.5),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
     // FromRemainingStock ops need the simulated upstream stock, so
     // regenerate after the first sim and re-simulate.
@@ -547,7 +559,11 @@ fn rivers_b4_probe_project_curve_on_remaining_stock() {
         ))
         .expect("a positive cell");
     session
-        .run_simulation(&sim_options(0.5), &cancel)
+        .run_simulation(
+            &sim_options(0.5),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("second simulation completes");
 
     let commanded_depth_mm = session

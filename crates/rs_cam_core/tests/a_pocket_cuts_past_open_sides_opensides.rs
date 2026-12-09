@@ -246,6 +246,7 @@ fn pocket_then_rest_chamfer_leaves_no_fin_opensides() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the simulation completes");
     // The display mesh of the simulation is stock-relative.

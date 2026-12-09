@@ -38,6 +38,9 @@ use rs_cam_viz::controller::AppController;
 struct IdleBackend;
 
 impl ComputeBackend for IdleBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
         ToolpathSubmitOutcome::Queued
     }

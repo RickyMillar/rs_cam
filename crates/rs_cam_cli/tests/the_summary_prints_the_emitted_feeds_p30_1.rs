@@ -59,7 +59,13 @@ fn the_summary_prints_the_emitted_feeds_p30_1() {
         match step {
             Step::Simulate { upto, .. } => {
                 let _ = session
-                    .carve_plan_stock(upto, &options, &cancel, &mut plan_cache)
+                    .carve_plan_stock(
+                        upto,
+                        &options,
+                        &cancel,
+                        &mut plan_cache,
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                    )
                     .expect("the plan step carves");
             }
             Step::Generate { index, .. } => {
@@ -70,7 +76,11 @@ fn the_summary_prints_the_emitted_feeds_p30_1() {
         }
     }
     session
-        .run_simulation(&options, &cancel)
+        .run_simulation(
+            &options,
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the session simulates");
     let mut modulated = 0;
     for entry in per_toolpath {

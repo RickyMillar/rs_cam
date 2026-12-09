@@ -151,7 +151,7 @@ fn run_back_rough(modulate: bool) -> f64 {
             .expect("generate Back Rough");
     }
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulate Back Rough");
 
     session

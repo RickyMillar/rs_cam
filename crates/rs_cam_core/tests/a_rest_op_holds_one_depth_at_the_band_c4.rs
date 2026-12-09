@@ -130,6 +130,7 @@ fn simulate(session: &mut ProjectSession) {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulate");
 }

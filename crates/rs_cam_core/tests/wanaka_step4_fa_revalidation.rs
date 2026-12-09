@@ -64,7 +64,9 @@ fn wanaka_step4_back_rough_engagement_in_plausible_range() {
             rs_cam_core::dressup::feed_modulation::ModulationStrategy::ConstrainedMax,
         modulation_feed_scale: 1.0,
     };
-    let result = session.run_simulation(&opts, &cancel).expect("sim");
+    let result = session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("sim");
     let cut_trace = result.cut_trace.as_ref().expect("cut trace");
     let back_rough_samples: Vec<_> = cut_trace
         .samples
@@ -144,7 +146,9 @@ fn wanaka_step4_pin_drill_unaffected() {
 
     let pin_drill_id = session.list_toolpaths()[0].id;
     let opts = SimulationOptions::default();
-    let result = session.run_simulation(&opts, &cancel).expect("sim");
+    let result = session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("sim");
     let cut_trace = result.cut_trace.as_ref().expect("cut trace");
     let summary = cut_trace
         .drill_summaries

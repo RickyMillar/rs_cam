@@ -193,7 +193,7 @@ fn run_as013_simulation() -> ProjectSession {
     };
     let cancel2 = AtomicBool::new(false);
     session
-        .run_simulation(&opts, &cancel2)
+        .run_simulation(&opts, &cancel2, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     session

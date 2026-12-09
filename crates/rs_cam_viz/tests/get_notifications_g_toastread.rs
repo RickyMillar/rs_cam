@@ -136,6 +136,9 @@ fn the_description_states_read_only_and_what_age_means() {
 struct SilentBackend;
 
 impl ComputeBackend for SilentBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
         ToolpathSubmitOutcome::Queued
     }

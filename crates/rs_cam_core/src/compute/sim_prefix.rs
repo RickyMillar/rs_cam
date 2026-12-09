@@ -45,7 +45,7 @@
 //! |---|---|
 //! | stock bbox, `stock_top_z`, resolution | `f64::to_bits`, in the global scalar |
 //! | `spindle_rpm`, `rapid_feed_mm_min` | global scalar |
-//! | `display_stride` (the snapshot holds meshes built at it) | global scalar |
+//! | the admitted display stride (`Admission`; the snapshot holds meshes built at it) | global scalar |
 //! | reference model mesh | content: counts and an FNV-1a digest of the vertex bits, the triangle indices, the face count and the `bbox` bits, with a `Weak` identity fast path (P1, `MeshKey`; it drives both deviation passes) |
 //! | group order + count | position in the key vector |
 //! | per-group `local_stock_bbox`, `local_to_global`, `direction` | group scalar, floats by bits |
@@ -889,14 +889,16 @@ struct GlobalKey {
 }
 
 impl GlobalKey {
-    fn of(request: &SimulationRequest) -> Self {
+    fn of(request: &SimulationRequest, display_stride: u32) -> Self {
         // CMP-22, as above. The two `_`-bound fields are the module doc's two
         // recorded exclusions: `model_mesh` is keyed by content in
         // `SimPrefixSnapshot::model_mesh` (P1, `MeshKey`), and `kinematics` is consumed only AFTER the
         // memoized loop, by `apply_kinematics_cycle_time`. `groups` keys by
-        // count here and by position in the key vector. `display_stride` is in
+        // count here and by position in the key vector. The display stride is in
         // the key: a snapshot holds `composite_mesh` and checkpoints built at
         // that stride, so a resume at another stride would show the wrong mesh.
+        // Sim perf item C: the stride is the admitted one (`Admission`), not a
+        // request field.
         let SimulationRequest {
             groups,
             stock_bbox,
@@ -904,7 +906,6 @@ impl GlobalKey {
             resolution,
             spindle_rpm,
             rapid_feed_mm_min,
-            display_stride,
             model_mesh: _,
             kinematics: _,
         } = request;
@@ -921,7 +922,7 @@ impl GlobalKey {
             resolution_bits: resolution.to_bits(),
             rapid_feed_bits: rapid_feed_mm_min.to_bits(),
             spindle_rpm: *spindle_rpm,
-            display_stride: *display_stride,
+            display_stride,
             group_count: groups.len(),
         }
     }
@@ -1147,7 +1148,11 @@ impl SimPrefixCache {
     ///
     /// The snapshot is removed either way: a miss means it is stale, and
     /// holding a stale snapshot only costs memory.
-    pub(crate) fn take_match(&mut self, request: &SimulationRequest) -> Option<ResumedPrefix> {
+    pub(crate) fn take_match(
+        &mut self,
+        request: &SimulationRequest,
+        display_stride: u32,
+    ) -> Option<ResumedPrefix> {
         self.stats.lookups += 1;
         self.request_mesh = None;
         let Some(snapshot) = self.snapshot.take() else {
@@ -1160,7 +1165,7 @@ impl SimPrefixCache {
         };
         self.stats.held_bytes = 0;
 
-        let request_global = GlobalKey::of(request);
+        let request_global = GlobalKey::of(request, display_stride);
         if let Some(field) = snapshot.global_key.first_difference(&request_global) {
             tracing::debug!(
                 target: "rs_cam_core::sim_prefix",
@@ -1291,6 +1296,7 @@ impl SimPrefixCache {
     pub(crate) fn store(
         &mut self,
         request: &SimulationRequest,
+        display_stride: u32,
         resume_group: usize,
         resume_entry: usize,
         state: PrefixState,
@@ -1338,7 +1344,7 @@ impl SimPrefixCache {
             "sim prefix snapshot stored"
         );
         self.snapshot = Some(SimPrefixSnapshot {
-            global_key: GlobalKey::of(request),
+            global_key: GlobalKey::of(request, display_stride),
             model_mesh,
             groups,
             resume_group,
@@ -1404,8 +1410,8 @@ mod tests {
             mesh_drill_ops: Vec::new(),
             mesh_frame: None,
             mesh_stock_min: bbox.min,
-            display_stride: 1,
             stock_local_to_global: None,
+            display_stride: 1,
         })];
         // One pointer, not one grid.
         assert!(with_cp.estimated_bytes() - bare < 64);
@@ -1553,12 +1559,11 @@ mod tests {
             rapid_feed_mm_min: 5000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         };
 
         // No snapshot held: the lookup counts and misses.
         let mut cache = SimPrefixCache::new();
-        assert!(cache.take_match(&request(Vec::new())).is_none());
+        assert!(cache.take_match(&request(Vec::new()), 1).is_none());
         assert_eq!(cache.stats().lookups, 1);
         assert_eq!(cache.stats().hits, 0);
 
@@ -1618,16 +1623,16 @@ mod tests {
         );
 
         // The global key names the first field that differs.
-        let stored = GlobalKey::of(&request(vec![group(Vec::new())]));
+        let stored = GlobalKey::of(&request(vec![group(Vec::new())]), 1);
         assert_eq!(stored.first_difference(&stored), None);
         let mut finer = request(vec![group(Vec::new())]);
         finer.resolution = 0.25;
         assert_eq!(
-            stored.first_difference(&GlobalKey::of(&finer)),
+            stored.first_difference(&GlobalKey::of(&finer, 1)),
             Some("resolution")
         );
         assert_eq!(
-            stored.first_difference(&GlobalKey::of(&request(Vec::new()))),
+            stored.first_difference(&GlobalKey::of(&request(Vec::new()), 1)),
             Some("group_count")
         );
     }

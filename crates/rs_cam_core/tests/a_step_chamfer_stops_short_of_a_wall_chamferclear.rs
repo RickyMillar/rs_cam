@@ -387,6 +387,7 @@ fn a_rest_chamfer_after_pocket_and_waterline_chamferclear() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the simulation completes");
 

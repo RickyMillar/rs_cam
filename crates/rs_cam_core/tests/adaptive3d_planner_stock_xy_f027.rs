@@ -232,7 +232,7 @@ fn as013_terrain_model_edge_axial_within_commanded_dpp_f027() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");
@@ -382,7 +382,7 @@ fn as013_terrain_model_edge_band_outlier_count_bounded_f027() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");

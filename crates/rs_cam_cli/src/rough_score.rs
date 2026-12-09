@@ -718,6 +718,7 @@ mod tests {
                     modulation_feed_scale: 1.0,
                 },
                 &cancel,
+                &rs_cam_core::budget::MemoryRoom::UNLIMITED,
             )
             .expect("simulate");
         let gui_diag = gui.diagnostics().per_toolpath[0].clone();

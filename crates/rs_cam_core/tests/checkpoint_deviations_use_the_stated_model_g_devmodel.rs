@@ -195,7 +195,6 @@ fn build(parts: &Parts, bottom_entries: usize) -> SimulationRequest {
         rapid_feed_mm_min: 5_000.0,
         model_mesh: Some(Arc::clone(&parts.relative_model)),
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -218,7 +217,12 @@ fn columns_bits(columns: &[ColumnDeviation]) -> Vec<(usize, usize, u64, u64, u32
 #[test]
 fn checkpoint_deviations_match_the_completed_group_under_nonzero_origin_and_flip() {
     let (request, world_model) = request(2);
-    let result = run_simulation(&request, &AtomicBool::new(false)).expect("simulation");
+    let result = run_simulation(
+        &request,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .expect("simulation");
     let ordinary: Vec<_> = result
         .column_deviations
         .as_ref()
@@ -248,7 +252,12 @@ fn checkpoint_deviations_match_the_completed_group_under_nonzero_origin_and_flip
 #[test]
 fn checkpoint_deviations_match_the_completed_identity_group_under_nonzero_origin() {
     let (request, world_model) = request_with_model(2, MODEL_NEAR_TOP);
-    let result = run_simulation(&request, &AtomicBool::new(false)).expect("simulation");
+    let result = run_simulation(
+        &request,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .expect("simulation");
     let ordinary: Vec<_> = result
         .column_deviations
         .as_ref()
@@ -296,6 +305,7 @@ fn memo_replay_preserves_target_checkpoint_group_ordinal() {
 
     run_simulation_memoized(
         &warm,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &cancel,
         |_| {},
         Some(SimMemo {
@@ -306,6 +316,7 @@ fn memo_replay_preserves_target_checkpoint_group_ordinal() {
     .expect("warm simulation");
     let resumed = run_simulation_memoized(
         &resumed_request,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &cancel,
         |_| {},
         Some(SimMemo {

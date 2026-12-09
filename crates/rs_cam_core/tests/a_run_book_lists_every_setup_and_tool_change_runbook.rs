@@ -152,7 +152,11 @@ fn generate_and_simulate(session: &mut ProjectSession) {
             .unwrap_or_else(|e| panic!("generate {i}: {e}"));
     }
     session
-        .run_simulation(&SimulationOptions::default(), &cancel)
+        .run_simulation(
+            &SimulationOptions::default(),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulate");
 }
 
@@ -312,7 +316,9 @@ fn write_the_run_book_of_a_project_file() {
     for step in &steps {
         match *step {
             rs_cam_core::session::generation_plan::Step::Simulate { .. } => {
-                session.run_simulation(&opts, &cancel).expect("simulate");
+                session
+                    .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+                    .expect("simulate");
             }
             rs_cam_core::session::generation_plan::Step::Generate { index, .. } => {
                 if let Err(e) = session.generate_toolpath(index, &cancel) {
@@ -321,7 +327,9 @@ fn write_the_run_book_of_a_project_file() {
             }
         }
     }
-    session.run_simulation(&opts, &cancel).expect("simulate");
+    session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("simulate");
     let trace = session
         .simulation_result()
         .and_then(|s| s.cut_trace.clone());

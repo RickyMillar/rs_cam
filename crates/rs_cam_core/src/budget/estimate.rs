@@ -42,7 +42,7 @@
 use std::mem::size_of;
 
 use super::MemoryBudget;
-use super::grid::{effective_cell, effective_grid_cells, floor_cell, grid_cells};
+use super::grid::{floor_cell, grid_cells};
 use crate::compute::simulate::SimulationRequest;
 use crate::geo::BoundingBox3;
 use crate::stock::dexel::DexelGrid;
@@ -65,6 +65,16 @@ pub fn dexel_cell_bytes() -> u64 {
     bytes(DexelGrid::column_bytes())
 }
 
+/// Vertices per grid corner of a display mesh: the top and the bottom
+/// surface (`stock/dexel_mesh_mc.rs`, `emit_envelope`, `top_idx` and
+/// `bot_idx`). [`mesh_cell_bytes`] and [`index_stride_floor`] read it.
+pub const VERTICES_PER_CORNER: usize = 2;
+
+/// Indices per grid cell of a display mesh, from
+/// `Vec::with_capacity(cells * 12)` in `stock/dexel_mesh_mc.rs`
+/// (`emit_envelope`).
+pub const INDICES_PER_CELL: usize = 12;
+
 /// Bytes of the display mesh per grid column.
 ///
 /// `stock/dexel_mesh_mc.rs` (`z_grid_marching_cubes`, the capacity block
@@ -85,12 +95,8 @@ pub fn dexel_cell_bytes() -> u64 {
 /// reservation, so the term is an upper bound on a held mesh.
 #[must_use]
 pub fn mesh_cell_bytes() -> u64 {
-    /// Vertices per corner: the top and the bottom surface.
-    const VERTICES_PER_CORNER: usize = 2;
     /// Components per vertex position and per vertex colour.
     const COMPONENTS: usize = 3;
-    /// Indices per cell, from `Vec::with_capacity(cells * 12)`.
-    const INDICES_PER_CELL: usize = 12;
     let positions = VERTICES_PER_CORNER * COMPONENTS * size_of::<f32>();
     let colours = VERTICES_PER_CORNER * COMPONENTS * size_of::<f32>();
     let slots = VERTICES_PER_CORNER * size_of::<crate::stock::material_slot::MaterialSlot>();
@@ -288,8 +294,8 @@ pub fn display_mesh_blocks(rows: u64, cols: u64, stride: u32) -> u64 {
 
 /// The bytes one kept simulation result holds (the plan's R), total.
 ///
-/// `cells` is the columns of ONE grid; use
-/// [`super::grid::effective_grid_cells`] for the cell the grid really uses.
+/// `cells` is the columns of ONE grid ([`super::grid::grid_cells`]; the
+/// simulation grid has no cap, sim perf item A).
 #[must_use]
 pub fn estimate_simulation_bytes(
     cells: u64,
@@ -331,8 +337,8 @@ pub enum CellFit {
 /// The grid column count falls as the cell grows, so a bisection between a
 /// cell that does not fit and one that does finds the boundary. The loop
 /// stops when the midpoint is no longer strictly between the two ends, that
-/// is at `f64` precision. The answer ignores the dexel ceiling clamp; the
-/// caller compares it with [`super::grid::effective_cell`].
+/// is at `f64` precision. The simulation grid has no cap (sim perf item
+/// A), so the grid at the answer is the grid the run builds.
 #[must_use]
 pub fn largest_cell_that_fits(
     budget: &MemoryBudget,
@@ -451,7 +457,9 @@ impl SimulationNeed {
     ///   Every simulation keeps its trace, so the trace is always counted.
     /// - footprint: the grid with the most columns among the request's
     ///   `stock_bbox` and each group's `local_stock_bbox`. The model R uses
-    ///   ONE cell count for every grid; this takes the largest.
+    ///   ONE cell count for every grid; this takes the largest. The grid has
+    ///   no cap, so the count is the count `DexelGrid::from_bounds`
+    ///   allocates (sim perf item A).
     #[must_use]
     pub fn of_request(request: &SimulationRequest) -> Self {
         let step = trace_sample_step_mm(request.resolution);
@@ -491,7 +499,7 @@ impl SimulationNeed {
         for bbox in boxes {
             let w = (bbox.max.x - bbox.min.x).max(0.0);
             let d = (bbox.max.y - bbox.min.y).max(0.0);
-            let cells = effective_grid_cells(w, d, cell_mm);
+            let cells = grid_cells(w, d, cell_mm);
             if cells > best.2 {
                 best = (w, d, cells);
             }
@@ -504,21 +512,10 @@ impl SimulationNeed {
         }
     }
 
-    /// The columns of the largest grid, after the floor and the ceiling
-    /// clamp.
+    /// The columns of the largest grid ([`grid_cells`]: the floor, no cap).
     #[must_use]
     pub fn cells(&self) -> u64 {
-        bytes(effective_grid_cells(
-            self.footprint_w,
-            self.footprint_d,
-            self.cell_mm,
-        ))
-    }
-
-    /// The cell the grid really uses, in mm, after the clamp.
-    #[must_use]
-    pub fn effective_cell_mm(&self) -> f64 {
-        effective_cell(self.cell_mm, self.footprint_w, self.footprint_d)
+        bytes(grid_cells(self.footprint_w, self.footprint_d, self.cell_mm))
     }
 
     /// The estimate in bytes (the plan's R for this run).
@@ -527,15 +524,14 @@ impl SimulationNeed {
         self.load.estimate(self.cells()).total()
     }
 
-    /// The rows and the columns of the largest grid, after the floor and the
-    /// ceiling clamp.
+    /// The rows and the columns of the largest grid.
     ///
-    /// Each count is [`grid_cells`] of one axis at the effective cell (a
-    /// zero extent on the other axis counts one column), so the dexel
-    /// rounding stays in `grid.rs`. The product is [`Self::cells`].
+    /// Each count is [`grid_cells`] of one axis at the cell (a zero extent
+    /// on the other axis counts one column), so the dexel rounding stays in
+    /// `grid.rs`. The product is [`Self::cells`].
     #[must_use]
     pub fn grid_dims(&self) -> (u64, u64) {
-        let cell = self.effective_cell_mm();
+        let cell = self.cell_mm;
         let rows = bytes(grid_cells(0.0, self.footprint_d, cell));
         let cols = bytes(grid_cells(self.footprint_w, 0.0, cell));
         (rows, cols)
@@ -572,8 +568,23 @@ pub struct PreflightRefusal {
     pub baseline_bytes: u64,
     /// The finest cell whose estimate fits beside the baseline.
     pub fit: CellFit,
-    /// The cell the refused run asked for, after the ceiling clamp, in mm.
+    /// The cell the refused run asked for, in mm. The grid has no cap, so
+    /// it is also the cell of the grid (sim perf item A).
     pub requested_cell_mm: f64,
+    /// What `limit_bytes` is: the memory budget, or the memory of the
+    /// machine when the budget has no limit (decision O2).
+    pub limit: RefusalLimit,
+}
+
+/// The limit that a [`PreflightRefusal`] compares the need with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalLimit {
+    /// The configured memory budget, beside the idle baseline.
+    MemoryBudget,
+    /// The physical memory of the machine ([`super::system_memory_bytes`]).
+    /// The preflight reads it only when the budget has no limit (sim perf
+    /// item A, operator ruling O2).
+    SystemMemory,
 }
 
 /// The preflight: `Ok` when `baseline_bytes + need` fits the budget, or
@@ -610,7 +621,8 @@ pub fn preflight_simulation(
         limit_bytes,
         baseline_bytes,
         fit,
-        requested_cell_mm: need.effective_cell_mm(),
+        requested_cell_mm: need.cell_mm,
+        limit: RefusalLimit::MemoryBudget,
     })
 }
 
@@ -620,8 +632,8 @@ fn fits_beside(limit_bytes: u64, baseline_bytes: u64, need_bytes: u64) -> bool {
     baseline_bytes.saturating_add(need_bytes) <= limit_bytes
 }
 
-/// The preflight with the display stride as a degrade (sim perf item D,
-/// operator ruling OR6).
+/// The display stride as a degrade (sim perf item D, operator ruling OR6).
+/// [`admit`] calls it when the room has a limit and an idle baseline.
 ///
 /// - `Ok(1)` when [`preflight_simulation`] passes. A job that fits at
 ///   stride 1 does not change.
@@ -636,7 +648,7 @@ fn fits_beside(limit_bytes: u64, baseline_bytes: u64, need_bytes: u64) -> bool {
 ///
 /// # Errors
 /// [`PreflightRefusal`] when no display stride makes the run fit.
-pub fn preflight_display_stride(
+fn smallest_stride_that_fits(
     budget: &MemoryBudget,
     baseline_bytes: u64,
     need: &SimulationNeed,
@@ -686,6 +698,259 @@ pub fn preflight_display_stride(
         }
     }
     Ok(high)
+}
+
+/// The proof that a simulation passed the memory preflight (sim perf item
+/// C). Every run and every plan carve takes one
+/// (`compute::simulate::run_simulation_memoized`,
+/// `compute::plan_carve::carve_prior_stock`), so no run starts without it.
+///
+/// Only [`admit`] makes one for a product surface.
+/// [`Admission::unbudgeted`] exists for a test, a bench or an instrument;
+/// the scan sentry `one_memory_preflight_for_every_surface_c` holds that no
+/// product source names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Admission {
+    display_stride: u32,
+}
+
+impl Admission {
+    /// The display stride of the admitted run. The stride changes only the
+    /// display meshes; the grid, the stock and the cut trace do not read it.
+    #[must_use]
+    pub const fn display_stride(self) -> u32 {
+        self.display_stride
+    }
+
+    /// Stride 1 with no check. Tests, benches and instruments only.
+    #[must_use]
+    pub const fn unbudgeted() -> Self {
+        Self { display_stride: 1 }
+    }
+
+    /// The admission of a run whose grid a policy cap already bounds:
+    /// stride 1 when [`SimulationNeed::cells`] is at most the transient
+    /// grid cap ([`super::grid::GridCapRole::TransientGrid`]), else `None`.
+    ///
+    /// The ONE product caller is the isolated candidate run of the strategy
+    /// advisor (`session/compute.rs`): its cell comes from the `Auto` rule,
+    /// so its grid holds about the `AutoResolution` cap. It runs inside
+    /// generation and is not a session command.
+    #[must_use]
+    pub fn under_policy_cap(need: &SimulationNeed) -> Option<Self> {
+        let cap = bytes(super::grid::GridCapRole::TransientGrid.cell_cap());
+        (need.cells() <= cap).then_some(Self { display_stride: 1 })
+    }
+}
+
+/// THE memory preflight of a simulation and of a plan carve, for every
+/// surface (sim perf items C and A).
+///
+/// Every answer is at least [`index_stride_floor`], so no display mesh
+/// vertex id passes `u32::MAX`.
+///
+/// - No limit: `Err` when the machine memory is known and the need at the
+///   floor stride passes it (operator ruling O2,
+///   [`RefusalLimit::SystemMemory`]); else `Ok` at the floor.
+/// - A limit and no idle baseline: `Ok` at the floor (the rule of the GUI
+///   backend before item C).
+/// - Else the smallest display stride from the floor whose estimate fits
+///   beside the baseline ([`SimulationNeed::bytes_at_stride`]).
+/// - No stride fits: `Err` with the refusal of [`preflight_simulation`].
+///
+/// # Errors
+/// [`PreflightRefusal`] when no display stride makes the run fit.
+pub fn admit(
+    room: &super::MemoryRoom,
+    need: &SimulationNeed,
+) -> Result<Admission, PreflightRefusal> {
+    let floor = index_stride_floor(need);
+    if !room.budget.is_limited() {
+        return match room.system_bytes {
+            Some(system) if need.bytes_at_stride(floor) > system => {
+                Err(system_memory_refusal(system, need))
+            }
+            Some(_) | None => Ok(Admission {
+                display_stride: floor,
+            }),
+        };
+    }
+    let Some(baseline) = room.idle_baseline_bytes else {
+        return Ok(Admission {
+            display_stride: floor,
+        });
+    };
+    // The estimate does not grow with the stride, so every stride at or
+    // above the smallest one that fits also fits: the larger of the two
+    // lower bounds is the answer.
+    smallest_stride_that_fits(&room.budget, baseline, need).map(|memory| Admission {
+        display_stride: memory.max(floor),
+    })
+}
+
+/// The refusal of decision O2: the budget has no limit, and the need passes
+/// the memory of the machine.
+fn system_memory_refusal(system_bytes: u64, need: &SimulationNeed) -> PreflightRefusal {
+    let fit = largest_cell_that_fits(
+        &MemoryBudget::with_limit(system_bytes),
+        need.footprint_w,
+        need.footprint_d,
+        &need.load,
+    );
+    PreflightRefusal {
+        need_bytes: need.bytes(),
+        limit_bytes: system_bytes,
+        baseline_bytes: 0,
+        fit,
+        requested_cell_mm: need.cell_mm,
+        limit: RefusalLimit::SystemMemory,
+    }
+}
+
+/// The smallest display stride whose composite mesh reservation keeps every
+/// vertex id under `u32::MAX` (sim perf item A, design 3.4).
+///
+/// A display mesh reserves [`VERTICES_PER_CORNER`] vertices per block
+/// corner (`stock/dexel_mesh_mc.rs`, `emit_envelope`; `u32::MAX` is its
+/// "no vertex" sentinel), and the composite mesh holds the meshes of every
+/// setup group in one index space (`stock/stock_mesh.rs`,
+/// `append_transformed`). So the bound is
+/// `2 x G x (ceil(r / k) + 1) x (ceil(c / k) + 1) < u32::MAX`. The answer is
+/// 1 for every grid under about 700 M cells; a larger answer needs an
+/// unlimited budget, because the memory refuses first on any real limit.
+/// When no stride up to [`SimulationNeed::display_stride_cap`] meets the
+/// bound, the answer is the cap, and the mesh build refuses at run time.
+#[must_use]
+pub fn index_stride_floor(need: &SimulationNeed) -> u32 {
+    let (rows, cols) = need.grid_dims();
+    let groups = u128::from(need.load.setup_groups.max(1));
+    let per_corner = u128::from(bytes(VERTICES_PER_CORNER)).saturating_mul(groups);
+    let fits = |stride: u32| {
+        let k = u64::from(stride.max(1));
+        let corners = u128::from(rows.div_ceil(k).saturating_add(1))
+            .saturating_mul(u128::from(cols.div_ceil(k).saturating_add(1)));
+        per_corner.saturating_mul(corners) < u128::from(u32::MAX)
+    };
+    if fits(1) {
+        return 1;
+    }
+    let cap = need.display_stride_cap();
+    if !fits(cap) {
+        return cap;
+    }
+    // `low` does not fit and `high` fits; the vertex count does not grow
+    // with the stride.
+    let (mut low, mut high) = (1_u32, cap);
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if fits(mid) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    high
+}
+
+/// The job that a preflight refusal names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreflightJob {
+    /// A simulation run.
+    Simulation,
+    /// The start of a generation plan that simulates.
+    GenerateAll,
+    /// The prior-stock carve of one plan step (P2).
+    PlanCarve,
+}
+
+impl PreflightJob {
+    /// The name of the job at the head of the sentence.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Simulation => "Simulation",
+            Self::GenerateAll => "Generate All",
+            Self::PlanCarve => "Plan carve",
+        }
+    }
+}
+
+impl PreflightRefusal {
+    /// THE sentence of a preflight refusal on every surface (moved from viz
+    /// `ComputeError::preflight_refusal_message`, the same bytes).
+    ///
+    /// It names the need, the idle baseline, the limit and the finest
+    /// simulation cell that fits. The grid is never coarsened in silence:
+    /// the sentence names the cell, and the operator chooses.
+    #[must_use]
+    pub fn describe(&self, job: PreflightJob) -> String {
+        use super::format_bytes;
+        if self.limit == RefusalLimit::SystemMemory {
+            return self.describe_system_memory(job);
+        }
+        let fit = self.fit_text();
+        format!(
+            "{} refused before it started: it needs about {}, the idle app holds about {}, \
+             and the memory budget is {}. {fit} Set a larger [memory] limit in {} or use a \
+             coarser simulation cell. The cell was not changed.",
+            job.label(),
+            format_bytes(self.need_bytes),
+            format_bytes(self.baseline_bytes),
+            format_bytes(self.limit_bytes),
+            settings_file_text(),
+        )
+    }
+
+    /// The sentence part that names the finest cell that fits.
+    fn fit_text(&self) -> String {
+        match self.fit {
+            CellFit::Fits(cell_mm) => format!(
+                "The finest simulation cell that fits is {} mm; this run asked for {} mm.",
+                cell_text_up(cell_mm),
+                cell_text_up(self.requested_cell_mm),
+            ),
+            CellFit::Nothing { need_bytes, .. } => format!(
+                "No simulation cell fits: the coarsest grid still needs about {}.",
+                super::format_bytes(need_bytes)
+            ),
+            // A refusal has a limit (the budget or the machine memory), so
+            // this arm is not reached.
+            CellFit::Unlimited => String::new(),
+        }
+    }
+
+    /// The sentence of decision O2: the memory limit is `unlimited`, and
+    /// the need passes the memory of the machine.
+    fn describe_system_memory(&self, job: PreflightJob) -> String {
+        use super::format_bytes;
+        let fit = self.fit_text();
+        format!(
+            "{} refused before it started: it needs about {}, and this computer has \
+             {} of memory. The memory limit is unlimited, so the simulation cannot be \
+             larger than the computer memory. {fit} Use a coarser simulation cell. \
+             The cell was not changed.",
+            job.label(),
+            format_bytes(self.need_bytes),
+            format_bytes(self.limit_bytes),
+        )
+    }
+}
+
+/// The settings file that a budget sentence names.
+#[must_use]
+pub fn settings_file_text() -> String {
+    crate::settings::settings_path().map_or_else(
+        || "~/.config/rs_cam/settings.toml".to_owned(),
+        |path| path.display().to_string(),
+    )
+}
+
+/// A cell size in mm with three decimals, rounded UP, so that the cell the
+/// text names is never finer than the cell that fits.
+fn cell_text_up(cell_mm: f64) -> String {
+    /// Thousandths of a millimetre: the three decimals of the text.
+    const PER_MM: f64 = 1000.0;
+    format!("{:.3}", (cell_mm * PER_MM).ceil() / PER_MM)
 }
 
 #[expect(

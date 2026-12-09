@@ -572,7 +572,7 @@ fn wanaka_front_rough_reports_the_plunge_class_peak() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulate the front rough");
 
     let plunge_rate = session

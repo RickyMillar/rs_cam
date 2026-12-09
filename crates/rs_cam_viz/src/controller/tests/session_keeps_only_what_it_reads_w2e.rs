@@ -107,7 +107,6 @@ fn land_run(controller: &mut AppController<ScriptedBackend>, artifacts: &LaneArt
                 rapid_collision_move_indices: Vec::new(),
                 cut_trace: None,
                 column_grid_cell_mm: 0.5,
-                resolution_clamped: false,
                 prior_stocks,
                 prior_stock_sources: std::collections::HashMap::new(),
                 display_degrade: rs_cam_core::stock::stock_mesh::DisplayMeshDegrade::for_stride(

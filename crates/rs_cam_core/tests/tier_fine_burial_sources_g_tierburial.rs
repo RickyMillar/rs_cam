@@ -472,7 +472,8 @@ fn burial_classes_stages_and_sim_on_the_rivmap100_fine_tier() {
             ..Default::default()
         };
         let t0 = std::time::Instant::now();
-        s.run_simulation(&opts, &cancel).expect("simulates");
+        s.run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+            .expect("simulates");
         let sim = s.simulation_result().unwrap();
         let cols = sim.column_deviations.as_ref().unwrap();
         eprintln!(

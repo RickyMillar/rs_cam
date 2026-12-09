@@ -102,8 +102,12 @@ fn p1_headless_ab_full_chain_intent_decomposition() {
             ladder_rounds <= enabled.len() + 2,
             "ladder failed to converge; still pending: {pending:?}"
         );
-        s.run_simulation(&SimulationOptions::default(), &cancel)
-            .expect("ladder simulation");
+        s.run_simulation(
+            &SimulationOptions::default(),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
+        .expect("ladder simulation");
         let before = pending.len();
         pending.retain(|&i| s.generate_toolpath(i, &cancel).is_err());
         assert!(
@@ -122,8 +126,12 @@ fn p1_headless_ab_full_chain_intent_decomposition() {
         modulation_feed_scale: 1.0,
         ..Default::default()
     };
-    s.run_simulation(&final_opts, &cancel)
-        .expect("final simulation");
+    s.run_simulation(
+        &final_opts,
+        &cancel,
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+    )
+    .expect("final simulation");
     let sim = s.simulation_result().expect("sim result");
     let trace = sim.cut_trace.as_ref().expect("cut trace");
 

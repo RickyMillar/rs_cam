@@ -1275,6 +1275,7 @@ fn claim_8b_a_disabled_toolpath_gets_no_modulation_caveat() {
                 ..SimulationOptions::default()
             },
             &std::sync::atomic::AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     let modulated = door_rows(&session, 0);

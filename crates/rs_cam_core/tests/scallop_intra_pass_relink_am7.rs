@@ -227,7 +227,7 @@ fn collisions_at(session: &mut ProjectSession, resolution: f64) -> usize {
         ..SimulationOptions::default()
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
     session
         .diagnostics()

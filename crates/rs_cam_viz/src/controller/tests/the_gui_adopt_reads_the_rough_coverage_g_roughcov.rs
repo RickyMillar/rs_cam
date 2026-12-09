@@ -135,7 +135,6 @@ fn land_run(
                     ),
                 )),
                 column_grid_cell_mm: CELL_MM,
-                resolution_clamped: false,
                 prior_stocks: std::collections::HashMap::new(),
                 prior_stock_sources: std::collections::HashMap::new(),
                 display_degrade: None,

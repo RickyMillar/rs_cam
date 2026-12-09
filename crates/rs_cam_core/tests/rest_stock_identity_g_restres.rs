@@ -128,7 +128,9 @@ fn simulate_at(session: &mut ProjectSession, cell_mm: f64) {
         adaptive_feed_modulation: false,
         ..SimulationOptions::default()
     };
-    let _ = session.run_simulation(&opts, &cancel).expect("simulate");
+    let _ = session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("simulate");
 }
 
 fn simulate(session: &mut ProjectSession) {

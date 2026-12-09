@@ -170,7 +170,7 @@ fn adaptive3d_default_skeleton_emits_no_rapid_collisions() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");

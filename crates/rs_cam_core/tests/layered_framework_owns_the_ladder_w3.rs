@@ -193,6 +193,7 @@ fn run(pattern: PocketPattern, ordering: RegionOrdering) -> Arm {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation");
     let result = s.result_at(0).expect("a result");

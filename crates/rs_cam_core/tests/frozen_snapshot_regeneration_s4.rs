@@ -244,6 +244,7 @@ fn simulate(session: &mut ProjectSession, cell_mm: f64) {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("cascade simulation");
 }

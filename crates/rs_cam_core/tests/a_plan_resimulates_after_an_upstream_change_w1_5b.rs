@@ -135,7 +135,9 @@ fn simulate(session: &mut ProjectSession) {
         adaptive_feed_modulation: false,
         ..SimulationOptions::default()
     };
-    let _ = session.run_simulation(&opts, &cancel).expect("simulate");
+    let _ = session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("simulate");
 }
 
 /// The id and the index of the row named `name`.
@@ -274,7 +276,13 @@ fn one_walk_with_the_plan_carve_generates_every_row_p2() {
             Step::Simulate { upto, .. } => {
                 carves += 1;
                 let _ = carved
-                    .carve_plan_stock(upto, &opts, &cancel, &mut cache)
+                    .carve_plan_stock(
+                        upto,
+                        &opts,
+                        &cancel,
+                        &mut cache,
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                    )
                     .expect("carve")
                     .expect("the rest operation has a slot");
             }

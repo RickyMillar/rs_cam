@@ -409,7 +409,11 @@ fn gouge_tail(session: &mut ProjectSession, index: usize) -> (f64, f64, f64, usi
         ..Default::default()
     };
     session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the fine tier simulates");
     let sim = session.simulation_result().unwrap();
     let mut devs: Vec<f64> = sim

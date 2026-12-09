@@ -152,12 +152,16 @@ fn request(groups: Vec<SimGroupEntry>) -> SimulationRequest {
         rapid_feed_mm_min: 5_000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
 fn run(req: &SimulationRequest) -> SimulationResult {
-    run_simulation(req, &AtomicBool::new(false)).unwrap()
+    run_simulation(
+        req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
 }
 
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polygon2 {
@@ -577,9 +581,13 @@ fn a_mesh_that_is_not_closed_is_refused_by_name() {
         vec![spot(2)],
         vec![mesh_change(7, StockChangeOp::Add, mesh)],
     )]);
-    let error = run_simulation(&req, &AtomicBool::new(false))
-        .err()
-        .expect("an open mesh must refuse");
+    let error = run_simulation(
+        &req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .err()
+    .expect("an open mesh must refuse");
     match &error {
         SimulationError::StockChangeRefused {
             change_id, reason, ..
@@ -597,9 +605,13 @@ fn a_missing_model_is_refused_by_name() {
     let mut missing = fill(4, H);
     missing.sources = vec![StockChangeSource::Missing(ModelId::from_raw(9))];
     let req = request(vec![top_group(vec![spot(2)], vec![missing])]);
-    let error = run_simulation(&req, &AtomicBool::new(false))
-        .err()
-        .expect("a missing model must refuse");
+    let error = run_simulation(
+        &req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .err()
+    .expect("a missing model must refuse");
     assert!(
         matches!(&error, SimulationError::StockChangeRefused { reason, .. }
             if reason.contains("model id 9")),
@@ -764,6 +776,7 @@ fn a_full_slot_table_is_refused_by_name() {
         .collect();
     let error = run_simulation(
         &request(vec![top_group(vec![spot(9)], changes)]),
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &AtomicBool::new(false),
     )
     .err()
@@ -794,6 +807,7 @@ fn a_remove_with_an_outline_fill_is_refused_by_name() {
     removal.change.op = StockChangeOp::Remove;
     let error = run_simulation(
         &request(vec![top_group(vec![spot(2)], vec![removal])]),
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &AtomicBool::new(false),
     )
     .err()

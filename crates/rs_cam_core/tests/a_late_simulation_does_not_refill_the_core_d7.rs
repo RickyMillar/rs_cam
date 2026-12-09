@@ -174,7 +174,6 @@ fn a_simulation(session: &ProjectSession) -> SimulationResult {
         rapid_collisions: Vec::new(),
         rapid_collision_move_indices: Vec::new(),
         cut_trace: None,
-        resolution_clamped: false,
         column_grid_cell_mm: 2.0,
         prior_stocks,
         prior_stock_sources: std::collections::HashMap::new(),

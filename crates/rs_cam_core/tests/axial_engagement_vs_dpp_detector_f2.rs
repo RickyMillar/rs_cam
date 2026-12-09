@@ -165,7 +165,7 @@ fn steady_state_axial_engagement_stays_within_commanded_dpp() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");

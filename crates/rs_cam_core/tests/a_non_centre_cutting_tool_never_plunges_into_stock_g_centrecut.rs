@@ -118,7 +118,11 @@ fn rough_and_simulate(entry_style: Adaptive3dEntryStyle) -> rs_cam_core::session
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
     session
 }

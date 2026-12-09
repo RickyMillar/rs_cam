@@ -832,7 +832,7 @@ fn run_single_case_inner(
         // always 1 here — `prior_passes` is a flat list of ids, never
         // transitive — so one priming pass is sufficient and no fixpoint
         // loop is needed.
-        if let Err(e) = session.run_simulation(&sim_opts, &cancel) {
+        if let Err(e) = session.run_simulation(&sim_opts, &cancel, &crate::memory_budget::room()) {
             return BaselineRow::failure(
                 &case.case_id,
                 op_type.kind_str(),
@@ -874,7 +874,7 @@ fn run_single_case_inner(
     // sequence; the dexel state carries from each prior toolpath into the
     // measured one because `stock_source: FromRemainingStock` is set on
     // the latter.
-    if let Err(e) = session.run_simulation(&sim_opts, &cancel) {
+    if let Err(e) = session.run_simulation(&sim_opts, &cancel, &crate::memory_budget::room()) {
         return BaselineRow::failure(
             &case.case_id,
             op_type.kind_str(),

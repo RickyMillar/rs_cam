@@ -50,7 +50,11 @@ fn the_project_command_prints_the_core_line_for_each_stock_change_s4() {
         ..SimulationOptions::default()
     };
     let _ = session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the stock changes apply");
     let rows = session.stock_change_rows();
     assert_eq!(rows.len(), 2, "the fixture holds two stock changes");

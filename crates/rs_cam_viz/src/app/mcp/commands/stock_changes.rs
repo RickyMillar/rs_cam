@@ -663,7 +663,11 @@ mod tests {
             ..rs_cam_core::session::SimulationOptions::default()
         };
         let _ = session
-            .run_simulation(&opts, &AtomicBool::new(false))
+            .run_simulation(
+                &opts,
+                &AtomicBool::new(false),
+                &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+            )
             .expect("the stock changes apply");
         let rows = session.stock_change_rows();
         assert_eq!(rows.len(), 2, "the fixture holds two stock changes");

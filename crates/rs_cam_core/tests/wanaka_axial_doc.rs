@@ -463,7 +463,9 @@ fn wanaka_back_rough_axial_doc() {
     };
 
     let tp_id = session.list_toolpaths()[1].id;
-    let result = session.run_simulation(&opts, &cancel).expect("sim");
+    let result = session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("sim");
     let cut_trace = result.cut_trace.as_ref().expect("cut trace");
     println!("samples: {}", cut_trace.samples.len());
     println!("Back Rough toolpath_id = {}", tp_id);

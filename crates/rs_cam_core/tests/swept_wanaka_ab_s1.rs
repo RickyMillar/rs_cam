@@ -347,7 +347,11 @@ fn swept_wanaka_ab_s1() {
                 },
             ))
             .expect("a positive cell");
-        if let Err(e) = s.run_simulation(&sim_options(resolution), &cancel) {
+        if let Err(e) = s.run_simulation(
+            &sim_options(resolution),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        ) {
             println!(
                 "S1AB mode={mode} scope=project metric=ladder_sim_error \
                  round={ladder_rounds} text=\"{e}\""
@@ -399,7 +403,11 @@ fn swept_wanaka_ab_s1() {
             },
         ))
         .expect("a positive cell");
-    if let Err(e) = s.run_simulation(&sim_options(resolution), &cancel) {
+    if let Err(e) = s.run_simulation(
+        &sim_options(resolution),
+        &cancel,
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+    ) {
         println!("S1AB mode={mode} scope=project metric=final_sim_error text=\"{e}\"");
         return;
     }
@@ -408,7 +416,7 @@ fn swept_wanaka_ab_s1() {
 
     // Snapshot everything off the borrowed result before touching the session
     // again (`diagnostics()` takes its own borrow).
-    let (rapid_collisions, total_moves, resolution_clamped, effective_cell_mm, trace) = {
+    let (rapid_collisions, total_moves, effective_cell_mm, trace) = {
         let Some(sim) = s.simulation_result() else {
             println!(
                 "S1AB mode={mode} scope=project metric=final_sim_error \
@@ -419,7 +427,6 @@ fn swept_wanaka_ab_s1() {
         (
             sim.rapid_collisions.len(),
             sim.total_moves,
-            sim.resolution_clamped,
             sim.column_grid_cell_mm,
             sim.cut_trace.clone(),
         )
@@ -427,12 +434,6 @@ fn swept_wanaka_ab_s1() {
 
     int(mode, "project", "rapid_collisions", rapid_collisions);
     int(mode, "project", "total_moves", total_moves);
-    int(
-        mode,
-        "project",
-        "resolution_clamped",
-        usize::from(resolution_clamped),
-    );
     num(mode, "project", "effective_cell_mm", effective_cell_mm);
 
     // ── Project + per-toolpath diagnostics ──

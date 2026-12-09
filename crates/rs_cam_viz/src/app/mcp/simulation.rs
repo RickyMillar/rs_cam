@@ -881,8 +881,12 @@ pub(super) fn sim_mesh_in_world_frame(
         return mesh.clone();
     }
     let mut out = rs_cam_core::stock::stock_mesh::StockMesh::empty();
-    out.append_transformed(mesh, |x, y, z| (x + ox, y + oy, z + oz));
-    out
+    match out.append_transformed(mesh, |x, y, z| (x + ox, y + oy, z + oz)) {
+        Ok(()) => out,
+        Err(rs_cam_core::stock::stock_mesh::VertexIdOverflow) => {
+            rs_cam_core::stock::stock_mesh::overflow_mesh("mcp_world_frame")
+        }
+    }
 }
 
 /// Build the `span_summaries` array under an item cap and a byte budget.

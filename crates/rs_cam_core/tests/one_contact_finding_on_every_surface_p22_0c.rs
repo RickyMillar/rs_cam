@@ -203,7 +203,7 @@ fn simulated_plunge_only(session: &mut ProjectSession) {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("the simulation completes");
 }
 

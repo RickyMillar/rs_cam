@@ -322,7 +322,7 @@ fn cycle_time_calibrated_against_shapeoko_reference() {
             .expect("generate toolpath");
     }
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulate with kinematics ON");
 
     let sim = session.simulation_result().expect("sim result");
@@ -457,7 +457,7 @@ fn flag_off_byte_identical_to_pre_f034() {
             .expect("generate toolpath");
     }
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulate with kinematics OFF");
 
     let sim = session.simulation_result().expect("sim result");
@@ -546,7 +546,9 @@ fn flag_on_overrides_total_runtime_s() {
                 .generate_toolpath(i, &cancel)
                 .expect("generate toolpath");
         }
-        session.run_simulation(&opts, &cancel).expect("simulate");
+        session
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+            .expect("simulate");
 
         let sim = session.simulation_result().expect("sim result");
         let trace = std::sync::Arc::clone(sim.cut_trace.as_ref().expect("cut trace"));

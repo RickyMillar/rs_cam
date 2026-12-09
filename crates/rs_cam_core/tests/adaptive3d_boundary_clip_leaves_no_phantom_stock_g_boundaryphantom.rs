@@ -169,7 +169,8 @@ fn rapid_collisions(s: &mut ProjectSession, cell_mm: f64) -> usize {
         adaptive_feed_modulation: false,
         ..Default::default()
     };
-    s.run_simulation(&opts, &cancel).expect("simulation");
+    s.run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("simulation");
     let sim = s.simulation_result().expect("a simulation result");
     for c in &sim.rapid_collisions {
         eprintln!(

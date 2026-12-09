@@ -203,7 +203,7 @@ fn rapid_collisions_at(resolution: f64) -> Vec<rs_cam_core::stock::collision::Ra
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     session

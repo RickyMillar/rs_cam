@@ -479,7 +479,7 @@ fn flag_off_byte_identical_to_pre_f035() {
             modulation_feed_scale: 1.0,
         };
         session
-            .run_simulation(&opts, &cancel)
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
             .expect("simulation completes");
         session.tool_load_report()
     }
@@ -543,7 +543,7 @@ fn flag_on_extends_existing_f024_test_invariants() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes (flag ON)");
 
     let sim = session.simulation_result().expect("simulation result");

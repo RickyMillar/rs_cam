@@ -1353,7 +1353,6 @@ struct WindowRun {
     /// 0.02 mm under the model. Read off the run's per-toolpath checkpoints.
     first_gouge: Vec<Option<usize>>,
     cell_used: f64,
-    clamped: bool,
     secs: f64,
 }
 
@@ -1385,10 +1384,14 @@ fn simulate_window(ctx: &WindowCtx<'_>, cx: f64, cy: f64, cell: f64) -> WindowRu
         rapid_feed_mm_min: ctx.rapid_feed,
         model_mesh: Some(Arc::new(translate(ctx.mesh, bbox.min))),
         kinematics: None,
-        display_stride: 1,
     };
     let cancel = AtomicBool::new(false);
-    let result = run_simulation(&request, &cancel).expect("the window simulates");
+    let result = run_simulation(
+        &request,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &cancel,
+    )
+    .expect("the window simulates");
     let cols = result
         .column_deviations
         .clone()
@@ -1418,7 +1421,6 @@ fn simulate_window(ctx: &WindowCtx<'_>, cx: f64, cy: f64, cell: f64) -> WindowRu
         first_gouge,
         cols,
         cell_used: result.column_grid_cell_mm,
-        clamped: result.resolution_clamped,
         secs: t0.elapsed().as_secs_f64(),
     }
 }
@@ -1555,6 +1557,7 @@ fn tier_trial_350() {
                             cache: &mut cache,
                             store: true,
                         }),
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
                     )
                     .expect("a plan simulation");
             }
@@ -1581,6 +1584,7 @@ fn tier_trial_350() {
                 cache: &mut cache,
                 store: false,
             }),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the closing simulation");
     drop(cache);
@@ -1739,7 +1743,6 @@ fn tier_trial_350() {
     let cell2 = board_cell * board_cell;
     let board = json!({
         "cell_mm": board_cell,
-        "resolution_clamped": sim.resolution_clamped,
         "stats": stats(&board_devs),
         "area_dev_gt_0_30_mm2": over_030 as f64 * cell2,
         "area_dev_lt_m0_02_mm2": gouge as f64 * cell2,
@@ -1789,7 +1792,7 @@ fn tier_trial_350() {
             let run = simulate_window(&wctx, cx, cy, window_cell);
             window_secs += run.secs;
             assert!(
-                !run.clamped && (run.cell_used - window_cell).abs() < 1e-9,
+                (run.cell_used - window_cell).abs() < 1e-9,
                 "window {k} ran at {} mm, not {window_cell}",
                 run.cell_used
             );
@@ -1849,7 +1852,10 @@ fn tier_trial_350() {
         let cx = mbb.min.x + LATTICE_SPAN_MM * (kx as f64 + 0.5) / 4.0;
         let cy = mbb.min.y + LATTICE_SPAN_MM * (ky as f64 + 0.5) / 4.0;
         let run = simulate_window(&wctx, cx, cy, CHECK_CELL_MM);
-        assert!(!run.clamped, "the check window was coarsened");
+        assert!(
+            (run.cell_used - CHECK_CELL_MM).abs() < 1e-9,
+            "the check window was coarsened"
+        );
         let mut devs = Vec::new();
         for c in &run.cols {
             if pop.contains(c.x, c.y) {

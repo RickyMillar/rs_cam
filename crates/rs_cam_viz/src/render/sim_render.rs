@@ -188,9 +188,11 @@ impl SimMeshGpuData {
         let vertex_bytes = bytemuck::cast_slice::<_, u8>(&mesh_verts);
         let index_bytes = bytemuck::cast_slice::<_, u8>(&hm.indices);
 
-        // Try single-buffer fast path first.
+        // Try single-buffer fast path first. Sim perf item A: a count past
+        // `u32` takes the chunked path, whose chunks fit one buffer each.
         if vertex_bytes.len() <= limits.max_buffer_size
             && index_bytes.len() <= limits.max_buffer_size
+            && let Ok(index_count) = u32::try_from(hm.indices.len())
             && let (Some(vb), Some(ib)) = (
                 gpu_safety::try_create_buffer(
                     device,
@@ -212,7 +214,7 @@ impl SimMeshGpuData {
                 chunks: vec![SimMeshChunk {
                     vertex_buffer: vb,
                     index_buffer: ib,
-                    index_count: hm.indices.len() as u32,
+                    index_count,
                     vertex_capacity_bytes: vertex_bytes.len(),
                     index_capacity_bytes: index_bytes.len(),
                 }],
@@ -280,7 +282,9 @@ impl SimMeshGpuData {
 
             for &idx in chunk_indices {
                 let local_idx = *seen.entry(idx).or_insert_with(|| {
-                    let li = local_verts.len() as u32;
+                    // A chunk fits one GPU buffer, so its local ids fit
+                    // `u32`; the fallback is never a wrapped id.
+                    let li = u32::try_from(local_verts.len()).unwrap_or(u32::MAX);
                     if let Some(v) = all_verts.get(idx as usize) {
                         local_verts.push(*v);
                     }
@@ -304,7 +308,7 @@ impl SimMeshGpuData {
             chunks.push(SimMeshChunk {
                 vertex_buffer: vb,
                 index_buffer: ib,
-                index_count: local_indices.len() as u32,
+                index_count: u32::try_from(local_indices.len()).unwrap_or(u32::MAX),
                 vertex_capacity_bytes: bytemuck::cast_slice::<_, u8>(&local_verts).len(),
                 index_capacity_bytes: index_bytes.len(),
             });
@@ -350,9 +354,12 @@ impl SimMeshGpuData {
             return false;
         }
 
+        let Ok(index_count) = u32::try_from(hm.indices.len()) else {
+            return false;
+        };
         queue.write_buffer(&chunk.vertex_buffer, 0, vertex_bytes);
         queue.write_buffer(&chunk.index_buffer, 0, index_bytes);
-        chunk.index_count = hm.indices.len() as u32;
+        chunk.index_count = index_count;
         self.cached_color_fingerprint = ColorFingerprint::from_colors(colors);
         true
     }

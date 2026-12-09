@@ -144,6 +144,9 @@ impl ScriptedBackend {
 }
 
 impl ComputeBackend for ScriptedBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, request: ComputeRequest) -> ToolpathSubmitOutcome {
         let id = request.viz.toolpath_id;
         self.submitted.push(id);
@@ -446,7 +449,6 @@ fn inject_sim_results(controller: &mut AppController<ScriptedBackend>, num_setup
                 rapid_collision_move_indices: Vec::new(),
                 cut_trace: None,
                 column_grid_cell_mm: 0.5,
-                resolution_clamped: false,
                 prior_stocks: std::collections::HashMap::new(),
                 prior_stock_sources: std::collections::HashMap::new(),
                 display_degrade: None,
@@ -607,6 +609,9 @@ struct CapturingBackend {
 }
 
 impl crate::compute::ComputeBackend for CapturingBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, request: ComputeRequest) -> ToolpathSubmitOutcome {
         self.captured = Some(request);
         ToolpathSubmitOutcome::Queued
@@ -679,6 +684,9 @@ impl RestChainBackend {
 }
 
 impl ComputeBackend for RestChainBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, request: ComputeRequest) -> ToolpathSubmitOutcome {
         let id = request.viz.toolpath_id;
         // The real lane stamps the revision `start` read (`worker.rs`), so the
@@ -776,7 +784,6 @@ impl ComputeBackend for RestChainBackend {
                     rapid_collision_move_indices: Vec::new(),
                     cut_trace: None,
                     column_grid_cell_mm: 0.5,
-                    resolution_clamped: false,
                     // G-RESTRES: the record the real simulator writes, from
                     // the same request, so a snapshot of the fake is current.
                     prior_stock_sources: rs_cam_core::compute::source_stock::snapshot_sources(
@@ -1024,6 +1031,9 @@ impl LaneModelBackend {
 
 #[cfg(feature = "mcp")]
 impl ComputeBackend for LaneModelBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, request: ComputeRequest) -> ToolpathSubmitOutcome {
         let id = request.viz.toolpath_id;
         self.submits.push(id);

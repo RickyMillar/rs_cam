@@ -332,7 +332,7 @@ fn peak_axial_doc(session: &mut ProjectSession) -> f64 {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("the simulation completes");
     let sim = session.simulation_result().expect("a simulation result");
     let trace = sim.cut_trace.as_ref().expect("a metric cut trace");

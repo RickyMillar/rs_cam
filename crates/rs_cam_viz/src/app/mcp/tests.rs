@@ -907,6 +907,9 @@ fn force_line_json_refuses_plywood() {
 pub(crate) struct U4SilentBackend;
 
 impl crate::compute::ComputeBackend for U4SilentBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(
         &mut self,
         _request: crate::compute::ComputeRequest,
@@ -1169,6 +1172,7 @@ fn the_mcp_rows_read_a_real_trace_p29_10() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     let trace = session
@@ -1348,6 +1352,7 @@ fn one_feed_record_on_every_surface_p30_1() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     let after = check(&session, "after");

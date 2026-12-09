@@ -84,7 +84,7 @@ use std::time::Instant;
 use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
 use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::geometry::arc_util::linearize_arc_into;
-use rs_cam_core::stock::dexel::{DexelGrid, ray_material_length};
+use rs_cam_core::stock::dexel::ray_material_length;
 use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
 use rs_cam_core::tool::{FlatEndmill, MillingCutter, TaperedBallEndmill, VBitEndmill};
 
@@ -144,9 +144,10 @@ const MIN_SHAVED_RADIUS_MM: f64 = 0.05;
 /// retract-ascent artefacts; with those exempt (see [`RapidKind`]) the real
 /// population fits, and nothing that could be a strike is dropped.
 const MAX_FINE_ADJUDICATIONS: usize = 20_000;
-/// Refuse to build a fine window bigger than this many cells. `DexelGrid`
-/// silently coarsens past 16 M (`dexel.rs:318`), and a silently-coarsened
-/// fine tier would adjudicate at the wrong conservatism.
+/// Refuse to build a fine window bigger than this many cells. Before sim
+/// perf item A, `DexelGrid` coarsened silently past 16 M, and a coarsened
+/// fine tier would adjudicate at the wrong conservatism; the bound also
+/// keeps a window small.
 const MAX_FINE_WINDOW_CELLS: usize = 8_000_000;
 
 /// Upper bound on along-segment samples for one rapid. Effectively inert at
@@ -919,17 +920,16 @@ fn adjudicate_fine(ctx: &ReplayContext<'_>, flag: &RapidFlag, totals: &mut Total
     let ext_v = window.max.y - window.min.y;
     let cells = ((ext_u / FINE_CELL_MM).ceil() as usize + 1)
         .saturating_mul((ext_v / FINE_CELL_MM).ceil() as usize + 1);
-    if cells > MAX_FINE_WINDOW_CELLS
-        || DexelGrid::would_exceed_grid(FINE_CELL_MM, ext_u, ext_v).is_some()
-    {
+    if cells > MAX_FINE_WINDOW_CELLS {
         row.verdict = Verdict::WindowTooLarge;
         totals.window_too_large += 1;
         return row;
     }
 
     let mut fine = TriDexelStock::from_bounds(&window, FINE_CELL_MM);
-    // `DexelGrid::clamp_cell_size` coarsens SILENTLY past its cap; a
-    // silently-coarsened fine tier would adjudicate at the wrong conservatism.
+    // A silently coarsened fine tier would adjudicate at the wrong
+    // conservatism. No grid has a cap since sim perf item A; the assert
+    // keeps that true.
     assert!(
         (fine.z_grid.cell_size - FINE_CELL_MM).abs() < 1e-12,
         "fine window was silently coarsened to {} mm (requested {FINE_CELL_MM})",

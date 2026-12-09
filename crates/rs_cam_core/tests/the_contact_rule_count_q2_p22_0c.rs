@@ -138,7 +138,7 @@ fn the_contact_rule_count_on_the_fixture_projects() {
                 Step::Simulate { .. } => {
                     let opts = options(&session);
                     session
-                        .run_simulation(&opts, &cancel)
+                        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
                         .expect("the plan simulation runs");
                 }
                 Step::Generate { index, .. } => {
@@ -150,12 +150,12 @@ fn the_contact_rule_count_on_the_fixture_projects() {
         }
         let opts = options(&session);
         session
-            .run_simulation(&opts, &cancel)
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
             .expect("the closing simulation runs");
         let pre = reports(&session);
         override_rule_for_count(Some(ContactRule::InMove));
         session
-            .run_simulation(&opts, &cancel)
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
             .expect("the in-move simulation runs");
         let inm = reports(&session);
         override_rule_for_count(None);

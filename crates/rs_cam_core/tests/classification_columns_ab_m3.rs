@@ -356,12 +356,13 @@ fn run_branch(
         ..Default::default()
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .unwrap_or_else(|e| panic!("branch {label}: measurement simulation failed: {e:?}"));
     let sim = session.simulation_result().expect("simulation result");
-    assert!(
-        !sim.resolution_clamped,
-        "branch {label}: the {sim_mm} mm measurement grid was clamped to {} mm — the two \
+    assert_eq!(
+        sim.column_grid_cell_mm.to_bits(),
+        sim_mm.to_bits(),
+        "branch {label}: the {sim_mm} mm measurement grid ran at {} mm — the two \
          branches would be scored on different column populations",
         sim.column_grid_cell_mm
     );

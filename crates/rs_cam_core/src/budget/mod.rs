@@ -140,6 +140,50 @@ impl MemoryBudget {
     }
 }
 
+/// The memory a simulation may use, as one process sees it (sim perf item
+/// C): the budget, the resident size of the idle process and the memory of
+/// the machine. It is a per-process reading, so every surface states it.
+///
+/// [`estimate::admit`] is the one decision that reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryRoom {
+    /// The configured budget.
+    pub budget: MemoryBudget,
+    /// The resident size of the otherwise idle process, in bytes. `None`:
+    /// no reading on this platform, or a surface that reads it only under a
+    /// limit (the GUI backend). With a limit and no reading, the preflight
+    /// admits the run, as the GUI backend did before.
+    pub idle_baseline_bytes: Option<u64>,
+    /// The physical memory of the machine ([`system_memory_bytes`]), or
+    /// `None` when the platform does not say.
+    pub system_bytes: Option<u64>,
+}
+
+impl MemoryRoom {
+    /// No limit, no baseline, no system reading. For tests, benches and
+    /// instruments only: a scan sentry
+    /// (`one_memory_preflight_for_every_surface_c`) holds that no product
+    /// source names it.
+    pub const UNLIMITED: Self = Self {
+        budget: MemoryBudget::UNLIMITED,
+        idle_baseline_bytes: None,
+        system_bytes: None,
+    };
+
+    /// The room of this process now: `budget`, the reading of `probe` and
+    /// [`system_memory_bytes`]. Call it before a project loads, so that the
+    /// reading is the idle process. It reads the whole system table, so call
+    /// it once per process.
+    #[must_use]
+    pub fn measure_idle(budget: MemoryBudget, probe: &dyn UsageProbe) -> Self {
+        Self {
+            budget,
+            idle_baseline_bytes: probe.used_bytes(),
+            system_bytes: system_memory_bytes(),
+        }
+    }
+}
+
 /// The total memory of the machine in bytes, or `None` when the platform
 /// does not say.
 ///

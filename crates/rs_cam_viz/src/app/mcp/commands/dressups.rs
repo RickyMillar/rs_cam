@@ -240,7 +240,11 @@ mod tests {
                         ..SimulationOptions::default()
                     };
                     session
-                        .run_simulation(&options, &cancel)
+                        .run_simulation(
+                            &options,
+                            &cancel,
+                            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                        )
                         .expect("the session simulates");
                 }
                 Step::Generate { index, .. } => {

@@ -122,6 +122,7 @@ fn run(leave_mm: f64) -> ProjectSession {
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     session
@@ -328,6 +329,7 @@ fn a_roughing_cut_past_one_diameter_keeps_its_force_budget() {
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     let verdict = vendor_verdict(&session);

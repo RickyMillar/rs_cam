@@ -83,7 +83,6 @@ fn land_run_with_rapids_on_second(
                     ),
                 )),
                 column_grid_cell_mm: 0.5,
-                resolution_clamped: false,
                 prior_stocks: std::collections::HashMap::new(),
                 prior_stock_sources: std::collections::HashMap::new(),
                 display_degrade: None,

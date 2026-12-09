@@ -101,7 +101,7 @@ fn wanaka_back_rough_chipload_still_exceeds_after_auto_fix_o4() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation runs");
 
     // ── Assertion 1: chipload verdict for Back Rough is Within ──────

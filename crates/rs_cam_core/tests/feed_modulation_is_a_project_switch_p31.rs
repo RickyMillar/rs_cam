@@ -98,6 +98,7 @@ fn simulate(session: &mut ProjectSession) {
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
 }

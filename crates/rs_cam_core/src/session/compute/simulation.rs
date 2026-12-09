@@ -43,7 +43,7 @@ impl ProjectSession {
     /// The session half is the two records the assembly reads. Everything
     /// else is the free `build_sim_request`, so the strategy
     /// advisor's candidate simulation builds its request holding no session.
-    fn build_sim_request(
+    pub(super) fn build_sim_request(
         &self,
         groups: Vec<SimGroupEntry>,
         stock_bbox: BoundingBox3,
@@ -69,13 +69,21 @@ impl ProjectSession {
     /// Equivalent to [`Self::run_simulation_memoized`] with no memo. A caller
     /// that runs the fixpoint ladder — where round N+1 re-simulates round N's
     /// toolpaths plus one more — should pass a cache instead.
-    #[instrument(skip(self, opts))]
+    ///
+    /// `room` is the memory room of the calling process (sim perf item C):
+    /// the run passes the one preflight, [`crate::budget::estimate::admit`],
+    /// before it releases the old simulation.
+    ///
+    /// # Errors
+    /// As [`Self::run_simulation_memoized`].
+    #[instrument(skip(self, opts, room))]
     pub fn run_simulation(
         &mut self,
         opts: &SimulationOptions,
         cancel: &AtomicBool,
+        room: &crate::budget::MemoryRoom,
     ) -> Result<&super::SimulationResult, SessionError> {
-        self.run_simulation_memoized(opts, cancel, None)
+        self.run_simulation_memoized(opts, cancel, None, room)
     }
 
     /// The simulation groups of the project as it stands: one per setup
@@ -253,12 +261,25 @@ impl ProjectSession {
     /// and is stored by value in several of them.
     ///
     /// `memo: None` is byte-identical to no memo at all.
-    #[instrument(skip(self, opts, memo))]
+    ///
+    /// Sim perf item C: the run takes the memory preflight
+    /// ([`crate::budget::estimate::admit`] over `room` and the need of the
+    /// request) BEFORE it releases the old simulation. A refusal is
+    /// [`SessionError::OverMemoryBudget`], and the old simulation stays. An
+    /// admission at a display stride above 1 builds coarser display meshes
+    /// only; the result states it (`display_degrade`).
+    ///
+    /// # Errors
+    /// - [`SessionError::OverMemoryBudget`] when the preflight refuses;
+    /// - a tool outside its domain (the request builder);
+    /// - [`crate::compute::simulate::SimulationError`] from the run.
+    #[instrument(skip(self, opts, memo, room))]
     pub fn run_simulation_memoized(
         &mut self,
         opts: &SimulationOptions,
         cancel: &AtomicBool,
         memo: Option<SimMemo<'_>>,
+        room: &crate::budget::MemoryRoom,
     ) -> Result<&super::SimulationResult, SessionError> {
         let stock_bbox = self.stock_bbox();
 
@@ -301,6 +322,17 @@ impl ProjectSession {
             opts.use_predicted_feed_in_gates,
         );
 
+        // Sim perf item C: the one memory preflight, before the release. A
+        // refusal changes nothing: the old simulation stays and no grid is
+        // allocated.
+        let need = crate::budget::estimate::SimulationNeed::of_request(&request);
+        let admission = crate::budget::estimate::admit(room, &need).map_err(|refusal| {
+            SessionError::OverMemoryBudget {
+                job: crate::budget::estimate::PreflightJob::Simulation,
+                refusal,
+            }
+        })?;
+
         // Memory finding 2026-11-23: release the old result before the heavy
         // run, so the run never holds two results. No step of this run reads
         // the old result: the request reads `self.results`, the S5 memo
@@ -308,7 +340,7 @@ impl ProjectSession {
         // trace. A refusal above keeps the old result; a failure below
         // leaves none.
         let free = self.release_simulation();
-        let mut result = run_simulation_memoized(&request, cancel, |_| {}, memo)?;
+        let mut result = run_simulation_memoized(&request, admission, cancel, |_| {}, memo)?;
 
         // F-036b — adaptive feed modulation post-pass.
         //
@@ -376,6 +408,11 @@ impl ProjectSession {
     /// stay as they were (constraint 3). The cache is the caller's, as for
     /// [`Self::run_simulation_memoized`].
     ///
+    /// Sim perf item C: the carve takes the memory preflight over `room` and
+    /// the need of the full run of its request, an upper bound of what a
+    /// carve holds. So a carve is refused exactly when the closing run would
+    /// be refused at every display stride.
+    ///
     /// `Ok(None)`: the request holds no slot for `upto` (the phantom scan
     /// latched on an earlier operation with no result). Nothing is stored.
     ///
@@ -384,14 +421,16 @@ impl ProjectSession {
     /// - [`crate::compute::simulate::SimulationError`] from the carve (an
     ///   obstacle that does not resolve, a stock change that cannot apply,
     ///   a cancel);
-    /// - [`SessionError::StalePlanStock`] from the store.
-    #[instrument(skip(self, opts, cancel, cache))]
+    /// - [`SessionError::StalePlanStock`] from the store;
+    /// - [`SessionError::OverMemoryBudget`] when the preflight refuses.
+    #[instrument(skip(self, opts, cancel, cache, room))]
     pub fn carve_plan_stock(
         &mut self,
         upto: ToolpathId,
         opts: &SimulationOptions,
         cancel: &AtomicBool,
         cache: &mut crate::compute::plan_carve::PlanStockCache,
+        room: &crate::budget::MemoryRoom,
     ) -> Result<Option<PlanCarveReport>, SessionError> {
         let stock_bbox = self.stock_bbox();
         let groups = self.simulation_groups(opts)?;
@@ -403,7 +442,16 @@ impl ProjectSession {
             None,
             opts.use_predicted_feed_in_gates,
         );
-        let carve = crate::compute::plan_carve::carve_prior_stock(&request, upto, cache, cancel)?;
+        let need = crate::budget::estimate::SimulationNeed::of_request(&request);
+        let admission = crate::budget::estimate::admit(room, &need).map_err(|refusal| {
+            SessionError::OverMemoryBudget {
+                job: crate::budget::estimate::PreflightJob::PlanCarve,
+                refusal,
+            }
+        })?;
+        let carve = crate::compute::plan_carve::carve_prior_stock(
+            &request, admission, upto, cache, cancel,
+        )?;
         drop(request);
         let Some(carve) = carve else {
             return Ok(None);

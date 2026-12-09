@@ -85,7 +85,9 @@ fn kinematics_histogram_wanaka() {
         modulation_feed_scale: 1.0,
     };
     let samples: Vec<SimulationCutSample> = {
-        let sim_result = session.run_simulation(&opts, &cancel).expect("sim");
+        let sim_result = session
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+            .expect("sim");
         let cut_trace = sim_result.cut_trace.as_ref().expect("cut trace");
         println!(
             "Total samples across all toolpaths: {}",

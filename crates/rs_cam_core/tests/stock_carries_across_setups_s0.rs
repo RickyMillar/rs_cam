@@ -178,12 +178,16 @@ fn request(groups: Vec<SimGroupEntry>, stock_bbox: BoundingBox3) -> SimulationRe
         rapid_feed_mm_min: 5_000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
 fn run(req: &SimulationRequest) -> SimulationResult {
-    run_simulation(req, &AtomicBool::new(false)).unwrap()
+    run_simulation(
+        req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
 }
 
 /// The ray of `stock` at local `(x, y)`, as `(enter, exit)` pairs.
@@ -573,6 +577,7 @@ fn the_composite_mesh_does_not_stack_a_solid_per_setup() {
 fn run_memo(req: &SimulationRequest, cache: &mut SimPrefixCache) -> SimulationResult {
     run_simulation_memoized(
         req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &AtomicBool::new(false),
         |_| {},
         Some(SimMemo { cache, store: true }),

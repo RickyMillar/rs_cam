@@ -44,6 +44,7 @@ pub fn generate_and_simulate(session: &mut ProjectSession, cell: f64) {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
 }

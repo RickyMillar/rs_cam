@@ -770,14 +770,6 @@ impl<B: ComputeBackend> AppController<B> {
                 // the cut trace is attached below, after the
                 // modulation post-pass rewrites it.
                 let mut adopted = core_simulation_from_lane(&mut simulation);
-                if simulation.core.resolution_clamped {
-                    self.push_notification(
-                        "Sim resolution was coarsened to fit grid limits — \
-                     use a smaller stock or a larger Resolution (cell size)"
-                            .to_owned(),
-                        crate::controller::Severity::Warning,
-                    );
-                }
                 if simulation.core.mesh.indices.is_empty() {
                     self.push_notification(
                         "Simulation produced an empty mesh — \
@@ -1131,19 +1123,15 @@ impl<B: ComputeBackend> AppController<B> {
     /// generates anything. Each simulation step is checked again at its own
     /// submit with its real moves.
     ///
-    /// `None` when the plan runs no simulation, when the budget has no
-    /// limit, when the plan names one target operation, or when the lower
-    /// bound fits.
+    /// `None` when the plan runs no simulation, when the plan names one
+    /// target operation, or when the lower bound fits (with no limit it
+    /// always fits).
     pub(crate) fn plan_preflight_refusal(
         &self,
         plan: &crate::controller::generate_all::GenerationPlan,
     ) -> Option<String> {
         use crate::controller::generate_all::PlanStep;
-        use rs_cam_core::budget::estimate::{SimulationLoad, SimulationNeed};
 
-        if !self.compute.memory_budget().is_limited() {
-            return None;
-        }
         // A plan for ONE named operation can hold an MCP waiter on that
         // operation, which only a toolpath completion resolves. Its
         // simulation steps meet the preflight at their own submit, which
@@ -1167,35 +1155,15 @@ impl<B: ComputeBackend> AppController<B> {
             last_setup = last_setup.max(covers);
         }
         let last_setup = last_setup?;
-        let configs = session.toolpath_configs();
-        let mut load = SimulationLoad::default();
-        for setup in setups.iter().take(last_setup.saturating_add(1)) {
-            let mut enabled_here = false;
-            for &index in setup.toolpath_indices() {
-                if !configs.get(index).is_some_and(|config| config.enabled) {
-                    continue;
-                }
-                enabled_here = true;
-                load.simulated_toolpaths = load.simulated_toolpaths.saturating_add(1);
-                let moves = session
-                    .result_at(index)
-                    .map_or(0, |result| result.toolpath().moves.len());
-                load.moves = load
-                    .moves
-                    .saturating_add(u64::try_from(moves).unwrap_or(u64::MAX));
-            }
-            if enabled_here {
-                load.setup_groups = load.setup_groups.saturating_add(1);
-            }
-        }
-        let bbox = super::simulation::build_world_stock_bbox(session);
-        let need = SimulationNeed::over_largest([&bbox], session.simulation_resolution_mm(), load);
-        // Sim perf item D: the same decision as the run builder, so a plan
-        // that a larger display stride makes fit is not refused here.
-        self.compute
-            .preflight_display_stride(&need)
+        // Sim perf item C: THE plan-start need is core's
+        // (`plan_simulation_need`, the boxes of every grid), and the
+        // decision is the one preflight, `admit`.
+        let need = session.plan_simulation_need(last_setup);
+        rs_cam_core::budget::estimate::admit(&self.compute.memory_room(), &need)
             .err()
-            .map(|refusal| ComputeError::preflight_refusal_message("Generate All", &refusal))
+            .map(|refusal| {
+                refusal.describe(rs_cam_core::budget::estimate::PreflightJob::GenerateAll)
+            })
     }
 
     /// Adopt one collision-lane result.
@@ -2875,7 +2843,6 @@ fn core_simulation_from_lane(
         rapid_collisions: core.rapid_collisions.clone(),
         rapid_collision_move_indices: core.rapid_collision_move_indices.clone(),
         cut_trace: None,
-        resolution_clamped: core.resolution_clamped,
         column_grid_cell_mm: core.column_grid_cell_mm,
         prior_stocks: core.prior_stocks.clone(),
         prior_stock_sources: core.prior_stock_sources.clone(),

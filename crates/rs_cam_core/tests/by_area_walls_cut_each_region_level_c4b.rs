@@ -127,6 +127,7 @@ fn run(contour: bool) -> Run {
             ..SimulationOptions::default()
         },
         &cancel,
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
     )
     .expect("simulate");
     let id = s.toolpath_configs()[0].id;

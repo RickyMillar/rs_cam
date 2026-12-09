@@ -244,7 +244,7 @@ fn measure(heights: HeightsConfig) -> (u32, usize, usize) {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let raw = session

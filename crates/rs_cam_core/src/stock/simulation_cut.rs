@@ -133,9 +133,9 @@ pub struct SimulationProvenance {
     pub operation_config_hashes: BTreeMap<ToolpathId, u64>,
     pub machine_hash: u64,
     /// The whole-stock cell (mm) of the dexel columns of the run
-    /// (`SimulationResult::column_grid_cell_mm`, after the minimum floor and
-    /// any grid-cap coarsening). A per-setup grid can be finer, so this is
-    /// the coarsest cell of the run. One value per trace, never per sample
+    /// (`SimulationResult::column_grid_cell_mm`, after the minimum floor).
+    /// Every grid of the run has this cell (W3). One value per trace, never
+    /// per sample
     /// (G-SIMMEM). The groove reading (`tool_load::rubbing`) derives its
     /// both-sides tolerance from it. `None` for a trace that does not state
     /// it (an older trace, a hand-built fixture): no tolerance, no groove.

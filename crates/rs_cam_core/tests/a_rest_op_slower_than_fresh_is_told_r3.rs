@@ -110,6 +110,7 @@ fn rest_arm(op: OperationType) -> (ProjectSession, usize, f64) {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     (session, index, independent_fresh_s)

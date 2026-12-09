@@ -96,6 +96,7 @@ fn narrate_toolpath_on_an_idle_lane_is_timed() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation completes");
     let sim_s = sim_started.elapsed().as_secs_f64();

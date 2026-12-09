@@ -92,8 +92,12 @@ fn built_chain() -> ProjectSession {
     while !pending.is_empty() {
         rounds += 1;
         assert!(rounds <= enabled.len() + 2, "ladder did not converge");
-        s.run_simulation(&SimulationOptions::default(), &cancel)
-            .expect("ladder simulation");
+        s.run_simulation(
+            &SimulationOptions::default(),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
+        .expect("ladder simulation");
         let before = pending.len();
         pending.retain(|&i| s.generate_toolpath(i, &cancel).is_err());
         assert!(pending.len() < before, "ladder made no progress");
@@ -120,7 +124,8 @@ fn rough6_rapid_collisions(s: &mut ProjectSession, cell_mm: f64) -> usize {
         adaptive_feed_modulation: false,
         ..Default::default()
     };
-    s.run_simulation(&opts, &cancel).expect("simulation");
+    s.run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("simulation");
     let sim = s.simulation_result().expect("sim result");
     let b = sim
         .boundaries

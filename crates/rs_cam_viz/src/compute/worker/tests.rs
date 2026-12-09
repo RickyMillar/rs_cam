@@ -394,9 +394,9 @@ fn layered_simulation_request(layers: usize) -> SimulationRequest {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     }
 }
@@ -447,9 +447,9 @@ fn small_simulation_request_with_metrics() -> SimulationRequest {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     }
 }
@@ -1603,7 +1603,11 @@ fn a_later_analysis_submit_waits_behind_a_plan_carve_p2() {
     if let Some(group) = core.groups.first_mut() {
         group.phantom_prior_stock = Some((1, upto));
     }
-    backend.submit_plan_carve(crate::compute::PlanCarveRequest { core, upto });
+    backend.submit_plan_carve(crate::compute::PlanCarveRequest {
+        core,
+        upto,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
+    });
     wait_until_running(&backend, ComputeLane::Analysis);
     backend.submit_collision(CollisionRequest {
         annotated: Arc::new(rs_cam_core::trace::toolpath_spans::AnnotatedToolpath::new(
@@ -1786,9 +1790,9 @@ fn multi_setup_top_bottom_simulation() {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     };
 
@@ -1951,9 +1955,9 @@ fn multi_setup_backward_scrub_uses_checkpoints() {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     };
 
@@ -2185,9 +2189,9 @@ fn playback_data_carries_drill_op_for_drill_toolpaths() {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     };
 
@@ -2297,9 +2301,9 @@ fn playback_data_drill_op_transforms_to_global_frame_in_flipped_setup() {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     };
 
@@ -2406,9 +2410,9 @@ fn a_lateral_setup_replays_in_its_own_frame_and_its_checkpoint_carries_the_cut()
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     };
 
@@ -2591,9 +2595,9 @@ fn as001_viz_path_first_pass_axial_engagement_within_commanded_doc_f024() {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         },
         memoize_prefix: false,
+        admission: rs_cam_core::budget::estimate::Admission::unbudgeted(),
         artifacts: crate::compute::ArtifactPolicy::none(),
     };
 
@@ -3202,6 +3206,9 @@ struct ScriptedDrain {
 }
 
 impl ComputeBackend for ScriptedDrain {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
         ToolpathSubmitOutcome::Queued
     }
@@ -3487,7 +3494,31 @@ fn the_preflight_refuses_a_simulation_that_cannot_fit_and_names_the_cell() {
     );
     assert!(reported, "a refusal is reported; the caller must not wait");
 
-    let message = crate::compute::ComputeError::preflight_refusal_message("Simulation", &refusal);
+    let message = refusal.describe(rs_cam_core::budget::estimate::PreflightJob::Simulation);
+    // Sim perf item C, PC6: the core sentence is byte-equal to the viz
+    // sentence of HEAD `a70118968` (`ComputeError::preflight_refusal_message`).
+    // The template below is a copy of that text, so a change of one word in
+    // `describe` is red here.
+    let fit = match refusal.fit {
+        rs_cam_core::budget::CellFit::Fits(cell_mm) => format!(
+            "The finest simulation cell that fits is {:.3} mm; this run asked for {:.3} mm.",
+            (cell_mm * 1000.0).ceil() / 1000.0,
+            (refusal.requested_cell_mm * 1000.0).ceil() / 1000.0,
+        ),
+        rs_cam_core::budget::CellFit::Nothing { .. } | rs_cam_core::budget::CellFit::Unlimited => {
+            panic!("this fixture has a cell that fits: {:?}", refusal.fit)
+        }
+    };
+    let head_text = format!(
+        "Simulation refused before it started: it needs about {}, the idle app holds about {}, \
+         and the memory budget is {}. {fit} Set a larger [memory] limit in {} or use a \
+         coarser simulation cell. The cell was not changed.",
+        rs_cam_core::budget::format_bytes(refusal.need_bytes),
+        rs_cam_core::budget::format_bytes(refusal.baseline_bytes),
+        rs_cam_core::budget::format_bytes(refusal.limit_bytes),
+        rs_cam_core::budget::estimate::settings_file_text(),
+    );
+    assert_eq!(message, head_text, "PC6: the sentence of HEAD");
     let notifications = controller.notifications();
     let warning = notifications
         .iter()
@@ -3556,28 +3587,39 @@ impl ComputeBackend for CapturingBackend {
     fn memory_budget(&self) -> MemoryBudget {
         self.budget
     }
-    fn preflight_display_stride(
-        &self,
-        need: &rs_cam_core::budget::estimate::SimulationNeed,
-    ) -> Result<u32, rs_cam_core::budget::estimate::PreflightRefusal> {
-        rs_cam_core::budget::estimate::preflight_display_stride(&self.budget, self.baseline, need)
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom {
+            budget: self.budget,
+            idle_baseline_bytes: Some(self.baseline),
+            system_bytes: None,
+        }
     }
 }
 
 /// Sim perf item D (operator ruling OR6): the three viz callers of the
-/// preflight use the one core decision, `preflight_display_stride`.
+/// preflight use the one core decision, `admit` (sim perf item C: through
+/// `ComputeBackend::memory_room`).
 ///
 /// - The run builder: a run that stride 1 refuses and stride 2 fits runs at
 ///   stride 2, with no refusal, and the result states it.
-/// - The ledger: it books the bytes at the stride the request carries.
+/// - The ledger: it books the bytes at the stride of the admission.
 /// - `plan_preflight_refusal`: it does not refuse a plan that stride 2 makes
 ///   fit, and it refuses with the text of today under the cap estimate.
 #[test]
 fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
     use crate::controller::generate_all::{GenerateAllSink, GenerationPlan, PlanStep};
     use crate::controller::{AppController, Severity};
+    use rs_cam_core::budget::MemoryRoom;
     use rs_cam_core::budget::estimate::{
-        SimulationLoad, SimulationNeed, preflight_display_stride, preflight_simulation,
+        Admission, SimulationLoad, SimulationNeed, admit, preflight_simulation,
+    };
+    let stride_of = |budget: MemoryBudget, baseline: u64, need: &SimulationNeed| {
+        let room = MemoryRoom {
+            budget,
+            idle_baseline_bytes: Some(baseline),
+            system_bytes: None,
+        };
+        admit(&room, need).map(Admission::display_stride)
     };
 
     let with_budget = |limit: u64, baseline: u64| {
@@ -3601,7 +3643,7 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
         preflight_simulation(&budget, baseline, &need).is_err(),
         "stride 1 is refused today"
     );
-    assert_eq!(preflight_display_stride(&budget, baseline, &need), Ok(2));
+    assert_eq!(stride_of(budget, baseline, &need), Ok(2));
     let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut controller = AppController::with_backend(CapturingBackend {
         budget,
@@ -3636,7 +3678,8 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
     let captured = captured.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(captured.len(), 1, "one request reached the backend");
     assert_eq!(
-        captured[0].core.display_stride, 2,
+        captured[0].admission.display_stride(),
+        2,
         "the request takes stride 2"
     );
     assert_eq!(SimulationNeed::of_request(&captured[0].core), need);
@@ -3648,9 +3691,18 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
         Duration::ZERO,
     ));
     let mut long = long_simulation_request();
-    long.core.display_stride = 2;
     let long_need = SimulationNeed::of_request(&long.core);
     assert!(long_need.bytes_at_stride(2) < long_need.bytes());
+    long.admission = admit(
+        &MemoryRoom {
+            budget: MemoryBudget::with_limit(long_need.bytes_at_stride(2)),
+            idle_baseline_bytes: Some(0),
+            system_bytes: None,
+        },
+        &long_need,
+    )
+    .expect("stride 2 fits");
+    assert_eq!(long.admission.display_stride(), 2);
     backend.submit_simulation(long);
     let _ = wait_until_running(&backend, ComputeLane::Analysis);
     let start = Instant::now();
@@ -3706,10 +3758,7 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
     .expect_err("no stride fits");
     assert_eq!(
         with_budget(under_cap, plan_baseline).plan_preflight_refusal(&plan()),
-        Some(crate::compute::ComputeError::preflight_refusal_message(
-            "Generate All",
-            &today
-        )),
+        Some(today.describe(rs_cam_core::budget::estimate::PreflightJob::GenerateAll)),
         "the refusal of today"
     );
 }
@@ -3764,4 +3813,107 @@ fn memory_control_reads_the_shared_cell_and_the_ledger() {
         started.memory_control().read().source_text(),
         "default half of RAM"
     );
+}
+
+/// Sim perf item C, PC3 (`CEILING_W3_W6_DESIGN.md` 7.3 test 6): the GUI
+/// request of a project with a lateral setup and
+/// `ProjectSession::simulation_need` give one need. So the GUI and the
+/// session doors (MCP, the CLI) meet one preflight for one project state.
+#[test]
+fn the_gui_and_the_session_build_one_need() {
+    use crate::controller::AppController;
+    use rs_cam_core::budget::estimate::SimulationNeed;
+    use rs_cam_core::compute::transform::FaceUp;
+    use rs_cam_core::session::{ProjectSessionBuilder, SimulationOptions};
+
+    // A Face op in a Top setup and in a Front setup.
+    let mut builder = ProjectSessionBuilder::new()
+        .stock(rs_cam_core::compute::StockConfig {
+            z: Some(rs_cam_core::compute::fixture_values::FIXTURE_STOCK_Z_MM),
+            ..rs_cam_core::compute::StockConfig::default()
+        })
+        .tool(rs_cam_core::compute::tool_config::ToolConfig::test_default(
+            ToolId::from_raw(1),
+            ToolType::EndMill,
+        ));
+    let model_id = builder.add_model(rs_cam_core::session::LoadedModel {
+        id: rs_cam_core::ids::ModelId::from_raw(0),
+        path: std::path::PathBuf::from("flat.stl"),
+        name: "Flat".to_owned(),
+        kind: Some(rs_cam_core::compute::stock_config::ModelKind::Stl),
+        mesh: Some(Arc::new(make_test_flat(40.0))),
+        items: Default::default(),
+        enriched_mesh: None,
+        units: Some(rs_cam_core::compute::stock_config::ModelUnits::Millimeters),
+        winding_report: None,
+        load_error: None,
+        import_options: Default::default(),
+        import_report: None,
+        drawing: Default::default(),
+    });
+    let config = |id: usize, name: &str| rs_cam_core::session::ToolpathConfig {
+        shoe: Default::default(),
+        feeds_lock: Default::default(),
+        id: ToolpathId::from_raw(id),
+        name: name.to_owned(),
+        enabled: true,
+        operation: rs_cam_core::compute::fixture_values::fixture_op(
+            rs_cam_core::compute::catalog::OperationType::Face,
+        ),
+        dressups: Default::default(),
+        heights: Default::default(),
+        tool_id: Some(rs_cam_core::ids::ToolId::from_raw(1)),
+        model_id,
+        pre_gcode: None,
+        post_gcode: None,
+        boundary: Default::default(),
+        boundary_inherit: true,
+        stock_source: Default::default(),
+        coolant: Default::default(),
+        debug_options: Default::default(),
+        feeds_provenance: Default::default(),
+        rest_analysis: Default::default(),
+        planner_origin: None,
+    };
+    let _ = builder.add_toolpath(0, config(0, "Top")).expect("setup 0");
+    let front = builder.add_setup("Front".to_owned(), FaceUp::Front);
+    let _ = builder
+        .add_toolpath(front, config(1, "Front"))
+        .expect("the Front setup");
+    let mut session = builder.build();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for index in 0..2 {
+        let _ = session
+            .generate_toolpath(index, &cancel)
+            .expect("the Face generates");
+    }
+
+    let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut controller = AppController::with_backend(CapturingBackend {
+        budget: MemoryBudget::UNLIMITED,
+        baseline: 0,
+        captured: Arc::clone(&captured),
+    });
+    controller.state.replace_session(session);
+    assert!(
+        controller.run_simulation_with_all(),
+        "the GUI submits a run"
+    );
+    let captured = captured.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(captured.len(), 1, "one request reached the backend");
+    let gui = &captured[0].core;
+    // Non-vacuity: two groups, and the Front group grids its own local box.
+    assert_eq!(gui.groups.len(), 2, "a Top and a Front group");
+    assert!(
+        gui.groups[1].local_stock_bbox.is_some(),
+        "the Front setup has a local grid box"
+    );
+
+    let session = controller.state.session();
+    let opts = SimulationOptions {
+        resolution: session.simulation_resolution(),
+        ..SimulationOptions::default()
+    };
+    let core = session.simulation_need(&opts).expect("the session need");
+    assert_eq!(SimulationNeed::of_request(gui), core);
 }

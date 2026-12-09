@@ -47,6 +47,9 @@ struct InertBackend {
 }
 
 impl ComputeBackend for InertBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
         ToolpathSubmitOutcome::Queued
     }

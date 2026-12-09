@@ -140,7 +140,11 @@ fn simulate(session: &mut ProjectSession, modulate: bool) {
         ..SimulationOptions::default()
     };
     let _ = session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the simulation completes");
 }
 

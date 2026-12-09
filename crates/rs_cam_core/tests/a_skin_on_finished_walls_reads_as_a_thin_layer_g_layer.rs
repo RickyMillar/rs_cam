@@ -354,6 +354,7 @@ fn s4_a_drop_cutter_finish_has_no_layer_above_its_contact_and_a_thinner_one_some
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     let trace = session

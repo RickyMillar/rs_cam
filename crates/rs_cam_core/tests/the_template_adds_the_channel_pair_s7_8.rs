@@ -162,6 +162,7 @@ fn the_template_adds_the_channel_pair_s7_8() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulate the body");
     s.generate_toolpath(1, &cancel)

@@ -245,6 +245,7 @@ fn run_cascade(tool: ToolConfig, sim_resolution: f64, rest_claims: RestArm) -> C
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation of the finish pass");
     generate(&mut session, 1);
@@ -582,6 +583,7 @@ fn the_footgun_produces_a_caution_diagnostic_naming_the_consequence() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation");
     generate(&mut session, 1);
@@ -651,6 +653,7 @@ fn the_derived_resolution_is_reported_as_info() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation");
     generate(&mut session, 1);

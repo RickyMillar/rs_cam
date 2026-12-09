@@ -52,6 +52,9 @@ struct CountingBackend {
 }
 
 impl ComputeBackend for CountingBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
     fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
         let _ = self.submits.fetch_add(1, Ordering::SeqCst);
         ToolpathSubmitOutcome::Queued

@@ -130,7 +130,6 @@ fn request() -> SimulationRequest {
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -153,6 +152,7 @@ fn a_simulation_and_its_artifact_hold_the_trace_once() {
     let base = reset_peak();
     let result = run_simulation_memoized(
         &req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &AtomicBool::new(false),
         |_| {},
         Some(SimMemo {

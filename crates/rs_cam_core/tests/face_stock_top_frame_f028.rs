@@ -179,7 +179,7 @@ fn as004_face_peak_axial_within_commanded_doc() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");
@@ -237,7 +237,7 @@ fn as004_face_deflection_within_safe_band() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let report = session.tool_load_report();
@@ -293,7 +293,7 @@ fn as004_face_no_rapid_collisions() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let diag = session.diagnostics();
@@ -462,7 +462,7 @@ fn as001_pocket_actually_removes_stock_material_post_f028() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim = session.simulation_result().expect("simulation result");

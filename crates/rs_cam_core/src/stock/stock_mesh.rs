@@ -12,6 +12,42 @@
 
 use crate::stock::material_slot::MaterialSlot;
 
+/// A display mesh vertex id that does not fit the `u32` index space (sim
+/// perf item A, design 3.4). The memory preflight raises the display stride
+/// so that an admitted run never meets it
+/// (`budget::estimate::index_stride_floor`); a mesh build that meets it all
+/// the same gives an empty mesh and one warning, never a wrapped index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VertexIdOverflow;
+
+/// The `u32` id of the vertex at `index`.
+///
+/// `u32::MAX` is the "no vertex" sentinel of the marching-cubes build
+/// (`stock/dexel_mesh_mc.rs`, `top_idx`), so the largest id is
+/// `u32::MAX - 1`.
+///
+/// # Errors
+/// [`VertexIdOverflow`] when `index` is `u32::MAX` or more.
+pub fn vertex_id(index: usize) -> Result<u32, VertexIdOverflow> {
+    u32::try_from(index)
+        .ok()
+        .filter(|&id| id < u32::MAX)
+        .ok_or(VertexIdOverflow)
+}
+
+/// The mesh of a build that met a [`VertexIdOverflow`]: empty, with one
+/// warning. The stock, the cut trace and the metrics do not read a display
+/// mesh, so no measured value changes.
+#[must_use]
+pub fn overflow_mesh(what: &str) -> StockMesh {
+    tracing::warn!(
+        mesh = what,
+        "A display mesh vertex id passed the u32 index space; the mesh is empty. \
+         The simulation stock is not changed."
+    );
+    StockMesh::empty()
+}
+
 /// Triangle mesh data exported from stock simulation, suitable for 3D rendering.
 #[derive(Clone)]
 pub struct StockMesh {
@@ -67,12 +103,23 @@ impl StockMesh {
 
     /// Transform all vertex positions using a point transform function,
     /// then append the result to `self`.
-    pub fn append_transformed<F>(&mut self, other: &StockMesh, transform: F)
+    ///
+    /// # Errors
+    /// [`VertexIdOverflow`] when an id of the joined mesh does not fit
+    /// `u32`; `self` is then unchanged.
+    pub fn append_transformed<F>(
+        &mut self,
+        other: &StockMesh,
+        transform: F,
+    ) -> Result<(), VertexIdOverflow>
     where
         F: Fn(f32, f32, f32) -> (f32, f32, f32),
     {
-        let base_vertex = self.vertex_count() as u32;
+        let base_vertex = self.vertex_count();
         let other_vertices = other.vertex_count();
+        // Every id of the joined mesh is below this count.
+        vertex_id(base_vertex.saturating_add(other_vertices))?;
+        let base_id = vertex_id(base_vertex)?;
 
         // M6 (memory programme 2026-10-01): reserve the growth once. A push
         // loop into an empty `Vec` doubles its capacity as it grows, so a mesh
@@ -104,7 +151,7 @@ impl StockMesh {
 
         // Offset and append indices
         for idx in &other.indices {
-            self.indices.push(idx + base_vertex);
+            self.indices.push(idx + base_id);
         }
 
         // Append colors unchanged
@@ -113,17 +160,21 @@ impl StockMesh {
         // S5: the slots stay one per vertex. A side with no slots is all
         // slot 0; it gets explicit zeros only when the other side has slots.
         if !other.material_slots.is_empty() || !self.material_slots.is_empty() {
-            let base = base_vertex as usize;
+            let base = base_vertex;
             self.material_slots.resize(base, MaterialSlot::STOCK);
             self.material_slots.extend_from_slice(&other.material_slots);
             self.material_slots
                 .resize(base + other_vertices, MaterialSlot::STOCK);
         }
+        Ok(())
     }
 
     /// Append another mesh (identity transform).
-    pub fn append(&mut self, other: &Self) {
-        self.append_transformed(other, |x, y, z| (x, y, z));
+    ///
+    /// # Errors
+    /// [`VertexIdOverflow`], as [`Self::append_transformed`].
+    pub fn append(&mut self, other: &Self) -> Result<(), VertexIdOverflow> {
+        self.append_transformed(other, |x, y, z| (x, y, z))
     }
 }
 
@@ -192,7 +243,32 @@ fn ordinal(n: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DisplayDegradeReason, DisplayMeshDegrade};
+    use super::{DisplayDegradeReason, DisplayMeshDegrade, StockMesh, VertexIdOverflow, vertex_id};
+
+    /// Sim perf item A, design 3.4 (PA3): a vertex id at or past
+    /// `u32::MAX` is refused, never wrapped to a small id; the joined mesh
+    /// of an append stays unchanged on a refusal.
+    #[test]
+    fn a_vertex_id_past_u32_is_refused_not_wrapped() {
+        let sentinel = u32::MAX as usize;
+        assert_eq!(vertex_id(0), Ok(0));
+        assert_eq!(vertex_id(sentinel - 1), Ok(u32::MAX - 1));
+        assert_eq!(vertex_id(sentinel), Err(VertexIdOverflow), "the sentinel");
+        // A wrapping `as u32` gives 0 here and 5 below.
+        assert_eq!(vertex_id(sentinel + 1), Err(VertexIdOverflow));
+        assert_eq!(vertex_id(sentinel + 6), Err(VertexIdOverflow));
+
+        let mut joined = StockMesh::empty();
+        let one = StockMesh {
+            vertices: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            indices: vec![0, 1, 2],
+            colors: vec![0.5; 9],
+            material_slots: Vec::new(),
+        };
+        assert_eq!(joined.append(&one), Ok(()));
+        assert_eq!(joined.append(&one), Ok(()));
+        assert_eq!(joined.indices, vec![0, 1, 2, 3, 4, 5]);
+    }
 
     #[test]
     fn full_resolution_has_no_degrade_record() {

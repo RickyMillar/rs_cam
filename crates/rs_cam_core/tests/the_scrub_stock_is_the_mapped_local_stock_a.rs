@@ -232,7 +232,6 @@ fn request(groups: Vec<SimGroupEntry>, stock_bbox: BoundingBox3) -> SimulationRe
         rapid_feed_mm_min: 5_000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -519,7 +518,12 @@ fn fixtures() -> Vec<(&'static str, SimulationRequest)> {
 }
 
 fn run(req: &SimulationRequest) -> SimulationResult {
-    run_simulation(req, &AtomicBool::new(false)).unwrap()
+    run_simulation(
+        req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
 }
 
 // ── The comparison ──────────────────────────────────────────────────────

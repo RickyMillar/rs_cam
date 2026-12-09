@@ -83,7 +83,9 @@ fn walk_to(session: &mut ProjectSession, rough_index: usize) {
                     adaptive_feed_modulation: false,
                     ..SimulationOptions::default()
                 };
-                let _ = session.run_simulation(&opts, &cancel).expect("simulate");
+                let _ = session
+                    .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+                    .expect("simulate");
             }
             Step::Generate { index, .. } => {
                 session

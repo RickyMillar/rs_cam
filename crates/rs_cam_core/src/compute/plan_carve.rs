@@ -71,6 +71,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
+use crate::budget::estimate::Admission;
 use crate::compute::sim_prefix::{StockChangeSourceKey, hash_group_scalar, hash_tool};
 use crate::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationError, SimulationRequest, carve_drill_entry,
@@ -180,7 +181,6 @@ impl RequestKey {
             // made.
             model_mesh: _,
             kinematics: _,
-            display_stride: _,
         } = request;
         Self {
             cell_bits: resolution.to_bits(),
@@ -412,6 +412,11 @@ fn walk(request: &SimulationRequest, slot: (usize, usize)) -> Vec<StepRef<'_>> {
 /// `Ok(None)`: the request holds no slot for `upto`. The phantom scan
 /// latched on an earlier operation with no result.
 ///
+/// Sim perf item C: the carve takes the [`Admission`] of the memory
+/// preflight (`budget::estimate::admit` on the need of the full run of
+/// `request`), so no carve starts without the preflight. The carve builds
+/// no display mesh, so it does not read the stride.
+///
 /// # Errors
 /// - [`SimulationError::ObstacleRefused`] for a group whose obstacles do
 ///   not resolve, as the simulation refuses it;
@@ -419,6 +424,7 @@ fn walk(request: &SimulationRequest, slot: (usize, usize)) -> Vec<StepRef<'_>> {
 /// - [`SimulationError::Cancelled`] when `cancel` is set.
 pub fn carve_prior_stock(
     request: &SimulationRequest,
+    _admission: Admission,
     upto: ToolpathId,
     cache: &mut PlanStockCache,
     cancel: &AtomicBool,

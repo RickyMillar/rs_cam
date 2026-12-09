@@ -391,6 +391,7 @@ fn checkpoint_zero_removes_nothing_outside_the_pocket_outline() {
                 modulation_feed_scale: 1.0,
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation completes");
 

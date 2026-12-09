@@ -228,6 +228,10 @@ pub struct SimulationRequest {
     pub memoize_prefix: bool,
     /// Whether, and where, the run writes its cut-trace file.
     pub artifacts: ArtifactPolicy,
+    /// Sim perf item C: the memory admission of the run
+    /// (`budget::estimate::admit` over [`ComputeBackend::memory_room`]).
+    /// The run reads its display stride here.
+    pub admission: rs_cam_core::budget::estimate::Admission,
 }
 
 pub use rs_cam_core::compute::simulate::{SimBoundary, SimCheckpointMesh};
@@ -240,6 +244,9 @@ pub struct PlanCarveRequest {
     pub core: rs_cam_core::compute::simulate::SimulationRequest,
     /// The consumer of the stock.
     pub upto: ToolpathId,
+    /// Sim perf item C: the memory admission of the carve, on the need of
+    /// the full run of `core`.
+    pub admission: rs_cam_core::budget::estimate::Admission,
 }
 
 /// P2: the answer of one plan carve. `Ok(None)`: the request held no slot
@@ -1097,6 +1104,10 @@ pub struct ThreadedComputeBackend {
     /// count alone would refuse a run that fits (BASELINES.md, W1). The
     /// guard stays the net for what the baseline does not count.
     baseline_bytes: Option<u64>,
+    /// The physical memory of the machine, read once at start
+    /// (`budget::system_memory_bytes`). Sim perf item C: a part of the
+    /// [`ComputeBackend::memory_room`].
+    system_bytes: Option<u64>,
 }
 
 impl ThreadedComputeBackend {
@@ -1138,6 +1149,7 @@ impl ThreadedComputeBackend {
         } else {
             None
         };
+        let system_bytes = rs_cam_core::budget::system_memory_bytes();
         let toolpath_lane = LaneQueue::with_ledger(ComputeLane::Toolpath, Arc::clone(&ledger));
         let analysis_lane = LaneQueue::with_ledger(ComputeLane::Analysis, Arc::clone(&ledger));
         let reach_lane = LaneQueue::new(ComputeLane::Reach);
@@ -1188,6 +1200,7 @@ impl ThreadedComputeBackend {
             budget,
             ledger,
             baseline_bytes,
+            system_bytes,
         }
     }
 }
@@ -1267,11 +1280,11 @@ impl ComputeBackend for ThreadedComputeBackend {
     fn submit_simulation(&mut self, request: SimulationRequest) {
         // The ledger reads the estimate. With no limit the ledger never
         // waits, so the submit does not count. Sim perf item D: the ledger
-        // books the bytes at the display stride the request carries, which
-        // `preflight_display_stride` chose in the builder.
+        // books the bytes at the display stride of the admission, which
+        // `budget::estimate::admit` chose in the builder.
         let estimate = self.budget.budget().is_limited().then(|| {
             rs_cam_core::budget::estimate::SimulationNeed::of_request(&request.core)
-                .bytes_at_stride(request.core.display_stride)
+                .bytes_at_stride(request.admission.display_stride())
         });
         self.submit_analysis(AnalysisRequest::Simulation(Box::new(request), estimate));
     }
@@ -1310,20 +1323,14 @@ impl ComputeBackend for ThreadedComputeBackend {
         }))
     }
 
-    fn preflight_display_stride(
-        &self,
-        need: &rs_cam_core::budget::estimate::SimulationNeed,
-    ) -> Result<u32, rs_cam_core::budget::estimate::PreflightRefusal> {
-        // No baseline: no limit, or no reading on this platform. Then there
-        // is nothing to judge, and the run goes ahead as it does today.
-        let Some(baseline) = self.baseline_bytes else {
-            return Ok(1);
-        };
-        rs_cam_core::budget::estimate::preflight_display_stride(
-            &self.budget.budget(),
-            baseline,
-            need,
-        )
+    /// The baseline is read only under a limit (at start or at the first
+    /// limit in `set_memory_budget`); with no limit `admit` does not read it.
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom {
+            budget: self.budget.budget(),
+            idle_baseline_bytes: self.baseline_bytes,
+            system_bytes: self.system_bytes,
+        }
     }
 
     fn clear_sim_prefix_cache(&mut self) {
@@ -1343,7 +1350,7 @@ impl ComputeBackend for ThreadedComputeBackend {
         // counts more than the carve holds, never less.
         let estimate = self.budget.budget().is_limited().then(|| {
             rs_cam_core::budget::estimate::SimulationNeed::of_request(&request.core)
-                .bytes_at_stride(request.core.display_stride)
+                .bytes_at_stride(request.admission.display_stride())
         });
         self.submit_analysis(AnalysisRequest::PlanCarve(Box::new(request), estimate));
     }
@@ -1781,6 +1788,7 @@ fn spawn_analysis_lane(
                         let watch = guard.watch();
                         let result = rs_cam_core::compute::plan_carve::carve_prior_stock(
                             &request.core,
+                            request.admission,
                             request.upto,
                             &mut cache,
                             guard.flag(),

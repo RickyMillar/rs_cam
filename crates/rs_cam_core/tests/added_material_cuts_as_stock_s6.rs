@@ -89,7 +89,9 @@ impl Run {
         for step in plan(&session, Scope::Project) {
             match step {
                 Step::Simulate { .. } => {
-                    let _ = session.run_simulation(&opts, &cancel).expect("simulate");
+                    let _ = session
+                        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+                        .expect("simulate");
                 }
                 Step::Generate { index, .. } => {
                     let _ = session.generate_toolpath(index, &cancel).expect("generate");
@@ -97,7 +99,7 @@ impl Run {
             }
         }
         let _ = session
-            .run_simulation(&opts, &cancel)
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
             .expect("the closing simulation");
         Self { session }
     }

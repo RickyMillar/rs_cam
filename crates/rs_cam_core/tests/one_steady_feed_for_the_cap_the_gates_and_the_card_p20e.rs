@@ -335,7 +335,11 @@ fn simulate(session: &mut ProjectSession) -> std::sync::Arc<SimulationCutTrace> 
         ..SimulationOptions::default()
     };
     session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the simulation completes")
         .cut_trace
         .clone()

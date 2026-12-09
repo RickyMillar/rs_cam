@@ -300,61 +300,9 @@ impl ComputeError {
              Set a larger [memory] limit in {} or use a coarser simulation cell.",
             rs_cam_core::budget::format_bytes(need_bytes),
             rs_cam_core::budget::format_bytes(limit_bytes),
-            settings_file_text(),
+            rs_cam_core::budget::estimate::settings_file_text(),
         )
     }
-
-    /// The sentence a surface shows when the preflight refuses `job` before
-    /// it allocates (memory programme wave 3, "Architecture" 4e).
-    ///
-    /// It names the need, the idle baseline, the limit, and the finest
-    /// simulation cell that fits. The grid is NEVER coarsened in silence:
-    /// the sentence names the cell, and the operator chooses.
-    #[must_use]
-    pub fn preflight_refusal_message(
-        job: &str,
-        refusal: &rs_cam_core::budget::estimate::PreflightRefusal,
-    ) -> String {
-        use rs_cam_core::budget::{CellFit, format_bytes};
-        let fit = match refusal.fit {
-            CellFit::Fits(cell_mm) => format!(
-                "The finest simulation cell that fits is {} mm; this run asked for {} mm.",
-                cell_text_up(cell_mm),
-                cell_text_up(refusal.requested_cell_mm),
-            ),
-            CellFit::Nothing { need_bytes, .. } => format!(
-                "No simulation cell fits: the coarsest grid still needs about {}.",
-                format_bytes(need_bytes)
-            ),
-            // A refusal has a limit, so this arm is not reached.
-            CellFit::Unlimited => String::new(),
-        };
-        format!(
-            "{job} refused before it started: it needs about {}, the idle app holds about {}, \
-             and the memory budget is {}. {fit} Set a larger [memory] limit in {} or use a \
-             coarser simulation cell. The cell was not changed.",
-            format_bytes(refusal.need_bytes),
-            format_bytes(refusal.baseline_bytes),
-            format_bytes(refusal.limit_bytes),
-            settings_file_text(),
-        )
-    }
-}
-
-/// The settings file a budget message names.
-fn settings_file_text() -> String {
-    crate::io::app_settings::settings_path().map_or_else(
-        || "~/.config/rs_cam/settings.toml".to_owned(),
-        |path| path.display().to_string(),
-    )
-}
-
-/// A cell size in mm with three decimals, rounded UP, so that the cell the
-/// text names is never finer than the cell that fits.
-fn cell_text_up(cell_mm: f64) -> String {
-    /// Thousandths of a millimetre: the three decimals of the text.
-    const PER_MM: f64 = 1000.0;
-    format!("{:.3}", (cell_mm * PER_MM).ceil() / PER_MM)
 }
 
 impl std::fmt::Display for ComputeError {
@@ -576,29 +524,15 @@ pub trait ComputeBackend: Send {
         MemoryControl::detached()
     }
 
-    /// The simulation preflight (memory programme wave 3) with the display
-    /// stride as a degrade (sim perf item D): the display stride the run
-    /// takes, or `Err` when even an otherwise idle process cannot hold
-    /// `need` under the budget at any display stride.
+    /// The memory room of this process (sim perf item C): the budget, the
+    /// idle baseline and the system memory. The controller passes it to
+    /// the one preflight, `rs_cam_core::budget::estimate::admit`, BEFORE it
+    /// releases the view of the previous run and before it submits, so a
+    /// refusal allocates nothing and changes nothing.
     ///
-    /// Core `budget::estimate::preflight_display_stride` decides. `Ok(1)`
-    /// is the run of today; `Ok(k)` with `k > 1` builds the display meshes
-    /// on every k-th row and column, and the result states it.
-    ///
-    /// The controller calls it BEFORE it releases the view of the previous
-    /// run and before it submits, so a refusal allocates nothing and
-    /// changes nothing. Defaulted to `Ok(1)`: a backend with no budget
-    /// refuses nothing and degrades nothing.
-    ///
-    /// # Errors
-    /// The refusal of today, with the need, the limit, the baseline and the
-    /// finest cell that fits.
-    fn preflight_display_stride(
-        &self,
-        _need: &rs_cam_core::budget::estimate::SimulationNeed,
-    ) -> Result<u32, rs_cam_core::budget::estimate::PreflightRefusal> {
-        Ok(1)
-    }
+    /// No default body: every backend states its room. A test backend with
+    /// no budget returns `MemoryRoom::UNLIMITED`.
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom;
 
     fn cancel_all(&mut self) {
         self.cancel_lane(ComputeLane::Toolpath);

@@ -374,7 +374,6 @@ fn simulation_results_capture_setup_boundaries() {
                     rapid_collision_move_indices: Vec::new(),
                     cut_trace: None,
                     column_grid_cell_mm: 0.5,
-                    resolution_clamped: false,
                     prior_stocks: std::collections::HashMap::new(),
                     prior_stock_sources: std::collections::HashMap::new(),
                     display_degrade: None,

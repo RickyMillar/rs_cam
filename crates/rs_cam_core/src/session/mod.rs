@@ -9,7 +9,8 @@
 //! for step in generation_plan::plan(&session, generation_plan::Scope::Project) {
 //!     // Simulate or generate each step in plan order.
 //! }
-//! session.run_simulation(SimulationOptions::default(), &cancel)?;
+//! let room = MemoryRoom::measure_idle(budget, &ProcessRss);
+//! session.run_simulation(&SimulationOptions::default(), &cancel, &room)?;
 //! let diag = session.diagnostics();
 //! ```
 
@@ -367,6 +368,16 @@ pub enum SessionError {
         upto: ToolpathId,
         miss: SnapshotMiss,
     },
+    /// Sim perf item C: the memory preflight refused a simulation, a plan
+    /// start or a plan carve before it allocated
+    /// ([`crate::budget::estimate::admit`]). The session changed nothing:
+    /// the old simulation stays. The text is
+    /// [`crate::budget::estimate::PreflightRefusal::describe`], the sentence
+    /// of every surface. A caller matches the variant, never the text.
+    OverMemoryBudget {
+        job: crate::budget::estimate::PreflightJob,
+        refusal: crate::budget::estimate::PreflightRefusal,
+    },
     /// S2: a stock change breaks a named rule
     /// ([`crate::compute::stock_change::StockChangeRefusal`]). The session
     /// writes nothing.
@@ -465,6 +476,7 @@ impl SessionError {
             | Self::GeneratedEmpty(_)
             | Self::StaleSimulation { .. }
             | Self::StalePlanStock { .. }
+            | Self::OverMemoryBudget { .. }
             | Self::StockChangeRefused(_)
             | Self::RetiredKeys(_)
             | Self::BareToolFacts(_)
@@ -597,6 +609,7 @@ impl std::fmt::Display for SessionError {
                  toolpath {}: {miss:?}. Run the plan again.",
                 upto.raw()
             ),
+            Self::OverMemoryBudget { job, refusal } => f.write_str(&refusal.describe(*job)),
             Self::StockChangeRefused(refusal) => write!(f, "Stock change refused: {refusal}"),
             Self::RetiredKeys(found) => {
                 write!(f, "The project file uses {} retired key(s).", found.len())?;
@@ -3556,7 +3569,6 @@ mod tests {
             rapid_collisions: Vec::new(),
             rapid_collision_move_indices: Vec::new(),
             cut_trace: None,
-            resolution_clamped: false,
             column_grid_cell_mm: 0.5,
             prior_stocks: std::collections::HashMap::new(),
             prior_stock_sources: std::collections::HashMap::new(),

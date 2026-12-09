@@ -407,7 +407,6 @@ mod tests {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         };
         let stock = Arc::new(TriDexelStock::from_bounds(&bbox, 1.0));
         let prior: HashMap<ToolpathId, Arc<TriDexelStock>> = [

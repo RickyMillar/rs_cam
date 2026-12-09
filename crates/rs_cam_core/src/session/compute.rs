@@ -34,6 +34,7 @@ mod max_depth;
 mod measured;
 mod params;
 mod simulation;
+mod simulation_preflight;
 mod toolpath_diagnostics;
 
 pub use diagnostics::{HolderCollisionSweepRow, TriageSessionKey};
@@ -1060,12 +1061,19 @@ impl JobPhases<'_, '_> {
                     );
                     None
                 }
-                None => Some(crate::dexel_stock::TriDexelStock::from_bounds(
-                    &self.inputs.emission_stock_bbox,
-                    // The GUI worker's own cell size, moved here
-                    // unchanged (`worker/helpers.rs`).
-                    (self.inputs.tool.diameter / 4.0).clamp(0.25, 2.0),
-                )),
+                None => {
+                    let bbox = &self.inputs.emission_stock_bbox;
+                    // The GUI worker's own cell size, moved here unchanged
+                    // (`worker/helpers.rs`). Sim perf item A: the grid has
+                    // no cap of its own, so this transient grid takes the
+                    // legacy 16 M cap through its policy role; same bits.
+                    let cell = crate::budget::GridCapRole::TransientGrid.capped_cell(
+                        (self.inputs.tool.diameter / 4.0).clamp(0.25, 2.0),
+                        bbox.max.x - bbox.min.x,
+                        bbox.max.y - bbox.min.y,
+                    );
+                    Some(crate::dexel_stock::TriDexelStock::from_bounds(bbox, cell))
+                }
             }
         } else {
             None
@@ -2613,7 +2621,6 @@ fn build_sim_request(
                 max_feed_mm_min: machine.max_feed_mm_min.max(1.0),
                 use_predicted_feed_in_gates,
             }),
-        display_stride: 1,
     }
 }
 
@@ -2690,7 +2697,12 @@ fn simulate_candidate_isolated(
         None,
         false,
     );
-    run_simulation(&request, cancel).ok()?.cut_trace
+    // Sim perf item C: this run is not a session command and reads no
+    // memory room. Its cell comes from the `Auto` rule, so a policy cap
+    // bounds its grid; over that cap it gives no trace, as on any failure.
+    let need = crate::budget::estimate::SimulationNeed::of_request(&request);
+    let admission = crate::budget::estimate::Admission::under_policy_cap(&need)?;
+    run_simulation(&request, admission, cancel).ok()?.cut_trace
 }
 
 impl ProjectSession {

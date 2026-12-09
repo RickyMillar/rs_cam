@@ -280,7 +280,6 @@ fn request_at(
         rapid_feed_mm_min: 5_000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -655,7 +654,12 @@ fn fixtures() -> Vec<(&'static str, SimulationRequest)> {
 }
 
 fn run(req: &SimulationRequest) -> SimulationResult {
-    run_simulation(req, &AtomicBool::new(false)).unwrap()
+    run_simulation(
+        req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
 }
 
 // ── The comparison ──────────────────────────────────────────────────────
@@ -775,9 +779,15 @@ fn check_slot(
     upto: ToolpathId,
     cache: &mut PlanStockCache,
 ) -> (usize, usize) {
-    let carve = carve_prior_stock(req, upto, cache, &AtomicBool::new(false))
-        .unwrap()
-        .unwrap_or_else(|| panic!("{name}: the request holds a slot for {upto:?}"));
+    let carve = carve_prior_stock(
+        req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        upto,
+        cache,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap_or_else(|| panic!("{name}: the request holds a slot for {upto:?}"));
     let simulated = sim
         .prior_stocks
         .get(&upto)
@@ -918,6 +928,7 @@ fn no_slot_carves_nothing() {
     let mut cache = PlanStockCache::new();
     let carve = carve_prior_stock(
         &req,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         ToolpathId::from_raw(77),
         &mut cache,
         &AtomicBool::new(false),
@@ -1022,9 +1033,17 @@ fn walk(session: &mut ProjectSession, carve: bool) -> usize {
         match step {
             Step::Simulate { upto, .. } if carve => {
                 let mut twin = session.clone();
-                let _ = twin.run_simulation(&opts, &cancel).unwrap();
+                let _ = twin
+                    .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+                    .unwrap();
                 let report = session
-                    .carve_plan_stock(upto, &opts, &cancel, &mut cache)
+                    .carve_plan_stock(
+                        upto,
+                        &opts,
+                        &cancel,
+                        &mut cache,
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                    )
                     .unwrap()
                     .expect("the plan step has a slot");
                 let sim = twin.simulation_result().unwrap();
@@ -1036,7 +1055,9 @@ fn walk(session: &mut ProjectSession, carve: bool) -> usize {
                 carves += 1;
             }
             Step::Simulate { .. } => {
-                let _ = session.run_simulation(&opts, &cancel).unwrap();
+                let _ = session
+                    .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+                    .unwrap();
             }
             Step::Generate { index, .. } => {
                 session.generate_toolpath(index, &cancel).unwrap();
@@ -1083,13 +1104,21 @@ fn a_carve_leaves_the_simulation_state_as_it_found_it() {
     let mut session = chain(2);
     let opts = plan_opts(&session);
     session.generate_toolpath(0, &cancel).unwrap();
-    let _ = session.run_simulation(&opts, &cancel).unwrap();
+    let _ = session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .unwrap();
     session.generate_toolpath(1, &cancel).unwrap();
     let mesh_before = Arc::clone(&session.simulation_result().unwrap().mesh);
     let (epoch, run) = (session.simulation_epoch(), session.simulation_run());
     let rest_1 = session.toolpath_configs()[2].id;
     let report = session
-        .carve_plan_stock(rest_1, &opts, &cancel, &mut PlanStockCache::new())
+        .carve_plan_stock(
+            rest_1,
+            &opts,
+            &cancel,
+            &mut PlanStockCache::new(),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .unwrap()
         .expect("rest 1 has a slot");
     assert!(report.entries_carved > 0);
@@ -1113,7 +1142,13 @@ fn a_carve_leaves_the_simulation_state_as_it_found_it() {
     let epoch = session.simulation_epoch();
     assert!(session.snapshot_is_current(rest_0).is_err());
     let _ = session
-        .carve_plan_stock(rest_0, &opts, &cancel, &mut PlanStockCache::new())
+        .carve_plan_stock(
+            rest_0,
+            &opts,
+            &cancel,
+            &mut PlanStockCache::new(),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .unwrap()
         .expect("rest 0 has a slot");
     assert!(session.simulation_result().is_none());
@@ -1144,7 +1179,13 @@ fn a_stale_plan_stock_is_refused() {
     let rest_0 = session.toolpath_configs()[1].id;
     let report = session
         .clone()
-        .carve_plan_stock(rest_0, &opts, &cancel, &mut PlanStockCache::new())
+        .carve_plan_stock(
+            rest_0,
+            &opts,
+            &cancel,
+            &mut PlanStockCache::new(),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .unwrap()
         .unwrap();
     let _ = session

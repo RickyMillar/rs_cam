@@ -225,6 +225,7 @@ fn a_geodesic_arc_end_reads_the_stock() {
             modulation_feed_scale: 1.0,
         },
         &cancel,
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
     )
     .expect("the simulation runs");
     let tc = s.toolpath_config_at(0).expect("the op");

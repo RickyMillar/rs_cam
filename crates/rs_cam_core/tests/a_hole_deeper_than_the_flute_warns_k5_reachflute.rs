@@ -109,7 +109,11 @@ fn simulated(
         ..SimulationOptions::default()
     };
     session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the simulation runs");
     let trace = session
         .simulation_result()

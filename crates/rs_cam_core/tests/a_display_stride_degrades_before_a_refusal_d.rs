@@ -6,7 +6,7 @@
 //!
 //! Three claims:
 //!
-//! 1. The decision `preflight_display_stride` gives stride 1 when today's
+//! 1. The decision (`admit`, sim perf item C) gives stride 1 when today's
 //!    preflight passes, the smallest stride that passes the same test when
 //!    it refuses, and the refusal of today when no stride passes.
 //! 2. A run at the stride the decision gives has the same cut trace, the
@@ -27,11 +27,11 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use rs_cam_core::budget::MemoryBudget;
 use rs_cam_core::budget::estimate::{
-    SimulationLoad, SimulationNeed, dexel_cell_bytes, mesh_cell_bytes, move_bytes,
-    preflight_display_stride, preflight_simulation, scrub_top_list_bytes, trace_sample_bytes,
+    Admission, PreflightRefusal, SimulationLoad, SimulationNeed, admit, dexel_cell_bytes,
+    mesh_cell_bytes, move_bytes, preflight_simulation, scrub_top_list_bytes, trace_sample_bytes,
 };
+use rs_cam_core::budget::{MemoryBudget, MemoryRoom};
 use rs_cam_core::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult, run_simulation,
 };
@@ -141,7 +141,8 @@ fn estimate_of_today(load: &SimulationLoad, cells: u64) -> u64 {
 #[test]
 fn stride_one_gives_the_bytes_of_today_for_every_grid() {
     // (width, depth, cell): square, wide, deep, a cell that does not divide
-    // the extent, a zero depth, and a grid that the ceiling clamps.
+    // the extent, a zero depth, and a grid of 400 M cells (the old
+    // ceiling clamped it; since sim perf item A no grid has a cap).
     let grids = [
         (100.0, 100.0, 0.5),
         (300.0, 40.0, 0.25),
@@ -241,18 +242,40 @@ fn request() -> SimulationRequest {
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
-/// The request with the stride of the decision, as the viz builder sets it.
-fn degraded(mut request: SimulationRequest, stride: u32) -> SimulationRequest {
-    request.display_stride = stride;
-    request
+/// The admission of `need` under `budget` beside `baseline`: the one
+/// decision (sim perf item C, `admit`) on a room with that baseline.
+fn admission_of(
+    budget: &MemoryBudget,
+    baseline: u64,
+    need: &SimulationNeed,
+) -> Result<Admission, PreflightRefusal> {
+    let room = MemoryRoom {
+        budget: *budget,
+        idle_baseline_bytes: Some(baseline),
+        system_bytes: None,
+    };
+    admit(&room, need)
+}
+
+/// The display stride that the decision gives.
+fn preflight_display_stride(
+    budget: &MemoryBudget,
+    baseline: u64,
+    need: &SimulationNeed,
+) -> Result<u32, PreflightRefusal> {
+    admission_of(budget, baseline, need).map(Admission::display_stride)
 }
 
 fn run(request: &SimulationRequest) -> SimulationResult {
-    run_simulation(request, &AtomicBool::new(false)).expect("simulation")
+    run_at(request, Admission::unbudgeted())
+}
+
+/// The run at the stride of `admission`, as the viz lane runs it.
+fn run_at(request: &SimulationRequest, admission: Admission) -> SimulationResult {
+    run_simulation(request, admission, &AtomicBool::new(false)).expect("simulation")
 }
 
 fn stock_bits(stock: &TriDexelStock) -> u64 {
@@ -296,11 +319,12 @@ fn a_degraded_run_cuts_as_the_full_run_and_states_its_stride() {
     let need = SimulationNeed::of_request(&full_request);
     // Baseline 0, and a limit that holds the run at stride 2 only.
     let budget = MemoryBudget::with_limit(need.bytes_at_stride(2));
-    let stride = preflight_display_stride(&budget, 0, &need).expect("stride 2 fits");
+    let admission = admission_of(&budget, 0, &need).expect("stride 2 fits");
+    let stride = admission.display_stride();
     assert_eq!(stride, 2);
 
     let full = run(&full_request);
-    let strided = run(&degraded(request(), stride));
+    let strided = run_at(&request(), admission);
 
     // Non-vacuity: the fixture cuts.
     let trace = full.cut_trace.as_ref().expect("a trace");

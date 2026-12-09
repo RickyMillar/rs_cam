@@ -984,8 +984,12 @@ fn phantom_prior_stock_unlocks_regeneration_after_sim() {
         Ok(_) => panic!("expected OperationFailed before any sim, got a generated toolpath"),
     }
 
-    s.run_simulation(&SimulationOptions::default(), &cancel)
-        .expect("simulation over TP0 should succeed and populate prior_stocks");
+    s.run_simulation(
+        &SimulationOptions::default(),
+        &cancel,
+        &crate::budget::MemoryRoom::UNLIMITED,
+    )
+    .expect("simulation over TP0 should succeed and populate prior_stocks");
 
     // F.4: TP1 is the first (and only) pending toolpath in its group,
     // so `run_simulation` recorded a phantom snapshot for it — it must
@@ -1016,8 +1020,12 @@ fn phantom_prior_stock_ladder_unlocks_only_first_pending_op() {
     s.generate_toolpath(0, &cancel)
         .expect("TP0 (Fresh) should generate against real polygon geometry");
 
-    s.run_simulation(&SimulationOptions::default(), &cancel)
-        .expect("simulation over TP0 should succeed");
+    s.run_simulation(
+        &SimulationOptions::default(),
+        &cancel,
+        &crate::budget::MemoryRoom::UNLIMITED,
+    )
+    .expect("simulation over TP0 should succeed");
 
     // TP1 is the first pending op in the group — unlocked.
     s.generate_toolpath(1, &cancel)
@@ -1052,8 +1060,12 @@ fn a_fresh_op_captures_no_prior_stock_b19() {
         s.generate_toolpath(index, &cancel)
             .expect("a Fresh pocket generates");
     }
-    s.run_simulation(&SimulationOptions::default(), &cancel)
-        .expect("the simulation runs");
+    s.run_simulation(
+        &SimulationOptions::default(),
+        &cancel,
+        &crate::budget::MemoryRoom::UNLIMITED,
+    )
+    .expect("the simulation runs");
     let id = s.toolpath_configs()[1].id;
     assert!(
         s.snapshot_is_current(id).is_ok(),
@@ -1522,7 +1534,6 @@ fn diagnostics_ranks_verdicts_by_severity() {
         }],
         rapid_collision_move_indices: vec![2],
         cut_trace: None,
-        resolution_clamped: false,
         column_grid_cell_mm: 0.5,
         prior_stocks: std::collections::HashMap::new(),
         prior_stock_sources: std::collections::HashMap::new(),
@@ -1607,7 +1618,6 @@ fn diagnostics_rapid_collision_verdict_carries_evidence() {
         ],
         rapid_collision_move_indices: vec![1, 7],
         cut_trace: None,
-        resolution_clamped: false,
         column_grid_cell_mm: 0.5,
         prior_stocks: std::collections::HashMap::new(),
         prior_stock_sources: std::collections::HashMap::new(),
@@ -2623,7 +2633,11 @@ fn the_advisor_time_is_the_time_of_a_simulation_in_the_same_mode_p35() {
             .generate_toolpath(0, &cancel)
             .expect("generate the stored op");
         let _ = session
-            .run_simulation(&SimulationOptions::default(), &cancel)
+            .run_simulation(
+                &SimulationOptions::default(),
+                &cancel,
+                &crate::budget::MemoryRoom::UNLIMITED,
+            )
             .expect("the simulation runs");
         let stored = session.result_at(0).expect("a result").toolpath().clone();
         let t_sim = advisor_time_s(&session, &stored);
@@ -3562,7 +3576,11 @@ fn the_simulation_request_carries_the_stock_changes_s2() {
     let rest_id = s.toolpath_configs()[1].id;
 
     let result = s
-        .run_simulation(&SimulationOptions::default(), &cancel)
+        .run_simulation(
+            &SimulationOptions::default(),
+            &cancel,
+            &crate::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the simulation runs with a stock-change group");
     assert_eq!(
         result.group_starts.len(),

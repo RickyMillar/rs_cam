@@ -197,6 +197,7 @@ fn simulate(session: &mut ProjectSession) -> (Arc<TriDexelStock>, usize) {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulation");
     let sim = session.simulation_result().expect("a simulation result");

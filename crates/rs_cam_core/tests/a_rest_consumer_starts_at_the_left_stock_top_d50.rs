@@ -169,6 +169,7 @@ fn a_rest_consumer_starts_at_the_left_stock_top() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulate the rough");
     generate(&mut session, 1);

@@ -250,6 +250,7 @@ fn modulated_feeds_are_the_gcode_feeds_p30_1() {
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     let after = assert_record_is_the_gcode(&session, "after modulation");

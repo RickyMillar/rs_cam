@@ -191,7 +191,7 @@ fn wanaka_front_rough_plunge_guard_ab() {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulate the front rough");
 
     let op = session

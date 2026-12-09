@@ -102,7 +102,9 @@ fn wanaka_step5_final_mesh_is_well_formed() {
             rs_cam_core::dressup::feed_modulation::ModulationStrategy::ConstrainedMax,
         modulation_feed_scale: 1.0,
     };
-    let result = session.run_simulation(&opts, &cancel).expect("sim");
+    let result = session
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+        .expect("sim");
 
     assert_mesh_well_formed("final mesh", &result.mesh);
     eprintln!(

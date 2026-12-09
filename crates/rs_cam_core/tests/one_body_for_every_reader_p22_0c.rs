@@ -521,7 +521,6 @@ fn request(
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -533,6 +532,7 @@ fn hits_after(first: &Arc<ToolDefinition>, second: &Arc<ToolDefinition>) -> u64 
     let cancel = AtomicBool::new(false);
     run_simulation_memoized(
         &request(&chain, first, 2),
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &cancel,
         |_phase| {},
         Some(SimMemo {
@@ -543,6 +543,7 @@ fn hits_after(first: &Arc<ToolDefinition>, second: &Arc<ToolDefinition>) -> u64 
     .expect("simulation");
     run_simulation_memoized(
         &request(&chain, second, 3),
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
         &cancel,
         |_phase| {},
         Some(SimMemo {

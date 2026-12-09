@@ -306,7 +306,9 @@ fn the_rough_rapids_into_no_stock() {
             adaptive_feed_modulation: false,
             ..Default::default()
         };
-        session.run_simulation(&opts, &cancel).expect("simulation");
+        session
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+            .expect("simulation");
         let sim = session.simulation_result().expect("sim result");
         for c in &sim.rapid_collisions {
             eprintln!(

@@ -128,6 +128,7 @@ fn simulated_summary(material: Material, switch: FeedModulationSwitch) -> Modula
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the pocket simulates");
     let report = session.tool_load_report();

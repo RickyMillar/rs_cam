@@ -665,6 +665,8 @@ fn main() -> Result<()> {
     // The log subscriber starts below, so the settings-file warning waits
     // for it.
     let settings_warning = memory_budget::set(cli.memory_limit);
+    // Sim perf item C: the idle baseline, before any project loads.
+    memory_budget::measure_room();
 
     // `rough-score` prints JSON records on stdout, so its log goes to
     // stderr. The other commands keep the stdout log they always had.

@@ -25,9 +25,7 @@ use std::time::{Duration, Instant};
 use rs_cam_core::budget::estimate::{
     dexel_cell_bytes, mesh_cell_bytes, move_bytes, scrub_top_list_bytes, trace_sample_bytes,
 };
-use rs_cam_core::budget::grid::{
-    GRID_CELL_CEILING, ceiling_clamp, cell_for_cap, effective_cell, effective_grid_cells,
-};
+use rs_cam_core::budget::grid::cell_for_cap;
 use rs_cam_core::budget::{
     BudgetGuard, CellFit, GridCapRole, MemoryBudget, SimulationLoad, StopReason, UsageProbe,
     estimate_simulation_bytes, grid_cells, largest_cell_that_fits,
@@ -170,10 +168,6 @@ fn grid_cells_uses_the_dexel_rounding() {
             grid.rows * grid.cols,
             "cell {cell}"
         );
-        assert_eq!(
-            effective_grid_cells(37.3, 12.9, cell),
-            grid.rows * grid.cols
-        );
     }
 }
 
@@ -209,27 +203,10 @@ fn the_finest_cell_that_fits_is_on_the_budget_boundary() {
 
 // ── Grid caps (B2) ─────────────────────────────────────────────────────
 
-/// `DexelGrid::would_exceed_grid` before B2, with its literal 16 M.
-fn legacy_would_exceed(cell: f64, u: f64, v: f64) -> Option<f64> {
-    let cs = if cell < 1e-6 { 1e-6 } else { cell };
-    let cols = (u / cs).ceil() as usize + 1;
-    let rows = (v / cs).ceil() as usize + 1;
-    // The legacy `rows * cols` overflowed on a 5 m box at the 1e-6 floor;
-    // saturation only differs from it where it panicked.
-    if rows.saturating_mul(cols) > 16_000_000 {
-        Some((u * v / 16_000_000_f64).sqrt())
-    } else {
-        None
-    }
-}
-
-#[test]
-fn the_three_caps_keep_their_legacy_values() {
-    assert_eq!(GRID_CELL_CEILING, 16_000_000);
-    assert_eq!(GridCapRole::Ceiling.cell_cap(), 16_000_000);
-    assert_eq!(GridCapRole::AutoResolution.cell_cap(), 8_000_000);
-    assert_eq!(GridCapRole::EntryReplay.cell_cap(), 4_000_000);
-}
+// Sim perf item A: the simulation grid has no cap. The pins of the policy
+// caps (8 M, 4 M, 16 M) and the legacy 16 M arithmetic of the transient
+// grid are in `a_simulation_grid_takes_the_cell_it_asks_for_a16m`
+// (`policy_caps_are_pinned`, `the_feed_optimisation_stock_keeps_its_legacy_cell`).
 
 #[test]
 fn old_callers_get_the_same_cells_bit_for_bit() {
@@ -239,30 +216,7 @@ fn old_callers_get_the_same_cells_bit_for_bit() {
         (1220.0, 2440.0),
         (5000.0, 5000.0),
     ];
-    let cells = [0.0, -1.0, 1e-7, 0.02, 0.05, 0.1, 0.2, 0.5, 2.0];
     for (u, v) in extents {
-        for cell in cells {
-            let legacy = legacy_would_exceed(cell, u, v);
-            assert_eq!(
-                DexelGrid::would_exceed_grid(cell, u, v).map(f64::to_bits),
-                legacy.map(f64::to_bits),
-                "would_exceed {cell} {u}x{v}"
-            );
-            assert_eq!(
-                ceiling_clamp(cell, u, v).map(f64::to_bits),
-                legacy.map(f64::to_bits)
-            );
-            let legacy_effective = legacy.unwrap_or_else(|| cell.max(1e-6));
-            assert_eq!(
-                DexelGrid::effective_cell_size(cell, u, v).to_bits(),
-                legacy_effective.to_bits(),
-                "effective {cell} {u}x{v}"
-            );
-            assert_eq!(
-                effective_cell(cell, u, v).to_bits(),
-                legacy_effective.to_bits()
-            );
-        }
         // The entry replay prism: `(w * h / 4.0e6).sqrt()` before B2.
         assert_eq!(
             cell_for_cap(u, v, GridCapRole::EntryReplay.cell_cap()).to_bits(),
@@ -274,22 +228,6 @@ fn old_callers_get_the_same_cells_bit_for_bit() {
             ((u * v) / 8_000_000.0).sqrt().to_bits()
         );
     }
-}
-
-#[test]
-fn a_budget_only_tightens_a_cap() {
-    let per_cell = 1_000;
-    let tight = MemoryBudget::with_limit(per_cell * 1_000);
-    assert_eq!(GridCapRole::Ceiling.cell_cap_under(&tight, per_cell), 1_000);
-    let loose = MemoryBudget::with_limit(u64::MAX);
-    assert_eq!(
-        GridCapRole::Ceiling.cell_cap_under(&loose, per_cell),
-        GRID_CELL_CEILING
-    );
-    assert_eq!(
-        GridCapRole::AutoResolution.cell_cap_under(&MemoryBudget::UNLIMITED, per_cell),
-        GridCapRole::AutoResolution.cell_cap()
-    );
 }
 
 // ── Guard (B3) ─────────────────────────────────────────────────────────

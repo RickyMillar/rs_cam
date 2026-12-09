@@ -1037,7 +1037,11 @@ fn every_wide_step_on_the_shelf_has_a_named_source() {
         .generate_toolpath(0, &cancel)
         .expect("the rough generates");
     session
-        .run_simulation(&options(SIM_CELL), &cancel)
+        .run_simulation(
+            &options(SIM_CELL),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the simulation runs");
     let op = op_facts(
         &session.toolpath_config_at(0).expect("the op").operation,
@@ -1148,7 +1152,11 @@ fn wanaka_readout(rapid_order: bool, out_name: &str) {
         match step {
             Step::Simulate { .. } => {
                 session
-                    .run_simulation(&options(cell), &cancel)
+                    .run_simulation(
+                        &options(cell),
+                        &cancel,
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                    )
                     .expect("the plan simulation runs");
             }
             Step::Generate { index, .. } => {
@@ -1160,7 +1168,11 @@ fn wanaka_readout(rapid_order: bool, out_name: &str) {
     }
     let generated_s = started.elapsed().as_secs_f64();
     session
-        .run_simulation(&options(cell), &cancel)
+        .run_simulation(
+            &options(cell),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the closing simulation runs");
     let tc = session.toolpath_config_at(index).expect("the op");
     let tool_radius = session
@@ -1291,7 +1303,11 @@ fn the_step_reads_at_idx_1_moves_1620_1621() {
         match step {
             Step::Simulate { .. } => {
                 session
-                    .run_simulation(&options(cell), &cancel)
+                    .run_simulation(
+                        &options(cell),
+                        &cancel,
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                    )
                     .expect("the plan simulation runs");
             }
             Step::Generate { index, .. } => {
@@ -1302,7 +1318,11 @@ fn the_step_reads_at_idx_1_moves_1620_1621() {
         }
     }
     session
-        .run_simulation(&options(cell), &cancel)
+        .run_simulation(
+            &options(cell),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the closing simulation runs");
     let tc = session.toolpath_config_at(index).expect("the op").clone();
     let tool_cfg = session

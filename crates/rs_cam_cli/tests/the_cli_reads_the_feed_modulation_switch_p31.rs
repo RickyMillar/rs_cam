@@ -96,7 +96,13 @@ fn in_process(
         match step {
             Step::Simulate { upto, .. } => {
                 let _ = session
-                    .carve_plan_stock(upto, &options, &cancel, &mut plan_cache)
+                    .carve_plan_stock(
+                        upto,
+                        &options,
+                        &cancel,
+                        &mut plan_cache,
+                        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                    )
                     .expect("the plan step carves");
             }
             Step::Generate { index, .. } => {
@@ -107,7 +113,11 @@ fn in_process(
         }
     }
     session
-        .run_simulation(&options, &cancel)
+        .run_simulation(
+            &options,
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the session simulates");
     session
         .toolpath_configs()

@@ -92,7 +92,9 @@ fn run_arm(label: &str, project: &Path) -> UnionCoverageReport {
     for round in 0..MAX_FIXPOINT_ROUNDS {
         let start = std::time::Instant::now();
         let _ = common::session::generate_all_in_plan_order(&mut session, &cancel);
-        session.run_simulation(&opts, &cancel).expect("simulate");
+        session
+            .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
+            .expect("simulate");
         let pending: Vec<usize> = enabled
             .iter()
             .copied()
@@ -114,10 +116,7 @@ fn run_arm(label: &str, project: &Path) -> UnionCoverageReport {
     }
 
     let sim = session.simulation_result().expect("simulation result");
-    eprintln!(
-        "  simulated at cell {:.3} mm (clamped: {})",
-        sim.column_grid_cell_mm, sim.resolution_clamped
-    );
+    eprintln!("  simulated at cell {:.3} mm", sim.column_grid_cell_mm);
     let last = sim.checkpoints.last().expect("final checkpoint");
     assert!(
         last.stock_local_to_global.is_none(),

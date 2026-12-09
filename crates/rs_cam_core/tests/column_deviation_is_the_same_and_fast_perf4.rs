@@ -157,7 +157,6 @@ fn request() -> SimulationRequest {
         rapid_feed_mm_min: 5000.0,
         model_mesh: Some(Arc::new(model())),
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -207,7 +206,12 @@ fn vertex_digest(result: &SimulationResult) -> (usize, u64) {
 }
 
 fn run() -> SimulationResult {
-    run_simulation(&request(), &AtomicBool::new(false)).expect("simulation")
+    run_simulation(
+        &request(),
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .expect("simulation")
 }
 
 /// The deviation output is the output of the code before P4, bit for bit.

@@ -31,6 +31,10 @@ parameter-sweep entry points. Read root `CLAUDE.md` first and
   hold a CLI ladder or a cap. P2: a Simulate step carves
   (`ProjectSession::carve_plan_stock`, one `PlanStockCache` per walk); only
   the closing run simulates (`PlanWalk::carves`, `simulations`).
+- Sim perf item C: `memory_budget::room()` is the `MemoryRoom` of the process, measured in `main`
+  before any project loads. `project` runs `admit` on `plan_simulation_need` before the walk (a refusal
+  is the core sentence, no G-code), passes the room to every session simulation and carve, and
+  writes `summary.json` `display_degrade` above stride 1. Sentry `a_run_over_the_memory_limit_is_refused_c`.
 - The simulation cell size is the project file's stored value
   (G-RESTRES, ruling 2026-09-24); a rest cascade needs no `--resolution`.
   `--resolution` overrides it through `SetSimulationResolution`, and

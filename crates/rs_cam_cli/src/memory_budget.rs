@@ -21,12 +21,18 @@ use std::sync::OnceLock;
 
 use rs_cam_core::budget::settings as limit_text;
 use rs_cam_core::budget::{
-    BudgetGuard, MemoryBudget, MemoryLimit, RunawayStop, StopReason, format_bytes,
+    BudgetGuard, MemoryBudget, MemoryLimit, MemoryRoom, ProcessRss, RunawayStop, StopReason,
+    format_bytes,
 };
 use rs_cam_core::settings::{self, LoadedSettings};
 
 /// The budget of this process, set once by `main`.
 static BUDGET: OnceLock<MemoryBudget> = OnceLock::new();
+
+/// The memory room of this process (sim perf item C), measured once by
+/// `main` right after [`set`] and before any project loads, so the baseline
+/// is the idle process.
+static ROOM: OnceLock<MemoryRoom> = OnceLock::new();
 
 /// Parse the value of `--memory-limit`: a binary size (`"12GiB"`), a byte
 /// count (`"4096"`), `"unlimited"` or `"default"`. The settings file reads
@@ -69,6 +75,23 @@ pub(crate) fn set(flag: Option<MemoryLimit>) -> Option<String> {
         tracing::debug!("memory budget already set; the first value stays");
     }
     warning
+}
+
+/// Measure the memory room of this process: [`current`], the resident size
+/// now and the system memory. `main` calls it once, before any project
+/// loads. A second call has no effect.
+pub(crate) fn measure_room() {
+    let room = MemoryRoom::measure_idle(current(), &ProcessRss);
+    if ROOM.set(room).is_err() {
+        tracing::debug!("memory room already measured; the first value stays");
+    }
+}
+
+/// The memory room of this process, for the one preflight
+/// (`rs_cam_core::budget::estimate::admit`). When `main` measured none,
+/// it measures now.
+pub(crate) fn room() -> MemoryRoom {
+    *ROOM.get_or_init(|| MemoryRoom::measure_idle(current(), &ProcessRss))
 }
 
 /// The budget of this process. When `main` set none, the default: half of

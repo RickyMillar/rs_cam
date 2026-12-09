@@ -46,7 +46,7 @@ use crate::stock::dexel::{DexelGrid, DexelSegment, ray_bottom, ray_top};
 // second copy in step by hand.
 use crate::stock::dexel_mesh::{CUT_B, CUT_G, CUT_R, UNCUT_B, UNCUT_G, UNCUT_R};
 use crate::stock::material_slot::{MATERIAL_SLOT_CAPACITY, MaterialSlot};
-use crate::stock::stock_mesh::StockMesh;
+use crate::stock::stock_mesh::{StockMesh, VertexIdOverflow, overflow_mesh, vertex_id};
 
 /// Below this material thickness, a ray is treated as a through-hole.
 /// The playback preview (`dexel_mesh::dexel_stock_to_entry_surface_mesh`)
@@ -126,7 +126,7 @@ pub fn z_grid_marching_cubes(grid: &DexelGrid, stock_top_z: f64, stock_bottom_z:
         (u as f32, v as f32)
     };
 
-    let (mut vertices, mut colors, mut indices, mut material_slots) = emit_envelope(
+    let Ok((mut vertices, mut colors, mut indices, mut material_slots)) = emit_envelope(
         &EnvelopeGrid {
             rows,
             cols,
@@ -142,13 +142,15 @@ pub fn z_grid_marching_cubes(grid: &DexelGrid, stock_top_z: f64, stock_bottom_z:
         stock_top,
         stock_bot,
         z_range,
-    );
+    ) else {
+        return overflow_mesh("z_grid_marching_cubes");
+    };
 
     // ── 7. Multi-segment cavity fallback (per-gap pass). Only runs when at
     //       least one ray has >1 segment.
     if max_segments > 1 {
         let cell_gaps: Vec<Vec<Gap>> = grid.rays().map(ray_gaps).collect();
-        emit_cavity_surfaces(
+        let cavities = emit_cavity_surfaces(
             rows,
             cols,
             &cell_gaps,
@@ -163,6 +165,9 @@ pub fn z_grid_marching_cubes(grid: &DexelGrid, stock_top_z: f64, stock_bottom_z:
             stock_bot,
             z_range,
         );
+        if cavities.is_err() {
+            return overflow_mesh("z_grid_marching_cubes");
+        }
     }
 
     StockMesh {
@@ -345,7 +350,7 @@ fn marching_cubes_on_blocks(
     };
 
     // ── 3 to 7. The same triangulation as the full-resolution build.
-    let (mut vertices, mut colors, mut indices, mut material_slots) = emit_envelope(
+    let Ok((mut vertices, mut colors, mut indices, mut material_slots)) = emit_envelope(
         &EnvelopeGrid {
             rows: block_rows,
             cols: block_cols,
@@ -361,7 +366,9 @@ fn marching_cubes_on_blocks(
         stock_top,
         stock_bot,
         z_range,
-    );
+    ) else {
+        return overflow_mesh("z_grid_marching_cubes");
+    };
 
     // ── 7. Cavities, from the representative fine cell of each block.
     if max_segments > 1 {
@@ -369,7 +376,7 @@ fn marching_cubes_on_blocks(
             .iter()
             .map(|&idx| ray_gaps(grid.ray(idx / cols, idx % cols)))
             .collect();
-        emit_cavity_surfaces(
+        let cavities = emit_cavity_surfaces(
             block_rows,
             block_cols,
             &cell_gaps,
@@ -387,6 +394,9 @@ fn marching_cubes_on_blocks(
             stock_bot,
             z_range,
         );
+        if cavities.is_err() {
+            return overflow_mesh("z_grid_marching_cubes");
+        }
     }
 
     StockMesh {
@@ -616,7 +626,7 @@ fn emit_envelope(
     stock_top: f32,
     stock_bot: f32,
     z_range: f32,
-) -> (Vec<f32>, Vec<f32>, Vec<u32>, Vec<MaterialSlot>) {
+) -> Result<EnvelopeBuffers, VertexIdOverflow> {
     let EnvelopeGrid {
         rows,
         cols,
@@ -657,14 +667,14 @@ fn emit_envelope(
             }
             let (u, v) = corner_xy(ci, cj);
             // Top vertex.
-            let ti = (vertices.len() / 3) as u32;
+            let ti = vertex_id(vertices.len() / 3)?;
             let tz = corner_top[cidx];
             vertices.extend_from_slice(&[u, v, tz]);
             let (cr, cg, cb) = wood_color_at_z(tz, stock_top, stock_bot, z_range);
             colors.extend_from_slice(&[cr, cg, cb]);
             top_idx[cidx] = ti;
             // Bottom vertex.
-            let bi = (vertices.len() / 3) as u32;
+            let bi = vertex_id(vertices.len() / 3)?;
             let bz = corner_bot[cidx];
             vertices.extend_from_slice(&[u, v, bz]);
             let (cr, cg, cb) = wood_color_at_z(bz, stock_top, stock_bot, z_range);
@@ -826,8 +836,12 @@ fn emit_envelope(
         }
     }
 
-    (vertices, colors, indices, slots)
+    Ok((vertices, colors, indices, slots))
 }
+
+/// The buffers of [`emit_envelope`]: `(vertices, colors, indices,
+/// material_slots)`.
+type EnvelopeBuffers = (Vec<f32>, Vec<f32>, Vec<u32>, Vec<MaterialSlot>);
 
 /// One gap between two segments of a ray.
 #[derive(Clone, Copy)]
@@ -912,7 +926,7 @@ fn emit_cavity_surfaces(
     stock_top: f32,
     stock_bot: f32,
     z_range: f32,
-) {
+) -> Result<(), VertexIdOverflow> {
     let ramp = (stock_top, stock_bot, z_range);
     // Phase 2: 2x2 quad floors/ceilings.
     for row in 0..rows.saturating_sub(1) {
@@ -934,7 +948,7 @@ fn emit_cavity_surfaces(
                         (row + 1, col + 1, br_g),
                     ];
                     // The floor: side 0 of each gap.
-                    let base = (out.vertices.len() / 3) as u32;
+                    let base = quad_base(out.vertices.len() / 3)?;
                     for &(r, c, gap) in &cells {
                         out.push(centre(r, c, gap.z[0]), gap.slots[0], ramp);
                     }
@@ -948,7 +962,7 @@ fn emit_cavity_surfaces(
                     ]);
 
                     // The ceiling: side 1 of each gap.
-                    let base2 = (out.vertices.len() / 3) as u32;
+                    let base2 = quad_base(out.vertices.len() / 3)?;
                     for &(r, c, gap) in &cells {
                         out.push(centre(r, c, gap.z[1]), gap.slots[1], ramp);
                     }
@@ -964,6 +978,16 @@ fn emit_cavity_surfaces(
             }
         }
     }
+    Ok(())
+}
+
+/// The id of the first vertex of a four-vertex quad that starts at vertex
+/// `first`; all four ids fit `u32`.
+fn quad_base(first: usize) -> Result<u32, VertexIdOverflow> {
+    /// The last vertex of a quad is three after its first.
+    const QUAD_LAST: usize = 3;
+    vertex_id(first.saturating_add(QUAD_LAST))?;
+    vertex_id(first)
 }
 
 fn cell_center(grid: &DexelGrid, row: usize, col: usize, z: f32) -> (f32, f32, f32) {

@@ -458,7 +458,11 @@ pub fn generate_all_in_plan_order(
                     resolution: session.simulation_resolution(),
                     ..SimulationOptions::default()
                 };
-                if let Err(error) = session.run_simulation(&options, cancel) {
+                if let Err(error) = session.run_simulation(
+                    &options,
+                    cancel,
+                    &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+                ) {
                     failures.push((upto, error));
                 }
             }

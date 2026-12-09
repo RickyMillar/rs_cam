@@ -96,12 +96,15 @@ fn trace(capped: bool) -> Arc<SimulationCutTrace> {
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     };
-    run_simulation(&request, &AtomicBool::new(false))
-        .expect("the simulation runs")
-        .cut_trace
-        .expect("the run records a cut trace")
+    run_simulation(
+        &request,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &AtomicBool::new(false),
+    )
+    .expect("the simulation runs")
+    .cut_trace
+    .expect("the run records a cut trace")
 }
 
 #[test]

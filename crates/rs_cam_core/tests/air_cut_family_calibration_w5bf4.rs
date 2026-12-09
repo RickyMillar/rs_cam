@@ -200,7 +200,11 @@ fn measure(family: &'static str, mut session: ProjectSession, cell_mm: f64) -> R
         .generate_toolpath(0, &cancel)
         .map_err(|e| format!("generate: {e}"))?;
     session
-        .run_simulation(&sim_options(cell_mm), &cancel)
+        .run_simulation(
+            &sim_options(cell_mm),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .map_err(|e| format!("simulate: {e}"))?;
 
     let op = session.toolpath_configs()[0].operation.op_type();
@@ -1013,7 +1017,11 @@ fn triage_action_composition_on_the_two_and_a_half_d_golden_fixture() {
         session.generate_toolpath(i, &cancel).expect("generate");
     }
     session
-        .run_simulation(&sim_options(1.0), &cancel)
+        .run_simulation(
+            &sim_options(1.0),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulate");
 
     let holder = session.holder_collision_counts(&cancel);

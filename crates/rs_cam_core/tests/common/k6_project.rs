@@ -266,7 +266,7 @@ pub fn generated_and_simulated() -> ProjectSession {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("the simulation completes");
     session
 }

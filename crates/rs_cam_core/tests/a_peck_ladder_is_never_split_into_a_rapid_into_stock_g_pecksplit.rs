@@ -175,7 +175,11 @@ fn no_rapid_in_an_entry_ends_in_stock() {
 
     let cancel = AtomicBool::new(false);
     let sim = s
-        .run_simulation(&SimulationOptions::default(), &cancel)
+        .run_simulation(
+            &SimulationOptions::default(),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation");
     assert_eq!(
         sim.rapid_collisions.len(),

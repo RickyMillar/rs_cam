@@ -732,14 +732,14 @@ fn verdict_delta_probe_on_the_committed_fixture() {
     };
     let _ = common::session::generate_all_in_plan_order(&mut session, &cancel);
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("first simulation completes");
     // `FromRemainingStock` ops need the simulated upstream stock, so
     // regenerate after the first sim and re-simulate (same shape as the M1
     // Rivers probe).
     let _ = common::session::generate_all_in_plan_order(&mut session, &cancel);
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("second simulation completes");
 
     // `SimulationResult::cut_trace` is an `Arc`; deref before cloning so the

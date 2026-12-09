@@ -4270,6 +4270,10 @@ pub fn build_info() -> serde_json::Value {
             // carries `display_degrade` ({stride, message}); the key is
             // absent at stride 1.
             "simulation_display_degrade",
+            // Sim perf item C: one core memory preflight
+            // (`budget::estimate::admit`) for the GUI, MCP and the CLI; the
+            // refusal is one core sentence on every surface.
+            "session_memory_preflight",
         ],
     })
 }

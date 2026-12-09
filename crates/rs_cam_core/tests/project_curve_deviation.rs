@@ -234,7 +234,11 @@ fn live_project_pc6_has_no_phantom_cuts() {
             rs_cam_core::dressup::feed_modulation::ModulationStrategy::ConstrainedMax,
         modulation_feed_scale: 1.0,
     };
-    let _ = session.run_simulation(&sim_opts, &cancel);
+    let _ = session.run_simulation(
+        &sim_opts,
+        &cancel,
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+    );
     let result = session
         .generate_toolpath(pc6_idx, &cancel)
         .expect("PC6 generates");

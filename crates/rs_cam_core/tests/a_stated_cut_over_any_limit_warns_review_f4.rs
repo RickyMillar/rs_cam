@@ -128,6 +128,7 @@ fn a_stated_vertical_rate_over_its_limit_warns_after_a_simulation_review_r8() {
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
     let trace = session

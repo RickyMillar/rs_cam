@@ -608,6 +608,21 @@ pub(crate) fn run_generation_plan_under(
         modulation_strategy,
         modulation_feed_scale,
     };
+    // Sim perf item C: the plan-start preflight of the GUI, on core's plan
+    // need and the room of this process, before the walk generates. A
+    // refusal writes nothing: no step ran, so no G-code exists.
+    let room = crate::memory_budget::room();
+    if (plans_a_simulation || opts.closing_simulation)
+        && let Some(last_setup) = session.list_setups().len().checked_sub(1)
+    {
+        let need = session.plan_simulation_need(last_setup);
+        if let Err(refusal) = rs_cam_core::budget::estimate::admit(&room, &need) {
+            anyhow::bail!(
+                "{}",
+                refusal.describe(rs_cam_core::budget::estimate::PreflightJob::GenerateAll)
+            );
+        }
+    }
     // CMP-23: the S5 prefix memo. The plan's simulations are prefixes of one
     // another — exactly the shape the memo exists for. The cache is local to
     // this run: it holds one snapshot, it is single-slot and in-process, and
@@ -656,7 +671,7 @@ pub(crate) fn run_generation_plan_under(
                 carves += 1;
                 let started = std::time::Instant::now();
                 let carve = session
-                    .carve_plan_stock(upto, &sim_opts, cancel, &mut plan_cache)
+                    .carve_plan_stock(upto, &sim_opts, cancel, &mut plan_cache, &room)
                     .map_err(|error| {
                         crate::memory_budget::over_budget(guard)
                             .unwrap_or_else(|| anyhow::Error::from(error))
@@ -735,6 +750,7 @@ pub(crate) fn run_generation_plan_under(
                     cache: &mut sim_cache,
                     store: true,
                 }),
+                &room,
             )
             .map_err(|error| {
                 crate::memory_budget::over_budget(guard)
@@ -870,6 +886,19 @@ struct ProjectSummary {
     /// `--emit-gcode`.
     #[serde(skip_serializing_if = "Option::is_none")]
     gcode_export: Option<GcodeExportSummary>,
+    /// Sim perf item C: the display stride that the memory preflight gave
+    /// the closing simulation, `{stride, message}`, the shape of the MCP
+    /// reply key of item D. Absent at stride 1. The CLI shows no mesh, so
+    /// no other number of this file reads the stride.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display_degrade: Option<DisplayDegradeSummary>,
+}
+
+/// The display degrade of the closing simulation in `summary.json`.
+#[derive(Serialize)]
+struct DisplayDegradeSummary {
+    stride: u32,
+    message: String,
 }
 
 /// The program text and its `summary.json` record, or the refusal.
@@ -1743,6 +1772,13 @@ pub(crate) fn report_session(
             .map(StockChangeSummaryEntry::of)
             .collect(),
         gcode_export: gcode_export_summary,
+        display_degrade: session
+            .simulation_result()
+            .and_then(|result| result.display_degrade)
+            .map(|degrade| DisplayDegradeSummary {
+                stride: degrade.stride,
+                message: degrade.describe(),
+            }),
     };
 
     let summary_path = output_dir.join("summary.json");
@@ -1786,6 +1822,10 @@ pub(crate) fn report_session(
             total_cutting,
             total_rapid,
         );
+        // Sim perf item C: the display stride of the closing simulation.
+        if let Some(degrade) = &project_summary.display_degrade {
+            eprintln!("{}", degrade.message);
+        }
         if let Some(reason) = diag.cut_metrics_not_measured {
             eprintln!("Cut metrics NOT MEASURED: {reason}");
         }

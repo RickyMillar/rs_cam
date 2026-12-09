@@ -12,7 +12,7 @@ use crate::dexel_stock::{StockCutDirection, TriDexelStock};
 use crate::stock::dexel::{DexelAxis, DexelGrid, DexelSegment, ray_bottom, ray_top};
 use crate::stock::dexel_mesh_mc::MIN_MATERIAL_THICKNESS;
 use crate::stock::material_slot::MaterialSlot;
-use crate::stock::stock_mesh::StockMesh;
+use crate::stock::stock_mesh::{StockMesh, VertexIdOverflow, overflow_mesh, vertex_id};
 
 // Wood colors: uncut = light tan, cut = dark walnut. This is their one
 // home; `dexel_mesh_mc` reads them from here.
@@ -126,10 +126,16 @@ pub fn dexel_stock_to_entry_surface_mesh(
     let mut indices = Vec::with_capacity((rows - 1) * (cols - 1) * 6);
     for row in 0..(rows - 1) {
         for col in 0..(cols - 1) {
-            let tl = (row * cols + col) as u32;
-            let tr = tl + 1;
-            let bl = ((row + 1) * cols + col) as u32;
-            let br = bl + 1;
+            let top_left = row * cols + col;
+            let bottom_left = (row + 1) * cols + col;
+            let (Ok(tl), Ok(tr), Ok(bl), Ok(br)) = (
+                vertex_id(top_left),
+                vertex_id(top_left + 1),
+                vertex_id(bottom_left),
+                vertex_id(bottom_left + 1),
+            ) else {
+                return overflow_mesh("entry_surface");
+            };
             // Each triangle needs material at its three cells. A triangle
             // that touches a hole would draw a false wall to the fallback.
             let solid = |i: u32| !empty[i as usize];
@@ -225,7 +231,9 @@ pub fn dexel_stock_to_mesh(stock: &TriDexelStock) -> StockMesh {
         stock.stock_bbox.min.z,
     );
 
-    append_side_grids(stock, &mut mesh);
+    if append_side_grids(stock, &mut mesh).is_err() {
+        return overflow_mesh("dexel_stock");
+    }
     mesh
 }
 
@@ -252,21 +260,24 @@ pub fn dexel_stock_to_mesh_strided(stock: &TriDexelStock, stride: u32) -> StockM
         stride,
     );
 
-    append_side_grids(stock, &mut mesh);
+    if append_side_grids(stock, &mut mesh).is_err() {
+        return overflow_mesh("dexel_stock");
+    }
     mesh
 }
 
 /// Append the open side-grid surfaces (Y, then X) of a stock to `mesh`.
-fn append_side_grids(stock: &TriDexelStock, mesh: &mut StockMesh) {
+fn append_side_grids(stock: &TriDexelStock, mesh: &mut StockMesh) -> Result<(), VertexIdOverflow> {
     if let Some(y_grid) = &stock.y_grid {
         let y_mesh = side_grid_to_mesh(y_grid, stock.stock_bbox.max.y, stock.stock_bbox.min.y);
-        append_mesh(mesh, &y_mesh);
+        append_mesh(mesh, &y_mesh)?;
     }
 
     if let Some(x_grid) = &stock.x_grid {
         let x_mesh = side_grid_to_mesh(x_grid, stock.stock_bbox.max.x, stock.stock_bbox.min.x);
-        append_mesh(mesh, &x_mesh);
+        append_mesh(mesh, &x_mesh)?;
     }
+    Ok(())
 }
 
 /// Build a closed solid mesh from a Z-grid via marching cubes
@@ -349,7 +360,7 @@ fn side_grid_to_mesh(grid: &DexelGrid, stock_top_depth: f64, stock_bottom_depth:
     // For each segment layer, emit the outermost surface (exit).
     // The topmost segment's exit is the most visible from the tool side.
     for seg_idx in 0..max_segs {
-        let base = (vertices.len() / 3) as u32;
+        let base = vertices.len() / 3;
 
         // Emit one vertex per cell at this segment's exit depth (or fallback).
         for row in 0..rows {
@@ -397,10 +408,16 @@ fn side_grid_to_mesh(grid: &DexelGrid, stock_top_depth: f64, stock_bottom_depth:
                 {
                     continue;
                 }
-                let tl = base + (row * cols + col) as u32;
-                let tr = tl + 1;
-                let bl = base + ((row + 1) * cols + col) as u32;
-                let br = bl + 1;
+                let top_left = base + row * cols + col;
+                let bottom_left = base + (row + 1) * cols + col;
+                let (Ok(tl), Ok(tr), Ok(bl), Ok(br)) = (
+                    vertex_id(top_left),
+                    vertex_id(top_left + 1),
+                    vertex_id(bottom_left),
+                    vertex_id(bottom_left + 1),
+                ) else {
+                    return overflow_mesh("side_grid");
+                };
                 // The sheet sits at the segment `exit`, the high end of the
                 // material, so its normal points along +depth (F1).
                 if uv_order {
@@ -422,8 +439,8 @@ fn side_grid_to_mesh(grid: &DexelGrid, stock_top_depth: f64, stock_bottom_depth:
 
 /// Append `other` mesh onto `base`, offsetting indices. The material slots
 /// stay one per vertex ([`StockMesh::append`]).
-fn append_mesh(base: &mut StockMesh, other: &StockMesh) {
-    base.append(other);
+fn append_mesh(base: &mut StockMesh, other: &StockMesh) -> Result<(), VertexIdOverflow> {
+    base.append(other)
 }
 
 /// One wall column of a drill decoration: the wall point (XY) and the
@@ -510,8 +527,11 @@ pub fn append_drill_cylinders(
                 .collect();
 
             let mut cyl = StockMesh::empty();
+            // One decoration holds at most `4 x AZIMUTH_SEGMENTS + 1 +
+            // AZIMUTH_SEGMENTS` vertices, so a local id is far below
+            // `u32::MAX`; the join into `base` is the checked step.
             let push = |cyl: &mut StockMesh, x: f32, y: f32, z: f32| -> u32 {
-                let idx = (cyl.vertices.len() / 3) as u32;
+                let idx = vertex_id(cyl.vertices.len() / 3).unwrap_or(u32::MAX);
                 cyl.vertices.extend_from_slice(&[x, y, z]);
                 cyl.colors.extend_from_slice(&[CUT_R, CUT_G, CUT_B]);
                 idx
@@ -555,7 +575,10 @@ pub fn append_drill_cylinders(
                 }
             }
 
-            append_mesh(base, &cyl);
+            if append_mesh(base, &cyl).is_err() {
+                *base = overflow_mesh("drill_cylinders");
+                return;
+            }
         }
     }
 }

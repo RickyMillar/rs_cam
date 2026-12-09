@@ -111,3 +111,5 @@ run the server; the live server, GUI dispatch and session ownership are in
 - 2026-12-06 (operator: "reorder should be exposed"): new tool `reorder_toolpath { from_index, to_index }`
   (`ReorderToolpathParam`), the GUI's drag; the registry row is `mcp: Reach::Reached`. Token `reorder_toolpath`.
   The snapshot was re-blessed (addition only).
+- 2026-12-10 (sim perf item C): token `session_memory_preflight`: one core memory preflight (`budget::estimate::admit`)
+  for the GUI, MCP and the CLI; one refusal sentence. No wire type changed.

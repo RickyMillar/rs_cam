@@ -214,7 +214,11 @@ fn run(feed_rate: f64, modulate: bool) -> ProjectSession {
         .generate_toolpath(0, &cancel)
         .expect("generate pocket toolpath");
     session
-        .run_simulation(&opts(modulate), &cancel)
+        .run_simulation(
+            &opts(modulate),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
     session
 }

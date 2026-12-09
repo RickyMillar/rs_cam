@@ -51,7 +51,11 @@ fn a_rerun_releases_the_old_result_before_the_heavy_run() {
 
     // Run 1 stores the result that run 2 must release.
     session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("run 1 simulates");
     let old = session.simulation_result().expect("run 1 stored a result");
     let old_trace = old.cut_trace.as_ref().map(Arc::downgrade);
@@ -69,7 +73,11 @@ fn a_rerun_releases_the_old_result_before_the_heavy_run() {
     }
 
     // Run 2 stops at the first cancel check of the core simulation.
-    let run_2 = session.run_simulation(&opts, &AtomicBool::new(true));
+    let run_2 = session.run_simulation(
+        &opts,
+        &AtomicBool::new(true),
+        &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+    );
     assert!(
         run_2.is_err(),
         "a preset cancel flag must stop run 2, or the test proves nothing"

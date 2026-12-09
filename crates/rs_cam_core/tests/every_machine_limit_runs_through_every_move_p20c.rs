@@ -315,7 +315,7 @@ fn simulate(session: &mut ProjectSession, modulation: bool) {
     );
     let cancel = AtomicBool::new(false);
     let _ = session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("the session simulates");
 }
 

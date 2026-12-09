@@ -258,7 +258,7 @@ pub fn simulated_state(cut: Cut) -> AppState {
         modulation_feed_scale: 1.0,
     };
     session
-        .run_simulation(&opts, &cancel)
+        .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("simulation completes");
 
     let sim_result = session.simulation_result().expect("a simulation result");

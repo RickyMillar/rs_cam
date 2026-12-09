@@ -1109,6 +1109,14 @@ fn adaptive_3d_segments_probed(
                     bbox.max.z - params.depth.stock_top_z
                 );
             }
+            // Sim perf item A: the grid has no cap of its own, so this
+            // transient planner stock takes the legacy 16 M cap through its
+            // policy role; the stock keeps the bits of before.
+            let stock_cell = crate::budget::GridCapRole::TransientGrid.capped_cell(
+                cell_size,
+                extent_x - origin_x,
+                extent_y - origin_y,
+            );
             TriDexelStock::from_stock(
                 origin_x,
                 origin_y,
@@ -1116,7 +1124,7 @@ fn adaptive_3d_segments_probed(
                 extent_y,
                 bbox.min.z,
                 params.depth.stock_top_z,
-                cell_size,
+                stock_cell,
             )
         }
     };

@@ -862,54 +862,17 @@ impl Clone for DexelGrid {
 }
 
 impl DexelGrid {
-    /// Maximum total cells per grid. Prevents OOM from pathologically small
-    /// cell sizes on large stock. B2: the value lives in
-    /// [`crate::budget::grid::GRID_CELL_CEILING`], the one source of every
-    /// grid cap. One column costs [`crate::budget::estimate::dexel_cell_bytes`].
-    const MAX_GRID_CELLS: usize = crate::budget::grid::GRID_CELL_CEILING;
-
-    /// Check whether the given cell size would exceed the grid cap for the given extents.
-    /// Returns `Some(coarsened_size)` if clamping would occur, `None` if it fits.
-    pub fn would_exceed_grid(cell_size: f64, extent_u: f64, extent_v: f64) -> Option<f64> {
-        crate::budget::grid::ceiling_clamp(cell_size, extent_u, extent_v)
-    }
-
-    /// The cell size a grid over this extent will ACTUALLY use: the request
-    /// after the minimum-size floor and the grid-cap coarsening.
-    ///
-    /// Same arithmetic as [`Self::clamp_cell_size`] but silent, so a caller
-    /// can record the effective resolution as measurement provenance without
-    /// emitting a second coarsening warning (M1: `SimulationResult::
-    /// column_grid_cell_mm` — before it, `resolution_clamped` said *that* the
-    /// cell changed and no field said *to what*).
-    pub fn effective_cell_size(cell_size: f64, extent_u: f64, extent_v: f64) -> f64 {
-        crate::budget::grid::effective_cell(cell_size, extent_u, extent_v)
-    }
-
-    /// Adjust cell_size upward if `rows * cols` would exceed [`Self::MAX_GRID_CELLS`].
-    fn clamp_cell_size(cell_size: f64, extent_u: f64, extent_v: f64) -> f64 {
-        let floored = crate::budget::grid::floor_cell(cell_size);
-        match crate::budget::grid::ceiling_clamp(floored, extent_u, extent_v) {
-            Some(new_cs) => {
-                tracing::warn!(
-                    requested_cell_size = floored,
-                    clamped_cell_size = new_cs,
-                    "Dexel grid would exceed {}M cells — coarsening resolution",
-                    Self::MAX_GRID_CELLS / 1_000_000
-                );
-                new_cs
-            }
-            None => floored,
-        }
-    }
-
     /// Create a grid over `bbox` whose rays run along `axis`.
     ///
     /// The axis permutation comes from [`DexelAxis::decompose`], the one
     /// table [`crate::dexel_stock::StockCutDirection::decompose`] also reads.
     /// Every ray gets a single segment that spans the box along `axis`, and
     /// `conservative_top` starts at the high end of that span.
-    /// `cell_size` is clamped to a minimum of 1e-6 if zero or negative.
+    /// `cell_size` is raised to [`crate::budget::grid::MIN_CELL_MM`] if it is
+    /// smaller, and is never coarsened: the grid has no cell cap (sim perf
+    /// item A). The memory preflight (`budget::estimate::admit`) decides
+    /// whether a simulation grid fits; a transient grid of generation takes
+    /// its cell from [`crate::budget::GridCapRole::capped_cell`].
     ///
     /// STK-02: the three axis constructors below were three copies of this
     /// body. They differed only in the permutation, and the permutation was
@@ -917,22 +880,25 @@ impl DexelGrid {
     pub fn from_bounds(bbox: &BoundingBox3, cell_size: f64, axis: DexelAxis) -> Self {
         let (u_min, v_min, depth_min) = axis.decompose(bbox.min.x, bbox.min.y, bbox.min.z);
         let (u_max, v_max, depth_max) = axis.decompose(bbox.max.x, bbox.max.y, bbox.max.z);
-        let cell_size = Self::clamp_cell_size(cell_size, u_max - u_min, v_max - v_min);
+        let cell_size = crate::budget::grid::floor_cell(cell_size);
         let cols = ((u_max - u_min) / cell_size).ceil() as usize + 1;
         let rows = ((v_max - v_min) / cell_size).ceil() as usize + 1;
+        // Saturates: a count past `usize` fails the allocation, it does
+        // not wrap to a small grid.
+        let cells = rows.saturating_mul(cols);
         let seg = DexelSegment::new(depth_min as f32, depth_max as f32, MaterialSlot::STOCK);
         Self {
-            rays: vec![RayCell(seg); rows * cols],
-            overflow: vec![OverflowPool::default(); pool_count(rows * cols, cols)],
+            rays: vec![RayCell(seg); cells],
+            overflow: vec![OverflowPool::default(); pool_count(cells, cols)],
             rows,
             cols,
             origin_u: u_min,
             origin_v: v_min,
             cell_size,
             axis,
-            conservative_top: vec![depth_max as f32; rows * cols],
+            conservative_top: vec![depth_max as f32; cells],
             has_added_material: false,
-            machined: vec![false; rows * cols],
+            machined: vec![false; cells],
             toolpath_cells: Vec::new(),
             toolpath_pools: Vec::new(),
         }

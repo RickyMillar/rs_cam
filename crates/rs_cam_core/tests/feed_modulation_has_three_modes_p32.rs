@@ -152,6 +152,7 @@ fn simulate(session: &mut ProjectSession) {
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
 }
@@ -529,6 +530,7 @@ fn simulate_at_scale(session: &mut ProjectSession, feed_scale: f64) {
                 ..SimulationOptions::default()
             },
             &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the session simulates");
 }

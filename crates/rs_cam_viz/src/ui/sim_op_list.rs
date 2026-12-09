@@ -178,20 +178,6 @@ fn draw_run_controls(
             // the project file saves it. Core writes each label and each
             // hover sentence.
             feed_modulation_control(ui, session.feed_modulation(), events);
-            {
-                let sx = session.stock_config().x;
-                let sy = session.stock_config().y;
-                let res = sim.resolution_draft.unwrap_or(effective_mm);
-                if !auto
-                    && rs_cam_core::stock::dexel::DexelGrid::would_exceed_grid(res, sx, sy).is_some()
-                {
-                    ui.label(
-                        egui::RichText::new("Grid too large — resolution will be coarsened")
-                            .small()
-                            .color(theme::WARNING),
-                    );
-                }
-            }
         });
 
         ui.add_space(4.0);

@@ -637,7 +637,11 @@ fn measure(mut session: ProjectSession, resolution: f64) -> ProjectAggregate {
             .expect("generation must succeed");
     }
     session
-        .run_simulation(&sim_options(resolution), &cancel)
+        .run_simulation(
+            &sim_options(resolution),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulation completes");
 
     let holder_collisions = session.holder_collision_counts(&cancel);

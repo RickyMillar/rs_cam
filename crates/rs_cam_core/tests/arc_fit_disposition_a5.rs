@@ -902,6 +902,7 @@ fn simulate(session: &mut ProjectSession, modulation: bool) {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("cascade simulation");
 }
@@ -1097,6 +1098,7 @@ fn modulation_default_is_on_and_closes_the_two_dropcutter_residuals() {
                     ..SimulationOptions::default()
                 },
                 &cancel,
+                &rs_cam_core::budget::MemoryRoom::UNLIMITED,
             )
             .expect("default-options simulation");
 
@@ -1423,6 +1425,7 @@ fn arc_fit_arms_gate_observation() {
                         ..SimulationOptions::default()
                     },
                     &cancel,
+                    &rs_cam_core::budget::MemoryRoom::UNLIMITED,
                 )
                 .expect("re-simulate at a different cell");
             session

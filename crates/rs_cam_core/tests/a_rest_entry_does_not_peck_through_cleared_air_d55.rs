@@ -161,6 +161,7 @@ fn a_rest_entry_does_not_peck_through_cleared_air() {
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("simulate the rough");
     session

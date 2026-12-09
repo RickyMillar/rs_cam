@@ -1276,6 +1276,7 @@ fn run_sim_cell(cell: &SimCell, machine: &MachineProfile) -> Result<Vec<String>,
                 ..SimulationOptions::default()
             },
             &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .map_err(|e| format!("simulate: {e}"))?;
     let report = session.tool_load_report();

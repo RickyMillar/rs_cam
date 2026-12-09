@@ -826,10 +826,16 @@ pub fn render_toolpath_composite_subject(
         } else {
             dimmed(bg, bg_dim)
         };
-        if (moves_dim - 1.0).abs() < f32::EPSILON {
-            m.append(&tp_mesh);
+        let joined = if (moves_dim - 1.0).abs() < f32::EPSILON {
+            m.append(&tp_mesh)
         } else {
-            m.append(&dimmed(&tp_mesh, moves_dim));
+            m.append(&dimmed(&tp_mesh, moves_dim))
+        };
+        // A join past the `u32` index space leaves the background alone.
+        if joined.is_err() {
+            tracing::warn!(
+                "The toolpath ribbon did not fit the mesh index space; it is not drawn."
+            );
         }
         m
     } else {

@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::budget::estimate::Admission;
 use crate::compute::sim_prefix::{PrefixState, SimMemo};
 use crate::compute::stock_carry::{
     CarrySource, SimGroupStart, StockCarry, carry_stock_into_group, group_is_lateral,
@@ -441,18 +442,6 @@ pub struct SimulationRequest {
     /// `max_feed_mm_min` cap so the integrator can clamp commanded
     /// feeds inside the same envelope the controller would.
     pub kinematics: Option<KinematicsContext>,
-    /// The display-mesh stride (memory programme 2026-10-01, degrade 4b).
-    ///
-    /// `1` (and `0`) builds the composite and checkpoint display meshes at
-    /// the full grid resolution, bit for bit as before. `k > 1` builds them
-    /// on every k-th row and column (see
-    /// `stock::dexel_mesh_mc::z_grid_marching_cubes_strided`), about `1/k²`
-    /// of the mesh bytes. The simulation grid, the stock, the collisions,
-    /// the cut trace and the column deviations do NOT change. Only the
-    /// memory budget sets `k > 1`; the preflight picks it with
-    /// `stock::dexel_mesh_mc::display_stride_for`. The result says so in
-    /// [`SimulationResult::display_degrade`].
-    pub display_stride: u32,
 }
 
 /// F-034 cycle-time integrator inputs. Bundles the kinematics limits
@@ -617,9 +606,11 @@ pub struct SimCheckpointMesh {
     /// is its **local** stock, and playback replays that group's setup-local
     /// toolpaths into it with `StockCutDirection::FromTop`.
     pub stock_local_to_global: Option<SetupTransformInfo>,
-    /// The request's [`SimulationRequest::display_stride`]: the stride
-    /// [`Self::build_mesh`] samples the Z-grid on (memory programme
-    /// 2026-10-01, degrade 4b). `1` is the full resolution.
+    /// The display stride of the run: the stride [`Self::build_mesh`]
+    /// samples the Z-grid on (memory programme 2026-10-01, degrade 4b). `1`
+    /// is the full resolution. The memory preflight chose it
+    /// (`budget::estimate::admit`, sim perf item C); the run reads it from
+    /// its [`Admission`].
     ///
     /// The checkpoint carries it because a reader can outlive the session's
     /// result: an edit drops `ProjectSession`'s simulation, and the view
@@ -792,22 +783,15 @@ pub struct SimulationResult {
     /// Move indices with rapid collisions (for timeline markers).
     pub rapid_collision_move_indices: Vec<usize>,
     pub cut_trace: Option<Arc<SimulationCutTrace>>,
-    /// True when the requested resolution was coarsened to fit within grid limits.
-    pub resolution_clamped: bool,
-    /// The cell size (mm) the dexel columns were ACTUALLY sampled at — the
-    /// request after the minimum floor and any grid-cap coarsening.
+    /// The cell size (mm) of every dexel grid of the run: the request after
+    /// the minimum floor (`budget::grid::floor_cell`). No grid is coarsened
+    /// (sim perf item A), so each group grid, lateral groups included, has
+    /// these bits (W3; `group_start_stock` asserts it in a debug build).
     ///
     /// M1 provenance for [`Self::column_deviations`] and every count derived
-    /// from them. `resolution_clamped` says *that* the grid was coarsened;
-    /// this says *to what*, which is what a consumer needs, because a column
-    /// population scales with cell⁻² — comparing on-size percentages or
-    /// collision counts across two different effective cells compares two
-    /// different populations (`MEASUREMENT_DOMAINS.md` X-9; the live 0/15/20
-    /// collision sweep was exactly this).
-    ///
-    /// Computed from `request.stock_bbox`, the same extent
-    /// `resolution_clamped` is derived from. Per-setup grids over a smaller
-    /// local bbox can be finer; this is the whole-stock figure.
+    /// from them. A column population scales with cell⁻², so a consumer
+    /// compares on-size percentages or collision counts only at one cell
+    /// (`MEASUREMENT_DOMAINS.md` X-9).
     pub column_grid_cell_mm: f64,
     /// Per-toolpath snapshots of the material stock *before* that toolpath
     /// carves. Keyed by toolpath id. Used by the dressup air-cut filter and
@@ -1767,7 +1751,7 @@ pub fn transform_stock_mesh_to_global(
     stock_min: P3,
 ) -> StockMesh {
     let mut out = StockMesh::empty();
-    match transform {
+    let joined = match transform {
         Some(info) => out.append_transformed(mesh, |x, y, z| {
             let p = info
                 .local_to_stock_rel(Pt::new(P3::new(f64::from(x), f64::from(y), f64::from(z))))
@@ -1776,10 +1760,15 @@ pub fn transform_stock_mesh_to_global(
         }),
         None => {
             let (sx, sy, sz) = (stock_min.x as f32, stock_min.y as f32, stock_min.z as f32);
-            out.append_transformed(mesh, |x, y, z| (x - sx, y - sy, z - sz));
+            out.append_transformed(mesh, |x, y, z| (x - sx, y - sy, z - sz))
+        }
+    };
+    match joined {
+        Ok(()) => out,
+        Err(crate::stock::stock_mesh::VertexIdOverflow) => {
+            crate::stock::stock_mesh::overflow_mesh("group_global")
         }
     }
-    out
 }
 
 /// Move one entry's live-walk rapid findings onto the project-wide vectors.
@@ -1819,9 +1808,10 @@ fn collect_rapid_hits(
 /// `SimulationError::Cancelled`.
 pub fn run_simulation(
     request: &SimulationRequest,
+    admission: Admission,
     cancel: &AtomicBool,
 ) -> Result<SimulationResult, SimulationError> {
-    run_simulation_with_phase(request, cancel, |_| {})
+    run_simulation_with_phase(request, admission, cancel, |_| {})
 }
 
 /// Run a full stock simulation with a phase callback for progress reporting.
@@ -1831,13 +1821,14 @@ pub fn run_simulation(
 /// "Scan rapid collisions", "Build simulation mesh", "Compute deviations").
 pub fn run_simulation_with_phase<F>(
     request: &SimulationRequest,
+    admission: Admission,
     cancel: &AtomicBool,
     set_phase: F,
 ) -> Result<SimulationResult, SimulationError>
 where
     F: FnMut(&str),
 {
-    run_simulation_memoized(request, cancel, set_phase, None)
+    run_simulation_memoized(request, admission, cancel, set_phase, None)
 }
 
 /// Run a full stock simulation, optionally resuming from — and refreshing — a
@@ -2030,6 +2021,7 @@ fn finish_group<F>(
     group_ordinal: usize,
     lateral: bool,
     model_index: Option<&SpatialIndex>,
+    display_stride: u32,
     set_phase: &mut F,
 ) where
     F: FnMut(&str),
@@ -2060,14 +2052,14 @@ fn finish_group<F>(
     // After all toolpaths in this group, extract mesh and composite.
     // Degrade 4b: a display stride above 1 samples the Z-grid coarser; the
     // stock itself is untouched.
-    let mut group_mesh = dexel_stock_to_mesh_strided(group_stock, request.display_stride);
+    let mut group_mesh = dexel_stock_to_mesh_strided(group_stock, display_stride);
     if !group_drill_ops.is_empty() {
         let refs: Vec<&crate::ops::drill_op::DrillOp> =
             group_drill_ops.iter().map(|d| d.as_ref()).collect();
         crate::stock::dexel_mesh::append_drill_cylinders(
             &mut group_mesh,
             group_stock,
-            request.display_stride,
+            display_stride,
             &refs,
         );
     }
@@ -2080,7 +2072,11 @@ fn finish_group<F>(
     let group_global =
         transform_stock_mesh_to_global(&group_mesh, &group.local_to_global, request.stock_bbox.min);
     if lateral {
-        run.composite_mesh.append(&group_global);
+        // Sim perf item A: the composite holds every group in one index
+        // space; a join past `u32` empties it with one warning.
+        if run.composite_mesh.append(&group_global).is_err() {
+            run.composite_mesh = crate::stock::stock_mesh::overflow_mesh("composite");
+        }
     } else {
         run.composite_mesh = group_global;
         run.composite_from_z = true;
@@ -2100,6 +2096,10 @@ fn finish_group<F>(
 /// Returns the `Arc` of the local stock snapshot. The caller gives it to the
 /// next toolpath of the same group as that toolpath's prior stock (M3), so
 /// the one state is held once.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is a separate input that the callers supply"
+)]
 fn push_checkpoint(
     run: &mut PrefixState,
     group_stock: &TriDexelStock,
@@ -2108,6 +2108,7 @@ fn push_checkpoint(
     request: &SimulationRequest,
     checkpoint_frame: Option<SetupTransformInfo>,
     group_ordinal: usize,
+    display_stride: u32,
 ) -> Arc<TriDexelStock> {
     let mesh_stock = Arc::new(group_stock.clone());
     run.checkpoints.push(Arc::new(SimCheckpointMesh {
@@ -2118,7 +2119,7 @@ fn push_checkpoint(
         mesh_frame: group.local_to_global.clone(),
         mesh_stock_min: request.stock_bbox.min,
         stock_local_to_global: checkpoint_frame,
-        display_stride: request.display_stride,
+        display_stride,
     }));
     run.boundary_index += 1;
     mesh_stock
@@ -2392,6 +2393,28 @@ pub(crate) fn group_start_stock<F>(
 where
     F: FnMut(&str),
 {
+    let start = group_start_stock_unchecked(carry, request, group, local_bbox, lateral, set_phase);
+    // W3: every grid of a run has the cell of `column_grid_cell_mm`.
+    debug_assert_eq!(
+        start.0.z_grid.cell_size.to_bits(),
+        crate::budget::grid::floor_cell(request.resolution).to_bits(),
+        "a group grid has a cell other than the cell of the run"
+    );
+    start
+}
+
+/// [`group_start_stock`] with no check of the cell.
+fn group_start_stock_unchecked<F>(
+    carry: Option<&CarrySource>,
+    request: &SimulationRequest,
+    group: &SimGroupEntry,
+    local_bbox: &BoundingBox3,
+    lateral: bool,
+    set_phase: &mut F,
+) -> (TriDexelStock, StockCarry)
+where
+    F: FnMut(&str),
+{
     if lateral {
         return (
             TriDexelStock::from_bounds(local_bbox, request.resolution),
@@ -2425,6 +2448,7 @@ where
 
 pub fn run_simulation_memoized<F>(
     request: &SimulationRequest,
+    admission: Admission,
     cancel: &AtomicBool,
     mut set_phase: F,
     memo: Option<SimMemo<'_>>,
@@ -2433,24 +2457,20 @@ where
     F: FnMut(&str),
 {
     set_phase("Initialize stock");
+    // Sim perf item C: the display stride is the admitted one. The memory
+    // preflight (`budget::estimate::admit`) chose it; the grid, the stock and
+    // the cut trace do not read it.
+    let display_stride = admission.display_stride();
 
     // K1: an obstacle that cannot be resolved stops the run before it
     // carves: a simulation that skipped it would report a clean run.
     let obstacle_views = group_obstacle_views(request)?;
 
-    // Detect whether the grid will be coarsened beyond the requested
-    // resolution — and record what the cell size actually ends up being, so
-    // deviation populations carry their own resolution (M1 / X-9: column
-    // counts scale with cell⁻², and `resolution_clamped` alone never said
-    // what the effective cell was).
-    let (resolution_clamped, column_grid_cell_mm) = {
-        let sx = request.stock_bbox.max.x - request.stock_bbox.min.x;
-        let sy = request.stock_bbox.max.y - request.stock_bbox.min.y;
-        (
-            crate::stock::dexel::DexelGrid::would_exceed_grid(request.resolution, sx, sy).is_some(),
-            crate::stock::dexel::DexelGrid::effective_cell_size(request.resolution, sx, sy),
-        )
-    };
+    // The cell every grid of the run uses, so deviation populations carry
+    // their own resolution (M1 / X-9: column counts scale with cell⁻²).
+    // Sim perf item A: no grid is coarsened, so the cell is the request
+    // after the floor of `DexelGrid::from_bounds` (W3).
+    let column_grid_cell_mm = crate::budget::grid::floor_cell(request.resolution);
     // The budget estimator reads the same function, so the two cannot drift.
     let sample_step_mm = crate::budget::estimate::trace_sample_step_mm(request.resolution);
 
@@ -2461,7 +2481,7 @@ where
     // stale, and a stale snapshot is pure memory.
     let (resumed, mut store_into) = match memo {
         Some(SimMemo { cache, store }) => {
-            let resumed = cache.take_match(request);
+            let resumed = cache.take_match(request, display_stride);
             (resumed, if store { Some(cache) } else { None })
         }
         None => (None, None),
@@ -2650,6 +2670,7 @@ where
                 request,
                 checkpoint_frame.clone(),
                 group_ordinal,
+                display_stride,
             ));
 
             // S5: the snapshot point is this request's last entry, taken here
@@ -2707,6 +2728,7 @@ where
             group_ordinal,
             lateral,
             model_index.as_ref(),
+            display_stride,
             &mut set_phase,
         );
 
@@ -2728,7 +2750,7 @@ where
     if let (Some(state), Some(cache), Some((snap_group, snap_entry))) =
         (pending_snapshot, store_into, snapshot_at)
     {
-        cache.store(request, snap_group, snap_entry + 1, state);
+        cache.store(request, display_stride, snap_group, snap_entry + 1, state);
     }
 
     // CMP-18: the tail keeps its own names. One destructure here, and the
@@ -2812,11 +2834,10 @@ where
         rapid_collisions,
         rapid_collision_move_indices,
         cut_trace,
-        resolution_clamped,
         column_grid_cell_mm,
         prior_stocks,
         prior_stock_sources,
-        display_degrade: DisplayMeshDegrade::for_stride(request.display_stride),
+        display_degrade: DisplayMeshDegrade::for_stride(display_stride),
         group_starts,
         stock_change_volumes,
         obstacle_collisions,
@@ -3347,7 +3368,6 @@ mod tests {
             rapid_feed_mm_min: 5000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         }
     }
 
@@ -3355,7 +3375,12 @@ mod tests {
     fn simulation_produces_mesh() {
         let req = simple_request();
         let cancel = AtomicBool::new(false);
-        let result = run_simulation(&req, &cancel).unwrap();
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .unwrap();
         assert!(!result.mesh.vertices.is_empty());
         assert_eq!(result.boundaries.len(), 1);
         assert_eq!(result.checkpoints.len(), 1);
@@ -3372,11 +3397,25 @@ mod tests {
     #[test]
     fn a_display_stride_changes_the_display_mesh_only() {
         let full_req = simple_request();
-        let mut strided_req = simple_request();
-        strided_req.display_stride = 2;
+        let strided_req = simple_request();
+        // Sim perf item C: the stride comes from the admission. A limit of
+        // the bytes at stride 2 beside a zero baseline admits stride 2.
+        let need = crate::budget::estimate::SimulationNeed::of_request(&strided_req);
+        let room = crate::budget::MemoryRoom {
+            budget: crate::budget::MemoryBudget::with_limit(need.bytes_at_stride(2)),
+            idle_baseline_bytes: Some(0),
+            system_bytes: None,
+        };
+        let admission = crate::budget::estimate::admit(&room, &need).unwrap();
+        assert_eq!(admission.display_stride(), 2);
         let cancel = AtomicBool::new(false);
-        let full = run_simulation(&full_req, &cancel).unwrap();
-        let strided = run_simulation(&strided_req, &cancel).unwrap();
+        let full = run_simulation(
+            &full_req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .unwrap();
+        let strided = run_simulation(&strided_req, admission, &cancel).unwrap();
 
         assert_eq!(full.display_degrade, None);
         assert_eq!(full.display_stride(), 1);
@@ -3470,7 +3509,12 @@ mod tests {
         req.model_mesh = Some(Arc::new(TriangleMesh::from_raw(verts, tris)));
 
         let cancel = AtomicBool::new(false);
-        let result = run_simulation(&req, &cancel).unwrap();
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .unwrap();
         let cols = result
             .column_deviations
             .as_ref()
@@ -3517,7 +3561,12 @@ mod tests {
         req.groups[0].toolpaths[0].spindle_rpm = Some(12_000);
 
         let cancel = AtomicBool::new(false);
-        let result = run_simulation(&req, &cancel).unwrap();
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .unwrap();
         let trace = result
             .cut_trace
             .as_ref()
@@ -3537,7 +3586,12 @@ mod tests {
         let mut req = simple_request();
         req.groups[0].toolpaths[0].spindle_rpm = None;
         let cancel = AtomicBool::new(false);
-        let result = run_simulation(&req, &cancel).unwrap();
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .unwrap();
         let trace = result
             .cut_trace
             .as_ref()
@@ -3554,7 +3608,11 @@ mod tests {
     fn simulation_cancel_returns_error() {
         let req = simple_request();
         let cancel = AtomicBool::new(true);
-        let result = run_simulation(&req, &cancel);
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        );
         assert!(result.is_err());
     }
 
@@ -3690,11 +3748,15 @@ mod tests {
             rapid_feed_mm_min: 5000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         };
 
         let cancel = AtomicBool::new(false);
-        let result = run_simulation(&req, &cancel).expect("simulation should succeed");
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .expect("simulation should succeed");
 
         let trace = result
             .cut_trace
@@ -3825,11 +3887,15 @@ mod tests {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         };
 
         let cancel = AtomicBool::new(false);
-        let result = run_simulation(&req, &cancel).unwrap();
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .unwrap();
 
         // Should have 2 boundaries (one per toolpath)
         assert_eq!(result.boundaries.len(), 2);
@@ -3893,7 +3959,12 @@ mod tests {
         req.groups[0].phantom_prior_stock = Some((1, phantom_id));
 
         let cancel = AtomicBool::new(false);
-        let result = run_simulation(&req, &cancel).unwrap();
+        let result = run_simulation(
+            &req,
+            crate::budget::estimate::Admission::unbudgeted(),
+            &cancel,
+        )
+        .unwrap();
 
         let a_stock = result
             .prior_stocks

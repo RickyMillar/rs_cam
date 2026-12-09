@@ -29,6 +29,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use rs_cam_core::budget::estimate::{Admission, SimulationNeed, admit};
+use rs_cam_core::budget::{MemoryBudget, MemoryRoom};
 use rs_cam_core::compute::sim_prefix::{SimMemo, SimPrefixCache};
 use rs_cam_core::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult, run_simulation,
@@ -124,7 +126,6 @@ fn request(chain: &[Arc<AnnotatedToolpath>], count: usize) -> SimulationRequest 
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -133,17 +134,50 @@ fn chain(len: usize) -> Vec<Arc<AnnotatedToolpath>> {
 }
 
 fn run(req: &SimulationRequest) -> SimulationResult {
-    run_simulation(req, &AtomicBool::new(false)).expect("simulation")
+    run_at(req, Admission::unbudgeted())
+}
+
+fn run_at(req: &SimulationRequest, admission: Admission) -> SimulationResult {
+    run_simulation(req, admission, &AtomicBool::new(false)).expect("simulation")
 }
 
 fn run_memo(req: &SimulationRequest, cache: &mut SimPrefixCache, store: bool) -> SimulationResult {
+    run_memo_at(req, Admission::unbudgeted(), cache, store)
+}
+
+fn run_memo_at(
+    req: &SimulationRequest,
+    admission: Admission,
+    cache: &mut SimPrefixCache,
+    store: bool,
+) -> SimulationResult {
     run_simulation_memoized(
         req,
+        admission,
         &AtomicBool::new(false),
         |_phase| {},
         Some(SimMemo { cache, store }),
     )
     .expect("simulation")
+}
+
+/// The admission at `stride` (sim perf item C: the stride is the
+/// admission's, not a request field). Stride 1: no check. Else the one
+/// decision `admit` on a limit of the bytes at `stride` beside a zero
+/// baseline.
+fn admitted(req: &SimulationRequest, stride: u32) -> Admission {
+    if stride == 1 {
+        return Admission::unbudgeted();
+    }
+    let need = SimulationNeed::of_request(req);
+    let room = MemoryRoom {
+        budget: MemoryBudget::with_limit(need.bytes_at_stride(stride)),
+        idle_baseline_bytes: Some(0),
+        system_bytes: None,
+    };
+    let admission = admit(&room, &need).expect("the stride fits");
+    assert_eq!(admission.display_stride(), stride, "the admitted stride");
+    admission
 }
 
 // ── Fingerprint ─────────────────────────────────────────────────────────
@@ -155,7 +189,6 @@ fn run_memo(req: &SimulationRequest, cache: &mut SimPrefixCache, store: bool) ->
 fn fingerprint(result: &SimulationResult) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     result.total_moves.hash(&mut h);
-    result.resolution_clamped.hash(&mut h);
     result.column_grid_cell_mm.to_bits().hash(&mut h);
     hash_mesh(&mut h, &result.mesh);
 
@@ -409,14 +442,13 @@ fn a_changed_display_stride_misses() {
     let chain = chain(3);
     for (first, second) in [(1_u32, 2_u32), (2, 1)] {
         let mut cache = SimPrefixCache::new();
-        let mut warm = request(&chain, 2);
-        warm.display_stride = first;
-        let _ = run_memo(&warm, &mut cache, true);
+        let warm = request(&chain, 2);
+        let _ = run_memo_at(&warm, admitted(&warm, first), &mut cache, true);
         assert_eq!(cache.stats().snapshots_stored, 1, "the warm run stores");
 
-        let mut req = request(&chain, 3);
-        req.display_stride = second;
-        let resumed = run_memo(&req, &mut cache, true);
+        let req = request(&chain, 3);
+        let second_admission = admitted(&req, second);
+        let resumed = run_memo_at(&req, second_admission, &mut cache, true);
         assert_eq!(
             cache.stats().hits,
             0,
@@ -426,18 +458,19 @@ fn a_changed_display_stride_misses() {
         for checkpoint in &resumed.checkpoints {
             assert_eq!(checkpoint.display_stride, second);
         }
-        assert_eq!(fingerprint(&resumed), fingerprint(&run(&req)));
+        assert_eq!(
+            fingerprint(&resumed),
+            fingerprint(&run_at(&req, second_admission))
+        );
     }
 
     // Control: the same stride on both rounds still hits, so the miss above
     // comes from the stride and not from a cold cache.
     let mut cache = SimPrefixCache::new();
-    let mut warm = request(&chain, 2);
-    warm.display_stride = 2;
-    let _ = run_memo(&warm, &mut cache, true);
-    let mut req = request(&chain, 3);
-    req.display_stride = 2;
-    let _ = run_memo(&req, &mut cache, true);
+    let warm = request(&chain, 2);
+    let _ = run_memo_at(&warm, admitted(&warm, 2), &mut cache, true);
+    let req = request(&chain, 3);
+    let _ = run_memo_at(&req, admitted(&req, 2), &mut cache, true);
     assert_eq!(cache.stats().hits, 1, "an equal stride must still resume");
 }
 
@@ -771,7 +804,6 @@ fn a_multi_group_prefix_resumes_inside_the_last_group() {
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     };
 
     let mut cache = SimPrefixCache::new();
@@ -814,7 +846,6 @@ fn a_tail_phantom_on_an_earlier_group_refuses_the_hit() {
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     };
 
     let mut cache = SimPrefixCache::new();
@@ -862,7 +893,6 @@ fn layout_request(chain: &[Arc<AnnotatedToolpath>], layout: &[&[usize]]) -> Simu
         rapid_feed_mm_min: 5000.0,
         model_mesh: None,
         kinematics: None,
-        display_stride: 1,
     }
 }
 
@@ -1051,6 +1081,7 @@ fn a_session_ladder_hits_the_memo_on_its_second_round() {
                 cache: &mut cache,
                 store: true,
             }),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("round one simulates");
 
@@ -1064,6 +1095,7 @@ fn a_session_ladder_hits_the_memo_on_its_second_round() {
                 cache: &mut cache,
                 store: true,
             }),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("round two simulates");
 
@@ -1280,6 +1312,7 @@ fn a_session_with_a_mesh_model_hits_on_its_second_round_p1() {
                 cache: &mut cache,
                 store: true,
             }),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("round one simulates");
     common::session::generate(&mut session, 1);
@@ -1291,6 +1324,7 @@ fn a_session_with_a_mesh_model_hits_on_its_second_round_p1() {
                 cache: &mut cache,
                 store: true,
             }),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("round two simulates");
     assert!(

@@ -148,7 +148,11 @@ fn simulate(session: &mut ProjectSession, skip_ids: Vec<ToolpathId>) {
         ..SimulationOptions::default()
     };
     let _ = session
-        .run_simulation(&opts, &AtomicBool::new(false))
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("simulate");
 }
 

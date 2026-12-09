@@ -135,7 +135,11 @@ fn session(material: Material) -> (ProjectSession, f64) {
 fn simulate(session: &mut ProjectSession) {
     let cancel = AtomicBool::new(false);
     let _ = session
-        .run_simulation(&SimulationOptions::default(), &cancel)
+        .run_simulation(
+            &SimulationOptions::default(),
+            &cancel,
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
         .expect("the session simulates");
 }
 

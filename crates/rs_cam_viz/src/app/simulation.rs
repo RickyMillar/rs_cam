@@ -1008,9 +1008,13 @@ mod tests {
             rapid_feed_mm_min: 5_000.0,
             model_mesh: None,
             kinematics: None,
-            display_stride: 1,
         };
-        let core = run_simulation(&req, &AtomicBool::new(false)).unwrap();
+        let core = run_simulation(
+            &req,
+            rs_cam_core::budget::estimate::Admission::unbudgeted(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         let playback_data = req
             .groups
             .iter()

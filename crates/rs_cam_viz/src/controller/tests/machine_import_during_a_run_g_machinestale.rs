@@ -87,7 +87,6 @@ fn inject_a_run_with_a_trace(controller: &mut AppController<ScriptedBackend>) {
                 rapid_collision_move_indices: Vec::new(),
                 cut_trace: Some(Arc::new(trace)),
                 column_grid_cell_mm: 0.5,
-                resolution_clamped: false,
                 prior_stocks: std::collections::HashMap::new(),
                 prior_stock_sources: std::collections::HashMap::new(),
                 display_degrade: None,
