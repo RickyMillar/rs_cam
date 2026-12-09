@@ -747,6 +747,9 @@ pub(crate) fn run_generation_plan_under(
         lookups = sim_memo_stats.lookups,
         hits = sim_memo_stats.hits,
         entries_reused = sim_memo_stats.entries_reused,
+        snapshots_stored = sim_memo_stats.snapshots_stored,
+        size_refusals = sim_memo_stats.size_refusals,
+        phantom_refusals = sim_memo_stats.phantom_refusals,
         "S5 prefix memo over the generation plan"
     );
     Ok(PlanWalk {

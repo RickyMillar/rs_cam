@@ -266,12 +266,56 @@ impl EntryKey {
         }
     }
 
-    fn matches(&self, entry: &SimToolpathEntry) -> bool {
-        self.scalar == hash_entry_scalar(entry)
-            && weak_matches(Some(&self.annotated), Some(&entry.annotated))
-            && weak_matches(self.semantic_trace.as_ref(), entry.semantic_trace.as_ref())
-            && weak_matches(self.drill_op.as_ref(), entry.drill_op.as_ref())
+    /// `Ok` when `entry` reproduces this key. The error names the first
+    /// field that differs, in the check order (P0: the miss log).
+    fn matches(&self, entry: &SimToolpathEntry) -> Result<(), EntryMiss> {
+        if self.scalar != hash_entry_scalar(entry) {
+            return Err(EntryMiss::Scalar);
+        }
+        if !weak_matches(Some(&self.annotated), Some(&entry.annotated)) {
+            return Err(EntryMiss::Annotated);
+        }
+        if !weak_matches(self.semantic_trace.as_ref(), entry.semantic_trace.as_ref()) {
+            return Err(EntryMiss::SemanticTrace);
+        }
+        if !weak_matches(self.drill_op.as_ref(), entry.drill_op.as_ref()) {
+            return Err(EntryMiss::DrillOp);
+        }
+        Ok(())
     }
+}
+
+/// The first field of an [`EntryKey`] that a request entry does not
+/// reproduce. Only the miss log reads it (P0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryMiss {
+    /// `hash_entry_scalar` differs.
+    Scalar,
+    /// The `Weak<AnnotatedToolpath>` does not upgrade to the request `Arc`.
+    Annotated,
+    /// The semantic trace identity differs.
+    SemanticTrace,
+    /// The drill op identity differs.
+    DrillOp,
+}
+
+/// The first check of a [`GroupKey`] that a request group fails. Only the
+/// miss log reads it (P0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupMiss {
+    /// `hash_group_scalar` differs.
+    Scalar,
+    /// The entry count does not fit: equal for an `exact` key, else the
+    /// request holds at least `key` entries.
+    Count {
+        key: usize,
+        request: usize,
+        exact: bool,
+    },
+    /// The stock-change source count or a source identity differs.
+    StockChangeSources,
+    /// Entry `entry` of the group misses.
+    Entry { entry: usize, miss: EntryMiss },
 }
 
 /// The identity of one model source a group's stock change reads (S2).
@@ -352,27 +396,39 @@ impl GroupKey {
         }
     }
 
-    /// True when `group`'s leading entries reproduce this key.
-    fn is_prefix_of(&self, group: &SimGroupEntry) -> bool {
+    /// `Ok` when `group`'s leading entries reproduce this key. The error
+    /// names the first check that fails: the scalar, the count, the
+    /// stock-change sources, then each entry in order (P0: the miss log).
+    fn is_prefix_of(&self, group: &SimGroupEntry) -> Result<(), GroupMiss> {
+        if self.scalar != hash_group_scalar(group) {
+            return Err(GroupMiss::Scalar);
+        }
         let count_ok = if self.exact {
             group.toolpaths.len() == self.entries.len()
         } else {
             group.toolpaths.len() >= self.entries.len()
         };
+        if !count_ok {
+            return Err(GroupMiss::Count {
+                key: self.entries.len(),
+                request: group.toolpaths.len(),
+                exact: self.exact,
+            });
+        }
         let sources_ok = self.stock_change_sources.len() == stock_change_sources(group).count()
             && self
                 .stock_change_sources
                 .iter()
                 .zip(stock_change_sources(group))
                 .all(|(key, source)| key.matches(source));
-        self.scalar == hash_group_scalar(group)
-            && count_ok
-            && sources_ok
-            && self
-                .entries
-                .iter()
-                .zip(group.toolpaths.iter())
-                .all(|(key, entry)| key.matches(entry))
+        if !sources_ok {
+            return Err(GroupMiss::StockChangeSources);
+        }
+        for (index, (key, entry)) in self.entries.iter().zip(group.toolpaths.iter()).enumerate() {
+            key.matches(entry)
+                .map_err(|miss| GroupMiss::Entry { entry: index, miss })?;
+        }
+        Ok(())
     }
 }
 
@@ -670,44 +726,90 @@ fn hash_group_scalar(group: &SimGroupEntry) -> u64 {
     hasher.finish()
 }
 
-fn hash_global_scalar(request: &SimulationRequest) -> u64 {
-    // CMP-22, as above. The two `_`-bound fields are the module doc's two
-    // recorded exclusions: `model_mesh` is keyed by `Weak<TriangleMesh>`
-    // identity in `PrefixKey`, and `kinematics` is consumed only AFTER the
-    // memoized loop, by `apply_kinematics_cycle_time`. `groups` keys by
-    // count here and by position in the key vector. `display_stride` is in
-    // the key: a snapshot holds `composite_mesh` and checkpoints built at
-    // that stride, so a resume at another stride would show the wrong mesh.
-    let SimulationRequest {
-        groups,
-        stock_bbox,
-        stock_top_z,
-        resolution,
-        spindle_rpm,
-        rapid_feed_mm_min,
-        display_stride,
-        model_mesh: _,
-        kinematics: _,
-    } = request;
+/// The global inputs of the prefix key, held field by field (P0).
+///
+/// Each `f64` is held as its bits, so two keys are equal exactly when the
+/// old `hash_global_scalar` hashed equal inputs. The miss log names the
+/// first field that differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GlobalKey {
+    stock_bbox_bits: [u64; 6],
+    stock_top_z_bits: u64,
+    resolution_bits: u64,
+    rapid_feed_bits: u64,
+    spindle_rpm: u32,
+    display_stride: u32,
+    group_count: usize,
+}
 
-    let mut hasher = DefaultHasher::new();
-    for value in [
-        stock_bbox.min.x,
-        stock_bbox.min.y,
-        stock_bbox.min.z,
-        stock_bbox.max.x,
-        stock_bbox.max.y,
-        stock_bbox.max.z,
-        *stock_top_z,
-        *resolution,
-        *rapid_feed_mm_min,
-    ] {
-        hash_f64_bits(&mut hasher, value);
+impl GlobalKey {
+    fn of(request: &SimulationRequest) -> Self {
+        // CMP-22, as above. The two `_`-bound fields are the module doc's two
+        // recorded exclusions: `model_mesh` is keyed by `Weak<TriangleMesh>`
+        // identity in `PrefixKey`, and `kinematics` is consumed only AFTER the
+        // memoized loop, by `apply_kinematics_cycle_time`. `groups` keys by
+        // count here and by position in the key vector. `display_stride` is in
+        // the key: a snapshot holds `composite_mesh` and checkpoints built at
+        // that stride, so a resume at another stride would show the wrong mesh.
+        let SimulationRequest {
+            groups,
+            stock_bbox,
+            stock_top_z,
+            resolution,
+            spindle_rpm,
+            rapid_feed_mm_min,
+            display_stride,
+            model_mesh: _,
+            kinematics: _,
+        } = request;
+        Self {
+            stock_bbox_bits: [
+                stock_bbox.min.x.to_bits(),
+                stock_bbox.min.y.to_bits(),
+                stock_bbox.min.z.to_bits(),
+                stock_bbox.max.x.to_bits(),
+                stock_bbox.max.y.to_bits(),
+                stock_bbox.max.z.to_bits(),
+            ],
+            stock_top_z_bits: stock_top_z.to_bits(),
+            resolution_bits: resolution.to_bits(),
+            rapid_feed_bits: rapid_feed_mm_min.to_bits(),
+            spindle_rpm: *spindle_rpm,
+            display_stride: *display_stride,
+            group_count: groups.len(),
+        }
     }
-    spindle_rpm.hash(&mut hasher);
-    display_stride.hash(&mut hasher);
-    groups.len().hash(&mut hasher);
-    hasher.finish()
+
+    /// The name of the first field that differs, or `None` when the keys
+    /// are equal.
+    fn first_difference(&self, other: &Self) -> Option<&'static str> {
+        let Self {
+            stock_bbox_bits,
+            stock_top_z_bits,
+            resolution_bits,
+            rapid_feed_bits,
+            spindle_rpm,
+            display_stride,
+            group_count,
+        } = self;
+        if *stock_bbox_bits != other.stock_bbox_bits {
+            Some("stock_bbox")
+        } else if *stock_top_z_bits != other.stock_top_z_bits {
+            Some("stock_top_z")
+        } else if *resolution_bits != other.resolution_bits {
+            Some("resolution")
+        } else if *rapid_feed_bits != other.rapid_feed_bits {
+            Some("rapid_feed_mm_min")
+        } else if *spindle_rpm != other.spindle_rpm {
+            Some("spindle_rpm")
+        } else if *display_stride != other.display_stride {
+            Some("display_stride")
+        } else if *group_count != other.group_count {
+            Some("group_count")
+        } else {
+            None
+        }
+    }
 }
 
 // ── Snapshot state ──────────────────────────────────────────────────────
@@ -818,7 +920,7 @@ impl PrefixState {
 
 /// One cached prefix: the keys that identify it plus the state it carries.
 pub(crate) struct SimPrefixSnapshot {
-    global_key: u64,
+    global_key: GlobalKey,
     model_mesh: Option<Weak<TriangleMesh>>,
     /// Groups `0..resume_group` keyed in full; group `resume_group` keyed over
     /// its first `resume_entry` entries.
@@ -893,20 +995,66 @@ impl SimPrefixCache {
     /// holding a stale snapshot only costs memory.
     pub(crate) fn take_match(&mut self, request: &SimulationRequest) -> Option<ResumedPrefix> {
         self.stats.lookups += 1;
-        let snapshot = self.snapshot.take()?;
+        let Some(snapshot) = self.snapshot.take() else {
+            tracing::debug!(
+                target: "rs_cam_core::sim_prefix",
+                reason = "no snapshot held",
+                "sim prefix cache miss"
+            );
+            return None;
+        };
         self.stats.held_bytes = 0;
 
-        if snapshot.global_key != hash_global_scalar(request) {
+        let request_global = GlobalKey::of(request);
+        if let Some(field) = snapshot.global_key.first_difference(&request_global) {
+            tracing::debug!(
+                target: "rs_cam_core::sim_prefix",
+                reason = "global key",
+                field,
+                stored = ?snapshot.global_key,
+                request = ?request_global,
+                "sim prefix cache miss"
+            );
             return None;
         }
         if !weak_matches(snapshot.model_mesh.as_ref(), request.model_mesh.as_ref()) {
+            tracing::debug!(
+                target: "rs_cam_core::sim_prefix",
+                reason = "model mesh identity",
+                stored_has_mesh = snapshot.model_mesh.is_some(),
+                stored_alive = snapshot
+                    .model_mesh
+                    .as_ref()
+                    .is_some_and(|w| w.upgrade().is_some()),
+                request_has_mesh = request.model_mesh.is_some(),
+                "sim prefix cache miss"
+            );
             return None;
         }
         if request.groups.len() < snapshot.groups.len() {
+            tracing::debug!(
+                target: "rs_cam_core::sim_prefix",
+                reason = "fewer groups",
+                stored_groups = snapshot.groups.len(),
+                request_groups = request.groups.len(),
+                "sim prefix cache miss"
+            );
             return None;
         }
-        for (key, group) in snapshot.groups.iter().zip(request.groups.iter()) {
-            if !key.is_prefix_of(group) {
+        for (gi, (key, group)) in snapshot
+            .groups
+            .iter()
+            .zip(request.groups.iter())
+            .enumerate()
+        {
+            if let Err(miss) = key.is_prefix_of(group) {
+                tracing::debug!(
+                    target: "rs_cam_core::sim_prefix",
+                    reason = "group",
+                    group = gi,
+                    miss = ?miss,
+                    "sim prefix cache miss"
+                );
                 return None;
             }
         }
@@ -914,11 +1062,23 @@ impl SimPrefixCache {
         // group-end tail phantom snapshot (`phantom_k == toolpaths.len()`) is
         // the fully carved group stock — which the run drops when it moves on.
         // Refuse rather than approximate; see the module doc.
-        for group in request.groups.iter().take(snapshot.resume_group) {
+        for (gi, group) in request
+            .groups
+            .iter()
+            .enumerate()
+            .take(snapshot.resume_group)
+        {
             if let Some((phantom_k, _)) = group.phantom_prior_stock
                 && phantom_k >= group.toolpaths.len()
             {
                 self.stats.phantom_refusals += 1;
+                tracing::debug!(
+                    target: "rs_cam_core::sim_prefix",
+                    reason = "tail phantom",
+                    group = gi,
+                    phantom_k,
+                    "sim prefix cache miss"
+                );
                 return None;
             }
         }
@@ -1004,8 +1164,15 @@ impl SimPrefixCache {
             .collect();
         self.stats.snapshots_stored += 1;
         self.stats.held_bytes = est_bytes;
+        tracing::debug!(
+            target: "rs_cam_core::sim_prefix",
+            resume_group,
+            resume_entry,
+            est_bytes,
+            "sim prefix snapshot stored"
+        );
         self.snapshot = Some(SimPrefixSnapshot {
-            global_key: hash_global_scalar(request),
+            global_key: GlobalKey::of(request),
             model_mesh: request.model_mesh.as_ref().map(Arc::downgrade),
             groups,
             resume_group,
@@ -1122,12 +1289,15 @@ mod tests {
             };
         let base = group_with(change.clone(), &outlines);
         let key = GroupKey::new(&base, 0, true);
-        assert!(key.is_prefix_of(&base), "the key matches its own group");
+        assert!(
+            key.is_prefix_of(&base).is_ok(),
+            "the key matches its own group"
+        );
 
         let mut renamed = change.clone();
         renamed.name = "Other name".to_owned();
         assert!(
-            key.is_prefix_of(&group_with(renamed, &outlines)),
+            key.is_prefix_of(&group_with(renamed, &outlines)).is_ok(),
             "the name is not an input of the simulation"
         );
 
@@ -1137,28 +1307,165 @@ mod tests {
             level_z: 6.0,
         };
         assert!(
-            !key.is_prefix_of(&group_with(raised, &outlines)),
+            key.is_prefix_of(&group_with(raised, &outlines)).is_err(),
             "a new fill level must miss"
         );
 
         let mut removed = change.clone();
         removed.op = StockChangeOp::Remove;
         assert!(
-            !key.is_prefix_of(&group_with(removed, &outlines)),
+            key.is_prefix_of(&group_with(removed, &outlines)).is_err(),
             "a new op must miss"
         );
 
         let reloaded = Arc::new((*outlines).clone());
         assert!(
-            !key.is_prefix_of(&group_with(change.clone(), &reloaded)),
+            key.is_prefix_of(&group_with(change.clone(), &reloaded))
+                .is_err(),
             "a refreshed model Arc must miss"
         );
 
         let mut without = group_with(change, &outlines);
         without.stock_changes.clear();
         assert!(
-            !key.is_prefix_of(&without),
+            key.is_prefix_of(&without).is_err(),
             "a group that lost its stock change must miss"
+        );
+    }
+
+    /// P0: each miss gives its reason through the `Result` values. The
+    /// boolean meaning stays: `Ok` is the old `true`.
+    #[test]
+    fn each_miss_names_its_reason_p0() {
+        use crate::compute::tool_config::{ToolId, ToolMaterial};
+        use crate::tool::FlatEndmill;
+
+        let bbox = crate::geo::BoundingBox3 {
+            min: crate::geo::P3::new(0.0, 0.0, -5.0),
+            max: crate::geo::P3::new(10.0, 10.0, 0.0),
+        };
+        let annotated = |x: f64| {
+            let mut tp = crate::toolpath::Toolpath::new();
+            tp.rapid_to(crate::geo::P3::new(0.0, 0.0, 5.0));
+            tp.feed_to(crate::geo::P3::new(x, 1.0, -1.0), 900.0);
+            Arc::new(AnnotatedToolpath::new(tp))
+        };
+        let tool = Arc::new(ToolDefinition::new(
+            Box::new(FlatEndmill::new(6.0, 25.0)),
+            6.0,
+            45.0,
+            2,
+            ToolMaterial::Carbide,
+        ));
+        let entry = |index: usize, annotated: &Arc<AnnotatedToolpath>| SimToolpathEntry {
+            head: Default::default(),
+            id: ToolpathId::from_raw(index + 1),
+            name: format!("Pass{index}"),
+            annotated: Arc::clone(annotated),
+            tool: Arc::clone(&tool),
+            tool_id: ToolId::from_raw(0),
+            flute_count: 2,
+            tool_summary: "6mm Flat".to_owned(),
+            semantic_trace: None,
+            spindle_rpm: None,
+            metrics_not_applicable: false,
+            drill_op: None,
+            operation_config_hash: index as u64,
+        };
+        let group = |toolpaths: Vec<SimToolpathEntry>| SimGroupEntry {
+            toolpaths,
+            direction: crate::dexel_stock::StockCutDirection::FromTop,
+            local_stock_bbox: None,
+            local_to_global: None,
+            phantom_prior_stock: None,
+            stock_changes: Vec::new(),
+            obstacles: Ok(Default::default()),
+        };
+        let request = |groups: Vec<SimGroupEntry>| SimulationRequest {
+            groups,
+            stock_bbox: bbox,
+            stock_top_z: 0.0,
+            resolution: 0.5,
+            spindle_rpm: 18_000,
+            rapid_feed_mm_min: 5000.0,
+            model_mesh: None,
+            kinematics: None,
+            display_stride: 1,
+        };
+
+        // No snapshot held: the lookup counts and misses.
+        let mut cache = SimPrefixCache::new();
+        assert!(cache.take_match(&request(Vec::new())).is_none());
+        assert_eq!(cache.stats().lookups, 1);
+        assert_eq!(cache.stats().hits, 0);
+
+        let a = annotated(5.0);
+        let b = annotated(8.0);
+        let base = group(vec![entry(0, &a), entry(1, &b)]);
+        assert_eq!(GroupKey::new(&base, 2, true).is_prefix_of(&base), Ok(()));
+        assert_eq!(GroupKey::new(&base, 1, false).is_prefix_of(&base), Ok(()));
+
+        // The entry count: an exact key needs the same count.
+        let short = group(vec![entry(0, &a)]);
+        assert_eq!(
+            GroupKey::new(&base, 2, true).is_prefix_of(&short),
+            Err(GroupMiss::Count {
+                key: 2,
+                request: 1,
+                exact: true,
+            })
+        );
+        assert_eq!(
+            GroupKey::new(&base, 2, false).is_prefix_of(&short),
+            Err(GroupMiss::Count {
+                key: 2,
+                request: 1,
+                exact: false,
+            })
+        );
+
+        // An entry scalar: a new operation config hash on entry 1.
+        let mut edited = entry(1, &b);
+        edited.operation_config_hash = 99;
+        assert_eq!(
+            GroupKey::new(&base, 2, true).is_prefix_of(&group(vec![entry(0, &a), edited])),
+            Err(GroupMiss::Entry {
+                entry: 1,
+                miss: EntryMiss::Scalar,
+            })
+        );
+
+        // An entry identity: an equal toolpath in a new `Arc`.
+        let a_again = annotated(5.0);
+        assert_eq!(
+            GroupKey::new(&base, 2, true)
+                .is_prefix_of(&group(vec![entry(0, &a_again), entry(1, &b)])),
+            Err(GroupMiss::Entry {
+                entry: 0,
+                miss: EntryMiss::Annotated,
+            })
+        );
+
+        // The group scalar: a new cut direction.
+        let mut turned = group(vec![entry(0, &a), entry(1, &b)]);
+        turned.direction = crate::dexel_stock::StockCutDirection::FromBottom;
+        assert_eq!(
+            GroupKey::new(&base, 2, true).is_prefix_of(&turned),
+            Err(GroupMiss::Scalar)
+        );
+
+        // The global key names the first field that differs.
+        let stored = GlobalKey::of(&request(vec![group(Vec::new())]));
+        assert_eq!(stored.first_difference(&stored), None);
+        let mut finer = request(vec![group(Vec::new())]);
+        finer.resolution = 0.25;
+        assert_eq!(
+            stored.first_difference(&GlobalKey::of(&finer)),
+            Some("resolution")
+        );
+        assert_eq!(
+            stored.first_difference(&GlobalKey::of(&request(Vec::new()))),
+            Some("group_count")
         );
     }
 
