@@ -16,6 +16,10 @@ session decides, reviews and commits. You edit, test and report.
   `checkout`, `reset`, `clean`). Other sessions share this checkout.
 - Before the first edit: `git status --short -- crates/`. A dirty file that
   the brief does not give you belongs to another session. Do not touch it.
+- Write only the files that the brief gives you. Never set a file back to
+  its committed content (`git show HEAD:<path> > <path>`, a patch in
+  reverse, a copy over it) unless the file is yours. For a baseline of the
+  committed tree, ask the lead: the lead holds baseline binaries and logs.
 - Every cargo command: `CARGO_LANE_SLOTS=1 timeout <=900 scripts/cargo_lane.sh <args> -j 4`
   (viz tests: `-j 2 -- --test-threads 2`, `timeout 600`). One cargo job at a
   time, in the foreground.
