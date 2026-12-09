@@ -10,8 +10,8 @@ diagnostics, session state and G-code export. Keep it GUI-free. Read the root
 the vocabulary every layer names: `lib.rs`, `geo.rs`, `polygon.rs`, `mesh.rs`,
 `toolpath.rs`, `ids.rs`, `interrupt.rs` and `measurement.rs`. Everything else
 sits in a folder. Most folders carry their own `CLAUDE.md`; read that file
-before you change the folder. It holds the folder's file map, invariants,
-sentries and traps, which this file does not repeat.
+before you change the folder. This file does not repeat its map,
+invariants, sentries or traps.
 
 | Folder | What it holds | Folder file |
 |---|---|---|
@@ -27,14 +27,14 @@ sentries and traps, which this file does not repeat.
 | `ops/` | 2.5D and drilling operations, and the depth-stepping helper | `ops/CLAUDE.md` |
 | `adaptive/`, `adaptive3d/` | Adaptive clearing, 2D and 3D | `adaptive/CLAUDE.md`, `adaptive3d/CLAUDE.md` |
 | `finish/` | 3D finishing strategies and the unified finish planner | `finish/CLAUDE.md` |
-| `dressup/` | Post-generation transforms: entry, leads, arc fitting, conditioning, feed optimisation, feed modulation, TSP | `dressup/CLAUDE.md` |
+| `dressup/` | Post-generation transforms: entry, leads, arcs, conditioning, feed optimisation and modulation, TSP | `dressup/CLAUDE.md` |
 | `dexel_stock/` | The tri-dexel simulation engine | `dexel_stock/CLAUDE.md` |
 | `stock/` | The stock data model, the cut record, the triage and the stock meshes | `stock/CLAUDE.md` |
 | `trace/` | The records that describe a generated toolpath | `trace/CLAUDE.md` |
 | `gcode/` | G-code emit and the post-processors | `gcode/CLAUDE.md` |
 | `export/` | Output that is not G-code: preview, fingerprints, the G-code validator | `export/CLAUDE.md` |
 | `feeds/`, `tool_load/` | Feeds and speeds, the cutting load model and its gates | `feeds/CLAUDE.md`, `tool_load/CLAUDE.md` |
-| `limits/` | One limit name (`LimitId`) and one check record (`Check`) for every limit of every surface (P29-2) | `limits/CLAUDE.md` |
+| `limits/` | One limit name (`LimitId`) and one check record (`Check`) for every limit of every surface | `limits/CLAUDE.md` |
 | `compute/` | Operation dispatch, configuration catalogue, simulation orchestration | `compute/CLAUDE.md` |
 | `session/` | `ProjectSession`, commands and effects | `session/CLAUDE.md` |
 | `diagnostics/` | Diagnostic findings and their adapters | `diagnostics/CLAUDE.md` |
@@ -57,11 +57,10 @@ sentries and traps, which this file does not repeat.
 - Test modules may expect only `unwrap_used`, `expect_used`, `panic`,
   `indexing_slicing` and `wildcard_enum_match_arm`. The last is only for a
   `_ => panic!(..)` arm, with the reason "test: an unexpected variant
-  panics"; every other test arm names its variants (feeds contract P1,
-  D1). `println!` / `eprintln!` stay denied unless a test has
+  panics"; every other test arm names its variants. `println!` / `eprintln!` stay denied unless a test has
   a specific `print_stderr` expectation. Write a lint exception as
   `#[expect(lint, reason = "..")]` on the smallest item; the workspace lints
-  deny `allow` and a missing reason (F170). Keep `#![allow(.., reason)]`
+  deny `allow` and a missing reason. Keep `#![allow(.., reason)]`
   only where the lint fires in some feature sets or test binaries.
 - Tests live close to the code they protect; `tests/CLAUDE.md` explains the
   integration-test naming and layout. The heavy core binaries sit behind
@@ -71,3 +70,5 @@ sentries and traps, which this file does not repeat.
   retired measurement into a new product claim.
 - Many sentries name a `planning/…` document as their pre-registration. A
   dead path there is expected; the root `CLAUDE.md` says how to retrieve it.
+
+History and reasons: `planning/folder_notes/rs_cam_core.md`.
