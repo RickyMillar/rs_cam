@@ -45,6 +45,7 @@ work possible without supervision and no other item needs this ruling.
 | W2.1 | done | `bfb6cbba8` | no change (`simulate_s` 31.4) | no change (1.519 GB; 29 B per cell) | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | 48 files; the storage is the same; the viz memory-budget worker tests can hang |
 | W2.2 | done | `554fce95c` | no change (`simulate_s` 31.8) | peak RSS 1.519 GB to 1.34 GB; 29 B to 17 B per dexel cell | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | reference test: 204 000 steps against the old storage, 6 injections red |
 | P2 | patch file `P2.patch`, not committed (OR5) | none | simulate 30.5 s to 14.9 s + 5.7 s of carves; wall 1:19 to 1:12.7 | 1.34 GB to 1.30 GB | NOT identical: 3 header run comments in the G-code, 16 summary values (4 time-weighted numbers), the cut trace | operator decision: accept the moved numbers or not; see `P_REPORT.md` |
+| Core full gate (OR3) | NOT RUN: the disk stop fired | none | | | | The build of all core test binaries with the heavy features wrote 39 GiB in 3 minutes and took the disk from 49 GB to 9.5 GB free before a test ran. The lead stopped it and deleted only the files that this build wrote (49 GB free again). `cargo sweep --time 2` finds nothing to clean. The gate needs about 60 GB free, or a ruling to prune `target/debug/deps` (145 GB). The evidence in its place: for each item the 6.1 nets, G-OPGOLDEN and FM1 against HEAD, core `--lib` (the same 8 red), viz `--lib`, mcp, the full lint, and the benchmark identity. |
 
 ## Operator rulings (2026-12-09, evening)
 
