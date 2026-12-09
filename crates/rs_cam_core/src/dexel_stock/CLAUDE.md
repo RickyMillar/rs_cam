@@ -6,7 +6,7 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry point:
 ## Files
 
 - `mod.rs`, `simulation.rs` — the stock type, the facade, `simulate_*`.
-- `stamping.rs`, `swept.rs` — the stamping helpers and swept-volume stamping.
+- `stamping.rs`, `swept.rs` — the stamping helpers and swept-volume stamping; `swept_surface_skip_tests.rs` — K1 sentry: a cell that the swept surface cannot reach is skipped with equal bits (`--lib -- surface_skip`).
 - `band.rs` (re-exports `BAND_ROWS` from `stock/dexel.rs`: one partition for bands, level pools, overflow pools), `band_batch.rs`, `tile_mip.rs` — row bands, the ONE batch
   dispatcher, the coarse mip. `cut_direction.rs` — `StockCutDirection`.
 - `whole_path.rs`, `playback.rs` — each route's caps, job shape and serial tail.

@@ -44,6 +44,7 @@ work possible without supervision and no other item needs this ruling.
 | D | done (GUI path only) | `1cf48b9d7` | no change (the CLI never degrades) | estimate per cell at E = 9, G = 1: 874 B at stride 1, 727 B at stride 2, 690 B at stride 4 | IDENTICAL, two runs | the session door and the CLI have no preflight, so no degrade there; not seen on screen |
 | W2.1 | done | `bfb6cbba8` | no change (`simulate_s` 31.4) | no change (1.519 GB; 29 B per cell) | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | 48 files; the storage is the same; the viz memory-budget worker tests can hang |
 | W2.2 | done | `554fce95c` | no change (`simulate_s` 31.8) | peak RSS 1.519 GB to 1.34 GB; 29 B to 17 B per dexel cell | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | reference test: 204 000 steps against the old storage, 6 injections red |
+| P2 | patch file `P2.patch`, not committed (OR5) | none | simulate 30.5 s to 14.9 s + 5.7 s of carves; wall 1:19 to 1:12.7 | 1.34 GB to 1.30 GB | NOT identical: 3 header run comments in the G-code, 16 summary values (4 time-weighted numbers), the cut trace | operator decision: accept the moved numbers or not; see `P_REPORT.md` |
 
 ## Operator rulings (2026-12-09, evening)
 
