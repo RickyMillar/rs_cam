@@ -41,6 +41,7 @@ work possible without supervision and no other item needs this ruling.
 | A | parked: evidence test and report only; `A.patch` comes last | `e2bf835cc` (test only) | | | the test pins each fixture | the operator question above |
 | P0 | done | `c3d234c15` | no change (32.7 s) | no change | IDENTICAL | the memo miss is the model mesh identity, in both modulation modes [M] |
 | P1 | done | `8ef80f7bb` | default: `simulate_s` 32.7 to 30.5 (1 hit of 4); modulation off: 31.5 to 15.0 (3 hits of 4) | default 1.52 GB no change; modulation off 1.51 to 1.61 GB | IDENTICAL in both modes | in the default mode a changed feed still makes a miss (item P2) |
+| D | done (GUI path only) | `1cf48b9d7` | no change (the CLI never degrades) | estimate per cell at E = 9, G = 1: 874 B at stride 1, 727 B at stride 2, 690 B at stride 4 | IDENTICAL, two runs | the session door and the CLI have no preflight, so no degrade there; not seen on screen |
 
 ## Operator rulings (2026-12-09, evening)
 
