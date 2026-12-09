@@ -19,8 +19,10 @@ package instruction speculatively.
 
 Folder-level `CLAUDE.md` files also exist under
 `crates/rs_cam_core/src/<folder>/` and `crates/rs_cam_viz/src/<dir>/`. Read
-the one for the folder you edit; each is 40 lines or fewer and holds that
-folder's file map, invariants, sentries and traps.
+the one for the folder you edit; each holds that folder's file map,
+invariants, sentries and traps in 4,000 characters or fewer (dated history
+belongs in `planning/`). They load by themselves when you read a file of the
+folder.
 
 ## Workspace shape
 
@@ -75,12 +77,22 @@ folder's file map, invariants, sentries and traps.
 
 ## Codebase discovery
 
-This project is indexed by SocratiCode. Start exploration with broad
-`codebase_search` and the symbol tools. Before a refactor, deletion or
-import-graph change, measure the blast radius with `rg`; the graph and
-impact tools under-report callers. Read files only after search narrows the
-area. If search is empty, inspect index status rather than assuming the
-symbol is absent.
+Search with `rg` (or the Grep tool) first, then read only the area that the
+search finds, with a line range. Before a refactor, a deletion or an
+import-graph change, measure the blast radius with `rg`. A lead session can
+also use the SocratiCode index (`codebase_search`, the symbol tools); its
+graph and impact tools under-report callers. Agents have no MCP tools.
+
+## Agents and the Bash guard
+
+Delegate code changes to `rs-cam-implementer` and designs or reviews to
+`rs-cam-designer` (`.claude/agents/`). They hold the machine rules; a brief
+states the goal, the owned files, the design (with line ranges), the proof
+obligations and the stop rules. Give one stage to one agent.
+`.claude/hooks/guard_bash.py` refuses the forbidden commands (cargo outside
+the lane, a full core test build, `cargo clean`, `cargo fmt --all`, `pkill`,
+`pgrep -f`, tree-wide git writes). `RS_CAM_GUARD=off` in front of a command
+is the override; state the reason when you use it.
 
 ## Quality gates
 
