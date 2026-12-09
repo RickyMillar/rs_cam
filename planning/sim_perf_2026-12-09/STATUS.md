@@ -40,6 +40,7 @@ work possible without supervision and no other item needs this ruling.
 | K1 | done | `7f4ac7572` | wall 1:36.8 to 1:20.5; `simulate_s` 47.7 to 32.3 (HEAD: 55.7) | 1.523 GB, no change | IDENTICAL, two runs; nets green | a band with added material takes the old path; the level-slot condition can be more than is necessary |
 | A | parked: evidence test and report only; `A.patch` comes last | `e2bf835cc` (test only) | | | the test pins each fixture | the operator question above |
 | P0 | done | `c3d234c15` | no change (32.7 s) | no change | IDENTICAL | the memo miss is the model mesh identity, in both modulation modes [M] |
+| P1 | done | `8ef80f7bb` | default: `simulate_s` 32.7 to 30.5 (1 hit of 4); modulation off: 31.5 to 15.0 (3 hits of 4) | default 1.52 GB no change; modulation off 1.51 to 1.61 GB | IDENTICAL in both modes | in the default mode a changed feed still makes a miss (item P2) |
 
 ## Operator rulings (2026-12-09, evening)
 
