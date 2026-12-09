@@ -46,7 +46,7 @@
 //! | stock bbox, `stock_top_z`, resolution | `f64::to_bits`, in the global scalar |
 //! | `spindle_rpm`, `rapid_feed_mm_min` | global scalar |
 //! | `display_stride` (the snapshot holds meshes built at it) | global scalar |
-//! | reference model mesh | `Weak<TriangleMesh>` identity (it drives per-group column deviations) |
+//! | reference model mesh | content: counts and an FNV-1a digest of the vertex bits, the triangle indices, the face count and the `bbox` bits, with a `Weak` identity fast path (P1, `MeshKey`; it drives both deviation passes) |
 //! | group order + count | position in the key vector |
 //! | per-group `local_stock_bbox`, `local_to_global`, `direction` | group scalar, floats by bits |
 //! | per-group `stock_changes` (S2): setup id, change id, effect digest, source kinds | group scalar |
@@ -102,6 +102,21 @@
 //! reason it does in `geom_cache`: none has interior mutability, and an edit
 //! would need `&mut T`, which an `Arc` does not hand out. A regenerated
 //! toolpath produces a *new* `Arc<AnnotatedToolpath>`, which misses.
+//!
+//! ## The reference model mesh is keyed by content (P1)
+//!
+//! `ProjectSession::run_simulation_memoized` builds a new translated mesh
+//! `Arc` for each request, and the request drops at the end of the run. A
+//! `Weak` identity key therefore never hit on a project with a mesh model
+//! (`planning/sim_perf_2026-12-09/P0_REPORT.md`). `MeshKey` holds the
+//! vertex count, the triangle count and an FNV-1a digest of the vertex
+//! bits, the triangle indices, the face count and the `bbox` bits. The
+//! simulation reads `faces` and `bbox`; both are functions of the vertices
+//! and the indices (`P1_REPORT.md`). The `Weak` stays as a fast path: when
+//! it upgrades to the request `Arc` (the GUI builder keeps the model
+//! `Arc`), the content is the same and no digest runs. A lookup digests the
+//! request mesh at most once, and [`SimPrefixCache::store`] reuses that
+//! value for the same `Arc`.
 //!
 //! ## The tool is the one input with no stable identity
 //!
@@ -318,10 +333,140 @@ enum GroupMiss {
     Entry { entry: usize, miss: EntryMiss },
 }
 
+/// The content of a model mesh, as the prefix key holds it (P1).
+///
+/// The digest is FNV-1a ([`digest::Fnv1a`]) over, in order: the bits of
+/// each vertex coordinate, each triangle index, the face count and the
+/// bits of the six `bbox` values. Equal meshes give equal values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MeshContent {
+    vertex_count: usize,
+    triangle_count: usize,
+    digest: u64,
+}
+
+impl MeshContent {
+    fn of(mesh: &TriangleMesh) -> Self {
+        // No `..`: a new field of `TriangleMesh` stops this build until a
+        // person decides whether the key reads it (CMP-22). `faces` holds
+        // `Triangle::new` of the vertices of each triangle, and every
+        // constructor in `mesh.rs` writes it from `vertices` and
+        // `triangles`. So the face content is a function of the digest
+        // input, and only its count goes in (`P1_REPORT.md` has the proof).
+        let TriangleMesh {
+            vertices,
+            triangles,
+            faces,
+            bbox,
+        } = mesh;
+        let mut hasher = digest::Fnv1a::new();
+        for vertex in vertices {
+            hash_f64_bits(&mut hasher, vertex.x);
+            hash_f64_bits(&mut hasher, vertex.y);
+            hash_f64_bits(&mut hasher, vertex.z);
+        }
+        for triangle in triangles {
+            for index in triangle {
+                hasher.write_u64(u64::from(*index));
+            }
+        }
+        hasher.write_u64(faces.len() as u64);
+        for value in [
+            bbox.min.x, bbox.min.y, bbox.min.z, bbox.max.x, bbox.max.y, bbox.max.z,
+        ] {
+            hash_f64_bits(&mut hasher, value);
+        }
+        Self {
+            vertex_count: vertices.len(),
+            triangle_count: triangles.len(),
+            digest: hasher.finish(),
+        }
+    }
+}
+
+/// The key of the reference model mesh (P1).
+///
+/// The content decides. The `Weak` is only a fast path: when it upgrades to
+/// the request `Arc`, the content is the same, because a `TriangleMesh`
+/// behind an `Arc` cannot change. The session door builds a new translated
+/// `Arc` for each request, so there the content compare decides.
+struct MeshKey {
+    source: Weak<TriangleMesh>,
+    content: MeshContent,
+}
+
+impl MeshKey {
+    fn new(mesh: &Arc<TriangleMesh>) -> Self {
+        Self {
+            source: Arc::downgrade(mesh),
+            content: MeshContent::of(mesh),
+        }
+    }
+
+    /// True when the key was made from this `Arc`.
+    fn is_of(&self, mesh: &Arc<TriangleMesh>) -> bool {
+        self.source
+            .upgrade()
+            .is_some_and(|up| Arc::ptr_eq(&up, mesh))
+    }
+}
+
+/// Why the request mesh does not match the stored mesh key. Only the miss
+/// log reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MeshMiss {
+    /// The snapshot has a mesh and the request has none.
+    StoredOnly,
+    /// The request has a mesh and the snapshot has none.
+    RequestOnly,
+    /// The vertex count or the triangle count differs. The digest is not
+    /// computed.
+    Counts,
+    /// The counts are equal and the digests differ.
+    Digest,
+}
+
+/// Compare the stored mesh key with the request mesh.
+///
+/// The second value is the key of the request mesh when this call knows
+/// it, so that [`SimPrefixCache::store`] does not digest the mesh again.
+fn match_mesh(
+    stored: Option<&MeshKey>,
+    live: Option<&Arc<TriangleMesh>>,
+) -> (Result<(), MeshMiss>, Option<MeshKey>) {
+    match (stored, live) {
+        (None, None) => (Ok(()), None),
+        (Some(_), None) => (Err(MeshMiss::StoredOnly), None),
+        (None, Some(_)) => (Err(MeshMiss::RequestOnly), None),
+        (Some(key), Some(mesh)) => {
+            if key.is_of(mesh) {
+                let known = MeshKey {
+                    source: Arc::downgrade(mesh),
+                    content: key.content,
+                };
+                return (Ok(()), Some(known));
+            }
+            if key.content.vertex_count != mesh.vertices.len()
+                || key.content.triangle_count != mesh.triangles.len()
+            {
+                return (Err(MeshMiss::Counts), None);
+            }
+            let request = MeshKey::new(mesh);
+            let result = if request.content == key.content {
+                Ok(())
+            } else {
+                Err(MeshMiss::Digest)
+            };
+            (result, Some(request))
+        }
+    }
+}
+
 /// The identity of one model source a group's stock change reads (S2).
 ///
 /// The source `Arc` is the one the session holds, so a model refresh swaps
-/// it and the key misses, as the reference model mesh does.
+/// it and the key misses. (The reference model mesh has a content key since
+/// P1; this key stays an identity key.)
 enum StockChangeSourceKey {
     Mesh(Weak<crate::mesh::TriangleMesh>),
     Outlines(Weak<Vec<crate::polygon::Polygon2>>),
@@ -745,8 +890,8 @@ struct GlobalKey {
 impl GlobalKey {
     fn of(request: &SimulationRequest) -> Self {
         // CMP-22, as above. The two `_`-bound fields are the module doc's two
-        // recorded exclusions: `model_mesh` is keyed by `Weak<TriangleMesh>`
-        // identity in `PrefixKey`, and `kinematics` is consumed only AFTER the
+        // recorded exclusions: `model_mesh` is keyed by content in
+        // `SimPrefixSnapshot::model_mesh` (P1, `MeshKey`), and `kinematics` is consumed only AFTER the
         // memoized loop, by `apply_kinematics_cycle_time`. `groups` keys by
         // count here and by position in the key vector. `display_stride` is in
         // the key: a snapshot holds `composite_mesh` and checkpoints built at
@@ -921,7 +1066,8 @@ impl PrefixState {
 /// One cached prefix: the keys that identify it plus the state it carries.
 pub(crate) struct SimPrefixSnapshot {
     global_key: GlobalKey,
-    model_mesh: Option<Weak<TriangleMesh>>,
+    /// P1: the reference model mesh, keyed by content.
+    model_mesh: Option<MeshKey>,
     /// Groups `0..resume_group` keyed in full; group `resume_group` keyed over
     /// its first `resume_entry` entries.
     groups: Vec<GroupKey>,
@@ -947,6 +1093,10 @@ pub(crate) struct ResumedPrefix {
 /// story.
 pub struct SimPrefixCache {
     snapshot: Option<SimPrefixSnapshot>,
+    /// P1: the key of the request mesh of the last lookup, when the lookup
+    /// knew it. [`Self::store`] uses it when its request holds the same
+    /// `Arc`, so one run digests the mesh at most once.
+    request_mesh: Option<MeshKey>,
     stats: SimPrefixStats,
     /// Ceiling on one snapshot's estimated owned bytes.
     pub max_bytes: usize,
@@ -963,6 +1113,7 @@ impl SimPrefixCache {
     pub fn new() -> Self {
         Self {
             snapshot: None,
+            request_mesh: None,
             stats: SimPrefixStats::default(),
             max_bytes: DEFAULT_MAX_BYTES,
         }
@@ -971,6 +1122,7 @@ impl SimPrefixCache {
     /// Drop the held snapshot. Counters are cumulative and are not reset.
     pub fn clear(&mut self) {
         self.snapshot = None;
+        self.request_mesh = None;
         self.stats.held_bytes = 0;
     }
 
@@ -995,6 +1147,7 @@ impl SimPrefixCache {
     /// holding a stale snapshot only costs memory.
     pub(crate) fn take_match(&mut self, request: &SimulationRequest) -> Option<ResumedPrefix> {
         self.stats.lookups += 1;
+        self.request_mesh = None;
         let Some(snapshot) = self.snapshot.take() else {
             tracing::debug!(
                 target: "rs_cam_core::sim_prefix",
@@ -1017,15 +1170,19 @@ impl SimPrefixCache {
             );
             return None;
         }
-        if !weak_matches(snapshot.model_mesh.as_ref(), request.model_mesh.as_ref()) {
+        let (mesh_match, request_mesh) =
+            match_mesh(snapshot.model_mesh.as_ref(), request.model_mesh.as_ref());
+        self.request_mesh = request_mesh;
+        if let Err(miss) = mesh_match {
             tracing::debug!(
                 target: "rs_cam_core::sim_prefix",
-                reason = "model mesh identity",
+                reason = "model mesh content",
+                miss = ?miss,
                 stored_has_mesh = snapshot.model_mesh.is_some(),
                 stored_alive = snapshot
                     .model_mesh
                     .as_ref()
-                    .is_some_and(|w| w.upgrade().is_some()),
+                    .is_some_and(|key| key.source.upgrade().is_some()),
                 request_has_mesh = request.model_mesh.is_some(),
                 "sim prefix cache miss"
             );
@@ -1162,6 +1319,13 @@ impl SimPrefixCache {
                 GroupKey::new(group, count, exact)
             })
             .collect();
+        // P1: reuse the key of the lookup when it is of the same `Arc`;
+        // else digest the mesh here.
+        let known = self.request_mesh.take();
+        let model_mesh = request.model_mesh.as_ref().map(|mesh| match known {
+            Some(key) if key.is_of(mesh) => key,
+            Some(_) | None => MeshKey::new(mesh),
+        });
         self.stats.snapshots_stored += 1;
         self.stats.held_bytes = est_bytes;
         tracing::debug!(
@@ -1173,7 +1337,7 @@ impl SimPrefixCache {
         );
         self.snapshot = Some(SimPrefixSnapshot {
             global_key: GlobalKey::of(request),
-            model_mesh: request.model_mesh.as_ref().map(Arc::downgrade),
+            model_mesh,
             groups,
             resume_group,
             resume_entry,
@@ -1467,6 +1631,59 @@ mod tests {
             stored.first_difference(&GlobalKey::of(&request(Vec::new()))),
             Some("group_count")
         );
+    }
+
+    /// P1: the mesh key matches by content. `None` against `None` matches,
+    /// `None` against `Some` misses, the same `Arc` matches by the fast
+    /// path, an equal mesh in a new `Arc` matches by the digest, and the
+    /// lookup hands its request key to `store`.
+    #[test]
+    fn the_mesh_key_matches_by_content_p1() {
+        use crate::geo::P3;
+        let plate = |z: f64| {
+            TriangleMesh::from_raw(
+                vec![
+                    P3::new(0.0, 0.0, z),
+                    P3::new(10.0, 0.0, z),
+                    P3::new(10.0, 10.0, z),
+                    P3::new(0.0, 10.0, z),
+                ],
+                vec![[0, 1, 2], [0, 2, 3]],
+            )
+        };
+        let mesh = Arc::new(plate(1.0));
+        let key = MeshKey::new(&mesh);
+
+        assert_eq!(match_mesh(None, None).0, Ok(()));
+        assert_eq!(match_mesh(Some(&key), None).0, Err(MeshMiss::StoredOnly));
+        assert_eq!(match_mesh(None, Some(&mesh)).0, Err(MeshMiss::RequestOnly));
+
+        // The fast path: the same `Arc`. The request key is known.
+        let (result, known) = match_mesh(Some(&key), Some(&mesh));
+        assert_eq!(result, Ok(()));
+        assert!(known.is_some_and(|k| k.is_of(&mesh) && k.content == key.content));
+
+        // An equal mesh in a new `Arc`: the digest decides.
+        let again = Arc::new(plate(1.0));
+        let (result, known) = match_mesh(Some(&key), Some(&again));
+        assert_eq!(result, Ok(()));
+        assert!(known.is_some_and(|k| k.is_of(&again)));
+
+        // The same counts, other bits: the digest misses.
+        let (result, _) = match_mesh(Some(&key), Some(&Arc::new(plate(1.5))));
+        assert_eq!(result, Err(MeshMiss::Digest));
+
+        // Other counts: a miss with no digest.
+        let mut fewer = plate(1.0);
+        fewer.triangles.truncate(1);
+        let (result, known) = match_mesh(Some(&key), Some(&Arc::new(fewer)));
+        assert_eq!(result, Err(MeshMiss::Counts));
+        assert!(known.is_none());
+
+        // A dropped `Arc` does not stop a content match.
+        let dropped = MeshKey::new(&Arc::new(plate(1.0)));
+        assert!(dropped.source.upgrade().is_none());
+        assert_eq!(match_mesh(Some(&dropped), Some(&mesh)).0, Ok(()));
     }
 
     /// D1 (P22-0c): the dexel stamp of a non-centre-cutting tool cuts only

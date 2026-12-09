@@ -1063,3 +1063,226 @@ fn a_session_ladder_hits_the_memo_on_its_second_round() {
         "a hit that reuses no entry is an inert memo. stats = {stats:?}"
     );
 }
+
+// ── P1: the model mesh is keyed by content ──────────────────────────────
+
+/// A wavy plate over the S5 stock, in the stock-relative frame of the
+/// request (`SimulationRequest::model_mesh`). The stock top is at `z = 6`
+/// in that frame and the passes cut 1 mm to 4.2 mm deep, so the plate at
+/// about `z = 4.5` is near each column and the deviation passes write rows.
+fn plate_mesh() -> rs_cam_core::mesh::TriangleMesh {
+    let (nx, ny) = (9_u32, 7_u32);
+    let mut vertices = Vec::new();
+    for j in 0..ny {
+        for i in 0..nx {
+            let x = 40.0 * f64::from(i) / f64::from(nx - 1);
+            let y = 24.0 * f64::from(j) / f64::from(ny - 1);
+            vertices.push(P3::new(x, y, 4.5 + 0.1 * (x * 0.3).sin() * (y * 0.2).cos()));
+        }
+    }
+    let mut triangles = Vec::new();
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let a = j * nx + i;
+            triangles.push([a, a + 1, a + nx + 1]);
+            triangles.push([a, a + nx + 1, a + nx]);
+        }
+    }
+    rs_cam_core::mesh::TriangleMesh::from_raw(vertices, triangles)
+}
+
+/// Two memo rounds with a model mesh: round one over 3 passes with a new
+/// `Arc` of `first`, then round one drops; round two over 5 passes with a
+/// new `Arc` of `second`. Returns the stats, the fingerprint of round two,
+/// the fingerprint of a cold run of the round-two request, and round two.
+fn mesh_rounds(
+    first: &rs_cam_core::mesh::TriangleMesh,
+    second: &rs_cam_core::mesh::TriangleMesh,
+) -> (
+    rs_cam_core::compute::sim_prefix::SimPrefixStats,
+    u64,
+    u64,
+    SimulationResult,
+) {
+    let chain = chain(5);
+    let mut cache = SimPrefixCache::new();
+    {
+        let mut round1 = request(&chain, 3);
+        round1.model_mesh = Some(Arc::new(first.clone()));
+        let _ = run_memo(&round1, &mut cache, true);
+        // `round1` and the only strong `Arc` of its mesh drop here, as the
+        // request of `ProjectSession::run_simulation_memoized` does.
+    }
+    assert!(cache.is_populated(), "round 1 must leave a snapshot");
+
+    let mut round2 = request(&chain, 5);
+    round2.model_mesh = Some(Arc::new(second.clone()));
+    let resumed = run_memo(&round2, &mut cache, true);
+    let fresh = run(&round2);
+    (
+        cache.stats(),
+        fingerprint(&resumed),
+        fingerprint(&fresh),
+        resumed,
+    )
+}
+
+/// P1 (a): a new `Arc` of an equal mesh hits, and the resumed result equals
+/// a cold run, bit for bit. Before P1 the key held the mesh by `Weak`
+/// identity, and the session door builds a new `Arc` for each request, so
+/// the memo never hit on a project with a mesh model (`P0_REPORT.md`).
+#[test]
+fn an_equal_mesh_in_a_new_arc_hits_p1() {
+    let mesh = plate_mesh();
+    let (stats, resumed, fresh, result) = mesh_rounds(&mesh, &mesh);
+    assert_eq!(
+        stats.hits, 1,
+        "an equal mesh in a new Arc must hit. stats = {stats:?}"
+    );
+    assert_eq!(
+        stats.entries_reused, 3,
+        "the three round-1 entries must be reused. stats = {stats:?}"
+    );
+    assert_eq!(
+        resumed, fresh,
+        "a resumed simulation must be indistinguishable from a full replay"
+    );
+    // Non-vacuity: the simulation reads the mesh, so the equality above
+    // covers both deviation passes.
+    let deviations = result.deviations.as_ref().expect("vertex deviations");
+    assert!(
+        deviations.iter().any(|d| *d != 0.0),
+        "the vertex deviation pass must read the mesh"
+    );
+    let columns = result
+        .column_deviations
+        .as_ref()
+        .expect("column deviations");
+    assert!(
+        !columns.is_empty(),
+        "the column deviation pass must read the mesh"
+    );
+}
+
+/// P1 (b): one vertex coordinate one ulp away misses. The counts are equal,
+/// so only the digest can see it.
+#[test]
+fn a_mesh_one_ulp_away_misses_p1() {
+    let mesh = plate_mesh();
+    let mut vertices = mesh.vertices.clone();
+    let v = &mut vertices[10];
+    v.z = f64::from_bits(v.z.to_bits() + 1);
+    let moved = rs_cam_core::mesh::TriangleMesh::from_raw(vertices, mesh.triangles.clone());
+    let (stats, resumed, fresh, _) = mesh_rounds(&mesh, &moved);
+    assert_eq!(
+        stats.hits, 0,
+        "a mesh with one moved vertex must miss. stats = {stats:?}"
+    );
+    assert_eq!(stats.lookups, 2);
+    assert_eq!(resumed, fresh);
+}
+
+/// P1 (c): two indices of one triangle swapped misses. The vertices and the
+/// counts are equal, so only the index part of the digest can see it.
+#[test]
+fn a_mesh_with_swapped_indices_misses_p1() {
+    let mesh = plate_mesh();
+    let mut triangles = mesh.triangles.clone();
+    triangles[5].swap(1, 2);
+    let rewound = rs_cam_core::mesh::TriangleMesh::from_raw(mesh.vertices.clone(), triangles);
+    let (stats, resumed, fresh, _) = mesh_rounds(&mesh, &rewound);
+    assert_eq!(
+        stats.hits, 0,
+        "a mesh with swapped indices must miss. stats = {stats:?}"
+    );
+    assert_eq!(stats.lookups, 2);
+    assert_eq!(resumed, fresh);
+}
+
+/// P1 (d): a session with a mesh model hits on its second round through
+/// `ProjectSession::run_simulation_memoized`. The door builds a new
+/// translated mesh `Arc` for each request, so only a content key can hit.
+#[test]
+fn a_session_with_a_mesh_model_hits_on_its_second_round_p1() {
+    use rs_cam_core::compute::catalog::OperationConfig;
+    use rs_cam_core::compute::operation_configs::PocketConfig;
+    use rs_cam_core::session::{ProjectSessionBuilder, SimulationOptions};
+
+    let pocket = |name: &str, floor: f64, tool_id, model_id| {
+        common::session::toolpath_config(
+            name,
+            OperationConfig::Pocket(PocketConfig {
+                floor: rs_cam_core::compute::floor::Floor::top(floor),
+                depth_per_pass: Some(1.0),
+                ..PocketConfig::default()
+            }),
+            tool_id,
+            model_id,
+        )
+    };
+    let mut stock = common::session::stock_over(20.0, 6.0);
+    rs_cam_core::compute::fixture_values::fill_unset_stock(&mut stock);
+    let mut builder = ProjectSessionBuilder::new().stock(stock);
+    let tool_idx = builder.add_tool(common::tools::endmill_tool_config(6.0));
+    let tool_id = rs_cam_core::ids::ToolId::from_raw(builder.tools()[tool_idx].id.raw());
+    let model_id = builder.add_model(common::session::polygon_model(
+        vec![common::session::square_polygon(15.0)],
+        "square",
+    ));
+    // The mesh model: the first model with a mesh is the reference model of
+    // the simulation.
+    let _ = builder.add_model(common::session::mesh_model(plate_mesh(), "plate"));
+    let _ = builder
+        .add_toolpath(0, pocket("Pocket 1", 2.0, tool_id, model_id))
+        .expect("add the first toolpath");
+    let _ = builder
+        .add_toolpath(0, pocket("Pocket 2", 3.0, tool_id, model_id))
+        .expect("add the second toolpath");
+    let mut session = builder.build();
+    assert!(
+        session.models().iter().any(|m| m.mesh.is_some()),
+        "the fixture must hold a mesh model"
+    );
+
+    let cancel = AtomicBool::new(false);
+    let opts = SimulationOptions {
+        resolution: rs_cam_core::session::SimulationResolution::Fixed(0.5),
+        adaptive_feed_modulation: false,
+        ..SimulationOptions::default()
+    };
+    let mut cache = SimPrefixCache::new();
+    common::session::generate(&mut session, 0);
+    let _ = session
+        .run_simulation_memoized(
+            &opts,
+            &cancel,
+            Some(SimMemo {
+                cache: &mut cache,
+                store: true,
+            }),
+        )
+        .expect("round one simulates");
+    common::session::generate(&mut session, 1);
+    let result = session
+        .run_simulation_memoized(
+            &opts,
+            &cancel,
+            Some(SimMemo {
+                cache: &mut cache,
+                store: true,
+            }),
+        )
+        .expect("round two simulates");
+    assert!(
+        result.deviations.is_some(),
+        "the session simulation must read the mesh model"
+    );
+
+    let stats = cache.stats();
+    assert_eq!(stats.lookups, 2, "stats = {stats:?}");
+    assert_eq!(
+        stats.hits, 1,
+        "a session with a mesh model must hit on round two. stats = {stats:?}"
+    );
+    assert!(stats.entries_reused > 0, "stats = {stats:?}");
+}
