@@ -3,6 +3,31 @@
 Entry point of the work: `HANDOVER.md`. This file has one row for each step.
 Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 
+## Question for the operator (item A)
+
+Item A stopped at its stop rule. The scrub stock after A comes from the
+metric route (the local stock). The scrub stock of today comes from the
+playback route. On a sloped move the two routes differ, and this is older
+than this campaign (the same numbers with the kernel files of `e2089b491`):
+
+- 18 cells of the test ramp differ by up to 0.011 mm (6 mm flat tool, 0.5 mm
+  cell), in both senses;
+- on about 515 cells the playback route leaves `conservative_top` at the
+  stock top and `machined` false.
+
+OR4 accepts only the map differences (one `f32` rounding; one cell row on a
+fractional flip, up to 2.15 mm in the test). The checkpoint meshes, the rest
+stock, the gates and the carry already read the metric route. No viz file
+reads `machined` of a checkpoint stock.
+
+**Accept this difference for the scrub stock (yes or no)?** With "yes", the
+lead applies `A.patch`. With "no", the two routes must agree first (a stock
+change of the playback route; it needs its own ruling).
+
+Section 8 of the hand-over says to stop the run for a missing ruling. The
+lead parked item A and continued, because the operator asked for the most
+work possible without supervision and no other item needs this ruling.
+
 ## Steps
 
 | Step | State | Commit | Time before, after | Memory before, after | Identity | Open points |
@@ -13,6 +38,7 @@ Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 | K0 | done | `4401ef085` | wall 1:45.9 to 1:38.2; `simulate_s` 55.7 to 49.1 | 1.525 to 1.523 GB | IDENTICAL, two runs; nets green | 8 core `--lib` tests are red at HEAD too (list in `K0_REPORT.md`) |
 | K2 | done | `545893944` | wall 1:38.2 to 1:36.8; `simulate_s` 49.1 to 47.7 | 1.523 GB, no change | IDENTICAL, two runs; nets green; G-OPGOLDEN and FM1 as at HEAD | `rs_cam_viz --lib` is not stable (one hang, one file race; see `K2_REPORT.md`) |
 | K1 | done | `7f4ac7572` | wall 1:36.8 to 1:20.5; `simulate_s` 47.7 to 32.3 (HEAD: 55.7) | 1.523 GB, no change | IDENTICAL, two runs; nets green | a band with added material takes the old path; the level-slot condition can be more than is necessary |
+| A | parked: evidence test and report only; `A.patch` comes last | `e2bf835cc` (test only) | | | the test pins each fixture | the operator question above |
 
 ## Operator rulings (2026-12-09, evening)
 
