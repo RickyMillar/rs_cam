@@ -27,6 +27,7 @@ Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 | D | done (GUI path only) | `1cf48b9d7` | no change (the CLI never degrades) | estimate per cell at E = 9, G = 1: 874 B at stride 1, 727 B at stride 2, 690 B at stride 4 | IDENTICAL, two runs | the session door and the CLI have no preflight, so no degrade there; not seen on screen |
 | W2.1 | done | `bfb6cbba8` | no change (`simulate_s` 31.4) | no change (1.519 GB; 29 B per cell) | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | 48 files; the storage is the same; the viz memory-budget worker tests can hang |
 | W2.2 | done | `554fce95c` | no change (`simulate_s` 31.8) | peak RSS 1.519 GB to 1.34 GB; 29 B to 17 B per dexel cell | IDENTICAL, two runs; G-OPGOLDEN and FM1 as at HEAD | reference test: 204 000 steps against the old storage, 6 injections red |
+| C, A16M, W3 (preflight door, no cell cap, one cell) | done | `4753548b8` | not measured (the operator uses the machine) | not measured; the wanaka test is open | IDENTICAL to `p2b/run_01`, two runs; G-OPGOLDEN and FM1 as at HEAD | a job over the old 16 M cap now takes the cell it asks for and can be refused by the preflight; not seen on screen |
 | Core full gate (OR3) | NOT RUN: the disk stop fired | none | | | | The build of all core test binaries with the heavy features wrote 39 GiB in 3 minutes and took the disk from 49 GB to 9.5 GB free before a test ran. The lead stopped it and deleted only the files that this build wrote (49 GB free again). `cargo sweep --time 2` finds nothing to clean. The gate needs about 60 GB free, or a ruling to prune `target/debug/deps` (145 GB). The evidence in its place: for each item the 6.1 nets, G-OPGOLDEN and FM1 against HEAD, core `--lib` (the same 8 red), viz `--lib`, mcp, the full lint, and the benchmark identity. |
 | A | done | `d4ded85ef` | `simulate_s` 30.5 to 21.5; wall 1:20 to 1:10.4 | peak RSS 1.34 GB to 1.21 GB; budget 634 to 502 B per cell (E = 9, G = 1) | IDENTICAL, four runs; G-OPGOLDEN and FM1 as at HEAD | a backward scrub maps one grid on the UI thread (0.3 to 0.5 s at 16 M cells) |
 | P2 | done (operator ruling 2026-12-10), on top of A | `5dba09fff` | `simulate_s` 21.5 to 10.8 + 5.8 of carves; wall 1:10.4 to 1:08.6 | 1.21 GB | not identical to `base_e2089b491` by design: 3 header run comments, 16 summary values, the cut trace. Identical to the P2 runs before A. New baseline: `p2b/run_01` | a carve step's progress line says "simulating"; the carve uses the simulation preflight |
@@ -95,8 +96,7 @@ Job `planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml`,
    design proposes R1-lite for the GUI edit loop (`R1_R2_DESIGN.md`).
 4. R2: frees no memory after item A as the review states it. Deferred
    behind the session-door preflight (`R1_R2_DESIGN.md`).
-5. The ceiling, W3 and the preflight door: in work
-   (`CEILING_W3_W6_DESIGN.md`; the five recommended defaults O1 to O5).
+5. The ceiling, W3 and the preflight door: done (`CEILING_REPORT.md`).
 6. W6 and W7: the design recommends no design phase for either.
 7. The surface table understates a V-bit near its tip axis by 43 to 61 µm,
    on every route, today (`T_R3_DESIGN.md`). It needs its own ruling.
