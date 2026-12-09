@@ -9,9 +9,15 @@
 //!
 //! The model per grid column, for E toolpaths in G setup groups:
 //!
-//! `R = C x [E x dexel (checkpoint stock) + E x dexel (prior stock)
-//!      + G x dexel (group tail stock) + G x mesh (composite)
-//!      + (2 x mesh + dexel) (scrub)] + moves x Move + samples x sample`
+//! `R = C x [E x dexel (prior stock) + G x dexel (group tail stock)
+//!      + G x mesh (composite) + (2 x mesh + 2 x dexel + top) (scrub)]
+//!      + moves x Move + samples x sample`
+//!
+//! Item A (`planning/sim_perf_2026-12-09/HANDOVER.md` 7.4) removed the
+//! term `E x dexel (checkpoint stock)`: a checkpoint holds no playback twin,
+//! only the `Arc` of its local stock, which a prior stock or a group tail
+//! stock already counts. The viewer builds the scrub stock on demand
+//! (`SimCheckpointMesh::scrub_stock`), so the scrub term counts it.
 //!
 //! The estimate counts the inline size of each element. It does not count
 //! heap memory that an element owns: a dexel ray with more than one segment
@@ -30,8 +36,8 @@
 //!   `core_simulation_from_lane`); the session and the CLI keep them.
 //! - the prefix memo snapshot (`compute/sim_prefix.rs`, at most
 //!   `SimPrefixCache::max_bytes`), which a Generate All ladder can hold.
-//! - the two live grids of a run in progress (the global and the group
-//!   stock), and the per-group mesh build before it is composited.
+//! - the live grid of a run in progress (the group stock), and the
+//!   per-group mesh build before it is composited.
 
 use std::mem::size_of;
 
@@ -92,6 +98,15 @@ pub fn mesh_cell_bytes() -> u64 {
     bytes(positions + colours + slots + indices)
 }
 
+/// Bytes per grid cell of the list of ray tops that a flipped map builds:
+/// one `f32` per cell (`compute/stock_carry.rs`,
+/// `recompute_conservative_top`). It lives while
+/// `SimCheckpointMesh::scrub_stock` maps a Bottom checkpoint.
+#[must_use]
+pub fn scrub_top_list_bytes() -> u64 {
+    bytes(size_of::<f32>())
+}
+
 /// Bytes of one toolpath move ([`Move`], `toolpath.rs`).
 #[must_use]
 pub fn move_bytes() -> u64 {
@@ -125,11 +140,6 @@ pub struct SimulationLoad {
 /// The lines cited are the state of the code on 2026-10-01 (wave 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SimulationEstimate {
-    /// E checkpoint playback stocks, one grid each: `push_checkpoint` keeps
-    /// `run.global_stock.checkpoint()` per toolpath (a lateral group keeps
-    /// `group_stock.checkpoint()`, also one grid) in
-    /// `SimCheckpointMesh::stock` (`compute/simulate.rs:1312-1316`).
-    pub checkpoint_stock: u64,
     /// E prior stocks: `record_pre_carve` inserts one `Arc` per toolpath
     /// into `prior_stocks` (`compute/simulate.rs:1515-1522`). The first
     /// toolpath of a group takes a fresh clone; every later one takes the
@@ -147,14 +157,22 @@ pub struct SimulationEstimate {
     /// (W2-E, `rs_cam_viz/src/controller/events/compute.rs`,
     /// `core_simulation_from_lane`).
     pub composite_mesh: u64,
-    /// The scrub working set, at most two meshes and one grid. A checkpoint
-    /// builds its mesh on demand into a one-slot cache
-    /// (`rs_cam_viz/src/state/simulation.rs:722,745`, M2), and the scrub path
-    /// releases every other cache. The scrub path then clones that mesh
-    /// into `playback.display_mesh` (`rs_cam_viz/src/app/simulation.rs:36,45`).
-    /// A forward scrub keeps a `live_stock` grid (`app/simulation.rs:216,225`,
-    /// lazy since W1-A) and replaces the display mesh with one built from it
-    /// (`app/simulation.rs:366,426`). Zero before the first scrub.
+    /// The scrub working set, at most two meshes, two grids and one list of
+    /// ray tops. A checkpoint builds its mesh on demand into a one-slot
+    /// cache (`rs_cam_viz/src/state/simulation.rs`, `SimCheckpoint::mesh`,
+    /// M2), and the scrub path releases every other cache. The scrub path
+    /// then clones that mesh into `playback.display_mesh`
+    /// (`rs_cam_viz/src/app/simulation.rs`). A forward scrub keeps a
+    /// `live_stock` grid and replaces the display mesh with one built from
+    /// it. Zero before the first scrub.
+    ///
+    /// Item A: the viewer builds a scrub stock (one grid) on demand by
+    /// `SimCheckpointMesh::scrub_stock` and keeps no cache of it. A scrub
+    /// reset builds it while `playback.live_stock` still holds the old grid
+    /// (`app/simulation.rs`, the reset), and the MCP composite export
+    /// builds one beside the live stock (`app/mcp/simulation.rs`). So two
+    /// grids live at once, plus the list of ray tops of a flipped map
+    /// ([`scrub_top_list_bytes`]).
     pub scrub: u64,
     /// The playback copy of every toolpath, `build_playback_data` in
     /// `rs_cam_viz/src/compute/worker/execute/mod.rs:40` (the copies at
@@ -176,7 +194,6 @@ impl SimulationEstimate {
     #[must_use]
     pub fn at_rest(&self) -> u64 {
         [
-            self.checkpoint_stock,
             self.prior_stock,
             self.group_tail_stock,
             self.composite_mesh,
@@ -190,7 +207,7 @@ impl SimulationEstimate {
 
 impl SimulationLoad {
     /// The cost of one grid column over the whole result:
-    /// `2 x E x dexel + G x (dexel + mesh) + 2 x mesh + dexel`.
+    /// `E x dexel + G x (dexel + mesh) + 2 x mesh + 2 x dexel + top`.
     #[must_use]
     pub fn bytes_per_cell(&self) -> u64 {
         self.estimate(1).total().saturating_sub(self.fixed_bytes())
@@ -241,12 +258,15 @@ impl SimulationLoad {
         let full_mesh = dexel_cells.saturating_mul(mesh_cell_bytes());
         let e = self.simulated_toolpaths;
         let g = self.setup_groups;
+        // The two scrub grids and the top list of a flipped map.
+        let scrub_stocks = dexel
+            .saturating_mul(2)
+            .saturating_add(dexel_cells.saturating_mul(scrub_top_list_bytes()));
         SimulationEstimate {
-            checkpoint_stock: e.saturating_mul(dexel),
             prior_stock: e.saturating_mul(dexel),
             group_tail_stock: g.saturating_mul(dexel),
             composite_mesh: g.saturating_mul(mesh),
-            scrub: mesh.saturating_add(full_mesh).saturating_add(dexel),
+            scrub: mesh.saturating_add(full_mesh).saturating_add(scrub_stocks),
             moves: self.moves.saturating_mul(move_bytes()),
             trace: self.trace_samples.saturating_mul(trace_sample_bytes()),
         }

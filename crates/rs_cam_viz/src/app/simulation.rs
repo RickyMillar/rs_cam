@@ -265,7 +265,11 @@ impl RsCamApp {
                 pb.live_sim_move = active.start_move;
             } else if let Some(cp_idx) = best_cp {
                 if let Some(cp) = self.controller.state().simulation.checkpoints().get(cp_idx) {
-                    let stock_clone = cp.stock().clone();
+                    // Item A: the checkpoint holds no playback twin. The scrub
+                    // stock is the local stock of the checkpoint, mapped to
+                    // the global frame (a lateral checkpoint: a clone).
+                    let stock_bbox = self.controller.state().session().stock_bbox();
+                    let stock_clone = cp.scrub_stock(&stock_bbox);
                     let cp_end = boundaries[cp_idx].end_move;
                     let pb = &mut self.controller.state_mut().simulation.playback;
                     pb.live_stock = Some(stock_clone);

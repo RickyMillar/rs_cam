@@ -200,7 +200,10 @@ fn fingerprint(result: &SimulationResult) -> u64 {
         // M2: the checkpoint keeps its mesh inputs; the mesh is built here.
         hash_mesh(&mut h, &cp.build_mesh());
         hash_stock(&mut h, &cp.mesh_stock);
-        hash_stock(&mut h, &cp.stock);
+        // Item A: the scrub stock comes from `mesh_stock` and the frames,
+        // which the request gives; hash which frames are set.
+        cp.mesh_frame.is_some().hash(&mut h);
+        cp.stock_local_to_global.is_some().hash(&mut h);
     }
 
     result.rapid_collisions.len().hash(&mut h);
@@ -617,21 +620,33 @@ fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
         .checkpoints
         .iter()
         .map(|cp| {
-            // M2: a checkpoint holds no mesh. It holds two grids: the playback
-            // stock and the local stock its mesh is built from.
-            // W2.2: the cell arrays plus the overflow pools of each grid.
+            // M2: a checkpoint holds no mesh. Item A: it holds one grid, the
+            // local stock its mesh and its scrub stock are built from.
+            // W2.2: the cell arrays plus the overflow pools of the grid.
             let per_cell = rs_cam_core::stock::dexel::DexelGrid::column_bytes();
-            cp.mesh_stock.z_grid.cell_count() * per_cell
-                + cp.mesh_stock.z_grid.overflow_bytes()
-                + cp.stock.z_grid.cell_count() * per_cell
-                + cp.stock.z_grid.overflow_bytes()
+            cp.mesh_stock.z_grid.cell_count() * per_cell + cp.mesh_stock.z_grid.overflow_bytes()
         })
         .sum();
     let held = cache.stats().held_bytes;
+    // Item A: a checkpoint holds one grid, so the checkpoint grids no longer
+    // outweigh the sample stream that the snapshot owns. The snapshot sits
+    // after the last entry, so it owns every cut sample and the group grid.
+    // The allowance per sample for its `span_path` heap mirrors
+    // `PrefixState::estimated_bytes_with` (`compute/sim_prefix.rs`).
+    const SPAN_PATH_ALLOWANCE: usize = 16;
+    let samples = result.cut_trace.as_ref().map_or(0, |t| t.samples.len());
+    let last = &result.checkpoints.last().expect("a checkpoint").mesh_stock;
+    let owned = samples
+        * (std::mem::size_of::<rs_cam_core::stock::simulation_cut::SimulationCutSample>()
+            + SPAN_PATH_ALLOWANCE)
+        + last.z_grid.cell_count() * rs_cam_core::stock::dexel::DexelGrid::column_bytes()
+        + last.z_grid.overflow_bytes();
+    // A snapshot that copied the checkpoints would hold `owned` plus the
+    // checkpoint grids.
     assert!(
-        held < checkpoint_bytes,
-        "snapshot footprint {held} B should stay under the {checkpoint_bytes} B of \
-         checkpoints it shares"
+        held < owned + checkpoint_bytes,
+        "snapshot footprint {held} B should stay under {owned} B owned plus the \
+         {checkpoint_bytes} B of checkpoints it shares"
     );
     // Recorded rather than printed: the measured figures for this fixture are
     // in `DELTA_sim_w3.md` §4. A lower bound keeps the estimate honest in the
@@ -639,7 +654,7 @@ fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
     // upper bound while measuring the wrong thing.
     assert!(
         held > 100_000,
-        "the snapshot really does own the sample stream and both grids: {held} B"
+        "the snapshot really does own the sample stream and the group grid: {held} B"
     );
 
     cache.clear();

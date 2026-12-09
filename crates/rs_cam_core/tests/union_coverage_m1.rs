@@ -140,7 +140,9 @@ fn run_arm(label: &str, project: &Path) -> UnionCoverageReport {
         gouge_tolerance_mm: GOUGE_TOLERANCE_MM,
         max_hotspots: 12,
     };
-    let report = audit_stock_vs_model(&last.stock, &shifted, &index, &params);
+    // Item A: the global-frame stock of a checkpoint is its scrub stock.
+    let global_stock = last.scrub_stock(&session.stock_bbox());
+    let report = audit_stock_vs_model(&global_stock, &shifted, &index, &params);
     eprintln!(
         "  UNION AUDIT ({label}): compared {:.0} mm2 ({} cells, {} off-model), cell {:.3} mm",
         report.compared_area_mm2, report.compared_cells, report.off_model_cells, report.cell_mm

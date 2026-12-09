@@ -1024,11 +1024,11 @@ pub struct SetupBoundary {
 /// Checkpoint: a snapshot of the stock at a toolpath boundary.
 ///
 /// **Shared with the core simulation result, not owned** (S5,
-/// `rs_cam_core::compute::sim_prefix`). A checkpoint carries full dexel-grid
-/// clones, so it is the heaviest per-toolpath artifact a simulation produces;
-/// deep-copying it here would put a second copy of every checkpoint in GUI
-/// state while the fixpoint prefix memo holds the first. Read through
-/// [`Self::mesh`] / [`Self::stock`].
+/// `rs_cam_core::compute::sim_prefix`). A checkpoint carries a full dexel
+/// grid (its local stock), so it is the heaviest per-toolpath artifact a
+/// simulation produces; deep-copying it here would put a second copy of
+/// every checkpoint in GUI state while the fixpoint prefix memo holds the
+/// first. Read through [`Self::mesh`] / [`Self::scrub_stock`].
 ///
 /// **The display mesh is built on demand** (M2, memory programme 2026-10-01).
 /// The core checkpoint keeps the inputs of its mesh, not the mesh.
@@ -1038,8 +1038,8 @@ pub struct SetupBoundary {
 /// checkpoint mesh.
 pub struct SimCheckpoint {
     pub boundary_index: usize,
-    /// The core checkpoint: the inputs of the display mesh + the tri-dexel
-    /// stock at this boundary (the latter for resuming incremental sim).
+    /// The core checkpoint: the inputs of the display mesh, which are also
+    /// the inputs of the scrub stock.
     pub core: Arc<rs_cam_core::compute::simulate::SimCheckpointMesh>,
     /// The display mesh after the first [`Self::mesh`] read. Empty until then.
     mesh_cache: std::sync::OnceLock<StockMesh>,
@@ -1075,16 +1075,19 @@ impl SimCheckpoint {
         let _ = self.mesh_cache.take();
     }
 
-    /// Tri-dexel stock at this boundary, for resuming incremental simulation.
+    /// A new tri-dexel stock at this boundary, for resuming incremental
+    /// simulation (`SimCheckpointMesh::scrub_stock`, item A). `stock_bbox` is
+    /// the WORLD stock box.
     ///
-    /// Read [`Self::stock_local_to_global`] alongside it — the frame is not
-    /// the same for every setup.
+    /// Each call builds one grid; the caller keeps it. Read
+    /// [`Self::stock_local_to_global`] alongside it — the frame is not the
+    /// same for every setup.
     #[must_use]
-    pub fn stock(&self) -> &TriDexelStock {
-        &self.core.stock
+    pub fn scrub_stock(&self, stock_bbox: &rs_cam_core::geo::BoundingBox3) -> TriDexelStock {
+        self.core.scrub_stock(stock_bbox)
     }
 
-    /// Frame of [`Self::stock`]: `None` for the zero-rooted global playback
+    /// Frame of [`Self::scrub_stock`]: `None` for the zero-rooted global playback
     /// frame, `Some(info)` for a setup-local one (lateral setups). See
     /// `rs_cam_core::compute::simulate::SimCheckpointMesh::stock_local_to_global`.
     #[must_use]

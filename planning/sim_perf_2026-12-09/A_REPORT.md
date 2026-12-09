@@ -293,3 +293,335 @@ changed, and the new test is the only new target.
   lead then builds A on the last tree as `A.patch` and measures it.
 - The line "Playback = `MetricAuto` bit for bit" of `dexel_stock/CLAUDE.md`
   is false on a sloped move. It is an open point for the operator.
+
+## Steps 3 and 4 (implementer, 2026-12-10, HEAD a438167c5)
+
+The twin is removed. The change is in the tree, not committed (the lead
+saves it as `A.patch`). `git status --short -- crates/` was empty before the
+first edit. Copies of every edited file before the edit:
+`~/.cache/rs_cam_simperf/a2/orig/`. Logs: `~/.cache/rs_cam_simperf/a2/logs/`.
+
+Known and accepted for this patch (brief): the scrub stock now comes from
+the metric stamp route. On a sloped move it differs from the playback-route
+stock of HEAD (18 cells of the ramp fixture, up to 0.011 mm; about 515
+cells in `conservative_top` and `machined`). No stamp kernel changed.
+
+### What went
+
+- `SimCheckpointMesh::stock` (the field). New:
+  `SimCheckpointMesh::scrub_stock(&self, stock_bbox: &BoundingBox3) ->
+  TriDexelStock`. A lateral checkpoint (`stock_local_to_global` is `Some`)
+  gives a clone of `mesh_stock`; a Z-axis checkpoint gives
+  `map_stock_to_global(&mesh_stock, &mesh_frame, stock_bbox)`.
+  `stock_local_to_global` stays; its doc now names the frame of the scrub
+  stock.
+- `compute/simulate.rs`: `stamp_playback_stock` (the second replay), the
+  `global_bbox` local of `run_simulation_memoized`, the `global_bbox`
+  parameter of `cold_prefix_state`, the `lateral_playback` parameter and the
+  twin clone of `push_checkpoint` (its `#[expect(too_many_arguments)]` went
+  too: 7 parameters now, so the expectation was unfulfilled),
+  `global_drill_ops` (written only by `stamp_playback_stock`; its one reader
+  was `let _ = global_drill_ops;`). `playback_direction` stays: `SimBoundary`
+  reads it.
+- `compute/sim_prefix.rs`: the fields `PrefixState::global_stock` and
+  `PrefixState::global_drill_ops`, and the `grid(&self.global_stock)` term of
+  `estimated_bytes_with`.
+- `compute/stock_change_apply.rs` (NOT in my file list; the decided design
+  names "the global arm of `apply_group_stock_changes`", which lives here):
+  the `global` parameter, the global arm, `edits_to_global`, and the
+  `stock_min` parameter (only the global arm read it). The signature is now
+  `apply_group_stock_changes(stock, group)`.
+- `budget/estimate.rs`: the term `checkpoint_stock`. See "Budget" below.
+- `compute/stock_carry.rs`: two doc comments only (`group_is_lateral`,
+  `map_stock_to_global`).
+
+### Each reader and how it reads now
+
+| Reader | Before | Now |
+|---|---|---|
+| `rs_cam_viz/src/state/simulation.rs` `SimCheckpoint::stock()` (the viz accessor) | `&self.core.stock` | gone; `SimCheckpoint::scrub_stock(&self, stock_bbox) -> TriDexelStock` wraps the core call |
+| `rs_cam_viz/src/app/simulation.rs`, the scrub reset | `cp.stock().clone()` | `cp.scrub_stock(&session().stock_bbox())` |
+| `rs_cam_viz/src/app/mcp/simulation.rs`, the 6-view composite export | `cp.stock()` (a borrow) | `&cp.scrub_stock(&stock_bbox)` (a temporary grid; `stock_bbox` was already in scope) |
+
+The viz has no cache of the scrub stock. The reset moves the new grid into
+`playback.live_stock`. The MCP export drops its grid after the render.
+
+### Tests whose expectation changed
+
+| Test | Old | New | Why |
+|---|---|---|---|
+| `tests/the_scrub_stock_is_the_mapped_local_stock_a.rs` `the_scrub_stock_is_the_mapped_local_stock` | twin vs mapped stock, classes `Equal`/`Rounding`/`Route`/... | `digest(cp.scrub_stock(..))` == the pinned step-1 digest, for 26 Z-axis checkpoints (28 checkpoints, 2 lateral); lateral: scrub rays == `mesh_stock` rays; scrub == `map_stock_to_global(..)` in rays, bounds and `machined`; no bound below its ray top; identity map at a zero origin | step 3 of 7.4 |
+| same file, new test `a_forward_scrub_from_a_scrub_stock_meets_the_next_checkpoint` | none | step 4 (below) | step 4 |
+| same file, new test `the_time_of_one_scrub_map_on_a_large_grid` | none | `#[ignore = "instrument: .."]`, writes `scrub_map_cost_a.txt` | the map cost |
+| same file, `the_two_stamp_routes_differ_on_a_ramp_on_a_bare_stock` | kept | kept (doc only) | brief |
+| `tests/memory_budget_core_b1_b2_b3.rs` `the_simulation_estimate_is_the_held_result_formula` | `at_rest = E d + E d + G d + G m`, `scrub = 2 m + d`, `terms.checkpoint_stock == C E d` | `at_rest = E d + G d + G m`, `scrub = 2 m + 2 d + top`; the `checkpoint_stock` assert went | the term went; the scrub books two grids and the top list |
+| same file, new test `the_bytes_per_cell_come_from_the_estimate_functions_a` | none | the table below, each value against the formula | brief |
+| `tests/a_display_stride_degrades_before_a_refusal_d.rs` `estimate_of_today` | `2 E d + G d + G m + (2 m + d)` | `E d + G d + G m + (2 m + 2 d + top)` | the same formula move |
+| same file, `a_degraded_run_cuts_as_the_full_run_and_states_its_stride` | `stock_bits(&cp.stock)` | `stock_bits(&cp.scrub_stock(&bbox))` | the field went |
+| `tests/sim_prefix_memo_s5.rs` `fingerprint` | hashed `cp.stock` | hashes `mesh_frame.is_some()` and `stock_local_to_global.is_some()` (the scrub stock is a function of `mesh_stock`, which is hashed, and the request frames) | the field went |
+| `tests/sim_prefix_memo_s5.rs` `the_snapshot_shares_checkpoints_rather_than_copying_them` | `held < checkpoint_bytes` with two grids per checkpoint | `checkpoint_bytes` counts one grid; the bound is `held < owned + checkpoint_bytes`, with `owned` = the samples (`size_of` + the 16 B `span_path` allowance of `estimated_bytes_with`) + the group grid | with one grid per checkpoint the old bound failed (`held 288769 B`, `checkpoint_bytes 203091 B`): the snapshot owns the sample stream, which now outweighs three grids. Injection (count each checkpoint grid in the estimate): red, `snapshot footprint 491836 B should stay under 288705 B owned plus the 203091 B` |
+| `tests/stock_carries_across_setups_s0.rs` test 8 | twin lengths minus local lengths == twin minus carried, bit for bit | scrub lengths == local lengths == carried lengths, bit for bit | at a zero origin the scrub map is the identity |
+| `tests/stock_changes_apply_to_the_stock_s3.rs` `the_playback_stock_receives_the_fill_through_the_group_map` | `cp.stock` | `cp.scrub_stock(&req.stock_bbox)`; the same ray values | the fill comes through the carry map now (the same rays) |
+| `tests/lateral_scrub_playback_stock_g_lateralscrub.rs` `playback_route_removed` | `cp.stock` | `cp.scrub_stock(&stock_bbox())` | the field went |
+| `tests/sim_identity_setup_playback_frame.rs` `final_playback_stock` | `&cp.stock` | `cp.scrub_stock(&stock_bbox())` (owned) | the field went |
+| `tests/ramp_contained_in_region_g_rampcontain.rs` (`test-support`) | `checkpoint.stock` | `checkpoint.scrub_stock(&session.stock_bbox())` | the field went |
+| `tests/union_coverage_m1.rs` (`test-support`, ignored evidence) | `last.stock` | `last.scrub_stock(&session.stock_bbox())` | compiles; not run (wanaka) |
+| `compute/simulate.rs` unit tests `a_display_stride_changes_the_display_mesh_only`, `per_setup_multi_stock_simulation` | `cp.stock` | `cp.scrub_stock(&req.stock_bbox)` | the field went |
+| `compute/sim_prefix.rs` unit test `snapshot_bytes_estimate_ignores_arc_shared_checkpoints` | literal with `stock` | literal without it | the field went |
+| `rs_cam_viz/src/compute/worker/tests.rs` (three tests: the Top and Bottom pair, the two-setup flip, the lateral groove) | `checkpoints[i].stock` | `checkpoints[i].scrub_stock(&stock_bbox)` | the field went |
+| `rs_cam_viz/src/controller/tests/session_keeps_only_what_it_reads_w2e.rs`, `.../the_gui_adopt_reads_the_rough_coverage_g_roughcov.rs` | literal with `stock` | literal without it | the field went |
+
+No other value moved.
+
+### The pinned values of the evidence test (step 3)
+
+The digest is FNV-1a over the grid frame, every ray bit, every
+`conservative_top` bit, the added flag and the slot table (`digest`, not
+`machined`). Each pin is the `digest_mapped` of the step-1 table
+(`~/.cache/rs_cam_simperf/a/step1_table.txt`, HEAD 1326a8d05). Before the
+first edit I ran the step-1 test at HEAD a438167c5 (the twin still in the
+tree, after W2.1 and W2.2); it printed the same 26 digests
+(`~/.cache/rs_cam_simperf/a2/head_table.txt`).
+
+| Fixture | Pins, in checkpoint order |
+|---|---|
+| `top_zero_origin` | `0x95ed558f150ca943`, `0xb6323d339490485a` |
+| `top_odd_origin` | `0x4130801326f69a21`, `0x17949cec2fcf2a93` |
+| `pair_whole_cells` | `0x95ed558f150ca943`, `0xb6323d339490485a`, `0x61884737430296fe`, `0x6df88c47db1ed928` |
+| `pair_fractional_extent` | `0xbf27f57a0a3da227`, `0x514caf5b7446fc7a`, `0xe68da4496ada3438`, `0xba23ee131be5ce84` |
+| `stock_changes_s3` | `0x1183c5bc81588ffd`, `0xcd75f95c36530976`, `0x936d40b4261e3d20` |
+| `drill_top_and_bottom` | `0x53ac3d534cbc0beb`, `0xa5fca7da29ff4939`, `0x19f6447bee613e31`, `0xc45c6bff6f959dab` |
+| `added_material` | `0x931fde08bf4bddf5`, `0xedd6649326e91185`, `0x22ca40ba59e9a49e`, `0x298ab9c334b6c838` |
+| `lateral_between_z_groups` | `0x95ed558f150ca943`, lateral, lateral, `0x34a33970fcf05339`, `0x26f159e355f9fd5f` |
+
+After the change every scrub stock has its pinned digest, and each scrub
+stock equals the mapped stock in every ray, bound and `machined` flag.
+
+Injection: `scrub_stock` returns a clone of `mesh_stock` for every
+checkpoint (no map). Red:
+`test result: FAILED. 1 passed; 2 failed; 1 ignored; ...`
+(test 1 panics at the grid-origin assert of `compare`; test 2 lists 7
+steps, for example `pair_whole_cells cp 2 -> 3 (Equal): cells_differ 326
+max_abs_mm 1e0 top_cells 119`). Restored from
+`~/.cache/rs_cam_simperf/a2/simulate.rs.good`, `cmp` clean.
+
+### Step 4: the forward replay after a scrub reset
+
+How the viewer resumes (`rs_cam_viz/src/app/simulation.rs`):
+
+1. The reset puts `cp.scrub_stock(..)` in `playback.live_stock` and sets
+   `live_sim_move = boundaries[cp_idx].end_move`.
+2. The forward loop skips each entry with `tp_end <= current_live`. The
+   next entry gets `local_start = 0` and calls
+   `simulate_toolpath_range(toolpath, tool, direction, 0, local_end)` (a
+   drill entry: `apply_drill_op`).
+3. `replay_moves` starts the record when `first_move <= 1 ||
+   grid.toolpath_cells.len() != grid.cell_count()`
+   (`dexel_stock/simulation.rs:166`, after W2.2). Both hold here.
+4. The scrub stock carries no record: a mapped stock comes from
+   `TriDexelStock::from_bounds` (`stock_carry.rs:165`; then
+   `dexel_stock/mod.rs:156` -> `DexelGrid::z_grid_from_bounds` ->
+   `DexelGrid::from_bounds`, `stock/dexel.rs:917`, which sets
+   `toolpath_cells: Vec::new()`). A lateral clone goes through the
+   hand-written `impl Clone for DexelGrid` (`fn clone`,
+   `stock/dexel.rs:845`), which sets `toolpath_cells: Vec::new()`. The twin of HEAD
+   was a clone too, so it carried no record either. No record crosses a
+   boundary in either design.
+
+The test `a_forward_scrub_from_a_scrub_stock_meets_the_next_checkpoint`
+mirrors that loop: for every pair of consecutive checkpoints of one Z-axis
+group it takes `scrub_stock` of the first, maps the next entry with
+`group_toolpath_to_global` / `group_drill_op_to_global` (the helpers of
+`build_playback_data`), stamps it with `simulate_toolpath_range(.., 0, n)`
+at the group's `cut_direction()` (or `apply_drill_op`), and compares the
+result with `scrub_stock` of the second. The viz unit test of
+`app/simulation.rs` drives only `carried_group_start_stock`, not the
+reset; so the core test mirrors the loop and does not run the viz code.
+
+Result (12 steps over the 8 fixtures; table
+`~/.cache/rs_cam_simperf/a2/the_scrub_stock_a_replay.txt`):
+
+| Class | Steps | Measured |
+|---|---|---|
+| **Equal bits** (rays, `conservative_top`, `machined`) | 7: `drill_top_and_bottom` 0->1 (Top, drill then pocket) and 2->3 (Bottom, twist drill then spot); `added_material` 0->1 (Top, through added material) and 2->3 (Bottom); `stock_changes_s3` 1->2 (Bottom); `pair_whole_cells` 2->3 (Bottom); `lateral_between_z_groups` 3->4 (Bottom) | 0 cells differ, 0 bounds differ, 0 flags differ |
+| **Route** (the known difference on the sloped move) | 4: the ramp step 0->1 of `top_zero_origin`, `pair_whole_cells`, `pair_fractional_extent` (18 cells, max 1.103e-2 mm), `top_odd_origin` (40 cells, max 6.031e-3 mm) | the replay (playback route) leaves `conservative_top` higher and `machined` false on 515 cells (512 at the odd origin); these are the step-1 numbers with the sides swapped. Row envelope: 0 cells outside it with the playback stock as the first argument of `compare`, as in step 1 (the HEAD table also shows `outside_row_envelope 0`). With the arguments the other way, 1 cell is outside it, because the check reads its second stock against the neighbours in its first. The test asserts 0 in the step-1 order |
+| **Nearest node** (flip over a fractional extent) | 1: `pair_fractional_extent` 2->3 | 48 cells, 0.5 mm (one cell), every one inside the one-row envelope; bounds and flags equal |
+
+So on a level, plunge or drill step the replay from a scrub stock gives the
+next scrub stock bit for bit, in a Top group and in a flipped Bottom group
+at a whole number of cells. The step-4 stop rule does not fire. I expected
+`f32` rounding on the Bottom steps; the measurement shows equal bits, so
+the test asserts `Equal` there.
+
+### The map cost
+
+`scrub_stock` maps a whole grid at each scrub reset (and at each MCP
+composite export). The instrument (ignored test, 3999 x 3999 = 15 992 001
+cells, a fresh stock, `scrub_map_cost_a*.txt`):
+
+| Build | Checkpoint | `clone` (the reset of HEAD) | `scrub_stock` |
+|---|---|---|---|
+| test profile (opt-level 0) | identity | 0.056 s | 2.523 s |
+| test profile (opt-level 0) | Bottom (flip) | 0.055 s | 4.612 s |
+| `--release` | identity | 0.061 s | 0.331 s |
+| `--release` | Bottom (flip) | 0.055 s | 0.507 s |
+
+The viz calls it **on the UI thread**: the scrub reset runs inside the
+frame update (`app/simulation.rs`, the per-frame live-sim step), as the
+clone of HEAD did. A backward scrub on a 16 M cell grid now holds the frame
+for about 0.3 s (Top) to 0.5 s (Bottom) in a release build, against about
+0.06 s for the clone of HEAD. A fresh stock is the cheapest case: a ray of
+two or more segments goes through the overflow pool, so a cut stock can
+cost more. The MCP export runs on the UI thread too.
+
+### Budget
+
+`budget/estimate.rs` now books, per grid cell:
+
+`E x dexel (prior) + G x dexel (tail) + G x mesh (composite)
+ + mesh + full mesh + 2 x dexel + top (scrub)`
+
+- `checkpoint_stock` (`E x dexel`) went.
+- The scrub term books two grids, not one. Count of grids that live at
+  once after A: a scrub reset builds the scrub stock while
+  `playback.live_stock` still holds the old grid (the old one drops on the
+  assignment); the MCP composite export builds a scrub stock beside the
+  live stock. The reset of HEAD had the same overlap (a clone beside the
+  live stock), and the estimate of HEAD booked one grid; this patch books
+  both.
+- `top` = `scrub_top_list_bytes()` = `size_of::<f32>()`: the list of ray
+  tops that `recompute_conservative_top` builds when the map flips (a
+  Bottom checkpoint). It lives during the map.
+- Every size stays a `size_of`; the new function cites its source.
+
+Bytes per cell by `SimulationLoad::estimate_at_stride(4000, 4000, k)` with
+no moves and no trace (test
+`the_bytes_per_cell_come_from_the_estimate_functions_a`; `dexel` = 17,
+`mesh` = 98, `top` = 4; "before" is the same test at HEAD before the edit):
+
+| E | G | stride | before | after |
+|---|---|---|---|---|
+| 4 | 1 | 1 | 464 | 417 |
+| 4 | 1 | 2 | 317 | 270 |
+| 4 | 1 | 4 | 280.25 | 233.25 |
+| 9 | 1 | 1 | 634 | 502 |
+| 9 | 1 | 2 | 487 | 355 |
+| 9 | 1 | 4 | 450.25 | 318.25 |
+
+`SimulationLoad::bytes_per_cell` (stride 1): E = 4: 464 -> 417; E = 9:
+634 -> 502. The saving is `E x 17 - (17 + 4)` B per cell.
+
+Injection: the scrub term with one grid. Red:
+`memory_budget_core_b1_b2_b3`: `test result: FAILED. 13 passed; 2 failed;
+...`; `a_display_stride_degrades_before_a_refusal_d`: `test result: FAILED.
+2 passed; 1 failed; ...`. Restored, `cmp` clean.
+
+### Test results
+
+Every cargo call ran as `CARGO_LANE_SLOTS=1 timeout <=900 scripts/cargo_lane.sh .. -j 4` (viz `-j 2`), one at a time. `df -h /`: 48 GB to 49 GB free throughout.
+
+Named sentries (`~/.cache/rs_cam_simperf/a2/sentries.sh`; the last three with `--features test-support`):
+
+```
+the_scrub_stock_is_the_mapped_local_stock_a: test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.43s
+sim_prefix_memo_s5: test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+checkpoint_mesh_ab_m2: test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+checkpoint_mesh_on_demand_m2: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+lateral_scrub_playback_stock_g_lateralscrub: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+sim_identity_setup_playback_frame: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+stock_carries_across_setups_s0: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+stock_changes_apply_to_the_stock_s3: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+sim_peak_memory_g_simmem: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s
+a_rerun_releases_the_old_simulation_g_simmem: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+memory_budget_core_b1_b2_b3: test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+a_display_stride_degrades_before_a_refusal_d: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+retract_intent_move_type_census_w6: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.97s
+union_coverage_m1: test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+ramp_contained_in_region_g_rampcontain: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.91s
+```
+
+(`sim_prefix_memo_s5` first ran red, `20 passed; 1 failed` in `the_snapshot_shares_checkpoints_rather_than_copying_them`; the bound change is in the table above; the line is the rerun.) `checkpoint_mesh_ab_m2` and `union_coverage_m1` hold only ignored evidence runs. Instrument runs: `-- --ignored the_time_of_one_scrub_map`: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 7.53s` (test profile) and `finished in 1.12s` (`--release`).
+
+Bit nets (`~/.cache/rs_cam_simperf/nets.sh ~/.cache/rs_cam_simperf/a2/nets`), every one exit 0:
+
+```
+a_sloped_move_cuts_to_its_swept_envelope_sentry_g_sweptslope: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.58s
+a_sloped_move_cuts_to_its_swept_envelope_g_sweptslope: test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+a_partly_covered_cell_is_cut_once_per_toolpath_g_simscan: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+the_simulation_meets_the_swept_volume_g_simscan: test result: ok. 0 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 0.00s
+swept_stamping_s1: test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.78s
+band_stamping_determinism_s3: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.47s
+sub_cell_stamping_fa: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+dexel_stock_z_frame_f024: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+playback_band_dispatch_s6: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+sim_trace_sample_rate_g_simmem: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.97s
+stock_changes_apply_to_the_stock_s3: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+a_helix_inside_the_core_leaves_a_post_g_simcore: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+a_split_descent_strikes_like_one_move_g_simcore: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+rest_stock_identity_g_restres: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+sim_prefix_memo_s5: test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+lib the_six_cell_loops: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2973 filtered out; finished in 0.47s
+```
+
+Core `--lib`: `test result: FAILED. 2951 passed; 8 failed; 15 ignored; 0 measured; 0 filtered out; finished in 156.45s`. The 8 reds are exactly the known set: the four `planner_sim_dexel_parity_*` (`contour_parallel`, `contour_parallel_world_stock_declared`, `geodesic_adaptive`, `geodesic_adaptive_world_stock_declared`), `a_slot_narrower_than_the_field_is_cut_to_its_floor_p44`, `a_fresh_level_cuts_the_band_of_a_sweep_region_p43`, `compute::simulate::tests::column_deviations_pointwise_against_flat_model`, `feeds::envelope::tests::the_envelope_meets_its_time_budget`.
+
+Viz `--lib`: the first run hung at 717/718 with only `with_no_settings_the_budget_is_half_of_the_system_memory` open, and the 600 s timeout ended it (no `test result:` line). Rerun with `--skip`: `test result: ok. 715 passed; 0 failed; 2 ignored; 0 measured; 1 filtered out; finished in 59.71s`. That test alone (`--exact`): `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 717 filtered out; finished in 0.00s`. The viz files I edited are all `--lib` modules (worker tests, controller tests); I edited no viz integration test.
+
+`rs_cam_cli`: exit 0; `test result: ok. 88 passed; 0 failed; ...` plus 21 more binaries, each `ok` (4, 2, 2, 1, 1, 3, 2, 9, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2 passed, 0 failed); log `~/.cache/rs_cam_simperf/a2/logs/rs_cam_cli.log`.
+`rs_cam_mcp`: `test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s` and `test result: ok. 0 passed; ...` (doc tests).
+
+`rustfmt --edition 2024 --check`: clean on all 21 changed files.
+Clippy (`--workspace --all-targets --features rs_cam_core/heavy-tests,rs_cam_core/research,rs_cam_core/test-support -- -D warnings`): `Finished`, exit 0, no warning.
+
+### Open points
+
+1. **The map on the UI thread** (above): 0.3 s to 0.5 s per backward scrub
+   at 16 M cells in release, against 0.06 s for the clone of HEAD. A worker
+   build of the scrub stock, or a cache of the last scrub stock per
+   checkpoint, would remove the hitch; both are out of the scope of this
+   patch.
+2. **The live box.** The viz readers pass `session().stock_bbox()`, the
+   live stock box, as `carried_group_start_stock` already did. The view
+   keeps its checkpoints after an edit. After a stock edit on stale results
+   the map now uses the new box; the twin of HEAD did not depend on it.
+3. **The route difference** (accepted for this patch, operator ruling
+   open): on a sloped move the scrub stock is now the metric-route stock.
+   After a scrub reset the forward replay stamps with the playback route,
+   so a forward scrub from a reset and the next reset disagree on the ramp
+   cells by the same 18 cells and 515 bounds. Before A the reset and the
+   replay used one route, and the checkpoint mesh used the other.
+4. **Comments that still name the twin**, in files outside my list:
+   `dexel_stock/mod.rs`, `dexel_stock/simulation.rs`,
+   `dexel_stock/playback.rs`, `benches/hot_paths.rs:249`,
+   `tests/playback_band_dispatch_s6.rs`,
+   `tests/a_sloped_move_cuts_to_its_swept_envelope_g_sweptslope.rs:64`,
+   `tests/retract_intent_move_type_census_w6.rs:22`, and the old line
+   numbers in the docs of `SimulationEstimate` (`budget/estimate.rs`).
+   `dexel_stock/CLAUDE.md` says "only the playback stock keeps one (the
+   scrub)": still true of the viewer's live stock. No folder `CLAUDE.md`
+   names `SimCheckpointMesh::stock` or `global_stock`, so I changed none.
+5. `TriDexelStock::checkpoint` and `simulate_toolpath_with_lut_cancel` lost
+   their production caller in `compute/simulate.rs`. Both keep callers
+   (`dexel_stock/mod.rs` tests; `simulate_toolpath`, `stamping.rs` and
+   `adaptive3d` tests), so clippy shows no dead code.
+6. The benchmark identity (`compare_runs.py`), the peak RSS before and after
+   and the timing pair belong to the lead.
+
+Note added after review: the route classes of the step-4 test now also
+assert the row envelope with the playback stock first (0 cells outside, as
+in step 1). The rerun gave `test result: ok. 3 passed; 0 failed; 1 ignored;
+0 measured; 0 filtered out; finished in 0.47s`, and clippy on `rs_cam_core
+--all-targets` with the three features gave `Finished`, no warning.
+
+## Lead gates and operator ruling (2026-12-10)
+
+- The operator ruled on 2026-12-10: commit item A. The operator accepts the
+  route difference of the scrub stock on a sloped move (up to 0.011 mm on
+  the test ramp) and the pause of 0.3 to 0.5 s at a backward scrub on a
+  grid of 16 M cells. Follow-up item: move the map off the UI thread.
+- Job identity (6.2): `IDENTICAL` against `base_e2089b491`, four runs.
+- Timing: `simulate_s` 30.5 to 21.5 and 21.8; wall 1:20 to 1:10.4 and 1:11.5.
+- Peak RSS: 1.34 GB to 1.21 GB.
+- Nets of 6.1 and FM1: green. G-OPGOLDEN: red, equal to the log of HEAD.
+  `rs_cam_core --lib`: 2951 passed, the same 8 red. `rs_cam_viz --lib`
+  (716 passed), `rs_cam_mcp`, format, the full lint: green.

@@ -95,8 +95,8 @@ pub(crate) struct CarrySource {
 
 /// `true` when the group's tool axis is a global X or Y dexel axis.
 ///
-/// One predicate for the simulator's three lateral decisions: the global
-/// playback stamp (G-LATERALSCRUB), the checkpoint frame and the stock
+/// One predicate for the lateral decisions of the simulator and the viewer:
+/// the playback frame (G-LATERALSCRUB), the checkpoint frame and the stock
 /// carry.
 #[must_use]
 pub fn group_is_lateral(group: &SimGroupEntry) -> bool {
@@ -237,12 +237,13 @@ pub fn carry_stock_into_group(
 }
 
 /// Map a group's stock into the ZERO-ROOTED stock-relative global frame of
-/// the playback stock (`SimCheckpointMesh::stock` of a Z-axis group).
+/// the live scrub.
 ///
-/// The live scrub reads it: when the playhead crosses into a Z-axis group,
-/// playback resumes from that group's carried start stock (its
-/// `prior_stocks` entry), mapped here, and not from the playback stock of the
-/// group before it. `stock_bbox` is `SimulationRequest::stock_bbox` (world).
+/// Two readers: `SimCheckpointMesh::scrub_stock` maps the local stock of a
+/// Z-axis checkpoint here (item A), and when the playhead crosses into a
+/// Z-axis group, playback resumes from that group's carried start stock
+/// (its `prior_stocks` entry), mapped here. `stock_bbox` is
+/// `SimulationRequest::stock_bbox` (world).
 #[must_use]
 pub fn map_stock_to_global(
     src: &TriDexelStock,

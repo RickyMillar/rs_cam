@@ -30,7 +30,7 @@ use std::sync::atomic::AtomicBool;
 use rs_cam_core::budget::MemoryBudget;
 use rs_cam_core::budget::estimate::{
     SimulationLoad, SimulationNeed, dexel_cell_bytes, mesh_cell_bytes, move_bytes,
-    preflight_display_stride, preflight_simulation, trace_sample_bytes,
+    preflight_display_stride, preflight_simulation, scrub_top_list_bytes, trace_sample_bytes,
 };
 use rs_cam_core::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult, run_simulation,
@@ -118,19 +118,22 @@ fn the_decision_takes_the_smallest_stride_that_fits_or_refuses_as_today() {
 
 // ── Claim 3: stride 1 is the estimate of today ──────────────────────────
 
-/// The formula of `SimulationLoad::estimate` at HEAD `e8b9f0d13`, written
-/// out term by term:
-/// `2 E dexel + G dexel + G mesh + (2 mesh + dexel) + moves + trace`.
+/// The formula of `SimulationLoad::estimate`, written out term by term.
+/// At HEAD `e8b9f0d13` it was
+/// `2 E dexel + G dexel + G mesh + (2 mesh + dexel) + moves + trace`. Item A
+/// removed the checkpoint stock (`E dexel`) and books the scrub stock
+/// beside the live stock (`dexel + top`):
+/// `E dexel + G dexel + G mesh + (2 mesh + 2 dexel + top) + moves + trace`.
 fn estimate_of_today(load: &SimulationLoad, cells: u64) -> u64 {
     let dexel = cells * dexel_cell_bytes();
     let mesh = cells * mesh_cell_bytes();
+    let top = cells * scrub_top_list_bytes();
     let e = load.simulated_toolpaths;
     let g = load.setup_groups;
     e * dexel
-        + e * dexel
         + g * dexel
         + g * mesh
-        + (2 * mesh + dexel)
+        + (2 * mesh + 2 * dexel + top)
         + load.moves * move_bytes()
         + load.trace_samples * trace_sample_bytes()
 }
@@ -317,11 +320,17 @@ fn a_degraded_run_cuts_as_the_full_run_and_states_its_stride() {
         "a prior stock reads the stride"
     );
     assert_eq!(full.checkpoints.len(), strided.checkpoints.len());
+    // Item A: the scrub stock is built from the checkpoint on demand.
+    let bbox = request().stock_bbox;
     for (a, b) in full.checkpoints.iter().zip(&strided.checkpoints) {
-        assert_eq!(stock_bits(&a.stock), stock_bits(&b.stock));
+        assert_eq!(
+            stock_bits(&a.scrub_stock(&bbox)),
+            stock_bits(&b.scrub_stock(&bbox))
+        );
         assert_eq!(stock_bits(&a.mesh_stock), stock_bits(&b.mesh_stock));
     }
-    let last = |r: &SimulationResult| stock_bits(&r.checkpoints.last().expect("a cp").stock);
+    let last =
+        |r: &SimulationResult| stock_bits(&r.checkpoints.last().expect("a cp").scrub_stock(&bbox));
     assert_eq!(
         last(&full),
         last(&strided),

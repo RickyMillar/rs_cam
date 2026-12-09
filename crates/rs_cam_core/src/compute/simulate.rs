@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::compute::sim_prefix::{PrefixState, SimMemo};
 use crate::compute::stock_carry::{
     CarrySource, SimGroupStart, StockCarry, carry_stock_into_group, group_is_lateral,
+    map_stock_to_global,
 };
 use crate::compute::tool_config::ToolConfig;
 use crate::compute::transform::{FaceUp, Pt, SetupTransformInfo};
@@ -586,9 +587,8 @@ pub struct SimCheckpointMesh {
     /// Ordinal of the simulation group that produced this checkpoint.
     pub group_ordinal: usize,
     /// The per-setup **local** stock after this toolpath carved: the source
-    /// of the display mesh. Frame: setup-local (world for an identity group,
-    /// F-024). It is NOT [`Self::stock`], which for a Z-axis group is the
-    /// zero-rooted global playback stock.
+    /// of the display mesh and of the scrub stock ([`Self::scrub_stock`]).
+    /// Frame: setup-local (world for an identity group, F-024).
     pub mesh_stock: Arc<TriDexelStock>,
     /// The group's analytic drill operations up to and including this
     /// toolpath, in the frame of [`Self::mesh_stock`]. The mesh build appends
@@ -600,13 +600,7 @@ pub struct SimCheckpointMesh {
     /// The request's `stock_bbox.min`, which the identity arm of
     /// [`transform_stock_mesh_to_global`] subtracts.
     pub mesh_stock_min: P3,
-    /// The stock the live-scrub viewport resets to and replays forward from.
-    ///
-    /// Read it together with [`Self::stock_local_to_global`], which names the
-    /// frame it is in — the two are not always the same frame, and which one
-    /// applies is a property of the setup, not of the reader.
-    pub stock: TriDexelStock,
-    /// Frame of [`Self::stock`].
+    /// Frame of the scrub stock ([`Self::scrub_stock`]).
     ///
     /// * `None` — the zero-rooted stock-relative **global** playback frame.
     ///   Every setup whose tool axis is global Z (`FaceUp::Top`/`Bottom`)
@@ -615,18 +609,13 @@ pub struct SimCheckpointMesh {
     ///   `info.local_to_global`. Lateral setups (`FaceUp::{Front,Back,Left,
     ///   Right}`) only.
     ///
-    /// **G-LATERALSCRUB.** A lateral cut cannot be represented in the global
-    /// playback stock at all: its tool axis is a global X/Y dexel axis, and
-    /// `dexel_stock_to_mesh` turns only the **Z** grid into a closed solid —
-    /// the X/Y grids are appended as open per-segment surfaces with no
-    /// boolean, so they are drawn inside an intact block and occluded by it.
-    /// Stamping such a group into the global stock therefore removed nothing
-    /// an operator could see, and the live-scrub mesh disagreed with the
-    /// checkpoint mesh (which has always come from the local stock). Rather
-    /// than teach the side grids to boolean, a lateral group's checkpoint
-    /// carries its **local** stock — the same state [`Self::mesh_stock`]
-    /// holds — and playback replays that group's setup-local toolpaths into
-    /// it with `StockCutDirection::FromTop`.
+    /// **G-LATERALSCRUB.** A lateral cut has no place in the global playback
+    /// frame: its tool axis is a global X/Y dexel axis, and
+    /// `dexel_stock_to_mesh` turns only the **Z** grid into a closed solid.
+    /// The X/Y grids are open per-segment surfaces with no boolean, so an
+    /// intact block hides them. So the scrub stock of a lateral checkpoint
+    /// is its **local** stock, and playback replays that group's setup-local
+    /// toolpaths into it with `StockCutDirection::FromTop`.
     pub stock_local_to_global: Option<SetupTransformInfo>,
     /// The request's [`SimulationRequest::display_stride`]: the stride
     /// [`Self::build_mesh`] samples the Z-grid on (memory programme
@@ -639,6 +628,31 @@ pub struct SimCheckpointMesh {
 }
 
 impl SimCheckpointMesh {
+    /// The stock the live-scrub viewport resets to and replays forward from,
+    /// in the frame that [`Self::stock_local_to_global`] names.
+    ///
+    /// Item A (`planning/sim_perf_2026-12-09/HANDOVER.md` 7.4): the
+    /// checkpoint holds no playback twin. The scrub stock comes from
+    /// [`Self::mesh_stock`]:
+    ///
+    /// * a lateral checkpoint gives a clone of `mesh_stock` (its own frame);
+    /// * a Z-axis checkpoint gives `mesh_stock` mapped to the zero-rooted
+    ///   global frame by [`map_stock_to_global`]. `stock_bbox` is
+    ///   `SimulationRequest::stock_bbox` (world).
+    ///
+    /// The map is exact when the stock extent is a whole number of cells on
+    /// each mirrored axis. Else it takes the nearest node
+    /// (`CarryMap::max_node_offset_mm`). The cost is one new grid and one
+    /// pass over its cells; a caller keeps the result.
+    #[must_use]
+    pub fn scrub_stock(&self, stock_bbox: &BoundingBox3) -> TriDexelStock {
+        if self.stock_local_to_global.is_some() {
+            (*self.mesh_stock).clone()
+        } else {
+            map_stock_to_global(&self.mesh_stock, &self.mesh_frame, stock_bbox)
+        }
+    }
+
     /// Build the display mesh of this checkpoint, in the ZERO-ROOTED
     /// stock-relative global frame.
     ///
@@ -1792,7 +1806,8 @@ fn collect_rapid_hits(
 /// 1. Creates per-setup local stocks (always simulated FromTop)
 /// 2. Simulates each toolpath and collects its cut metrics
 /// 3. Transforms local meshes to global frame and composites them
-/// 4. Maintains a parallel global stock for checkpoint/playback support
+/// 4. Keeps one checkpoint per toolpath (the local stock; the scrub stock
+///    comes from it, `SimCheckpointMesh::scrub_stock`)
 /// 5. Checks for rapid-through-stock collisions
 /// 6. Assembles the cut trace from the samples
 /// 7. Computes per-vertex deviation against a reference model (if provided)
@@ -1845,7 +1860,7 @@ where
 ///
 /// CMP-18 seam 1. This was a `PrefixState` literal inside the 609-line
 /// `run_simulation_memoized`, on the `None` arm of the resume match.
-fn cold_prefix_state(request: &SimulationRequest, global_bbox: &BoundingBox3) -> PrefixState {
+fn cold_prefix_state(request: &SimulationRequest) -> PrefixState {
     PrefixState {
         total_moves: 0,
         boundary_index: 0,
@@ -1855,7 +1870,6 @@ fn cold_prefix_state(request: &SimulationRequest, global_bbox: &BoundingBox3) ->
         drill_samples_all: Vec::new(),
         drill_summaries_all: Vec::new(),
         composite_mesh: StockMesh::empty(),
-        global_stock: TriDexelStock::from_bounds(global_bbox, request.resolution),
         column_deviations: request.model_mesh.as_ref().map(|_| Vec::new()),
         rapid_collisions: Vec::new(),
         rapid_collision_move_indices: Vec::new(),
@@ -1863,7 +1877,6 @@ fn cold_prefix_state(request: &SimulationRequest, global_bbox: &BoundingBox3) ->
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
         prior_stocks: std::collections::HashMap::new(),
-        global_drill_ops: Vec::new(),
         group_stock: None,
         group_drill_ops: Vec::new(),
         carry: None,
@@ -2074,69 +2087,12 @@ fn finish_group<F>(
     }
 }
 
-/// CMP-18 seam: stamp one entry into the global playback stock.
-///
-/// The parallel global stock exists for checkpoint and playback support.
-/// A drill entry removes its material analytically; every other entry is
-/// replayed into the global frame with the SAME `RadialProfileLUT` the
-/// local carve used (S4a — it is the same cutter, so it takes the same
-/// profile).
-///
-/// The caller decides whether to call this at all: a lateral group is
-/// skipped outright (G-LATERALSCRUB).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is a separate input that the callers supply"
-)]
-fn stamp_playback_stock(
-    run: &mut PrefixState,
-    entry: &SimToolpathEntry,
-    entry_toolpath: &Toolpath,
-    group: &SimGroupEntry,
-    request: &SimulationRequest,
-    lut: &RadialProfileLUT,
-    radius: f64,
-    playback_direction: StockCutDirection,
-    cancel: &AtomicBool,
-) {
-    if let Some(drill_op_arc) = entry.drill_op.as_ref() {
-        // For drill ops, apply analytical removal in the global
-        // frame — hole XYs are frame-mapped for every group,
-        // non-identity through `local_to_global` and identity by
-        // `-stock_bbox.min`.
-        let global_drill_op =
-            group_drill_op_to_global(drill_op_arc, &group.local_to_global, request.stock_bbox.min);
-        run.global_stock
-            .apply_drill_op(&global_drill_op, playback_direction);
-        run.global_drill_ops.push(global_drill_op);
-    } else {
-        // S4a: this used to build a second `RadialProfileLUT` from
-        // `entry.tool` at `LUT_SAMPLES` — the same two arguments as
-        // `lut` above, i.e. a bit-for-bit duplicate of a 4096-entry
-        // table, rebuilt once per toolpath. The playback stamp is a
-        // different grid and a different frame, but it is the same
-        // cutter, so it takes the same profile.
-        let global_tp = Arc::new(group_toolpath_to_global(
-            entry_toolpath,
-            &group.local_to_global,
-            request.stock_bbox.min,
-        ));
-        let _ = run.global_stock.simulate_toolpath_with_lut_cancel(
-            &global_tp,
-            lut,
-            radius,
-            playback_direction,
-            &|| cancel.load(Ordering::SeqCst),
-        );
-    }
-}
-
 /// CMP-18 seam: publish one playback checkpoint.
 ///
-/// The inputs of the display mesh plus the stock a scrub resumes from. A
-/// lateral group publishes its LOCAL stock and the transform that frames
-/// it; every other group publishes the global stock, as it always has —
-/// see `SimCheckpointMesh::stock_local_to_global`.
+/// The inputs of the display mesh, which are also the inputs of the scrub
+/// stock (`SimCheckpointMesh::scrub_stock`). A lateral group publishes the
+/// transform that frames its local stock; every other group publishes
+/// `None`, the global frame (`SimCheckpointMesh::stock_local_to_global`).
 ///
 /// M2: the checkpoint no longer holds a marching-cubes mesh.
 /// `SimCheckpointMesh::build_mesh` builds it from the inputs stored here.
@@ -2144,26 +2100,16 @@ fn stamp_playback_stock(
 /// Returns the `Arc` of the local stock snapshot. The caller gives it to the
 /// next toolpath of the same group as that toolpath's prior stock (M3), so
 /// the one state is held once.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is a separate input that the callers supply"
-)]
 fn push_checkpoint(
     run: &mut PrefixState,
     group_stock: &TriDexelStock,
     group_drill_ops: &[Arc<crate::ops::drill_op::DrillOp>],
     group: &SimGroupEntry,
     request: &SimulationRequest,
-    lateral_playback: bool,
     checkpoint_frame: Option<SetupTransformInfo>,
     group_ordinal: usize,
 ) -> Arc<TriDexelStock> {
     let mesh_stock = Arc::new(group_stock.clone());
-    let checkpoint_stock = if lateral_playback {
-        group_stock.checkpoint()
-    } else {
-        run.global_stock.checkpoint()
-    };
     run.checkpoints.push(Arc::new(SimCheckpointMesh {
         boundary_index: run.boundary_index,
         group_ordinal,
@@ -2171,7 +2117,6 @@ fn push_checkpoint(
         mesh_drill_ops: group_drill_ops.to_vec(),
         mesh_frame: group.local_to_global.clone(),
         mesh_stock_min: request.stock_bbox.min,
-        stock: checkpoint_stock,
         stock_local_to_global: checkpoint_frame,
         display_stride: request.display_stride,
     }));
@@ -2183,13 +2128,12 @@ fn push_checkpoint(
 /// [`carve_entry`] takes six arguments rather than eleven.
 struct CarveEnv<'a> {
     request: &'a SimulationRequest,
-    /// The cutter's radial profile. ONE table per entry: the local carve
-    /// and the global playback stamp are the same cutter (S4a).
+    /// The cutter's radial profile. ONE table per entry (S4a).
     lut: &'a RadialProfileLUT,
     radius: f64,
     /// Per-setup stocks are always simulated from the top: setup-local Z
-    /// always points at the spindle. The global stock takes the group's
-    /// real direction instead — see G-DRILLFLIP.
+    /// always points at the spindle. The viewer's global playback takes the
+    /// group's real direction instead (G-DRILLFLIP).
     direction: StockCutDirection,
     sample_step_mm: f64,
     cancel: &'a AtomicBool,
@@ -2229,9 +2173,8 @@ fn carve_entry(
         // to the dexel grid; the linearized toolpath remains
         // available for rapid-collision checks, G-code, and
         // wire-render.
-        // `env.direction` is FromTop for every per-setup stock; the
-        // global stock takes the group's real direction instead
-        // (G-DRILLFLIP). See `CarveEnv::direction`.
+        // `env.direction` is FromTop for every per-setup stock (G-DRILLFLIP).
+        // See `CarveEnv::direction`.
         // K5 ReachFlute: the analytic removal never enters the walk, so the
         // holes are read here, against the stock before the drill carves.
         run.flute_overreach.extend(
@@ -2500,19 +2443,6 @@ where
     // The budget estimator reads the same function, so the two cannot drift.
     let sample_step_mm = crate::budget::estimate::trace_sample_step_mm(request.resolution);
 
-    // Parallel global stock for checkpoint/playback support.
-    // Use zero-origin bbox (stock dims only) because local_to_stock_rel
-    // returns stock-relative coordinates (0→stock_x, 0→stock_y, 0→stock_z),
-    // NOT world coordinates with origin offsets.
-    let global_bbox = BoundingBox3 {
-        min: P3::new(0.0, 0.0, 0.0),
-        max: P3::new(
-            request.stock_bbox.max.x - request.stock_bbox.min.x,
-            request.stock_bbox.max.y - request.stock_bbox.min.y,
-            request.stock_bbox.max.z - request.stock_bbox.min.z,
-        ),
-    };
-
     // ── S5 prefix memo ─────────────────────────────────────────────────
     // Two independent decisions, resolved up front so the borrow of the
     // cache ends here: what to resume from, and where a fresh snapshot goes.
@@ -2540,7 +2470,7 @@ where
     // struct declaration.
     let mut run = match resumed {
         Some(r) => r.state,
-        None => cold_prefix_state(request, &global_bbox),
+        None => cold_prefix_state(request),
     };
     // The group the resume point sits inside carries its own stock and its
     // own drill ops. The group loop owns those, so take them out of `run`.
@@ -2602,16 +2532,12 @@ where
                 let (mut stock, carry) =
                     group_start_stock(&run, request, group, local_bbox, lateral, &mut set_phase);
                 // S3: the group's stock changes, in order, before its first
-                // entry, on the group stock and on the playback stock (not
-                // for a lateral group, G-LATERALSCRUB). A resumed group (the
-                // arm above) restores stocks that already hold them.
+                // entry, on the group stock. A resumed group (the arm above)
+                // restores a stock that already holds them.
                 if !group.stock_changes.is_empty() {
                     set_phase("Apply stock changes");
                     let volumes = crate::compute::stock_change_apply::apply_group_stock_changes(
-                        &mut stock,
-                        (!lateral).then_some(&mut run.global_stock),
-                        group,
-                        request.stock_bbox.min,
+                        &mut stock, group,
                     )?;
                     run.stock_change_volumes.extend(volumes);
                 }
@@ -2625,23 +2551,18 @@ where
         // Per-setup stocks are always simulated from the top (Z-axis).
         let direction = StockCutDirection::FromTop;
 
-        // Direction for global-frame playback/boundaries.
+        // Direction for global-frame playback (the viewer reads it from the
+        // boundary).
         let playback_direction = group
             .local_to_global
             .as_ref()
             .map_or(StockCutDirection::FromTop, |info| info.cut_direction());
 
         // G-LATERALSCRUB. A group whose tool axis is a global X or Y dexel
-        // axis cannot be carried by the global playback stock: only the Z
-        // grid becomes a closed solid, and the side grids are appended to it
-        // as open surfaces with no boolean, so a lateral stamp removes
-        // nothing an operator can see and allocates a full-material side grid
-        // that knows nothing of what the Z grid already lost. Such a group's
-        // checkpoint carries its LOCAL stock instead — the same object its
-        // mesh is extracted from — and the global stamp is skipped outright
-        // rather than done and discarded.
-        let lateral_playback = lateral;
-        let checkpoint_frame = if lateral_playback {
+        // axis has no place in the global playback frame: only the Z grid
+        // becomes a closed solid. Its checkpoint names its own frame, and its
+        // scrub stock is its local stock (`SimCheckpointMesh::scrub_stock`).
+        let checkpoint_frame = if lateral {
             group.local_to_global.clone()
         } else {
             None
@@ -2704,39 +2625,12 @@ where
                 direction: playback_direction,
             });
 
-            // Stamp the global stock in parallel for checkpoint/playback
-            // support, in the zero-rooted stock-relative global frame.
-            // Identity groups emit in world coords and are shifted by
-            // `-stock_bbox.min`; see `group_toolpath_to_global`.
-            //
-            // A LATERAL group is skipped entirely (G-LATERALSCRUB): its
-            // stamp would land in a side grid that never reconciles with the
-            // Z-grid solid, so it costs a full replay of every move and
-            // removes nothing anyone can see. Its removal is already in the
-            // local `group_stock` above — the frame where the tool axis IS
-            // the grid axis — and that is what the checkpoint below
-            // publishes.
-            if !lateral_playback {
-                stamp_playback_stock(
-                    &mut run,
-                    entry,
-                    entry_toolpath,
-                    group,
-                    request,
-                    &lut,
-                    radius,
-                    playback_direction,
-                    cancel,
-                );
-            }
-
             carried_stock = Some(push_checkpoint(
                 &mut run,
                 &group_stock,
                 &group_drill_ops,
                 group,
                 request,
-                lateral_playback,
                 checkpoint_frame.clone(),
                 group_ordinal,
             ));
@@ -2832,7 +2726,6 @@ where
         drill_samples_all,
         drill_summaries_all,
         composite_mesh,
-        global_stock: _,
         column_deviations,
         rapid_collisions,
         rapid_collision_move_indices,
@@ -2840,7 +2733,6 @@ where
         flute_overreach,
         body_contacts,
         prior_stocks,
-        global_drill_ops,
         group_stock: _,
         group_drill_ops: _,
         carry: _,
@@ -2848,13 +2740,6 @@ where
         composite_from_z: _,
         stock_change_volumes,
     } = run;
-
-    // `global_drill_ops` is currently accumulated for future use by
-    // alternative mesh extractions (e.g. checkpoint resume with cylinders
-    // re-emitted in global coords). The composite mesh above is built
-    // from per-group local meshes that already include their own
-    // cylinders, so no additional append is needed here.
-    let _ = global_drill_ops;
 
     // Every simulation keeps its cut trace (operator ruling 2026-10-02,
     // "always capture"). The memory budget governs the trace size, through
@@ -3514,7 +3399,12 @@ mod tests {
                 a.mesh_stock.z_grid.rays_eq(&b.mesh_stock.z_grid),
                 "mesh stock rays"
             );
-            assert!(a.stock.z_grid.rays_eq(&b.stock.z_grid), "stock rays");
+            assert!(
+                a.scrub_stock(&full_req.stock_bbox)
+                    .z_grid
+                    .rays_eq(&b.scrub_stock(&strided_req.stock_bbox).z_grid),
+                "scrub stock rays"
+            );
         }
         let mut keys: Vec<_> = full.prior_stocks.keys().copied().collect();
         keys.sort_unstable_by_key(|id| id.raw());
@@ -3939,7 +3829,7 @@ mod tests {
         // After both cuts: material should remain in the middle
         // Top cut removes above Z≈15, bottom cut (in global frame) removes below Z≈5
         // Expected remaining: Z=5 to Z=15
-        let cp1 = &result.checkpoints[1].stock;
+        let cp1 = &result.checkpoints[1].scrub_stock(&req.stock_bbox);
         let cell = cp1.z_grid.world_to_cell(25.0, 25.0);
         assert!(cell.is_some(), "center cell should exist in global stock");
         let (r, c) = cell.unwrap();
@@ -3962,11 +3852,7 @@ mod tests {
         );
 
         // Render composite PNG for visual verification
-        let pixels = crate::export::fingerprint::render_stock_composite(
-            &result.checkpoints[1].stock,
-            600,
-            400,
-        );
+        let pixels = crate::export::fingerprint::render_stock_composite(cp1, 600, 400);
         assert!(
             pixels.len() == 600 * 400 * 4,
             "composite PNG has expected pixel count"

@@ -396,6 +396,8 @@ fn checkpoint_zero_removes_nothing_outside_the_pocket_outline() {
 
     let sim = session.simulation_result().expect("simulation result");
     let checkpoint = sim.checkpoints.first().expect("checkpoint 0");
+    // Item A: the stock the scrub resets to is built from the checkpoint.
+    let scrub = checkpoint.scrub_stock(&session.stock_bbox());
 
     // The checkpoint frame is DERIVED, never assumed. Its doc says the
     // stock is zero-rooted (world + 10 here, because the stock origin is
@@ -408,11 +410,8 @@ fn checkpoint_zero_removes_nothing_outside_the_pocket_outline() {
     // material at all and the probe returns `None`. Three conditions have
     // to hold together: the island reads, the far corner reads, the two
     // agree (both uncut), and a point well inside the pocket is gone.
-    let probe = |off: f64, x: f64, y: f64| {
-        checkpoint
-            .stock
-            .max_top_z_in_disc(x + off, y + off, PROBE_RADIUS_MM)
-    };
+    let probe =
+        |off: f64, x: f64, y: f64| scrub.max_top_z_in_disc(x + off, y + off, PROBE_RADIUS_MM);
     let mut frame = None;
     for off in [10.0_f64, 0.0] {
         let (Some(island), Some(corner)) = (probe(off, 40.0, 30.0), probe(off, 85.0, 85.0)) else {

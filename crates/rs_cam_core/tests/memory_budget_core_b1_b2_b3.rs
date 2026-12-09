@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rs_cam_core::budget::estimate::{
-    dexel_cell_bytes, mesh_cell_bytes, move_bytes, trace_sample_bytes,
+    dexel_cell_bytes, mesh_cell_bytes, move_bytes, scrub_top_list_bytes, trace_sample_bytes,
 };
 use rs_cam_core::budget::grid::{
     GRID_CELL_CEILING, ceiling_clamp, cell_for_cap, effective_cell, effective_grid_cells,
@@ -69,12 +69,14 @@ fn the_simulation_estimate_is_the_held_result_formula() {
     let d = dexel_cell_bytes();
     let m = mesh_cell_bytes();
     let (cells, e, g, moves, samples) = (1_000_u64, 7_u64, 2_u64, 10_u64, 5_u64);
-    // After waves 1-2 (`budget/estimate.rs`, the module doc):
-    // R = C x [E x checkpoint stock + E x prior stock + G x group tail stock
-    //          + G x composite mesh + (2 x mesh + dexel) scrub]
+    // After waves 1-2 and item A (`budget/estimate.rs`, the module doc):
+    // R = C x [E x prior stock + G x group tail stock + G x composite mesh
+    //          + (2 x mesh + 2 x dexel + top list) scrub]
     //     + moves + trace
-    let at_rest_per_cell = e * d + e * d + g * d + g * m;
-    let scrub_per_cell = 2 * m + d;
+    // Item A removed `E x checkpoint stock`; the scrub term books the scrub
+    // stock that the viewer builds beside its live stock.
+    let at_rest_per_cell = e * d + g * d + g * m;
+    let scrub_per_cell = 2 * m + 2 * d + scrub_top_list_bytes();
     let per_cell = at_rest_per_cell + scrub_per_cell;
     // Every simulation keeps its cut trace, so the trace is always counted.
     let with_trace = cells * per_cell + moves * move_bytes() + samples * trace_sample_bytes();
@@ -95,7 +97,6 @@ fn the_simulation_estimate_is_the_held_result_formula() {
         moves * move_bytes() + samples * trace_sample_bytes()
     );
     let terms = load.estimate(cells);
-    assert_eq!(terms.checkpoint_stock, cells * e * d);
     assert_eq!(terms.prior_stock, cells * e * d);
     assert_eq!(terms.group_tail_stock, cells * g * d);
     assert_eq!(terms.composite_mesh, cells * g * m);
@@ -413,4 +414,42 @@ fn a_flag_reader_stops_when_the_watcher_trips_the_budget() {
         g.stop_reason(),
         Some(StopReason::OverBudget { .. })
     ));
+}
+
+/// Item A (`planning/sim_perf_2026-12-09/HANDOVER.md` 7.4): the bytes per
+/// grid cell by the functions of `budget::estimate`, for E = 4 and E = 9,
+/// G = 1, at display stride 1, 2 and 4. The grid is 4000 x 4000 with no
+/// moves and no trace, so the value is the per-cell cost of a large grid.
+/// The test writes the table to `CARGO_TARGET_TMPDIR/bytes_per_cell_a.txt`
+/// and checks each value against the formula:
+/// `(E + G + 2) x dexel + top + (G + 1) x mesh / k^2 + mesh`, with `k^2`
+/// exact because 4000 divides by 1, 2 and 4.
+#[test]
+fn the_bytes_per_cell_come_from_the_estimate_functions_a() {
+    const SIDE: u64 = 4_000;
+    assert_eq!(scrub_top_list_bytes(), size_of::<f32>() as u64);
+    let (d, m) = (dexel_cell_bytes(), mesh_cell_bytes());
+    let mut table = String::new();
+    for e in [4_u64, 9] {
+        let load = SimulationLoad {
+            simulated_toolpaths: e,
+            setup_groups: 1,
+            moves: 0,
+            trace_samples: 0,
+        };
+        for stride in [1_u32, 2, 4] {
+            let total = load.estimate_at_stride(SIDE, SIDE, stride).total();
+            let per_cell = total as f64 / (SIDE * SIDE) as f64;
+            let k2 = u64::from(stride * stride);
+            let cells = SIDE * SIDE;
+            let formula =
+                cells * ((e + 1 + 2) * d + scrub_top_list_bytes() + m) + (cells / k2) * (1 + 1) * m;
+            assert_eq!(total, formula, "E {e} stride {stride}");
+            table.push_str(&format!(
+                "E {e} G 1 stride {stride}: {per_cell} B per cell\n"
+            ));
+        }
+    }
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("bytes_per_cell_a.txt");
+    std::fs::write(&path, &table).unwrap_or_else(|e| panic!("{e}"));
 }

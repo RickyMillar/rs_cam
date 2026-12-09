@@ -183,12 +183,13 @@ fn run_mixed_project() -> SimulationResult {
     run_simulation(&request, &cancel).expect("mixed-setup simulation completes")
 }
 
-fn final_playback_stock(result: &SimulationResult) -> &TriDexelStock {
-    &result
+/// The scrub stock of the last checkpoint (`scrub_stock`, item A).
+fn final_playback_stock(result: &SimulationResult) -> TriDexelStock {
+    result
         .checkpoints
         .last()
         .expect("at least one checkpoint")
-        .stock
+        .scrub_stock(&stock_bbox())
 }
 
 /// World XY -> the zero-rooted stock-relative frame the playback stock
@@ -219,7 +220,7 @@ fn material_length(stock: &TriDexelStock, u: f64, v: f64) -> f32 {
 #[test]
 fn identity_group_cut_registers_in_playback_stock() {
     let result = run_mixed_project();
-    let stock = final_playback_stock(&result);
+    let stock = &final_playback_stock(&result);
 
     // Mid-span of the world groove: world (65, 60) -> stock-relative (35, 20).
     let (u, v) = stock_relative(65.0, 60.0);
@@ -249,7 +250,7 @@ fn identity_group_cut_registers_in_playback_stock() {
 #[test]
 fn identity_group_cut_does_not_appear_at_unshifted_world_coords() {
     let result = run_mixed_project();
-    let stock = final_playback_stock(&result);
+    let stock = &final_playback_stock(&result);
 
     // World (65, 60) read AS IF it were stock-relative — the pre-fix landing site.
     let (u, v) = (65.0, 60.0);
@@ -277,7 +278,7 @@ fn identity_group_cut_does_not_appear_at_unshifted_world_coords() {
 #[test]
 fn non_identity_group_cut_still_registers_in_playback_stock() {
     let result = run_mixed_project();
-    let stock = final_playback_stock(&result);
+    let stock = &final_playback_stock(&result);
 
     // Local (20, 22.5) under `FaceUp::Bottom` -> stock-relative (20, 57.5).
     let (u, v) = (20.0, STOCK_Y - 22.5);

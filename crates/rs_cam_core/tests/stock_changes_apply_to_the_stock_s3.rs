@@ -642,13 +642,14 @@ fn the_playback_stock_receives_the_fill_through_the_group_map() {
     // is a drawing in the model frame, so the setup frame holds it at the
     // mirrored row (`apply_to_drawing_polygons`), and the playback (global)
     // frame holds it at the drawing's own row, BELOW the global bottom.
-    let result = run(&request(vec![
+    let req = request(vec![
         top_group(vec![spot(1)], vec![]),
         bottom_group(
             vec![spot(2)],
             vec![extrude(1, StockChangeOp::Add, H, H + 2.0)],
         ),
-    ]));
+    ]);
+    let result = run(&req);
     let local = &result.prior_stocks[&ToolpathId::from_raw(2)];
     assert_eq!(
         ray_at(local, IN_X, D - IN_Y),
@@ -656,7 +657,13 @@ fn the_playback_stock_receives_the_fill_through_the_group_map() {
     );
     assert_eq!(ray_at(local, IN_X, IN_Y), vec![(0.0, 20.0, 0)]);
 
-    let global = &result.checkpoints.last().unwrap().stock;
+    // Item A: the playback stock is the scrub stock, the local stock mapped
+    // by the carry map.
+    let global = &result
+        .checkpoints
+        .last()
+        .unwrap()
+        .scrub_stock(&req.stock_bbox);
     assert_eq!(
         ray_at(global, IN_X, IN_Y),
         vec![(-2.0, 0.0, 1), (0.0, 20.0, 0)],

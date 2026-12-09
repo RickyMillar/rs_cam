@@ -1,26 +1,27 @@
 //! Item A of the simulation perf campaign
 //! (`planning/sim_perf_2026-12-09/HANDOVER.md` 7.4): the scrub stock of a
 //! checkpoint is its local stock, mapped to the zero-rooted global frame by
-//! `compute::stock_carry::map_stock_to_global`.
+//! `compute::stock_carry::map_stock_to_global`
+//! (`SimCheckpointMesh::scrub_stock`).
 //!
-//! STEP 1 (evidence, with the playback twin still in the tree): for every
-//! checkpoint of a Z-axis group, compare the twin `cp.stock` with the mapped
-//! local stock, ray by ray and segment by segment. The test writes the table
-//! to `CARGO_TARGET_TMPDIR/the_scrub_stock_a.txt`.
+//! STEP 1 (with the playback twin still in the tree, HEAD 1326a8d05) compared
+//! the twin with the mapped local stock, ray by ray. The map added at most
+//! one `f32` rounding, and one row on a flip over a fractional extent. On a
+//! sloped move the two stamp routes differ: 18 cells of the ramp by up to
+//! 1.103e-2 mm, and the playback route left `conservative_top` and
+//! `machined` unchanged on 515 cells (`A_REPORT.md`).
 //!
-//! The measured facts (HEAD 1326a8d05):
+//! STEP 3 (the twin is gone): the test pins the digest of every scrub stock
+//! to the digest of the mapped stock that step 1 recorded. The digests were
+//! taken again at HEAD a438167c5 with the twin in the tree, and they are
+//! equal to the step-1 table.
 //!
-//! - The map adds at most one `f32` rounding at a non-zero origin and on a
-//!   flip, and on a flip over a fractional extent each differing cell lies
-//!   within one row of the twin. No drill hole, stock change, slot or cut
-//!   is missing, and no segment count differs.
-//! - FINDING: on a sloped move the two stamp routes differ. At a zero
-//!   origin (no map) the twin (playback route) and the local stock (metric
-//!   route) differ in 18 cells by up to 1.103e-2 mm, and the playback route
-//!   does not lower `conservative_top` or set `machined` on 515 cells that
-//!   the metric route marks. Ruling OR4 does not cover this difference, so
-//!   item A stops here and the twin stays (`A_REPORT.md`). When the routes
-//!   agree, the `Route` rows go red: change them to `Equal` or `Rounding`.
+//! STEP 4: the viewer's forward replay after a scrub reset starts on a
+//! scrub stock with no replay record. A replay of the next toolpath on it,
+//! as `rs_cam_viz/src/app/simulation.rs` replays it, gives the next scrub
+//! stock: equal bits on every level, plunge and drill step (Top and
+//! Bottom), the known route difference on the sloped move, and the nearest
+//! node of the map on a flip over a fractional extent.
 
 #![expect(
     clippy::unwrap_used,
@@ -38,7 +39,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use rs_cam_core::compute::simulate::{
-    SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult, run_simulation,
+    SimCheckpointMesh, SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult,
+    group_drill_op_to_global, group_toolpath_to_global, run_simulation,
 };
 use rs_cam_core::compute::stock_carry::map_stock_to_global;
 use rs_cam_core::compute::stock_change::{
@@ -698,195 +700,129 @@ fn digest(stock: &TriDexelStock) -> u64 {
     ))
 }
 
-/// What step 1 measured for one checkpoint (HEAD 1326a8d05, the twin
-/// still in the tree). Each class is a measured fact; see the module doc.
-#[derive(Clone, Copy, Debug)]
-enum Measured {
-    /// The twin and the mapped stock are equal in every ray bit.
-    Equal,
-    /// Every difference is within [`rounding_bound`].
-    Rounding,
-    /// FINDING (route): the checkpoint after the sloped move of
-    /// [`ramp`] on an identity group at a zero origin. The map is the
-    /// identity here, so the difference is the stamp route alone: the
-    /// playback route of the twin and the metric route of the local stock
-    /// cut `cells` cells to different heights, by more than the rounding
-    /// bound and at most [`ROUTE_MAX_MM`].
-    Route { cells: usize },
-    /// The route difference of a ramp in an earlier checkpoint, carried,
-    /// plus rounding: more than the rounding bound, at most
-    /// [`ROUTE_MAX_MM`].
-    RouteCarried,
-    /// A flip over a stock extent that is not a whole number of cells: each
-    /// differing cell lies in the twin's rows `r - 1 ..= r + 1` (the
-    /// common check), with no further bound.
-    FractionalFlip,
-    /// A lateral checkpoint: the scrub stock is a clone of `mesh_stock`.
-    Lateral,
-}
-
-/// The largest route difference that step 1 measured: 1.103e-2 mm, on
-/// the cells of the [`ramp`] (rows 32 to 40). The ceiling is that value
-/// rounded up in its third digit.
-const ROUTE_MAX_MM: f64 = 0.0111;
-
-/// The ramp route difference: 18 cells (step 1).
-const RAMP_ROUTE_CELLS: usize = 18;
-
-fn measured(name: &str) -> Vec<Measured> {
-    use Measured::{Equal, FractionalFlip, Lateral, Rounding, Route, RouteCarried};
-    let ramp = Route {
-        cells: RAMP_ROUTE_CELLS,
-    };
+/// The digest of the scrub stock of every checkpoint, in checkpoint order.
+/// `None` marks a lateral checkpoint: its scrub stock is a clone of
+/// `mesh_stock`, which the test checks ray by ray.
+///
+/// Each value is the `digest_mapped` of the step-1 table
+/// (`map_stock_to_global(mesh_stock, ..)` with the twin in the tree). The
+/// run of the step-1 test at HEAD a438167c5 gave the same 29 values.
+fn pinned(name: &str) -> Vec<Option<u64>> {
+    let v = |d: &[u64]| d.iter().copied().map(Some).collect::<Vec<_>>();
     match name {
-        "top_zero_origin" => vec![Equal, ramp],
-        "top_odd_origin" => vec![Rounding, RouteCarried],
-        "pair_whole_cells" => vec![Equal, ramp, RouteCarried, RouteCarried],
-        "pair_fractional_extent" => vec![Equal, ramp, FractionalFlip, FractionalFlip],
-        "stock_changes_s3" => vec![Equal, Rounding, Rounding],
-        "drill_top_and_bottom" => vec![Equal, Equal, Rounding, Rounding],
-        "added_material" => vec![Equal, Equal, Equal, Equal],
-        "lateral_between_z_groups" => vec![Equal, Lateral, Lateral, Rounding, Rounding],
-        other => panic!("no measured row for {other}"),
+        "top_zero_origin" => v(&[0x95ed_558f_150c_a943, 0xb632_3d33_9490_485a]),
+        "top_odd_origin" => v(&[0x4130_8013_26f6_9a21, 0x1794_9cec_2fcf_2a93]),
+        "pair_whole_cells" => v(&[
+            0x95ed_558f_150c_a943,
+            0xb632_3d33_9490_485a,
+            0x6188_4737_4302_96fe,
+            0x6df8_8c47_db1e_d928,
+        ]),
+        "pair_fractional_extent" => v(&[
+            0xbf27_f57a_0a3d_a227,
+            0x514c_af5b_7446_fc7a,
+            0xe68d_a449_6ada_3438,
+            0xba23_ee13_1be5_ce84,
+        ]),
+        "stock_changes_s3" => v(&[
+            0x1183_c5bc_8158_8ffd,
+            0xcd75_f95c_3653_0976,
+            0x936d_40b4_261e_3d20,
+        ]),
+        "drill_top_and_bottom" => v(&[
+            0x53ac_3d53_4cbc_0beb,
+            0xa5fc_a7da_29ff_4939,
+            0x19f6_447b_ee61_3e31,
+            0xc45c_6bff_6f95_9dab,
+        ]),
+        "added_material" => v(&[
+            0x931f_de08_bf4b_ddf5,
+            0xedd6_6493_26e9_1185,
+            0x22ca_40ba_59e9_a49e,
+            0x298a_b9c3_34b6_c838,
+        ]),
+        "lateral_between_z_groups" => vec![
+            Some(0x95ed_558f_150c_a943),
+            None,
+            None,
+            Some(0x34a3_3970_fcf0_5339),
+            Some(0x26f1_59e3_55f9_fd5f),
+        ],
+        other => panic!("no pinned row for {other}"),
     }
 }
 
-/// STEP 1 of item A. The test writes the full table to
-/// `CARGO_TARGET_TMPDIR/the_scrub_stock_a.txt` and asserts the facts that
-/// step 1 measured. It stops item A: the `Route` rows are a difference
-/// that ruling OR4 does not cover (`planning/sim_perf_2026-12-09/A_REPORT.md`).
+/// STEP 3 of item A: every scrub stock has the digest that step 1 recorded
+/// for the mapped local stock. The test writes its table to
+/// `CARGO_TARGET_TMPDIR/the_scrub_stock_a.txt`.
 #[test]
 fn the_scrub_stock_is_the_mapped_local_stock() {
     let mut table = String::new();
     let mut failures: Vec<String> = Vec::new();
     for (name, req) in fixtures() {
         let result = run(&req);
-        let expect = measured(name);
+        let expect = pinned(name);
         assert_eq!(
             result.checkpoints.len(),
             expect.len(),
             "{name}: checkpoints"
         );
-        let grid = &result.checkpoints[0].mesh_stock.z_grid;
-        writeln!(
-            table,
-            "== {name}: {} checkpoints, first grid {} x {} = {} cells",
-            result.checkpoints.len(),
-            grid.rows,
-            grid.cols,
-            grid.cell_count()
-        )
-        .unwrap();
-        for ((i, cp), class) in result.checkpoints.iter().enumerate().zip(expect) {
-            let mut fail =
-                |what: String| failures.push(format!("{name} cp {i} ({class:?}): {what}"));
-            if cp.stock_local_to_global.is_some() {
-                let same = cp.stock.z_grid.rays_eq(&cp.mesh_stock.z_grid);
+        writeln!(table, "== {name}: {} checkpoints", result.checkpoints.len()).unwrap();
+        for ((i, cp), want) in result.checkpoints.iter().enumerate().zip(expect) {
+            let mut fail = |what: String| failures.push(format!("{name} cp {i}: {what}"));
+            let scrub = cp.scrub_stock(&req.stock_bbox);
+            let Some(want) = want else {
+                // A lateral checkpoint: the scrub stock is its local stock.
+                let same = cp.stock_local_to_global.is_some()
+                    && scrub.z_grid.rays_eq(&cp.mesh_stock.z_grid)
+                    && digest(&scrub) == digest(&cp.mesh_stock);
                 writeln!(
                     table,
                     "  cp {i} (group {}) lateral: scrub stock is a clone of mesh_stock: {same}",
                     cp.group_ordinal
                 )
                 .unwrap();
-                if !matches!(class, Measured::Lateral) || !same {
-                    fail(format!("lateral, clone {same}"));
+                if !same {
+                    fail("the lateral scrub stock is not a clone of mesh_stock".to_owned());
                 }
                 continue;
+            };
+            if cp.stock_local_to_global.is_some() {
+                fail("a Z-axis checkpoint names a local frame".to_owned());
             }
+            let got = digest(&scrub);
+            // The scrub stock is the mapped stock, bit for bit.
             let mapped = map_stock_to_global(&cp.mesh_stock, &cp.mesh_frame, &req.stock_bbox);
-            let d = compare(&cp.stock, &mapped);
-            let bound = rounding_bound(&cp.stock);
-            let materials_equal = cp.stock.materials == mapped.materials;
-            let flag_equal = cp.stock.z_grid.has_added_material == mapped.z_grid.has_added_material;
+            let d = compare(&mapped, &scrub);
             writeln!(
                 table,
-                "  cp {i} (group {}): max_abs_mm {:.3e} (rounding bound {:.3e}), cells_differ {}, count_differ {}, slot_differ {}, rows {:?}, outside_row_envelope {}, top: cells {} max {:.3e} lower {} higher {} below_ray {}, machined_differ {}, materials_equal {}, added_flag_equal {}, digest_mapped {:#018x}",
-                cp.group_ordinal,
-                d.max_abs_mm,
-                bound,
-                d.cells_differ,
-                d.count_differ,
-                d.slot_differ,
-                d.rows,
-                d.outside_row_envelope,
-                d.top_cells,
-                d.top_max_abs_mm,
-                d.top_lower,
-                d.top_higher,
-                d.top_below_ray,
-                d.machined_differ,
-                materials_equal,
-                flag_equal,
-                digest(&mapped),
+                "  cp {i} (group {}): digest {got:#018x} (pinned {want:#018x}), against the map: cells_differ {} top_cells {} machined_differ {}, bound below ray {}",
+                cp.group_ordinal, d.cells_differ, d.top_cells, d.machined_differ, d.top_below_ray
             )
             .unwrap();
-            for s in d.samples.iter().chain(&d.top_samples) {
-                writeln!(table, "{s}").unwrap();
+            if got != want {
+                fail(format!("digest {got:#018x}, pinned {want:#018x}"));
             }
-            // The route alone, on a frame with no map: the twin against the raw
-            // local stock (a zero origin identity group only).
-            if cp.mesh_frame.is_none() && req.stock_bbox.min == P3::origin() {
-                let raw = compare(&cp.stock, &cp.mesh_stock);
-                writeln!(
-                    table,
-                    "    route only (twin vs raw mesh_stock): max_abs_mm {:.3e}, cells_differ {}, count_differ {}, top cells {} (lower {} higher {}), machined_differ {}",
-                    raw.max_abs_mm, raw.cells_differ, raw.count_differ, raw.top_cells, raw.top_lower, raw.top_higher, raw.machined_differ
-                )
-                .unwrap();
-                // The map at a zero origin on an identity group is the
-                // identity: the mapped stock is `mesh_stock`, ray for ray.
-                let identity = compare(&mapped, &cp.mesh_stock);
-                if identity.cells_differ != 0 {
-                    fail(format!(
-                        "the identity map changed {} rays",
-                        identity.cells_differ
-                    ));
-                }
+            if d.cells_differ != 0 || d.top_cells != 0 || d.machined_differ != 0 {
+                fail("the scrub stock is not the mapped stock".to_owned());
             }
-
-            // The common facts of every Z-axis checkpoint: no drill hole, no
-            // stock change and no cut is missing (the segment count and the
-            // slot agree everywhere), the slot table travels, and the mapped
-            // `conservative_top` is never below its own ray top. The carry
-            // sets the bound again (from the 3 x 3 neighbourhood after a
-            // flip), so the bound itself differs from the twin; `machined`
-            // differs too (a flip clears it). Neither is asserted equal.
-            if d.count_differ != 0 || d.slot_differ != 0 {
-                fail(format!(
-                    "count_differ {} slot_differ {}",
-                    d.count_differ, d.slot_differ
-                ));
-            }
-            if !materials_equal || !flag_equal {
-                fail("the slot table or the added flag differs".to_owned());
-            }
+            // The air skip of the forward replay needs the bound at or above
+            // the ray top in every cell (`dexel_stock/tile_mip.rs`).
             if d.top_below_ray != 0 {
                 fail(format!(
                     "{} cells have a bound below their ray top",
                     d.top_below_ray
                 ));
             }
-            if d.outside_row_envelope != 0 {
-                fail(format!(
-                    "{} cells outside the one-row envelope",
-                    d.outside_row_envelope
-                ));
-            }
-            let ok = match class {
-                Measured::Equal => d.cells_differ == 0,
-                Measured::Rounding => d.max_abs_mm <= bound,
-                Measured::Route { cells } => {
-                    d.cells_differ == cells && d.max_abs_mm > bound && d.max_abs_mm <= ROUTE_MAX_MM
+            // At a zero origin on an identity group the map is the identity.
+            if cp.mesh_frame.is_none() && req.stock_bbox.min == P3::origin() {
+                let identity = compare(&cp.mesh_stock, &scrub);
+                if identity.cells_differ != 0 || identity.top_cells != 0 {
+                    fail(format!(
+                        "the identity map changed {} rays and {} bounds",
+                        identity.cells_differ, identity.top_cells
+                    ));
                 }
-                Measured::RouteCarried => d.max_abs_mm > bound && d.max_abs_mm <= ROUTE_MAX_MM,
-                Measured::FractionalFlip => true,
-                Measured::Lateral => false,
-            };
-            if !ok {
-                fail(format!(
-                    "cells_differ {} max_abs_mm {:e}",
-                    d.cells_differ, d.max_abs_mm
-                ));
             }
         }
     }
@@ -899,11 +835,278 @@ fn the_scrub_stock_is_the_mapped_local_stock() {
     );
 }
 
+// ── Step 4: the forward replay after a scrub reset ──────────────────────
+
+/// What a forward replay of one toolpath from a scrub stock gives, against
+/// the next scrub stock.
+#[derive(Clone, Copy, Debug)]
+enum Replay {
+    /// Equal in every ray bit, every `conservative_top` bit and every
+    /// `machined` flag. Every level, plunge or drill step of the fixtures,
+    /// in a Top group and in a flipped Bottom group at a whole number of
+    /// cells (measured).
+    Equal,
+    /// The sloped move of [`ramp`]: the replay takes the playback route,
+    /// the checkpoint the metric route (step 1). The rays differ in
+    /// `cells` cells, by more than the rounding bound and at most
+    /// [`ROUTE_MAX_MM`]. The playback route also leaves `conservative_top`
+    /// higher and `machined` false on the ramp cells; the test does not
+    /// assert those.
+    Route { cells: usize },
+    /// The sloped move at a non-zero origin: the route difference plus the
+    /// rounding of the shift, at most [`ROUTE_MAX_MM`].
+    RouteShifted,
+    /// A flip over a stock extent that is not a whole number of cells: the
+    /// map takes the nearest node, the replay stamps the exact geometry.
+    /// Each differing cell lies within one row of the next scrub stock.
+    FractionalFlip,
+}
+
+/// The largest route difference that step 1 measured: 1.103e-2 mm, on
+/// the cells of the [`ramp`] (rows 32 to 40). The ceiling is that value
+/// rounded up in its third digit.
+const ROUTE_MAX_MM: f64 = 0.0111;
+
+/// The ramp route difference: 18 cells (step 1).
+const RAMP_ROUTE_CELLS: usize = 18;
+
+/// The class of each replay step of a fixture, in the order of
+/// [`replay_steps`].
+fn replay_expect(name: &str) -> Vec<Replay> {
+    use Replay::{Equal, FractionalFlip, Route, RouteShifted};
+    let ramp = Route {
+        cells: RAMP_ROUTE_CELLS,
+    };
+    match name {
+        "top_zero_origin" => vec![ramp],
+        "top_odd_origin" => vec![RouteShifted],
+        "pair_whole_cells" => vec![ramp, Equal],
+        "pair_fractional_extent" => vec![ramp, FractionalFlip],
+        "stock_changes_s3" => vec![Equal],
+        "drill_top_and_bottom" => vec![Equal, Equal],
+        "added_material" => vec![Equal, Equal],
+        "lateral_between_z_groups" => vec![Equal],
+        other => panic!("no replay row for {other}"),
+    }
+}
+
+/// Each pair of consecutive checkpoints of one Z-axis group: the index of
+/// the first checkpoint, and the group and the entry of the second.
+fn replay_steps(req: &SimulationRequest) -> Vec<(usize, usize, usize)> {
+    let mut steps = Vec::new();
+    let mut cp = 0;
+    for (g, group) in req.groups.iter().enumerate() {
+        let lateral = rs_cam_core::compute::stock_carry::group_is_lateral(group);
+        for k in 0..group.toolpaths.len() {
+            if k > 0 && !lateral {
+                steps.push((cp - 1, g, k));
+            }
+            cp += 1;
+        }
+    }
+    steps
+}
+
+/// The forward replay of the viewer (`rs_cam_viz/src/app/simulation.rs`,
+/// the stamp loop) for one whole toolpath of a Z-axis group: the playback
+/// entry of `rs_cam_viz/src/compute/worker/execute/mod.rs`
+/// (`build_playback_data`), frame-mapped by the same core helpers, then
+/// `apply_drill_op` for a drill or `simulate_toolpath_range(.., 0, n)`.
+fn replay_one(stock: &mut TriDexelStock, req: &SimulationRequest, g: usize, k: usize) {
+    let group = &req.groups[g];
+    let entry = &group.toolpaths[k];
+    let direction = group
+        .local_to_global
+        .as_ref()
+        .map_or(StockCutDirection::FromTop, |info| info.cut_direction());
+    if let Some(drill_op) = entry.drill_op.as_ref() {
+        let global = group_drill_op_to_global(drill_op, &group.local_to_global, req.stock_bbox.min);
+        stock.apply_drill_op(&global, direction);
+    } else {
+        let toolpath = group_toolpath_to_global(
+            &entry.annotated.toolpath,
+            &group.local_to_global,
+            req.stock_bbox.min,
+        );
+        let n = toolpath.moves.len();
+        stock.simulate_toolpath_range(&toolpath, entry.tool.as_ref(), direction, 0, n);
+    }
+}
+
+/// STEP 4 of item A. The viewer resets to a checkpoint and replays forward.
+/// The reset stock is a scrub stock: a new grid with no replay record
+/// (`toolpath_cells`, `toolpath_pools`). The replay of the next toolpath
+/// starts its record at move 0 (`replay_moves` calls `begin_toolpath` when
+/// the first move is at most 1 or the record length is not the cell count).
+/// The test replays one toolpath from each scrub stock and compares the
+/// result with the next scrub stock. It writes its table to
+/// `CARGO_TARGET_TMPDIR/the_scrub_stock_a_replay.txt`.
+#[test]
+fn a_forward_scrub_from_a_scrub_stock_meets_the_next_checkpoint() {
+    let mut table = String::new();
+    let mut failures: Vec<String> = Vec::new();
+    let mut equal_steps = 0;
+    for (name, req) in fixtures() {
+        let result = run(&req);
+        let steps = replay_steps(&req);
+        let expect = replay_expect(name);
+        assert_eq!(steps.len(), expect.len(), "{name}: replay steps");
+        writeln!(table, "== {name}").unwrap();
+        for ((from, g, k), class) in steps.into_iter().zip(expect) {
+            let mut fail = |what: String| {
+                failures.push(format!(
+                    "{name} cp {from} -> {} ({class:?}): {what}",
+                    from + 1
+                ));
+            };
+            let (a, b): (&SimCheckpointMesh, &SimCheckpointMesh) =
+                (&result.checkpoints[from], &result.checkpoints[from + 1]);
+            assert_eq!(a.group_ordinal, g, "{name}: the step stays in its group");
+            assert_eq!(b.group_ordinal, g, "{name}: the step stays in its group");
+            let mut replayed = a.scrub_stock(&req.stock_bbox);
+            replay_one(&mut replayed, &req, g, k);
+            let next = b.scrub_stock(&req.stock_bbox);
+            let d = compare(&next, &replayed);
+            // The envelope check reads its second stock against the
+            // neighbours in its first. Step 1 put the playback route first
+            // (`compare(&playback, &metric)`); the route classes check the
+            // envelope in that order, where HEAD measured 0.
+            let playback_first = compare(&replayed, &next).outside_row_envelope;
+            let bound = rounding_bound(&next);
+            writeln!(
+                table,
+                "  cp {from} -> {}: max_abs_mm {:.3e} (rounding bound {bound:.3e}), cells_differ {}, count_differ {}, slot_differ {}, outside_row_envelope {} (playback first {playback_first}), top: cells {} max {:.3e} lower {} higher {}, machined_differ {}",
+                from + 1,
+                d.max_abs_mm,
+                d.cells_differ,
+                d.count_differ,
+                d.slot_differ,
+                d.outside_row_envelope,
+                d.top_cells,
+                d.top_max_abs_mm,
+                d.top_lower,
+                d.top_higher,
+                d.machined_differ
+            )
+            .unwrap();
+            for s in d.samples.iter().chain(&d.top_samples) {
+                writeln!(table, "{s}").unwrap();
+            }
+            if d.count_differ != 0 || d.slot_differ != 0 {
+                fail(format!(
+                    "count_differ {} slot_differ {}",
+                    d.count_differ, d.slot_differ
+                ));
+            }
+            let ok = match class {
+                Replay::Equal => {
+                    equal_steps += 1;
+                    d.cells_differ == 0 && d.top_cells == 0 && d.machined_differ == 0
+                }
+                Replay::Route { cells } => {
+                    d.cells_differ == cells
+                        && d.max_abs_mm > bound
+                        && d.max_abs_mm <= ROUTE_MAX_MM
+                        && playback_first == 0
+                }
+                Replay::RouteShifted => {
+                    d.max_abs_mm > bound && d.max_abs_mm <= ROUTE_MAX_MM && playback_first == 0
+                }
+                Replay::FractionalFlip => d.outside_row_envelope == 0,
+            };
+            if !ok {
+                fail(format!(
+                    "cells_differ {} max_abs_mm {:e} top_cells {} playback_first {playback_first}",
+                    d.cells_differ, d.max_abs_mm, d.top_cells
+                ));
+            }
+        }
+    }
+    let path =
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("the_scrub_stock_a_replay.txt");
+    std::fs::write(&path, &table).unwrap();
+    assert_eq!(equal_steps, 7, "the flat steps ran");
+    assert!(
+        failures.is_empty(),
+        "{failures:#?}\n(table: {})",
+        path.display()
+    );
+}
+
+/// The cost of one scrub reset after item A: `scrub_stock` maps a whole
+/// grid. The instrument times it on a grid of about 16 M cells, for an
+/// identity checkpoint (no flip) and a Bottom checkpoint (a flip, which also
+/// sets each bound from the 3 x 3 neighbourhood), against a plain `clone`
+/// (the reset of today). It writes the times to
+/// `CARGO_TARGET_TMPDIR/scrub_map_cost_a.txt`.
+#[test]
+#[ignore = "instrument: the time of one scrub map on a grid of 16 M cells (two grids, about 0.5 GB)"]
+fn the_time_of_one_scrub_map_on_a_large_grid() {
+    use std::time::Instant;
+    // 399.8 mm at 0.1 mm gives 3999 nodes on each axis: under the ceiling.
+    const SIDE: f64 = 399.8;
+    const FINE: f64 = 0.1;
+    let bbox = BoundingBox3 {
+        min: P3::origin(),
+        max: P3::new(SIDE, SIDE, H),
+    };
+    let bottom = SetupTransformInfo {
+        face_up: FaceUp::Bottom,
+        z_rotation: ZRotation::Deg0,
+        stock_x: SIDE,
+        stock_y: SIDE,
+        stock_z: H,
+        stock_origin_x: 0.0,
+        stock_origin_y: 0.0,
+        stock_origin_z: 0.0,
+    };
+    let mut lines = String::new();
+    for (label, frame) in [("identity", None), ("bottom", Some(bottom))] {
+        let local_bbox = frame
+            .as_ref()
+            .map_or(bbox, SetupTransformInfo::effective_stock_bbox);
+        let local = TriDexelStock::from_bounds(&local_bbox, FINE);
+        let cells = local.z_grid.cell_count();
+        assert!(cells > 15_000_000, "{label}: {cells} cells");
+        let cp = SimCheckpointMesh {
+            boundary_index: 0,
+            group_ordinal: 0,
+            mesh_stock: Arc::new(local),
+            mesh_drill_ops: Vec::new(),
+            mesh_frame: frame,
+            mesh_stock_min: bbox.min,
+            stock_local_to_global: None,
+            display_stride: 1,
+        };
+        let t = Instant::now();
+        let copy = (*cp.mesh_stock).clone();
+        let clone_s = t.elapsed().as_secs_f64();
+        drop(copy);
+        let t = Instant::now();
+        let scrub = cp.scrub_stock(&bbox);
+        let map_s = t.elapsed().as_secs_f64();
+        assert_eq!(
+            scrub.z_grid.cell_count(),
+            cells,
+            "{label}: the map keeps the grid"
+        );
+        writeln!(
+            lines,
+            "{label}: {} x {} = {cells} cells, clone {clone_s:.3} s, scrub_stock {map_s:.3} s",
+            scrub.z_grid.rows, scrub.z_grid.cols
+        )
+        .unwrap();
+    }
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("scrub_map_cost_a.txt");
+    std::fs::write(&path, &lines).unwrap();
+}
+
 /// The route probe on a bare stock, outside `run_simulation`: the same
 /// [`ramp`] on two fresh stocks, one through the playback route
-/// (`simulate_toolpath`, the route of the twin) and one through the metric
-/// route (`simulate_toolpath_with_metrics_with_cancel`, the route of the
-/// local stock), as the `Route` harness of
+/// (`simulate_toolpath`, the route of the removed twin and of the viewer's
+/// forward replay) and one through the metric route
+/// (`simulate_toolpath_with_metrics_with_cancel`, the route of the local
+/// stock), as the `Route` harness of
 /// `a_sloped_move_cuts_to_its_swept_envelope_g_sweptslope.rs` calls them.
 /// The probe pins where the route difference of the `Route` rows lives: in
 /// the two `dexel_stock` routes, not in what `compute/simulate.rs` passes.

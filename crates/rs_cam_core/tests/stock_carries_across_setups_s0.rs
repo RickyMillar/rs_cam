@@ -751,17 +751,17 @@ fn the_carried_start_stock_maps_back_onto_the_final_stock_of_setup_one() {
         "the carry is a lossless map when the extent is a whole number of cells"
     );
 
-    // Before S0 the scrub resumed setup 2 from the playback stock of setup
-    // 1's last checkpoint (`SimCheckpointMesh::stock`). The playback route
-    // stamps that stock, and it differs from the metric route in some edge
-    // columns (a pre-existing difference, not an S0 one). The carry adds no
-    // difference of its own: the carried stock differs from the playback
-    // stock exactly where setup 1's own local stock does.
-    let playback = lengths(&result.checkpoints[0].stock);
+    // Item A: the scrub stock of setup 1's last checkpoint is its local
+    // stock, mapped (`SimCheckpointMesh::scrub_stock`). At a zero origin
+    // that map is the identity, so the scrub stock, setup 1's local stock
+    // and the carried start stock of setup 2 have the same material length
+    // in every column, bit for bit.
+    let scrub = lengths(&result.checkpoints[0].scrub_stock(&zero_bbox(W, D, H)));
     let local = lengths(setup_one_final);
     let carried = lengths(&carried_global);
-    assert_eq!(playback.len(), carried.len());
-    for ((p, l), c) in playback.iter().zip(&local).zip(&carried) {
-        assert_eq!((p - l).to_bits(), (p - c).to_bits());
+    assert_eq!(scrub.len(), carried.len());
+    for ((p, l), c) in scrub.iter().zip(&local).zip(&carried) {
+        assert_eq!(p.to_bits(), l.to_bits());
+        assert_eq!(p.to_bits(), c.to_bits());
     }
 }

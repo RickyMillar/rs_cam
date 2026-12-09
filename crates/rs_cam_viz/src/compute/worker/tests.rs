@@ -1748,9 +1748,9 @@ fn multi_setup_top_bottom_simulation() {
     // Should have playback data for both toolpaths
     assert_eq!(result.playback_data.len(), 2);
 
-    // Checkpoints store GLOBAL-frame stocks (for playback).
+    // The scrub stock of a checkpoint is in the GLOBAL frame (for playback).
     // checkpoint[0] = after top-setup: global stock with top cut at Z=15
-    let after_top = &result.core.checkpoints[0].stock;
+    let after_top = &result.core.checkpoints[0].scrub_stock(&stock_bbox);
     let (r, c) = after_top.z_grid.world_to_cell(25.0, 25.0).unwrap();
     let ray = after_top.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1, "after top cut: one segment");
@@ -1764,7 +1764,7 @@ fn multi_setup_top_bottom_simulation() {
     // checkpoint[1] = after both setups: global stock with top + bottom cuts
     // Top cut at Z=15 (from top), bottom cut at Z=5 (from bottom).
     // Remaining material: Z=5 to Z=15.
-    let after_both = &result.core.checkpoints[1].stock;
+    let after_both = &result.core.checkpoints[1].scrub_stock(&stock_bbox);
     let (r, c) = after_both.z_grid.world_to_cell(25.0, 25.0).unwrap();
     let ray = after_both.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1, "after both cuts: one segment");
@@ -1896,11 +1896,11 @@ fn multi_setup_backward_scrub_uses_checkpoints() {
         panic!("expected simulation result");
     };
 
-    // Checkpoints store GLOBAL-frame stocks for playback.
+    // The scrub stock of a checkpoint is in the GLOBAL frame (for playback).
     assert_eq!(result.core.checkpoints.len(), 2);
 
     // Checkpoint 0: global stock after top-setup cut at Z=7
-    let cp0 = &result.core.checkpoints[0].stock;
+    let cp0 = &result.core.checkpoints[0].scrub_stock(&stock_bbox);
     let (r, c) = cp0.z_grid.world_to_cell(15.0, 15.0).unwrap();
     let ray = cp0.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1);
@@ -1912,7 +1912,7 @@ fn multi_setup_backward_scrub_uses_checkpoints() {
     );
 
     // Checkpoint 1: global stock after both cuts (top at Z=7, bottom at Z=3)
-    let cp1 = &result.core.checkpoints[1].stock;
+    let cp1 = &result.core.checkpoints[1].scrub_stock(&stock_bbox);
     let (r, c) = cp1.z_grid.world_to_cell(15.0, 15.0).unwrap();
     let ray = cp1.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1);
@@ -2377,7 +2377,8 @@ fn a_lateral_setup_replays_in_its_own_frame_and_its_checkpoint_carries_the_cut()
          the only object that carries the cut"
     );
     // The cut must be IN it: rays under the groove have lost material.
-    let grid = &cp.stock.z_grid;
+    let scrub = cp.scrub_stock(&stock_bbox);
+    let grid = &scrub.z_grid;
     let (row, col) = grid
         .world_to_cell(10.0, 4.0)
         .expect("groove midpoint is inside the local grid");

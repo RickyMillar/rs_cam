@@ -183,7 +183,8 @@
 //!   calls it when the fixpoint ladder settles).
 //!
 //! The residual copies are the prefix's `cut_samples` (the dominant one), the
-//! group and global dexel grids, and the composite mesh. See
+//! group dexel grid, and the composite mesh (item A removed the global
+//! playback grid). See
 //! `DELTA_sim_w3.md` for measured figures.
 //!
 //! # The instrument
@@ -979,7 +980,6 @@ pub(crate) struct PrefixState {
     pub(crate) drill_samples_all: Vec<crate::ops::drill_metrics::DrillSample>,
     pub(crate) drill_summaries_all: Vec<crate::ops::drill_metrics::DrillToolpathSummary>,
     pub(crate) composite_mesh: StockMesh,
-    pub(crate) global_stock: TriDexelStock,
     pub(crate) column_deviations: Option<Vec<ColumnDeviation>>,
     pub(crate) rapid_collisions: Vec<RapidCollision>,
     pub(crate) rapid_collision_move_indices: Vec<usize>,
@@ -993,7 +993,6 @@ pub(crate) struct PrefixState {
     /// Restricted to the ids of the entries actually replayed — phantom
     /// entries are re-derived from the live request, never restored.
     pub(crate) prior_stocks: HashMap<ToolpathId, Arc<TriDexelStock>>,
-    pub(crate) global_drill_ops: Vec<DrillOp>,
     /// State of the group the resume point sits inside. `None` only on the
     /// cold-start value, where the group loop allocates its own.
     pub(crate) group_stock: Option<TriDexelStock>,
@@ -1044,7 +1043,6 @@ impl PrefixState {
                 * std::mem::size_of::<crate::ops::drill_metrics::DrillSample>()
             + self.composite_mesh.vertices.len() * 4
             + self.composite_mesh.indices.len() * 4
-            + grid(&self.global_stock)
             // S0: the carry shares its `Arc` with a checkpoint, except when
             // its group carved no entry in the run (a phantom-only group).
             + self
@@ -1383,7 +1381,6 @@ mod tests {
             drill_samples_all: Vec::new(),
             drill_summaries_all: Vec::new(),
             composite_mesh: StockMesh::empty(),
-            global_stock: stock.clone(),
             column_deviations: None,
             rapid_collisions: Vec::new(),
             rapid_collision_move_indices: Vec::new(),
@@ -1391,7 +1388,6 @@ mod tests {
             flute_overreach: Vec::new(),
             body_contacts: Vec::new(),
             prior_stocks: HashMap::new(),
-            global_drill_ops: Vec::new(),
             group_stock: Some(stock.clone()),
             group_drill_ops: Vec::new(),
             carry: None,
@@ -1404,12 +1400,11 @@ mod tests {
         with_cp.checkpoints = vec![Arc::new(SimCheckpointMesh {
             boundary_index: 0,
             group_ordinal: 0,
-            mesh_stock: Arc::new(stock.clone()),
+            mesh_stock: Arc::new(stock),
             mesh_drill_ops: Vec::new(),
             mesh_frame: None,
             mesh_stock_min: bbox.min,
             display_stride: 1,
-            stock,
             stock_local_to_global: None,
         })];
         // One pointer, not one grid.

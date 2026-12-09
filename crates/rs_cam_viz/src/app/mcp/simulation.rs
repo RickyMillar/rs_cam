@@ -283,7 +283,7 @@ impl RsCamApp {
                 .filter(|_| !local_framed_stock)
             {
                 rs_cam_core::export::fingerprint::render_stock_composite_in_frame_with_palette(
-                    cp.stock(),
+                    &cp.scrub_stock(&stock_bbox),
                     &world_frame,
                     &palette,
                     w,

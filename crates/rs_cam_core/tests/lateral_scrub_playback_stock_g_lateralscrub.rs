@@ -253,9 +253,9 @@ fn local_route_removed(result: &SimulationResult) -> f64 {
 }
 
 /// The playback route's reading of the same removal: the stock the live-scrub
-/// viewport resets to and replays forward from.
+/// viewport resets to and replays forward from (`scrub_stock`, item A).
 fn playback_route_removed(result: &SimulationResult) -> f64 {
-    removed_mm3(&result.checkpoints[0].stock)
+    removed_mm3(&result.checkpoints[0].scrub_stock(&stock_bbox()))
 }
 
 /// The fixture must actually cut, or every comparison below is vacuous.

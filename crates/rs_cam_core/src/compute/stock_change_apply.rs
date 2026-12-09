@@ -15,26 +15,24 @@
 //! 3. The edits go to the group stock: `Add` unions them as the change's
 //!    material (a slot from `MaterialSlotTable::slot_for`), `Remove`
 //!    subtracts them from every material.
-//! 4. The same edits go to the playback stock (`global_stock`), through the
-//!    group-to-global point map that the cuts use
-//!    ([`super::simulate::group_point_to_global`]). A lateral group skips this
-//!    step, as its cuts do (G-LATERALSCRUB).
+//!
+//! The scrub stock of a checkpoint comes from the group stock
+//! (`SimCheckpointMesh::scrub_stock`, item A), so it holds the changes too.
 //!
 //! The result records the volume that each change added and removed
 //! ([`StockChangeVolume`]), measured on the group stock.
 
 use serde::{Deserialize, Serialize};
 
-use crate::compute::simulate::{SimGroupEntry, SimulationError, group_point_to_global};
+use crate::compute::simulate::{SimGroupEntry, SimulationError};
 use crate::compute::stock_change::{
     ResolvedStockChange, StockChangeOp, StockChangeSource, StockGeometry, is_closed_outline,
 };
 use crate::dexel_stock::TriDexelStock;
 use crate::dexel_stock::stock_edit::{
-    ColumnEdit, ColumnEditOp, ColumnIntervals, MESH_ODD_CELL_SHARE_LIMIT, apply_column_edits,
-    mesh_cast_edits, outline_extrude_edits, outline_fill_edits,
+    ColumnEdit, ColumnEditOp, MESH_ODD_CELL_SHARE_LIMIT, apply_column_edits, mesh_cast_edits,
+    outline_extrude_edits, outline_fill_edits,
 };
-use crate::geo::P3;
 use crate::ids::StockChangeId;
 use crate::polygon::Polygon2;
 use crate::stock::material_slot::MaterialSlot;
@@ -219,64 +217,9 @@ fn change_edits(
     }
 }
 
-/// Map the column edits of a group stock to the playback stock.
+/// Apply the group's stock changes, in order, to the group stock.
 ///
-/// Each interval end goes through [`group_point_to_global`] at its column
-/// node: the map the cuts take. A Bottom setup reverses Z, so the two ends
-/// are sorted again. Edits whose node maps off the playback grid are dropped.
-fn edits_to_global(
-    edits: &[ColumnEdit],
-    stock: &TriDexelStock,
-    group: &SimGroupEntry,
-    global: &TriDexelStock,
-    stock_min: P3,
-) -> Vec<ColumnEdit> {
-    let local = &stock.z_grid;
-    let target = &global.z_grid;
-    let mut mapped = Vec::with_capacity(edits.len());
-    for edit in edits {
-        let (row, col) = (edit.idx / local.cols, edit.idx % local.cols);
-        let (u, v) = local.cell_to_world(row, col);
-        let mut cell = None;
-        let mut intervals = ColumnIntervals::new();
-        for &(a, b) in &edit.intervals {
-            let pa = group_point_to_global(
-                P3::new(u, v, f64::from(a)),
-                &group.local_to_global,
-                stock_min,
-            );
-            let pb = group_point_to_global(
-                P3::new(u, v, f64::from(b)),
-                &group.local_to_global,
-                stock_min,
-            );
-            if cell.is_none() {
-                cell = target.world_to_cell(pa.x, pa.y);
-            }
-            let (lo, hi) = if pa.z <= pb.z {
-                (pa.z, pb.z)
-            } else {
-                (pb.z, pa.z)
-            };
-            intervals.push((lo as f32, hi as f32));
-        }
-        if let Some((r, c)) = cell {
-            intervals.sort_by(|x, y| x.0.total_cmp(&y.0));
-            mapped.push(ColumnEdit {
-                idx: r * target.cols + c,
-                intervals,
-            });
-        }
-    }
-    mapped
-}
-
-/// Apply the group's stock changes, in order, to the group stock and, when
-/// `global` is `Some`, to the playback stock.
-///
-/// `stock_min` is `SimulationRequest::stock_bbox.min`, which the identity
-/// arm of the group-to-global map reads. A group with no stock change
-/// touches neither stock.
+/// A group with no stock change does not touch the stock.
 ///
 /// # Errors
 /// [`SimulationError::StockChangeRefused`] for the first change that cannot
@@ -286,9 +229,7 @@ fn edits_to_global(
 /// full material slot table.
 pub(crate) fn apply_group_stock_changes(
     stock: &mut TriDexelStock,
-    mut global: Option<&mut TriDexelStock>,
     group: &SimGroupEntry,
-    stock_min: P3,
 ) -> Result<Vec<StockChangeVolume>, SimulationError> {
     let mut volumes = Vec::with_capacity(group.stock_changes.len());
     for resolved in &group.stock_changes {
@@ -304,19 +245,6 @@ pub(crate) fn apply_group_stock_changes(
             StockChangeOp::Remove => (ColumnEditOp::Subtract, None),
         };
         let delta = apply_column_edits(&mut stock.z_grid, &edits, op);
-        if let Some(global) = global.as_deref_mut() {
-            let global_op = match resolved.change.op {
-                StockChangeOp::Add => ColumnEditOp::Union(
-                    global
-                        .materials
-                        .slot_for(&resolved.change.material)
-                        .map_err(|full| refuse(resolved, full.to_string()))?,
-                ),
-                StockChangeOp::Remove => ColumnEditOp::Subtract,
-            };
-            let mapped = edits_to_global(&edits, stock, group, global, stock_min);
-            apply_column_edits(&mut global.z_grid, &mapped, global_op);
-        }
         volumes.push(StockChangeVolume {
             setup_id: resolved.setup_id,
             change_id: resolved.change.id,
