@@ -9,7 +9,6 @@
 //! cases that aim at the skip assert that it fired.
 
 use super::*;
-use crate::dexel_stock::band::BAND_ROWS;
 use crate::dexel_stock::stamping::{
     PlaybackPartial, SurfaceSkip, SurfaceSkipFloor, segment_cell_coverage, stamp_segment_on_band,
     surface_skip_probe,
@@ -269,8 +268,8 @@ fn on_off(
     let mut on = grid.clone();
     let mut off = grid.clone();
     if record {
-        on.begin_toolpath(true, BAND_ROWS);
-        off.begin_toolpath(true, BAND_ROWS);
+        on.begin_toolpath(true);
+        off.begin_toolpath(true);
     }
     let mut fired = 0;
     for (k, st) in script.iter().enumerate() {

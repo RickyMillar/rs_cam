@@ -772,7 +772,7 @@ pub struct DexelGrid {
     /// does not copy it (8 bytes per cell, only while a replay needs it).
     pub toolpath_cells: Vec<ToolpathCell>,
     /// The sub-sample levels of the partly cut cells of the replay, one pool
-    /// per row band of `band_rows` rows (64 bytes for each cell at the edge
+    /// per row band of [`BAND_ROWS`] rows (64 bytes for each cell at the edge
     /// of the cut; [`LevelPool`] reuses a released slot).
     pub toolpath_pools: Vec<LevelPool>,
 }
@@ -906,12 +906,13 @@ impl DexelGrid {
 
     /// G-SIMSCAN F4: start the record of a toolpath replay
     /// ([`ToolpathCell::start`] for every ray, and one empty level pool for
-    /// each row band of `band_rows` rows).
+    /// each row band of [`BAND_ROWS`] rows: the ONE row partition, which the
+    /// overflow pools of the rays use too).
     #[expect(
         clippy::indexing_slicing,
         reason = "each band of the grid has its pool"
     )]
-    pub fn begin_toolpath(&mut self, from_high: bool, band_rows: usize) {
+    pub fn begin_toolpath(&mut self, from_high: bool) {
         self.toolpath_cells.clear();
         let (cols, rays, overflow) = (self.cols, &self.rays, &self.overflow);
         self.toolpath_cells
@@ -919,7 +920,7 @@ impl DexelGrid {
                 let ray = view(cell, || &overflow[band_of(idx, cols)]);
                 ToolpathCell::start(ray, from_high)
             }));
-        let bands = self.rows.div_ceil(band_rows.max(1));
+        let bands = self.rows.div_ceil(BAND_ROWS);
         self.toolpath_pools = (0..bands).map(|_| LevelPool::default()).collect();
     }
 

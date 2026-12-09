@@ -164,7 +164,7 @@ impl TriDexelStock {
         {
             let grid = self.ensure_grid(direction);
             if first_move <= 1 || grid.toolpath_cells.len() != grid.cell_count() {
-                grid.begin_toolpath(direction.cuts_from_high_side(), super::band::BAND_ROWS);
+                grid.begin_toolpath(direction.cuts_from_high_side());
             }
         }
         // S2 — same air-skip as the metric path. This is the playback stamp
@@ -547,7 +547,7 @@ impl TriDexelStock {
         // of the toolpath cuts toward its surface from this height, so a cell
         // that many stamps cover in part is cut once (`stamping::cut_cell`).
         self.ensure_grid(direction)
-            .begin_toolpath(direction.cuts_from_high_side(), super::band::BAND_ROWS);
+            .begin_toolpath(direction.cuts_from_high_side());
         // S3: reused across every stamp so the band fan-out costs no
         // allocation. `collect_into_vec` writes into it in band order.
         let mut band_scratch: Vec<StampPartial> = Vec::new();
