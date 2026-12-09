@@ -646,6 +646,15 @@ struct RestChainBackend {
     pub sim_requests: Vec<SimRequestLog>,
     /// The cell size each simulation request carried.
     pub sim_resolutions: Vec<f64>,
+    /// P2: the plan carves, as `sim_requests` logs the simulations. Like
+    /// the simulation above, a carve is a model: a placeholder stock with
+    /// the record the real carve writes from the same request, so the stock
+    /// reads current. It gives a stock only for a slot of the request (an
+    /// entry or the phantom of a group). The real carve runs in
+    /// `rest_cascade_parity_g_restres.rs` and in core.
+    pub carves: usize,
+    pub carve_requests: Vec<SimRequestLog>,
+    pub carve_resolutions: Vec<f64>,
     /// When set, this toolpath always fails to generate.
     poison: Option<ToolpathId>,
     /// When set, every result carries real cutting motion. An empty result
@@ -660,6 +669,9 @@ impl RestChainBackend {
             simulations: 0,
             sim_requests: Vec::new(),
             sim_resolutions: Vec::new(),
+            carves: 0,
+            carve_requests: Vec::new(),
+            carve_resolutions: Vec::new(),
             poison: None,
             result_moves: false,
         }
@@ -783,6 +795,52 @@ impl ComputeBackend for RestChainBackend {
                 playback_data: Vec::new(),
                 cut_trace_path: None,
             }))));
+    }
+
+    fn submit_plan_carve(&mut self, request: crate::compute::PlanCarveRequest) {
+        self.carves += 1;
+        self.carve_resolutions.push(request.core.resolution);
+        self.carve_requests.push(
+            request
+                .core
+                .groups
+                .iter()
+                .map(|group| (group.toolpaths.len(), group.phantom_prior_stock))
+                .collect(),
+        );
+        let upto = request.upto;
+        let has_slot = request.core.groups.iter().any(|group| {
+            group.toolpaths.iter().any(|entry| entry.id == upto)
+                || group.phantom_prior_stock.is_some_and(|(_, id)| id == upto)
+        });
+        let carve = has_slot.then(|| {
+            let bbox = rs_cam_core::geo::BoundingBox3 {
+                min: P3::new(0.0, 0.0, 0.0),
+                max: P3::new(10.0, 10.0, 10.0),
+            };
+            let stock = Arc::new(rs_cam_core::dexel_stock::TriDexelStock::from_bounds(
+                &bbox, 2.0,
+            ));
+            let source = rs_cam_core::compute::source_stock::snapshot_sources(
+                &request.core,
+                &std::collections::HashMap::from([(upto, Arc::clone(&stock))]),
+            )
+            .remove(&upto)
+            .unwrap_or_default();
+            rs_cam_core::compute::plan_carve::PlanCarve {
+                upto,
+                stock,
+                source,
+                entries_carved: 0,
+                entries_reused: 0,
+            }
+        });
+        self.drained.push(ComputeMessage::PlanCarve(Box::new(
+            crate::compute::PlanCarveResult {
+                upto,
+                result: Ok(carve),
+            },
+        )));
     }
 
     fn submit_collision(&mut self, _request: CollisionRequest) {}

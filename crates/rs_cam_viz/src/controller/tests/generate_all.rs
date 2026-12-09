@@ -259,12 +259,15 @@ fn generate_all_drives_a_three_deep_rest_chain_in_one_call() {
         "nothing may still be blocked at the end, reply: {reply}"
     );
     // W1 wire break: `rounds` is gone. Four generate steps, one prefix
-    // simulation per link, and the closing full simulation the explicit
-    // resolution buys. The caller is TOLD how many steps it took.
+    // step per link, and the closing full simulation the explicit
+    // resolution buys. The caller is TOLD how many steps it took. P2: a
+    // prefix step carves, so the plan runs one simulation and three carves.
     assert_eq!(reply["steps"], 8, "reply: {reply}");
     assert!(reply["rounds"].is_null(), "`rounds` is gone: {reply}");
-    assert_eq!(reply["simulations"], 4, "reply: {reply}");
-    assert_eq!(controller.compute.simulations, 4);
+    assert_eq!(reply["simulations"], 1, "reply: {reply}");
+    assert_eq!(reply["carves"], 3, "reply: {reply}");
+    assert_eq!(controller.compute.simulations, 1);
+    assert_eq!(controller.compute.carves, 3);
 
     for tc in controller.state.session().toolpath_configs() {
         let rt = controller.state.gui.toolpath_rt.get(&tc.id);
@@ -547,7 +550,16 @@ fn generate_all_reads_the_stored_resolution_when_none_arrives() {
         serde_json::json!(stored)
     );
     assert_eq!(reply["simulation_resolution"]["set_by_this_call"], false);
-    for resolution in &controller.compute.sim_resolutions {
+    assert!(
+        !controller.compute.carve_resolutions.is_empty(),
+        "non-vacuity: the plan carved"
+    );
+    for resolution in controller
+        .compute
+        .sim_resolutions
+        .iter()
+        .chain(&controller.compute.carve_resolutions)
+    {
         assert!(
             resolution.to_bits() == stored.to_bits(),
             "every simulation reads the stored value: {resolution} != {stored}"
@@ -660,7 +672,9 @@ fn fixpoint_false_keeps_the_old_single_pass_behaviour() {
 
     assert_eq!(reply["steps"], 4, "four operations, no simulation step");
     assert_eq!(reply["simulations"], 0);
+    assert_eq!(reply["carves"], 0);
     assert_eq!(controller.compute.simulations, 0);
+    assert_eq!(controller.compute.carves, 0);
     assert_eq!(
         reply["generated"], 1,
         "only the fresh-stock op, reply: {reply}"

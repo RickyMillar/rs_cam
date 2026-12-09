@@ -1347,8 +1347,12 @@ impl ProjectSession {
     /// The method sits here beside `drop_result` although it names no
     /// toolpath: the two are one rule, and the reader who finds either
     /// needs the other.
+    ///
+    /// P2: the plan stocks go too. An edit cancels a plan, so no plan step
+    /// reads them after this.
     pub(crate) fn drop_simulation(&mut self, cause: SimulationDropCause) {
         self.simulation = None;
+        self.plan_stocks.clear();
         self.simulation_epoch += 1;
         if let Some(slot) = self.simulation_drop_epochs.get_mut(cause.slot()) {
             *slot = self.simulation_epoch;

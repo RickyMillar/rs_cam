@@ -1743,6 +1743,9 @@ pub fn build_generate_all_response(summary: &GenerateAllSummary) -> String {
         // has steps, and `steps` is how many it held.
         "steps": summary.steps,
         "simulations": summary.simulations,
+        // P2: the plan steps that carved the stock before a rest operation.
+        // `simulations` counts the closing simulation only.
+        "carves": summary.carves,
         // G-RESTRES: the one stored cell every simulation of the plan used,
         // and whether this call set it (ruling Q3).
         "simulation_resolution": summary.resolution_report,

@@ -1374,7 +1374,8 @@ fn analysis_cancel_completes_quickly() {
             ComputeMessage::Toolpath(_)
             | ComputeMessage::Collision(_)
             | ComputeMessage::Reach(_)
-            | ComputeMessage::Job(_) => "another message",
+            | ComputeMessage::Job(_)
+            | ComputeMessage::PlanCarve(_) => "another message",
         }),
     );
     assert!(
@@ -1521,7 +1522,8 @@ fn resubmitting_active_toolpath_cancels_and_replaces_it() {
                 | ComputeMessage::Simulation(_)
                 | ComputeMessage::Collision(_)
                 | ComputeMessage::Reach(_)
-                | ComputeMessage::Job(_) => {}
+                | ComputeMessage::Job(_)
+                | ComputeMessage::PlanCarve(_) => {}
             }
         }
         if !(saw_cancelled && saw_replacement) {
@@ -1575,7 +1577,8 @@ fn analysis_requests_replace_stale_work() {
                 | ComputeMessage::Simulation(_)
                 | ComputeMessage::Collision(_)
                 | ComputeMessage::Reach(_)
-                | ComputeMessage::Job(_) => {}
+                | ComputeMessage::Job(_)
+                | ComputeMessage::PlanCarve(_) => {}
             }
         }
         if !(saw_cancelled && saw_collision) {
@@ -1585,6 +1588,74 @@ fn analysis_requests_replace_stale_work() {
 
     assert!(saw_cancelled, "expected stale simulation cancellation");
     assert!(saw_collision, "expected replacement collision result");
+}
+
+/// P2: a plan carve is never replaced. A collision check (or a simulation)
+/// submitted while a carve runs waits behind it and does not cancel it, so
+/// the plan step always gets its answer.
+#[test]
+fn a_later_analysis_submit_waits_behind_a_plan_carve_p2() {
+    let mut backend = ThreadedComputeBackend::new();
+    let mut core = long_simulation_request().core;
+    // The carve stops at the phantom slot after the one long entry, so it
+    // stamps the whole toolpath.
+    let upto = ToolpathId::from_raw(100);
+    if let Some(group) = core.groups.first_mut() {
+        group.phantom_prior_stock = Some((1, upto));
+    }
+    backend.submit_plan_carve(crate::compute::PlanCarveRequest { core, upto });
+    wait_until_running(&backend, ComputeLane::Analysis);
+    backend.submit_collision(CollisionRequest {
+        annotated: Arc::new(rs_cam_core::trace::toolpath_spans::AnnotatedToolpath::new(
+            {
+                let mut toolpath = Toolpath::new();
+                toolpath.rapid_to(P3::new(0.0, 0.0, 5.0));
+                toolpath.feed_to(P3::new(0.0, 0.0, -1.0), 300.0);
+                toolpath
+            },
+        )),
+        tool: ToolConfig::test_default(ToolId::from_raw(1), ToolType::EndMill),
+        mesh: Arc::new(make_test_flat(20.0)),
+        obstacles: Arc::default(),
+        join: rs_cam_core::compute::obstacle::JoinStart::Unknown,
+        head: Default::default(),
+        stock: None,
+    });
+    let snapshot = backend.lane_snapshot(ComputeLane::Analysis);
+    assert_ne!(
+        snapshot.state,
+        LaneState::Cancelling,
+        "a collision submit must not cancel a running plan carve"
+    );
+
+    let start = Instant::now();
+    let mut carve: Option<bool> = None;
+    let mut saw_collision = false;
+    while start.elapsed() < Duration::from_secs(120) && !(carve.is_some() && saw_collision) {
+        for message in backend.drain_results() {
+            match message {
+                ComputeMessage::PlanCarve(answer) => {
+                    assert!(carve.is_none(), "one carve answer");
+                    assert_eq!(answer.upto, upto);
+                    carve = Some(matches!(answer.result, Ok(Some(_))));
+                }
+                ComputeMessage::Collision(Ok(_)) => {
+                    assert!(carve.is_some(), "the collision runs after the carve");
+                    saw_collision = true;
+                }
+                ComputeMessage::Toolpath(_)
+                | ComputeMessage::Simulation(_)
+                | ComputeMessage::Collision(_)
+                | ComputeMessage::Reach(_)
+                | ComputeMessage::Job(_) => {}
+            }
+        }
+        if !(carve.is_some() && saw_collision) {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(carve, Some(true), "the carve answers with its stock");
+    assert!(saw_collision, "the collision check runs after the carve");
 }
 
 #[test]

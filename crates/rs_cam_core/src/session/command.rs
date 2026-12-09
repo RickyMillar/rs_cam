@@ -907,6 +907,15 @@ macro_rules! for_each_command {
                      "the CLI simulates through run_simulation, which stores the result itself",
                  ),
              }),
+            // P2: a plan step stores the stock it carved. Not a simulation.
+            (Command, AdoptPlanStock, "adopt_plan_stock", AdoptPlanStockArgs, Effects,
+             Surfaces {
+                 gui: Reach::Reached,
+                 mcp: Reach::Skip(
+                     "the MCP generate_all tool runs the GUI plan, and the GUI drain applies the row; no wire tool names it",
+                 ),
+                 cli: Reach::Reached,
+             }),
             (Job, RecommendClearingStrategy, "recommend_clearing_strategy",
              RecommendClearingStrategyArgs,
              Option<StrategyRecommendation>,
@@ -1102,6 +1111,35 @@ pub struct AdoptSimulationArgs {
     /// epoch check, so a stale run modulates nothing. The indices it
     /// rewrote come back on [`Effects::modulated`].
     pub modulation: Option<FeedModulation>,
+}
+
+/// The arguments of the `adopt_plan_stock` command (P2).
+///
+/// A plan step carves the prior stock of one rest operation
+/// ([`crate::compute::plan_carve::carve_prior_stock`]). This row stores it
+/// in the plan slot of the session, which is not the simulation: it
+/// touches no simulation, no simulation epoch and no run counter, and it
+/// stales no toolpath. It refuses a record that is not current
+/// ([`ProjectSession::source_is_current`](super::ProjectSession::source_is_current)):
+/// a carve that lands after an edit.
+#[derive(Clone)]
+pub struct AdoptPlanStockArgs {
+    /// The consumer of the stock.
+    pub upto: crate::ids::ToolpathId,
+    /// The stock before `upto` carves.
+    pub stock: std::sync::Arc<crate::dexel_stock::TriDexelStock>,
+    /// The record of the carve.
+    pub source: crate::compute::source_stock::SourceStock,
+}
+
+/// Names the consumer and the size of the record, and no geometry.
+impl std::fmt::Debug for AdoptPlanStockArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdoptPlanStockArgs")
+            .field("upto", &self.upto)
+            .field("source_entries", &self.source.after.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Names the simulation's countable parts, and no geometry.
@@ -2925,6 +2963,23 @@ impl ProjectSession {
                 });
                 effects.modulated = modulated;
                 Ok(effects)
+            }
+            Command::AdoptPlanStock(args) => {
+                let AdoptPlanStockArgs {
+                    upto,
+                    stock,
+                    source,
+                } = args;
+                if let Err(miss) = self.source_is_current(upto, &source) {
+                    return Err(SessionError::StalePlanStock { upto, miss });
+                }
+                // The row names no toolpath, and it moves no
+                // generation-input revision, so `stale` reads empty.
+                Ok(self.with_effects(None, move |session| {
+                    let _ = session
+                        .plan_stocks
+                        .insert(upto, super::PlanSnapshot { stock, source });
+                }))
             }
             // ── WP4: the MCP mutation section ────────────────────
             //

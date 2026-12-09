@@ -24,6 +24,7 @@ pub mod not_set;
 pub mod obstacle;
 pub mod open_sides;
 pub mod operation_configs;
+pub mod plan_carve;
 pub mod shoe;
 pub mod sim_prefix;
 pub mod simulate;

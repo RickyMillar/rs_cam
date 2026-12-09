@@ -468,14 +468,14 @@ fn match_mesh(
 /// The source `Arc` is the one the session holds, so a model refresh swaps
 /// it and the key misses. (The reference model mesh has a content key since
 /// P1; this key stays an identity key.)
-enum StockChangeSourceKey {
+pub(crate) enum StockChangeSourceKey {
     Mesh(Weak<crate::mesh::TriangleMesh>),
     Outlines(Weak<Vec<crate::polygon::Polygon2>>),
     Missing,
 }
 
 impl StockChangeSourceKey {
-    fn new(source: &StockChangeSource) -> Self {
+    pub(crate) fn new(source: &StockChangeSource) -> Self {
         match source {
             StockChangeSource::Mesh(mesh) => Self::Mesh(Arc::downgrade(mesh)),
             StockChangeSource::Outlines(polys) => Self::Outlines(Arc::downgrade(polys)),
@@ -483,7 +483,7 @@ impl StockChangeSourceKey {
         }
     }
 
-    fn matches(&self, source: &StockChangeSource) -> bool {
+    pub(crate) fn matches(&self, source: &StockChangeSource) -> bool {
         match (self, source) {
             (Self::Mesh(w), StockChangeSource::Mesh(a)) => weak_matches(Some(w), Some(a)),
             (Self::Outlines(w), StockChangeSource::Outlines(a)) => weak_matches(Some(w), Some(a)),
@@ -659,7 +659,7 @@ pub(crate) mod digest {
 /// rather than hidden: the probe half exists so such a shape has to differ at
 /// *none* of 64 profile points, 9 engagement depths and 6 chip-model
 /// evaluations to collide.
-fn hash_tool(hasher: &mut DefaultHasher, tool: &ToolDefinition) {
+pub(crate) fn hash_tool(hasher: &mut DefaultHasher, tool: &ToolDefinition) {
     for value in [
         tool.diameter(),
         tool.radius(),
@@ -783,7 +783,7 @@ fn hash_entry_scalar(entry: &SimToolpathEntry) -> u64 {
     hasher.finish()
 }
 
-fn hash_group_scalar(group: &SimGroupEntry) -> u64 {
+pub(crate) fn hash_group_scalar(group: &SimGroupEntry) -> u64 {
     // CMP-22, as for `hash_entry_scalar`. `toolpaths` is keyed per entry
     // (position in the key vector plus the entry hash), and
     // `phantom_prior_stock` is deliberately excluded and re-derived — see

@@ -173,30 +173,45 @@ fn generate_all_walks_one_plan_over_the_rest_chain() {
          moves forward"
     );
 
-    // 2. Exactly one prefix simulation per rest operation, plus one closing
-    // full simulation.
-    assert_eq!(controller.compute.simulations, 3);
-    // Each prefix simulation unlocks exactly the operation the next step
+    // 2. Exactly one prefix carve per rest operation (P2: a plan step
+    // carves, it does not simulate), plus one closing full simulation.
+    assert_eq!(controller.compute.carves, 2);
+    assert_eq!(controller.compute.simulations, 1);
+    // Each prefix carve unlocks exactly the operation the next step
     // generates. The scan latches at the FIRST enabled config with no result,
-    // so one simulation cannot unlock two.
-    let phantoms: Vec<Option<ToolpathId>> = controller
-        .compute
-        .sim_requests
-        .iter()
-        .filter_map(|groups| groups.first().map(|(_, phantom)| phantom.map(|(_, id)| id)))
-        .collect();
+    // so one carve cannot unlock two.
+    let phantom_of = |log: &[super::SimRequestLog]| -> Vec<Option<ToolpathId>> {
+        log.iter()
+            .filter_map(|groups| groups.first().map(|(_, phantom)| phantom.map(|(_, id)| id)))
+            .collect()
+    };
     assert_eq!(
-        phantoms,
-        vec![Some(rest_a), Some(rest_b), None],
-        "one unlock per setup per simulation, and the closing one unlocks \
-         nothing: {:?}",
+        phantom_of(&controller.compute.carve_requests),
+        vec![Some(rest_a), Some(rest_b)],
+        "one unlock per setup per carve: {:?}",
+        controller.compute.carve_requests
+    );
+    assert_eq!(
+        phantom_of(&controller.compute.sim_requests),
+        vec![None],
+        "the closing simulation unlocks nothing: {:?}",
         controller.compute.sim_requests
     );
 
-    // G-RESTRES: every simulation runs at the ONE stored project value,
-    // and `Auto` is as fine as the rest needs.
+    // G-RESTRES: every simulation and every carve runs at the ONE stored
+    // project value, and `Auto` is as fine as the rest needs.
     let project_mm = controller.state.session().simulation_resolution_mm();
-    for resolution in &controller.compute.sim_resolutions {
+    assert_eq!(
+        controller.compute.carve_resolutions.len(),
+        2,
+        "non-vacuity: the carves log their cells"
+    );
+    for resolution in controller
+        .compute
+        .sim_resolutions
+        .iter()
+        .chain(&controller.compute.carve_resolutions)
+    {
         assert!(
             resolution.to_bits() == project_mm.to_bits(),
             "every simulation reads the stored value: {resolution} != {project_mm}"
@@ -462,7 +477,16 @@ fn a_coarse_pinned_resolution_asks_before_it_generates() {
         "accepting starts the plan"
     );
     pump_until_idle(&mut controller);
-    for resolution in &controller.compute.sim_resolutions {
+    assert!(
+        !controller.compute.carve_resolutions.is_empty(),
+        "non-vacuity: the plan carved"
+    );
+    for resolution in controller
+        .compute
+        .sim_resolutions
+        .iter()
+        .chain(&controller.compute.carve_resolutions)
+    {
         assert!(
             (resolution - confirm.required_mm).abs() < f64::EPSILON,
             "every simulation runs at the cell size the operator agreed to: \
@@ -541,5 +565,122 @@ fn a_waiter_is_refused_while_the_resolution_question_stands() {
     assert!(
         controller.plan_is_busy(),
         "the door an MCP handler asks must cover the unanswered question too"
+    );
+}
+
+/// P2: a prefix step carves, and only its own carve answer closes it.
+///
+/// - The view simulation, the simulation epoch and the run counter do not
+///   move while the step carves (constraint 3).
+/// - A simulation that lands while the step carves (an operator's Run
+///   Simulation beside the plan) does not close the step.
+/// - A carve answer for another operation does not close the step.
+/// - The step's own answer stores the plan stock, and the rest operation
+///   then reads it as current.
+#[test]
+fn only_its_own_carve_closes_a_prefix_step_p2() {
+    let (mut controller, ids) = two_setup_chain();
+    let rest_a = ids[1];
+    controller.handle_internal_event(crate::ui::AppEvent::GenerateAll);
+    let epoch = controller.state.session().simulation_epoch();
+    let run = controller.state.session().simulation_run();
+    // The first Generate lands; the plan then submits the first carve.
+    for _ in 0..10 {
+        let on_carve = controller.plan.as_ref().is_some_and(|plan| {
+            plan.in_flight && matches!(plan.current_step(), Some(PlanStep::SimulatePrefix { .. }))
+        });
+        if on_carve {
+            break;
+        }
+        controller.drain_compute_results();
+    }
+    let cursor = |controller: &AppController<RestChainBackend>| {
+        controller.plan.as_ref().map(|plan| plan.cursor)
+    };
+    let at_carve = cursor(&controller);
+    assert_eq!(
+        controller
+            .plan
+            .as_ref()
+            .and_then(|plan| plan.current_step().copied()),
+        Some(PlanStep::SimulatePrefix {
+            setup: controller.state.session().list_setups()[0].id,
+            upto: rest_a
+        }),
+        "precondition: the plan waits for the carve before Rest A"
+    );
+    assert_eq!(controller.compute.carves, 1);
+    assert_eq!(
+        controller.compute.simulations, 0,
+        "a carve is not a simulation"
+    );
+    assert_eq!(controller.state.session().simulation_epoch(), epoch);
+    assert_eq!(controller.state.session().simulation_run(), run);
+    assert!(
+        controller
+            .state
+            .simulation
+            .submitted_simulation_epoch
+            .is_none(),
+        "a carve stamps no simulation epoch"
+    );
+
+    // Hold the real answer back.
+    let held = std::mem::take(&mut controller.compute.drained);
+    assert_eq!(held.len(), 1, "the carve answer is the one message");
+
+    // An operator's simulation lands: the step stays in flight.
+    controller.plan_simulation_landed(crate::controller::generate_all::PlanSimOutcome::Done);
+    assert_eq!(
+        cursor(&controller),
+        at_carve,
+        "a simulation must not close a carve"
+    );
+
+    // A carve answer for another operation: the step stays in flight.
+    controller
+        .compute
+        .drained
+        .push(ComputeMessage::PlanCarve(Box::new(
+            crate::compute::PlanCarveResult {
+                upto: ids[2],
+                result: Ok(None),
+            },
+        )));
+    controller.drain_compute_results();
+    assert_eq!(
+        cursor(&controller),
+        at_carve,
+        "a foreign carve must not close the step"
+    );
+    assert!(
+        controller
+            .state
+            .session()
+            .snapshot_is_current(rest_a)
+            .is_err()
+    );
+
+    // The step's own answer closes it and stores the plan stock.
+    controller.compute.drained = held;
+    controller.drain_compute_results();
+    assert!(
+        cursor(&controller) > at_carve,
+        "the own carve answer closes the step"
+    );
+    assert_eq!(
+        controller.state.session().simulation_epoch(),
+        epoch,
+        "the plan stock moves no epoch"
+    );
+    pump_until_idle(&mut controller);
+    assert!(
+        controller
+            .state
+            .gui
+            .toolpath_rt
+            .get(&rest_a)
+            .is_some_and(|rt| rt.run.is_done()),
+        "Rest A generates from the plan stock"
     );
 }

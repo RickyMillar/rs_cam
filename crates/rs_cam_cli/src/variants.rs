@@ -144,6 +144,8 @@ struct VariantSeconds {
     generate: f64,
     /// The simulations of the walk, the closing one included.
     simulate: f64,
+    /// P2: the plan carves of the walk.
+    carve: f64,
     /// The report (collision checks, files, G-code, run book) and the
     /// deviation grid.
     report: f64,
@@ -175,6 +177,8 @@ struct VariantRecord {
     generated: usize,
     already_current: usize,
     simulations: usize,
+    /// P2: the plan steps the walk carved.
+    carves: usize,
     /// The S5 prefix memo of the walk: lookups and hits.
     sim_memo_lookups: u64,
     sim_memo_hits: u64,
@@ -209,6 +213,8 @@ struct PrefixSeconds {
     load: f64,
     generate: f64,
     simulate: f64,
+    /// P2: the plan carves of the prefix walk.
+    carve: f64,
     total: f64,
 }
 
@@ -965,6 +971,7 @@ fn run_variant(shared: &Shared<'_>, name: &str, project: &Path) -> VariantRecord
         generated: 0,
         already_current: 0,
         simulations: 0,
+        carves: 0,
         sim_memo_lookups: 0,
         sim_memo_hits: 0,
         tail: Vec::new(),
@@ -1085,9 +1092,11 @@ fn variant_steps(
     )?;
     record.seconds.generate = walk.generate_s;
     record.seconds.simulate = walk.simulate_s;
+    record.seconds.carve = walk.carve_s;
     record.generated = walk.generated;
     record.already_current = walk.already_current;
     record.simulations = walk.simulations;
+    record.carves = walk.carves;
     record.sim_memo_lookups = walk.sim_memo.lookups;
     record.sim_memo_hits = walk.sim_memo.hits;
     // G-FAILEDOP: the tail operations that did not generate. The walk
@@ -1335,12 +1344,14 @@ pub(crate) fn run_variants_command(args: &VariantsArgs) -> Result<()> {
         load: load_s,
         generate: walk.generate_s,
         simulate: walk.simulate_s,
+        carve: walk.carve_s,
         total: started.elapsed().as_secs_f64(),
     };
     info!(
         seconds = prefix_seconds.total,
         generated = walk.generated,
         simulations = walk.simulations,
+        carves = walk.carves,
         "prefix finished"
     );
     let settled = (walk.resolution, walk.feed_modulation);

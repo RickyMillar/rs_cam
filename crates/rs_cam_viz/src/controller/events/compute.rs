@@ -446,6 +446,7 @@ impl<B: ComputeBackend> AppController<B> {
                 ComputeMessage::Job(result) => {
                     self.handle_job_result(*result);
                 }
+                ComputeMessage::PlanCarve(result) => self.adopt_plan_carve_result(*result),
             }
         }
     }
@@ -1991,15 +1992,16 @@ impl<B: ComputeBackend> AppController<B> {
                     ));
                     return;
                 };
-                // S5: prefix simulations of one setup run back to back over a
-                // growing project, the case the memo was built for.
-                if self.run_simulation_prefix(position, true) {
+                // P2: the step carves the prior stock of `upto` only. It
+                // stores no simulation and leaves the view as it is; the
+                // closing `SimulateAll` is the one simulation of the plan.
+                if self.submit_plan_carve(position, upto) {
                     if let Some(plan) = self.plan.as_mut() {
-                        plan.simulations += 1;
+                        plan.carves += 1;
                     }
                 } else {
                     self.record_step_outcome(StepOutcome::Skipped(
-                        "there was nothing to simulate".to_owned(),
+                        "there was nothing to carve".to_owned(),
                     ));
                 }
             }
@@ -2301,7 +2303,10 @@ impl<B: ComputeBackend> AppController<B> {
     ///
     /// A simulation that the plan did not submit — the reconciliation resim,
     /// an operator's own Run Simulation beside a running plan — leaves the
-    /// cursor alone: the step in flight is a `Generate`, so nothing matches.
+    /// cursor alone: the step in flight is a `Generate` or a carve, so
+    /// nothing matches. P2: only the closing `SimulateAll` is a simulation;
+    /// a `SimulatePrefix` step closes on its own carve answer
+    /// ([`Self::adopt_plan_carve_result`]).
     pub(crate) fn plan_simulation_landed(
         &mut self,
         outcome: crate::controller::generate_all::PlanSimOutcome,
@@ -2311,7 +2316,7 @@ impl<B: ComputeBackend> AppController<B> {
         let closes = self
             .plan
             .as_ref()
-            .is_some_and(|plan| plan.in_flight && plan.on_simulation());
+            .is_some_and(|plan| plan.in_flight && plan.on_closing_simulation());
         if !closes {
             return;
         }
@@ -2327,6 +2332,111 @@ impl<B: ComputeBackend> AppController<B> {
             }
         };
         self.record_step_outcome(step);
+    }
+
+    /// P2: adopt the answer of one plan carve (`ComputeMessage::PlanCarve`).
+    ///
+    /// It closes the step in flight only when that step is the
+    /// `SimulatePrefix` of the same `upto`; any other answer is late and
+    /// changes nothing. The stock goes into the session through
+    /// `Command::AdoptPlanStock` (F096: `AppController::apply`), which
+    /// refuses a record that is not current. The view simulation, the
+    /// simulation epoch and the run counter do not move.
+    ///
+    /// - stored: `Done`;
+    /// - no slot: `Skipped`;
+    /// - a refused store (the project moved while the carve ran): `Failed`,
+    ///   and the plan goes on; the next `Generate` finds no current stock
+    ///   and counts it not ready;
+    /// - cancelled, over the budget or failed: the plan stops.
+    fn adopt_plan_carve_result(&mut self, answer: crate::compute::PlanCarveResult) {
+        use crate::controller::generate_all::{PlanStep, StepOutcome};
+
+        let crate::compute::PlanCarveResult { upto, result } = answer;
+        let closes = self.plan.as_ref().is_some_and(|plan| {
+            plan.in_flight
+                && matches!(
+                    plan.current_step(),
+                    Some(PlanStep::SimulatePrefix { upto: step_upto, .. }) if *step_upto == upto
+                )
+        });
+        if !closes {
+            tracing::info!(
+                upto = upto.raw(),
+                "discarding a plan carve: no plan step waits for it"
+            );
+            return;
+        }
+        let step = match result {
+            Ok(Some(carve)) => {
+                let rs_cam_core::compute::plan_carve::PlanCarve {
+                    upto,
+                    stock,
+                    source,
+                    entries_carved,
+                    entries_reused,
+                } = carve;
+                tracing::debug!(
+                    upto = upto.raw(),
+                    entries_carved,
+                    entries_reused,
+                    "plan carve finished"
+                );
+                match self.apply(Command::AdoptPlanStock(
+                    rs_cam_core::session::AdoptPlanStockArgs {
+                        upto,
+                        stock,
+                        source,
+                    },
+                )) {
+                    Ok(_effects) => StepOutcome::Done,
+                    Err(error) => {
+                        tracing::warn!("plan stock not adopted: {error}");
+                        StepOutcome::Failed(error.to_string())
+                    }
+                }
+            }
+            Ok(None) => StepOutcome::Skipped("there was nothing to carve".to_owned()),
+            Err(ComputeError::Cancelled) => {
+                self.stop_plan("the plan carve was cancelled".to_owned());
+                StepOutcome::Cancelled
+            }
+            Err(ComputeError::OverBudget {
+                need_bytes,
+                limit_bytes,
+            }) => {
+                let message =
+                    ComputeError::over_budget_message("Plan carve", need_bytes, limit_bytes);
+                self.plan_carve_failed(message);
+                return;
+            }
+            Err(ComputeError::Message(error)) => {
+                self.plan_carve_failed(format!("Plan carve failed: {error}"));
+                return;
+            }
+        };
+        self.record_step_outcome(step);
+    }
+
+    /// P2: a plan carve that the memory budget refused or stopped, or that
+    /// failed. The ONE path for the preflight refusal in
+    /// `submit_plan_carve` and the lane errors: a Warning toast (MCP
+    /// `get_notifications` reads it), then the plan stops and the step
+    /// records the cause. With no plan step in flight it only posts the
+    /// toast.
+    pub(crate) fn plan_carve_failed(&mut self, message: String) {
+        use crate::controller::generate_all::{PlanStep, StepOutcome};
+
+        tracing::warn!("{message}");
+        self.push_notification(message.clone(), super::super::Severity::Warning);
+        let closes = self.plan.as_ref().is_some_and(|plan| {
+            plan.in_flight && matches!(plan.current_step(), Some(PlanStep::SimulatePrefix { .. }))
+        });
+        if !closes {
+            return;
+        }
+        self.stop_plan(message.clone());
+        self.record_step_outcome(StepOutcome::Failed(message));
     }
 
     // ── MCP notification helpers ─────────────────────────────────────

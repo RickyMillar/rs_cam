@@ -337,8 +337,13 @@ impl ProjectSession {
     ///
     /// A run that fails after the release leaves no simulation. No reader
     /// takes a missing simulation for a current one.
+    ///
+    /// P2: the release also frees the plan stocks. A new simulation gives
+    /// every snapshot again, so the closing simulation of a plan does not
+    /// hold the plan grids during its heavy run.
     pub(crate) fn release_simulation(&mut self) -> FreeSimulationSlot {
         self.simulation = None;
+        self.plan_stocks.clear();
         FreeSimulationSlot(())
     }
 

@@ -25,7 +25,7 @@
 - A GUI `Job` (the tier-map preview; the STL faces: `process_model_faces`, one submit per cold model; the pick BVH:
   `process_model_pick_index`, every mesh model, a failed one never again) sets `AppState::job_run`; only `deliver_gui_job` clears it.
   The run book (`events/run_book.rs`, `submit_run_book`, the `write_run_book` row) takes no row and clears none (`run_book_runs_on_the_job_lane_runbook`).
-- Generate is a PLAN over the dependency edges; core owns its order. Do not make it one pass or re-derive the walk.
+- Generate is a PLAN over the dependency edges; core owns its order. Do not make it one pass or re-derive the walk. P2: a `SimulatePrefix` step carves (`submit_plan_carve`, the prefix filters, no view release, no epoch stamp); only its own `ComputeMessage::PlanCarve` (same `upto`) closes it, through `Command::AdoptPlanStock`; a simulation closes only `SimulateAll` (`only_its_own_carve_closes_a_prefix_step_p2`).
 - The plan advances by DIRECT CALL from `drain_compute_results`; an `AppEvent` step waits for a painted frame, which a parked compositor never gives (the 137 s stall).
 - One plan at a time: `process_auto_regen` returns early while one runs, an edit cancels it, and a
   blocked submit never toasts (the row reads WAIT). W2c: an AUTOMATIC submit (the sweep, a plan step that is not `plan.target`) skips a disabled or not-ready op through `automatic_submit_skip` (core `skips_automatic_generate`): no toast, no refusal, the plan counts `not_ready`. The explicit target refuses.

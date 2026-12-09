@@ -25,11 +25,14 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 
-/// The real worker's two functions, called inline: the toolpath lane's
+/// The real worker's functions, called inline: the toolpath lane's
 /// `run_compute_with_phase_tracker` (through `run_compute_inline`) and the analysis lane's
-/// `run_simulation_with_phase`. No thread, no queue; the same code.
+/// `run_simulation_with_phase` and, P2, `carve_prior_stock` with a held
+/// `PlanStockCache` (the analysis lane holds one). No thread, no queue; the
+/// same code.
 struct InlineBackend {
     drained: Vec<ComputeMessage>,
+    plan_cache: rs_cam_core::compute::plan_carve::PlanStockCache,
 }
 
 impl ComputeBackend for InlineBackend {
@@ -60,6 +63,27 @@ impl ComputeBackend for InlineBackend {
             .push(ComputeMessage::Simulation(result.map(Box::new)));
     }
 
+    fn submit_plan_carve(&mut self, request: crate::compute::PlanCarveRequest) {
+        let cancel = AtomicBool::new(false);
+        let result = rs_cam_core::compute::plan_carve::carve_prior_stock(
+            &request.core,
+            request.upto,
+            &mut self.plan_cache,
+            &cancel,
+        )
+        .map_err(crate::compute::ComputeError::from);
+        self.drained.push(ComputeMessage::PlanCarve(Box::new(
+            crate::compute::PlanCarveResult {
+                upto: request.upto,
+                result,
+            },
+        )));
+    }
+
+    fn clear_sim_prefix_cache(&mut self) {
+        self.plan_cache.clear();
+    }
+
     fn submit_collision(&mut self, _request: CollisionRequest) {}
     fn cancel_lane(&mut self, _lane: ComputeLane) {}
     fn drain_results(&mut self) -> Vec<ComputeMessage> {
@@ -83,6 +107,7 @@ fn the_gui_plan_publishes_the_expected_rest_numbers() {
     let dir = fixture_dir();
     let mut controller = AppController::with_backend(InlineBackend {
         drained: Vec::new(),
+        plan_cache: rs_cam_core::compute::plan_carve::PlanStockCache::new(),
     });
     controller
         .open_job_from_path(&dir.join("project.toml"))

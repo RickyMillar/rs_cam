@@ -2031,6 +2031,7 @@ pub(super) fn build_session_from_project(
         run_record: super::run_state::RunRecord::default(),
         simulation_epoch: 0,
         simulation_runs: 0,
+        plan_stocks: std::collections::HashMap::new(),
         simulation_drop_epochs: [0; super::SimulationDropCause::COUNT],
         simulation: None,
         simulation_resolution: project.job.simulation.resolution(),

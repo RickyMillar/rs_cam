@@ -241,16 +241,52 @@ impl ProjectSession {
     /// # Errors
     /// The [`SnapshotMiss`] that says why not.
     pub fn snapshot_is_current(&self, id: ToolpathId) -> Result<(), SnapshotMiss> {
-        let Some(sim) = self.simulation.as_ref() else {
-            return Err(SnapshotMiss::Missing);
+        self.current_prior_snapshot(id).map(|_| ())
+    }
+
+    /// THE read rule of the prior stock of a rest operation (P2,
+    /// constraint 4): the snapshot of `id` whose record is current. It
+    /// tries the simulation's snapshot first, then the plan's
+    /// ([`super::PlanSnapshot`]). The rule is [`Self::source_is_current`];
+    /// no second rule exists. When both are current, they are equal
+    /// (`a_plan_carve_is_the_simulated_prior_stock_p2`).
+    ///
+    /// # Errors
+    /// The [`SnapshotMiss`] of the simulation's pair when it exists, else
+    /// of the plan's pair, else [`SnapshotMiss::Missing`].
+    pub(crate) fn current_prior_snapshot(
+        &self,
+        id: ToolpathId,
+    ) -> Result<
+        (
+            &std::sync::Arc<crate::dexel_stock::TriDexelStock>,
+            &SourceStock,
+        ),
+        SnapshotMiss,
+    > {
+        let simulated = self.simulation.as_ref().and_then(|sim| {
+            sim.prior_stocks
+                .get(&id)
+                .zip(sim.prior_stock_sources.get(&id))
+        });
+        let simulated_miss = match simulated {
+            Some((stock, source)) => match self.source_is_current(id, source) {
+                Ok(()) => return Ok((stock, source)),
+                Err(miss) => Some(miss),
+            },
+            None => None,
         };
-        if !sim.prior_stocks.contains_key(&id) {
-            return Err(SnapshotMiss::Missing);
-        }
-        let Some(source) = sim.prior_stock_sources.get(&id) else {
-            return Err(SnapshotMiss::Missing);
+        let planned = self.plan_stocks.get(&id);
+        let planned_miss = match planned {
+            Some(snapshot) => match self.source_is_current(id, &snapshot.source) {
+                Ok(()) => return Ok((&snapshot.stock, &snapshot.source)),
+                Err(miss) => Some(miss),
+            },
+            None => None,
         };
-        self.source_is_current(id, source)
+        Err(simulated_miss
+            .or(planned_miss)
+            .unwrap_or(SnapshotMiss::Missing))
     }
 
     /// The rule in the module doc, for one consumer and one record.
@@ -578,6 +614,10 @@ impl ProjectSession {
             for source in sim.prior_stock_sources.values_mut() {
                 refresh(source);
             }
+        }
+        // P2: the records of the plan stocks.
+        for snapshot in self.plan_stocks.values_mut() {
+            refresh(&mut snapshot.source);
         }
     }
 

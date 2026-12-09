@@ -6,7 +6,8 @@
 //! modulated feeds.
 //!
 //! The values: the test runs the same plan in process (the first op, a
-//! simulation, the rest op, a simulation, modulation on as the CLI run) and
+//! plan carve (P2), the rest op, the closing simulation, modulation on as
+//! the CLI run) and
 //! holds each `summary.json` record equal to the door record. The GUI and
 //! MCP twin is the viz lib test `one_feed_record_on_every_surface_p30_1`.
 
@@ -18,6 +19,8 @@
 )]
 
 use std::path::{Path, PathBuf};
+
+use rs_cam_core::session::generation_plan::{Scope, Step, plan};
 
 fn project() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -49,14 +52,26 @@ fn the_summary_prints_the_emitted_feeds_p30_1() {
         resolution: rs_cam_core::session::SimulationResolution::Fixed(0.5),
         ..rs_cam_core::session::SimulationOptions::default()
     };
-    for index in 0..session.toolpath_configs().len() {
-        let _ = session
-            .generate_toolpath(index, &cancel)
-            .expect("the op generates");
-        session
-            .run_simulation(&options, &cancel)
-            .expect("the session simulates");
+    // The walk of the CLI (P2): a plan step carves the prior stock and
+    // stores no simulation; the closing run is the one simulation, run 1.
+    let mut plan_cache = rs_cam_core::compute::plan_carve::PlanStockCache::new();
+    for step in plan(&session, Scope::Project) {
+        match step {
+            Step::Simulate { upto, .. } => {
+                let _ = session
+                    .carve_plan_stock(upto, &options, &cancel, &mut plan_cache)
+                    .expect("the plan step carves");
+            }
+            Step::Generate { index, .. } => {
+                let _ = session
+                    .generate_toolpath(index, &cancel)
+                    .expect("the op generates");
+            }
+        }
     }
+    session
+        .run_simulation(&options, &cancel)
+        .expect("the session simulates");
     let mut modulated = 0;
     for entry in per_toolpath {
         let (index, _) = session

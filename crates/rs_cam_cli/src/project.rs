@@ -496,7 +496,11 @@ pub(crate) struct PlanWalk {
     /// from.
     pub feed_modulation: FeedModulationUsed,
     /// The number of simulations the walk ran, the closing one included.
+    /// P2: a plan step is a carve, not a simulation ([`Self::carves`]).
     pub simulations: usize,
+    /// P2: the number of plan steps the walk carved
+    /// (`ProjectSession::carve_plan_stock`).
+    pub carves: usize,
     /// Operations that never generated because an upstream simulated stock
     /// was missing. An EMPTY list means none were blocked.
     pub blocked: Vec<BlockedEntry>,
@@ -513,6 +517,8 @@ pub(crate) struct PlanWalk {
     pub generate_s: f64,
     /// The wall seconds of the simulations, the closing one included.
     pub simulate_s: f64,
+    /// P2: the wall seconds of the plan carves.
+    pub carve_s: f64,
     /// The S5 prefix memo counters of the walk.
     pub sim_memo: rs_cam_core::compute::sim_prefix::SimPrefixStats,
 }
@@ -607,7 +613,12 @@ pub(crate) fn run_generation_plan_under(
     // this run: it holds one snapshot, it is single-slot and in-process, and
     // it dies with the command.
     let mut sim_cache = rs_cam_core::compute::sim_prefix::SimPrefixCache::new();
+    // P2: the running stock of the plan carves. Local to this walk, as the
+    // S5 cache is.
+    let mut plan_cache = rs_cam_core::compute::plan_carve::PlanStockCache::new();
     let mut simulations = 0usize;
+    let mut carves = 0usize;
+    let mut carve_s = 0.0_f64;
     let mut blocked: Vec<BlockedEntry> = Vec::new();
     let mut failed: Vec<GenerationErrorEntry> = Vec::new();
     let mut generated = 0usize;
@@ -639,24 +650,27 @@ pub(crate) fn run_generation_plan_under(
                 if blocked.iter().any(|b| b.toolpath_id == upto) {
                     continue;
                 }
-                simulations += 1;
+                // P2: the step carves the prior stock of `upto` only. It
+                // stores no simulation; the closing simulation below is the
+                // one simulation of the walk.
+                carves += 1;
                 let started = std::time::Instant::now();
-                session
-                    .run_simulation_memoized(
-                        &sim_opts,
-                        cancel,
-                        Some(rs_cam_core::compute::sim_prefix::SimMemo {
-                            cache: &mut sim_cache,
-                            store: true,
-                        }),
-                    )
+                let carve = session
+                    .carve_plan_stock(upto, &sim_opts, cancel, &mut plan_cache)
                     .map_err(|error| {
                         crate::memory_budget::over_budget(guard)
                             .unwrap_or_else(|| anyhow::Error::from(error))
                     })?;
                 let seconds = started.elapsed().as_secs_f64();
-                simulate_s += seconds;
-                debug!(upto = upto.raw(), seconds, "plan simulation finished");
+                carve_s += seconds;
+                debug!(
+                    upto = upto.raw(),
+                    seconds,
+                    entries_carved = carve.as_ref().map_or(0, |c| c.entries_carved),
+                    entries_reused = carve.as_ref().map_or(0, |c| c.entries_reused),
+                    slot = carve.is_some(),
+                    "plan carve finished"
+                );
             }
             generation_plan::Step::Generate { toolpath, index } => {
                 if combined_skip.contains(&toolpath) {
@@ -733,13 +747,22 @@ pub(crate) fn run_generation_plan_under(
     info!(
         steps = steps.len(),
         simulations,
+        carves,
         blocked = blocked.len(),
         failed = failed.len(),
         "generation plan finished"
     );
     debug!(
         generated,
-        already_current, generate_s, simulate_s, "generation plan counts"
+        already_current, generate_s, simulate_s, carve_s, "generation plan counts"
+    );
+    let plan_carve_stats = plan_cache.stats();
+    tracing::info!(
+        lookups = plan_carve_stats.lookups,
+        hits = plan_carve_stats.hits,
+        entries_reused = plan_carve_stats.entries_reused,
+        misses = plan_carve_stats.misses,
+        "P2 plan carve cache over the generation plan"
     );
 
     let sim_memo_stats = sim_cache.stats();
@@ -756,12 +779,14 @@ pub(crate) fn run_generation_plan_under(
         resolution,
         feed_modulation,
         simulations,
+        carves,
         blocked,
         failed,
         generated,
         already_current,
         generate_s,
         simulate_s,
+        carve_s,
         sim_memo: sim_memo_stats,
     })
 }

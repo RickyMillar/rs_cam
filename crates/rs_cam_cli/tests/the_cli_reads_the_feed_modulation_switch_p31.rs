@@ -19,8 +19,9 @@
 //! - A project file with `feed_modulation = "off"` and no flag:
 //!   `{state: off, source: project}`. The boolean form refuses the load.
 //!
-//! The values come from the same plan in process (the first op, a
-//! simulation, the rest op, a simulation) through the session door.
+//! The values come from the same plan in process (the first op, a plan
+//! carve (P2), the rest op, the closing simulation) through the session
+//! door.
 
 #![expect(
     clippy::unwrap_used,
@@ -31,6 +32,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rs_cam_core::session::generation_plan::{Scope, Step, plan};
 use rs_cam_core::session::{
     Command, FeedModulationSwitch, ProjectSession, SetFeedModulationArgs, SimulationOptions,
     SimulationResolution,
@@ -87,14 +89,26 @@ fn in_process(
         resolution: SimulationResolution::Fixed(0.5),
         ..SimulationOptions::default()
     };
-    for index in 0..session.toolpath_configs().len() {
-        let _ = session
-            .generate_toolpath(index, &cancel)
-            .expect("the op generates");
-        session
-            .run_simulation(&options, &cancel)
-            .expect("the session simulates");
+    // The walk of the CLI (P2): a plan step carves the prior stock and
+    // stores no simulation; the closing run is the one simulation, run 1.
+    let mut plan_cache = rs_cam_core::compute::plan_carve::PlanStockCache::new();
+    for step in plan(&session, Scope::Project) {
+        match step {
+            Step::Simulate { upto, .. } => {
+                let _ = session
+                    .carve_plan_stock(upto, &options, &cancel, &mut plan_cache)
+                    .expect("the plan step carves");
+            }
+            Step::Generate { index, .. } => {
+                let _ = session
+                    .generate_toolpath(index, &cancel)
+                    .expect("the op generates");
+            }
+        }
     }
+    session
+        .run_simulation(&options, &cancel)
+        .expect("the session simulates");
     session
         .toolpath_configs()
         .iter()

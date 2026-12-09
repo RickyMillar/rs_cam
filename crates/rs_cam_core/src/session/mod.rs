@@ -66,28 +66,29 @@ pub use builder::ProjectSessionBuilder;
 pub use command::{
     AddAlignmentPinArgs, AddBoreFromDrillArgs, AddGeodesicBodyAndEdgesArgs, AddModelArgs,
     AddObstacleArgs, AddSetupArgs, AddStockChangeArgs, AddToolArgs, AddToolpathArgs,
-    AdoptModelGeometryArgs, AdoptRestFreshComparisonArgs, AdoptResultArgs, AdoptSimulationArgs,
-    ApplyFeedsArgs, AutoEnableRestAnalysisArgs, BuildModelFacesArgs, BuildModelPickIndexArgs,
-    Command, CommandId, CommandKind, DroppedPicks, EditModelDrawingArgs, EditSelectionArgs,
-    Effects, FeedModulation, ForgetResultArgs, GenerateToolpathArgs, GetOperationSchemaAnswer,
-    GetOperationSchemaArgs, ImportMachineSettingsArgs, InvalidateMachineArgs, InvalidateModelArgs,
-    InvalidateStockArgs, InvalidateToolArgs, InvalidateToolpathInputsArgs, Job, JobAnswer,
-    JobHandle, LedgerEdit, ListItemsAnswer, ListItemsArgs, MoveStockChangeArgs,
-    MoveToolpathToSetupArgs, PlanMultitoolFinishingArgs, PreviewTierMapArgs, Query, QueryAnswer,
-    Reach, RecommendClearingStrategyArgs, RemoveAlignmentPinArgs, RemoveModelArgs,
-    RemoveObstacleArgs, RemoveSetupArgs, RemoveStockChangeArgs, RemoveToolArgs, RemoveToolpathArgs,
-    ReorderToolpathArgs, ReplaceObstacleArgs, ReplaceStockChangeArgs, ReplaceToolArgs,
-    ReplaceToolpathConfigArgs, ReplaceToolsArgs, RestoreToolpathSnapshotArgs, SaveProjectArgs,
-    SelectionStatusArgs, SetAlignmentPinsArgs, SetBoundaryConfigArgs, SetDressupConfigArgs,
-    SetDressupFieldArgs, SetFeedModulationArgs, SetFeedsProvenanceArgs, SetMachineArgs,
-    SetMachineColletArgs, SetMachineHeadArgs, SetMachineKinematicsArgs, SetPinPartModelsArgs,
-    SetPostConfigArgs, SetRestAnalysisConfigArgs, SetSetupDatumArgs, SetSetupFaceArgs,
-    SetSetupModelsArgs, SetSetupNameArgs, SetSetupPauseMessageArgs, SetSetupRotationArgs,
-    SetSimulationResolutionArgs, SetStockConfigArgs, SetStockSourceArgs, SetToolParamArgs,
-    SetToolpathDebugOptionsArgs, SetToolpathEnabledArgs, SetToolpathFloorArgs,
-    SetToolpathHeightsArgs, SetToolpathModelArgs, SetToolpathOperationArgs, SetToolpathParamArgs,
-    SetToolpathShoeArgs, SetToolpathToolArgs, Surfaces, TabLayoutArgs, ToolpathCycleTimeAnswer,
-    ToolpathCycleTimeArgs, UpdateStockFromBboxArgs,
+    AdoptModelGeometryArgs, AdoptPlanStockArgs, AdoptRestFreshComparisonArgs, AdoptResultArgs,
+    AdoptSimulationArgs, ApplyFeedsArgs, AutoEnableRestAnalysisArgs, BuildModelFacesArgs,
+    BuildModelPickIndexArgs, Command, CommandId, CommandKind, DroppedPicks, EditModelDrawingArgs,
+    EditSelectionArgs, Effects, FeedModulation, ForgetResultArgs, GenerateToolpathArgs,
+    GetOperationSchemaAnswer, GetOperationSchemaArgs, ImportMachineSettingsArgs,
+    InvalidateMachineArgs, InvalidateModelArgs, InvalidateStockArgs, InvalidateToolArgs,
+    InvalidateToolpathInputsArgs, Job, JobAnswer, JobHandle, LedgerEdit, ListItemsAnswer,
+    ListItemsArgs, MoveStockChangeArgs, MoveToolpathToSetupArgs, PlanMultitoolFinishingArgs,
+    PreviewTierMapArgs, Query, QueryAnswer, Reach, RecommendClearingStrategyArgs,
+    RemoveAlignmentPinArgs, RemoveModelArgs, RemoveObstacleArgs, RemoveSetupArgs,
+    RemoveStockChangeArgs, RemoveToolArgs, RemoveToolpathArgs, ReorderToolpathArgs,
+    ReplaceObstacleArgs, ReplaceStockChangeArgs, ReplaceToolArgs, ReplaceToolpathConfigArgs,
+    ReplaceToolsArgs, RestoreToolpathSnapshotArgs, SaveProjectArgs, SelectionStatusArgs,
+    SetAlignmentPinsArgs, SetBoundaryConfigArgs, SetDressupConfigArgs, SetDressupFieldArgs,
+    SetFeedModulationArgs, SetFeedsProvenanceArgs, SetMachineArgs, SetMachineColletArgs,
+    SetMachineHeadArgs, SetMachineKinematicsArgs, SetPinPartModelsArgs, SetPostConfigArgs,
+    SetRestAnalysisConfigArgs, SetSetupDatumArgs, SetSetupFaceArgs, SetSetupModelsArgs,
+    SetSetupNameArgs, SetSetupPauseMessageArgs, SetSetupRotationArgs, SetSimulationResolutionArgs,
+    SetStockConfigArgs, SetStockSourceArgs, SetToolParamArgs, SetToolpathDebugOptionsArgs,
+    SetToolpathEnabledArgs, SetToolpathFloorArgs, SetToolpathHeightsArgs, SetToolpathModelArgs,
+    SetToolpathOperationArgs, SetToolpathParamArgs, SetToolpathShoeArgs, SetToolpathToolArgs,
+    Surfaces, TabLayoutArgs, ToolpathCycleTimeAnswer, ToolpathCycleTimeArgs,
+    UpdateStockFromBboxArgs,
 };
 pub use run_state::{
     NextAction, RunState, next_action, refuses_generation, skips_automatic_generate,
@@ -97,7 +98,7 @@ pub use run_state::{
 pub use command::RuleOffersArgs;
 pub use compute::{
     BoundaryCollapse, ExportScope, GenContext, GenObserver, GenerateToolpathHandle,
-    HolderCollisionSweepRow, LargerRestConsumer, RecommendClearingStrategyHandle,
+    HolderCollisionSweepRow, LargerRestConsumer, PlanCarveReport, RecommendClearingStrategyHandle,
     ResolvedGenInputs, RestBoundaryRefusal, TriageSessionKey, execute_generation, execute_job,
     execute_recommend_clearing_strategy,
 };
@@ -359,6 +360,13 @@ pub enum SessionError {
     /// `submitted` is the epoch the lane started from. `current` is the
     /// epoch the session carries now.
     StaleSimulation { submitted: u64, current: u64 },
+    /// P2: a plan stock whose record is not current
+    /// ([`Command::AdoptPlanStock`]): the project moved while the carve
+    /// ran. The door stores nothing.
+    StalePlanStock {
+        upto: ToolpathId,
+        miss: SnapshotMiss,
+    },
     /// S2: a stock change breaks a named rule
     /// ([`crate::compute::stock_change::StockChangeRefusal`]). The session
     /// writes nothing.
@@ -456,6 +464,7 @@ impl SessionError {
             | Self::UnsupportedSetup(_)
             | Self::GeneratedEmpty(_)
             | Self::StaleSimulation { .. }
+            | Self::StalePlanStock { .. }
             | Self::StockChangeRefused(_)
             | Self::RetiredKeys(_)
             | Self::BareToolFacts(_)
@@ -581,6 +590,12 @@ impl std::fmt::Display for SessionError {
                 "The project changed while it was simulating: the run \
                  answers simulation epoch {submitted} and the project is \
                  at epoch {current}. Simulate it again."
+            ),
+            Self::StalePlanStock { upto, miss } => write!(
+                f,
+                "The project changed while the plan carved the stock before \
+                 toolpath {}: {miss:?}. Run the plan again.",
+                upto.raw()
             ),
             Self::StockChangeRefused(refusal) => write!(f, "Stock change refused: {refusal}"),
             Self::RetiredKeys(found) => {
@@ -1907,6 +1922,18 @@ impl SimulationDropCauses {
 /// The copied weight is the simulation's two deviation vectors, which
 /// scale with the dexel column population.
 ///
+/// P2: the prior stock of one rest operation that a plan step carved, and
+/// the record of how it was made (the record a full simulation of the same
+/// request writes). The stock is shared: a clone of the session copies the
+/// `Arc`.
+#[derive(Clone)]
+pub struct PlanSnapshot {
+    /// The stock before the consumer carves.
+    pub stock: Arc<crate::dexel_stock::TriDexelStock>,
+    /// How the stock was made.
+    pub source: crate::compute::source_stock::SourceStock,
+}
+
 /// The type derives no `Debug`: `SimulationResult` publishes none, by
 /// design.
 #[derive(Clone)]
@@ -1952,6 +1979,13 @@ pub struct ProjectSession {
     /// NOT persisted.
     pub(crate) run_record: run_state::RunRecord,
     pub(crate) simulation: Option<SimulationResult>,
+    /// P2: the prior stocks that plan steps carved
+    /// ([`Self::carve_plan_stock`], [`Command::AdoptPlanStock`]). It is not a
+    /// simulation: no reader of [`Self::simulation_result`] sees it. The
+    /// one reader is the read rule `current_prior_snapshot`
+    /// (`rest_stock.rs`). `release_simulation` and `drop_simulation` clear
+    /// it. NOT persisted.
+    pub(crate) plan_stocks: HashMap<ToolpathId, PlanSnapshot>,
     /// How many times an edit has dropped the simulation.
     ///
     /// The generation half of the same rule `toolpath_revision` states:
@@ -2040,6 +2074,7 @@ impl ProjectSession {
             run_record: run_state::RunRecord::default(),
             simulation_epoch: 0,
             simulation_runs: 0,
+            plan_stocks: HashMap::new(),
             simulation_drop_epochs: [0; SimulationDropCause::COUNT],
             simulation: None,
             simulation_resolution: SimulationResolution::Auto,

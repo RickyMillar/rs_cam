@@ -40,6 +40,7 @@ pub use diagnostics::{HolderCollisionSweepRow, TriageSessionKey};
 pub use export::ExportScope;
 pub use generation::{BoundaryCollapse, LargerRestConsumer, RestBoundaryRefusal};
 pub(crate) use params::strip_outer_quotes;
+pub use simulation::PlanCarveReport;
 
 /// Fully-owned, per-generation inputs resolved from session state by
 /// [`ProjectSession::resolve_generation_inputs`]. Owning everything (mesh /
@@ -257,7 +258,8 @@ pub struct GenContext {
     /// `clip_and_split_entries` reads `session_clip_applies`.
     territory_xy: crate::compute::catalog::TerritoryXy,
     /// The simulated machined-stock snapshot this toolpath's id names,
-    /// read from `self.simulation.prior_stocks`.
+    /// read by `current_prior_snapshot` (the simulation's `prior_stocks`,
+    /// else a plan stock, P2).
     ///
     /// B19: the capture reads `StockSource::reads_machined_stock`, so a
     /// `Fresh` operation always holds `None` here. Every stage that reads
@@ -2865,11 +2867,15 @@ impl ProjectSession {
         // A `Fresh` op reads only the board, so no stage of its generation
         // sees the session history. G-RESTSTALE: a snapshot that is not
         // current is not read at all.
-        let reads_snapshot =
-            tc.stock_source.reads_machined_stock() && self.snapshot_is_current(tc.id).is_ok();
-        let simulation = self.simulation.as_ref().filter(|_| reads_snapshot);
-        let prior_stock = simulation.and_then(|sim| sim.prior_stocks.get(&tc.id).cloned());
-        let source_stock = simulation.and_then(|sim| sim.prior_stock_sources.get(&tc.id).cloned());
+        // P2: the snapshot is the simulation's or the plan's, by THE read
+        // rule (`current_prior_snapshot`).
+        let snapshot = if tc.stock_source.reads_machined_stock() {
+            self.current_prior_snapshot(tc.id).ok()
+        } else {
+            None
+        };
+        let prior_stock = snapshot.map(|(stock, _)| Arc::clone(stock));
+        let source_stock = snapshot.map(|(_, source)| source.clone());
 
         // P1 W4a: the link stage's surface-link-vs-retract decision costs
         // candidates against the real machine envelope. The one builder;

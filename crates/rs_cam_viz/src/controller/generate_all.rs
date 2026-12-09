@@ -254,8 +254,13 @@ pub struct GenerationPlan {
     /// counted in `failed`: "cannot yet" and "cannot ever" are different
     /// states.
     pub blocked: Vec<BlockedRow>,
-    /// Simulations this plan ran on the caller's behalf.
+    /// Simulations this plan ran on the caller's behalf. P2: the closing
+    /// `SimulateAll` only; a `SimulatePrefix` step is a carve
+    /// ([`Self::carves`]).
     pub simulations: usize,
+    /// P2: the `SimulatePrefix` steps this plan carved (the stock before one
+    /// rest operation, no simulation).
+    pub carves: usize,
     /// Setups holding an operation that blocked or failed. A later prefix
     /// simulation of one of them cannot unlock anything: the phantom scan
     /// latches at the first enabled operation with no result, which is that
@@ -287,6 +292,7 @@ impl GenerationPlan {
             errors: Vec::new(),
             blocked: Vec::new(),
             simulations: 0,
+            carves: 0,
             blocked_setups: HashSet::new(),
         }
     }
@@ -323,6 +329,13 @@ impl GenerationPlan {
             self.current_step(),
             Some(PlanStep::SimulatePrefix { .. } | PlanStep::SimulateAll)
         )
+    }
+
+    /// Is the cursor on the closing simulation? P2: the one plan step that
+    /// a simulation closes; a `SimulatePrefix` step closes on its carve.
+    #[must_use]
+    pub fn on_closing_simulation(&self) -> bool {
+        matches!(self.current_step(), Some(PlanStep::SimulateAll))
     }
 
     /// Count one `Generate` step that submitted nothing, because its
@@ -377,6 +390,7 @@ impl GenerationPlan {
             blocked: self.blocked.clone(),
             steps: self.steps.len(),
             simulations: self.simulations,
+            carves: self.carves,
             resolution_report: self.resolution_report.clone(),
             loop_error: self.loop_error.clone(),
         }
@@ -408,6 +422,8 @@ pub struct GenerateAllSummary {
     pub steps: usize,
     /// How many simulations the plan ran on the caller's behalf.
     pub simulations: usize,
+    /// P2: how many plan steps carved the stock before a rest operation.
+    pub carves: usize,
     /// The cell the plan simulated at, and whether this call set it.
     pub resolution_report: Option<ResolutionReport>,
     /// The plan itself stopped (not an individual toolpath).
@@ -433,8 +449,19 @@ pub fn generate_all_headline(summary: &GenerateAllSummary) -> String {
             summary.blocked.len()
         ));
     }
+    // P2: a plan step carves; it is not a simulation. The count shows only
+    // when a step carved.
+    let carves = if summary.carves > 0 {
+        format!(
+            ", {} carve{}",
+            summary.carves,
+            if summary.carves == 1 { "" } else { "s" }
+        )
+    } else {
+        String::new()
+    };
     headline.push_str(&format!(
-        " ({} enabled; {} step{}, {} simulation{})",
+        " ({} enabled; {} step{}, {} simulation{}{carves})",
         summary.enabled,
         summary.steps,
         if summary.steps == 1 { "" } else { "s" },

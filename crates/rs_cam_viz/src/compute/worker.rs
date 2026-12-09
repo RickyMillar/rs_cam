@@ -232,6 +232,24 @@ pub struct SimulationRequest {
 
 pub use rs_cam_core::compute::simulate::{SimBoundary, SimCheckpointMesh};
 
+/// P2: one plan carve for the analysis lane. The request is the one a
+/// prefix simulation of the plan step would send (the same builder and
+/// filters); `upto` is the operation that reads the stock.
+pub struct PlanCarveRequest {
+    /// The request, in core's own type.
+    pub core: rs_cam_core::compute::simulate::SimulationRequest,
+    /// The consumer of the stock.
+    pub upto: ToolpathId,
+}
+
+/// P2: the answer of one plan carve. `Ok(None)`: the request held no slot
+/// for `upto`.
+pub struct PlanCarveResult {
+    /// The `upto` of the request, so the drain closes only its own step.
+    pub upto: ToolpathId,
+    pub result: Result<Option<rs_cam_core::compute::plan_carve::PlanCarve>, ComputeError>,
+}
+
 /// One entry in the live-sim playback stream: a pre-transformed toolpath, the
 /// tool, the cut direction to stamp it with, and (for drill operations)
 /// the analytical `DrillOp` in the same frame.
@@ -331,6 +349,10 @@ enum AnalysisRequest {
     /// (`large_enum_variant`).
     Simulation(Box<SimulationRequest>, Option<u64>),
     Collision(Box<CollisionRequest>),
+    /// P2: a plan carve and its memory estimate for the ledger (the
+    /// simulation estimate of the same request: it counts more than the
+    /// carve holds, never less).
+    PlanCarve(Box<PlanCarveRequest>, Option<u64>),
 }
 
 /// One reach-map walk for the viewport overlay (P5).
@@ -1051,6 +1073,13 @@ pub struct ThreadedComputeBackend {
     /// serialises simulations, so the mutex is only ever contended by that
     /// explicit clear.
     sim_prefix_cache: Arc<Mutex<rs_cam_core::compute::sim_prefix::SimPrefixCache>>,
+    /// P2: the running stock of the plan carves, held by the analysis lane
+    /// for one plan. `clear_sim_prefix_cache` clears it.
+    plan_carve_cache: Arc<Mutex<rs_cam_core::compute::plan_carve::PlanStockCache>>,
+    /// P2: the analysis lane runs a plan carve now. A later simulation or
+    /// collision submit waits behind it and does not cancel it, so the plan
+    /// step always gets its answer (`submit_analysis`).
+    carve_running: Arc<AtomicBool>,
     /// The memory budget of the heavy lanes (plan B1, B3).
     budget: JobBudget,
     /// The shared ledger of the heavy lanes (plan B4).
@@ -1117,6 +1146,10 @@ impl ThreadedComputeBackend {
         let sim_prefix_cache = Arc::new(Mutex::new(
             rs_cam_core::compute::sim_prefix::SimPrefixCache::new(),
         ));
+        let plan_carve_cache = Arc::new(Mutex::new(
+            rs_cam_core::compute::plan_carve::PlanStockCache::new(),
+        ));
+        let carve_running = Arc::new(AtomicBool::new(false));
 
         // The Reach and Job lanes get no budget guard (memory programme
         // wave 2, group G): a reach walk is seconds of work, and the Job
@@ -1129,7 +1162,11 @@ impl ThreadedComputeBackend {
         let analysis_handle = spawn_analysis_lane(
             Arc::clone(&analysis_lane),
             result_tx.clone(),
-            Arc::clone(&sim_prefix_cache),
+            AnalysisCaches {
+                sim_prefix: Arc::clone(&sim_prefix_cache),
+                plan_carve: Arc::clone(&plan_carve_cache),
+                carve_running: Arc::clone(&carve_running),
+            },
             budget.clone(),
         );
         let reach_handle = spawn_reach_lane(Arc::clone(&reach_lane), result_tx.clone());
@@ -1146,6 +1183,8 @@ impl ThreadedComputeBackend {
             reach_handle: Some(reach_handle),
             job_handle: Some(job_handle),
             sim_prefix_cache,
+            plan_carve_cache,
+            carve_running,
             budget,
             ledger,
             baseline_bytes,
@@ -1292,6 +1331,21 @@ impl ComputeBackend for ThreadedComputeBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        self.plan_carve_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    fn submit_plan_carve(&mut self, request: PlanCarveRequest) {
+        // The ledger books the simulation estimate of the same request. It
+        // counts checkpoints and meshes that the carve does not build, so it
+        // counts more than the carve holds, never less.
+        let estimate = self.budget.budget().is_limited().then(|| {
+            rs_cam_core::budget::estimate::SimulationNeed::of_request(&request.core)
+                .bytes_at_stride(request.core.display_stride)
+        });
+        self.submit_analysis(AnalysisRequest::PlanCarve(Box::new(request), estimate));
     }
 
     fn submit_collision(&mut self, request: CollisionRequest) {
@@ -1423,9 +1477,24 @@ impl ThreadedComputeBackend {
             .inner
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        inner.queue.clear();
+        // P2: a plan carve is never replaced. The plan step waits for its
+        // answer, and a carve that a later submit dropped would leave the
+        // step in flight. So a simulation or a collision check keeps each
+        // queued carve ahead of it and does not cancel a running one. A new
+        // carve replaces everything, as a simulation does.
+        let is_carve = matches!(request, AnalysisRequest::PlanCarve(..));
+        if is_carve {
+            inner.queue.clear();
+        } else {
+            inner
+                .queue
+                .retain(|queued| matches!(queued, AnalysisRequest::PlanCarve(..)));
+        }
         inner.queue.push_back(request);
-        if inner.started_at.is_some() {
+        let waits_behind_carve = !is_carve && self.carve_running.load(Ordering::SeqCst);
+        if inner.started_at.is_some() && waits_behind_carve {
+            // The carve runs on. The lane takes the queue after it.
+        } else if inner.started_at.is_some() {
             self.analysis_lane.cancel.store(true, Ordering::SeqCst);
             inner.state = LaneState::Cancelling;
         } else {
@@ -1452,7 +1521,17 @@ fn analysis_job_label(request: &AnalysisRequest) -> String {
             format!("Simulation ({count} toolpaths)")
         }
         AnalysisRequest::Collision(_) => "Collision check".to_owned(),
+        AnalysisRequest::PlanCarve(request, _) => {
+            format!("Plan carve (stock before toolpath {})", request.upto.raw())
+        }
     }
+}
+
+/// The caches and the flag that the analysis lane shares with the backend.
+struct AnalysisCaches {
+    sim_prefix: Arc<Mutex<rs_cam_core::compute::sim_prefix::SimPrefixCache>>,
+    plan_carve: Arc<Mutex<rs_cam_core::compute::plan_carve::PlanStockCache>>,
+    carve_running: Arc<AtomicBool>,
 }
 
 fn reach_job_label(request: &ReachRequest) -> String {
@@ -1601,16 +1680,22 @@ fn spawn_toolpath_lane(
 fn spawn_analysis_lane(
     lane: Arc<LaneQueue<AnalysisRequest>>,
     result_tx: mpsc::SyncSender<ComputeMessage>,
-    sim_prefix_cache: Arc<Mutex<rs_cam_core::compute::sim_prefix::SimPrefixCache>>,
+    caches: AnalysisCaches,
     budget: JobBudget,
 ) -> std::thread::JoinHandle<()> {
+    let AnalysisCaches {
+        sim_prefix: sim_prefix_cache,
+        plan_carve: plan_carve_cache,
+        carve_running,
+    } = caches;
     std::thread::spawn(move || {
         loop {
             // The ticket lives to the end of this iteration: the ledger
             // reservation ends with the job, on every path.
             let Some((request, _ticket)) = lane.dequeue_reserved(|request| {
                 let estimate = match request {
-                    AnalysisRequest::Simulation(_, estimate) => *estimate,
+                    AnalysisRequest::Simulation(_, estimate)
+                    | AnalysisRequest::PlanCarve(_, estimate) => *estimate,
                     AnalysisRequest::Collision(_) => None,
                 };
                 RunningJob::labelled(analysis_job_label(request)).reserving(estimate)
@@ -1625,6 +1710,12 @@ fn spawn_analysis_lane(
             // The guard owns the lane flag: the simulation and the collision
             // check poll that flag, and a budget stop sets it.
             let guard = budget.guard(Arc::clone(&lane.cancel));
+            // P2: a panic must still answer the plan step of a carve.
+            let carve_upto = match &request {
+                AnalysisRequest::PlanCarve(request, _) => Some(request.upto),
+                AnalysisRequest::Simulation(..) | AnalysisRequest::Collision(_) => None,
+            };
+            carve_running.store(carve_upto.is_some(), Ordering::SeqCst);
 
             // Wrap the analysis body in catch_unwind so a panic in simulation
             // or collision checking does not kill the worker thread.  On panic
@@ -1683,7 +1774,34 @@ fn spawn_analysis_lane(
                         };
                         ComputeMessage::Collision(result)
                     }
+                    AnalysisRequest::PlanCarve(request, _) => {
+                        // The carve stores the running stock of the plan in
+                        // the lane cache, so the next step resumes.
+                        let mut cache = plan_carve_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        let watch = guard.watch();
+                        let result = rs_cam_core::compute::plan_carve::carve_prior_stock(
+                            &request.core,
+                            request.upto,
+                            &mut cache,
+                            guard.flag(),
+                        )
+                        .map_err(ComputeError::from);
+                        drop(watch);
+                        drop(cache);
+                        let result = if let Some(stop) = over_budget_stop(&guard) {
+                            Err(stop)
+                        } else if lane.cancel.load(Ordering::SeqCst) && result.is_ok() {
+                            Err(ComputeError::Cancelled)
+                        } else {
+                            result
+                        };
+                        ComputeMessage::PlanCarve(Box::new(PlanCarveResult {
+                            upto: request.upto,
+                            result,
+                        }))
+                    }
                 };
+                carve_running.store(false, Ordering::SeqCst);
 
                 {
                     let mut inner = lane.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1704,6 +1822,15 @@ fn spawn_analysis_lane(
             if let Err(panic_payload) = caught {
                 let msg = rs_cam_core::util::panic_message::panic_payload_message(&*panic_payload);
                 tracing::error!("rs_cam crashed due to internal error (analysis worker): {msg}");
+                carve_running.store(false, Ordering::SeqCst);
+                if let Some(upto) = carve_upto {
+                    let _ = result_tx.send(ComputeMessage::PlanCarve(Box::new(PlanCarveResult {
+                        upto,
+                        result: Err(ComputeError::Message(format!(
+                            "the plan carve crashed: {msg}"
+                        ))),
+                    })));
+                }
 
                 // Reset lane state so subsequent jobs can still run.
                 let mut inner = lane.inner.lock().unwrap_or_else(|e| e.into_inner());

@@ -367,24 +367,17 @@ impl<B: ComputeBackend> AppController<B> {
         Some((groups, all_tools_flat, stock_bbox))
     }
 
-    /// Submit a simulation request.
+    /// The core request of a simulation or a plan carve over `groups`.
     ///
-    /// Returns `true` when the request reached the analysis lane, or when
-    /// the memory preflight refused it. A refusal is reported at once
-    /// through [`Self::report_simulation_over_budget`], the path a lane
-    /// `OverBudget` result takes, and that path also closes a plan step in
-    /// flight. So the caller must not wait for a completion and must not
-    /// record its own outcome either way.
-    pub(crate) fn submit_simulation_for_groups(
-        &mut self,
+    /// The ONE builder of the viz core request: a simulation
+    /// ([`Self::submit_simulation_for_groups`]) and a plan carve
+    /// ([`Self::submit_plan_carve`], P2) take the same cell, mesh, machine and
+    /// post values.
+    fn core_simulation_request(
+        &self,
         groups: Vec<SimGroupEntry>,
-        all_tools_flat: &[ToolConfig],
         stock_bbox: BoundingBox3,
-        _model_setup_idx: Option<usize>,
-        memoize_prefix: bool,
-    ) -> bool {
-        let _ = all_tools_flat;
-
+    ) -> rs_cam_core::compute::simulate::SimulationRequest {
         // G-RESTRES: ONE stored project value sets the cell of every
         // simulation — a plain Run Simulation, a plan prefix, the closing
         // run, MCP and the CLI (operator ruling 2026-09-24). `Auto` is
@@ -412,7 +405,7 @@ impl<B: ComputeBackend> AppController<B> {
                 use_predicted_feed_in_gates: true,
             }
         });
-        let mut core = rs_cam_core::compute::simulate::SimulationRequest {
+        rs_cam_core::compute::simulate::SimulationRequest {
             groups,
             stock_bbox,
             stock_top_z: stock_bbox.max.z,
@@ -426,7 +419,28 @@ impl<B: ComputeBackend> AppController<B> {
             model_mesh,
             kinematics,
             display_stride: 1,
-        };
+        }
+    }
+
+    /// Submit a simulation request.
+    ///
+    /// Returns `true` when the request reached the analysis lane, or when
+    /// the memory preflight refused it. A refusal is reported at once
+    /// through [`Self::report_simulation_over_budget`], the path a lane
+    /// `OverBudget` result takes, and that path also closes a plan step in
+    /// flight. So the caller must not wait for a completion and must not
+    /// record its own outcome either way.
+    pub(crate) fn submit_simulation_for_groups(
+        &mut self,
+        groups: Vec<SimGroupEntry>,
+        all_tools_flat: &[ToolConfig],
+        stock_bbox: BoundingBox3,
+        _model_setup_idx: Option<usize>,
+        memoize_prefix: bool,
+    ) -> bool {
+        let _ = all_tools_flat;
+
+        let mut core = self.core_simulation_request(groups, stock_bbox);
 
         // Memory programme wave 3, the preflight: refuse a run that even an
         // otherwise idle process cannot hold, BEFORE anything is released
@@ -506,8 +520,8 @@ impl<B: ComputeBackend> AppController<B> {
     /// plan's cell size.
     ///
     /// `memoize_prefix` is `false` for the plan's CLOSING simulation: it is
-    /// the last one and leaves nothing behind. Only
-    /// [`Self::run_simulation_prefix`] memoises.
+    /// the last one and leaves nothing behind. P2: a plan prefix step
+    /// carves ([`Self::submit_plan_carve`]); it runs no simulation.
     pub(crate) fn run_simulation_all(&mut self, memoize_prefix: bool) -> bool {
         let Some((groups, all_tools_flat, stock_bbox)) =
             self.build_simulation_groups(|_setup_idx, tc| tc.enabled, |_setup_idx| false)
@@ -529,31 +543,49 @@ impl<B: ComputeBackend> AppController<B> {
         )
     }
 
-    /// Simulate setups `0..=setup_idx`, every enabled operation, for a plan.
+    /// P2: carve the prior stock of `upto` for a plan step, on the analysis
+    /// lane.
     ///
-    /// The filter is "every ENABLED operation in setups `0..=setup_idx`",
-    /// never a narrowed id list. `build_simulation_groups` feeds the phantom
-    /// scan the count of the operations its include filter ADMITTED, so
-    /// dropping a generated operation that sits before the pending one
-    /// shifts that count down and takes the snapshot BEFORE that operation's
-    /// cuts. For a rest operation that is an over-cut, not a stale preview.
+    /// The groups come from [`Self::build_simulation_groups`] with the
+    /// filter "every ENABLED operation in setups `0..=setup_idx`", never a
+    /// narrowed id list. The builder feeds the phantom scan the count of the
+    /// operations its include filter ADMITTED, so dropping a generated
+    /// operation that sits before the pending one shifts that count down and
+    /// takes the stock BEFORE that operation's cuts. For a rest operation
+    /// that is an over-cut, not a stale preview. The request is
+    /// [`Self::core_simulation_request`]. A carve is not a
+    /// simulation: it does not release the view, does not raise
+    /// `pending_upload` and stamps no epoch, so the view simulation stays
+    /// (constraint 3). The drain adopts the stock with
+    /// `Command::AdoptPlanStock`.
     ///
-    /// Answers `false` when the builder produced no group, so the plan
-    /// records `Skipped` instead of waiting for a result that never drains.
-    pub(crate) fn run_simulation_prefix(&mut self, setup_idx: usize, memoize_prefix: bool) -> bool {
-        let Some((groups, all_tools_flat, stock_bbox)) =
+    /// The memory preflight is the simulation preflight of the same request.
+    /// It counts checkpoints and meshes that the carve does not build, so it
+    /// refuses more than it must, never less. A refusal closes the step at
+    /// once ([`Self::plan_carve_failed`]).
+    ///
+    /// Answers `false` when the builder produced no group: the plan records
+    /// `Skipped`. `true` when the request reached the lane or the preflight
+    /// refused it; the caller then waits for nothing and records nothing.
+    pub(crate) fn submit_plan_carve(&mut self, setup_idx: usize, upto: ToolpathId) -> bool {
+        let Some((groups, _all_tools_flat, stock_bbox)) =
             self.build_simulation_groups(|i, tc| i <= setup_idx && tc.enabled, |i| i == setup_idx)
         else {
             return false;
         };
-        // `true` also for a preflight refusal: that path has reported it.
-        self.submit_simulation_for_groups(
-            groups,
-            &all_tools_flat,
-            stock_bbox,
-            Some(setup_idx),
-            memoize_prefix,
-        )
+        let core = self.core_simulation_request(groups, stock_bbox);
+        if self.compute.memory_budget().is_limited() {
+            let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core);
+            if let Err(refusal) = self.compute.preflight_display_stride(&need) {
+                let message =
+                    crate::compute::ComputeError::preflight_refusal_message("Plan carve", &refusal);
+                self.plan_carve_failed(message);
+                return true;
+            }
+        }
+        self.compute
+            .submit_plan_carve(crate::compute::PlanCarveRequest { core, upto });
+        true
     }
 
     pub(crate) fn run_simulation_with_ids(&mut self, ids: &[ToolpathId]) {

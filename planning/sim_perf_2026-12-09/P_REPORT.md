@@ -445,3 +445,19 @@ change is `P2.patch` in this folder (made against `53f3a573a`; apply with
 the lead gates on P2; the implementer's runs above are the evidence.
 The operator decides: accept the moved numbers (then apply and commit), or
 keep the tree as it is.
+
+## Commit (2026-12-10)
+
+The operator ruled on 2026-12-10: commit P2 and accept the moved report
+numbers. The lead applied `P2.patch` on top of item A. One hunk needed a
+manual change (`group_start_stock` call), and the carve now calls the
+two-argument `apply_group_stock_changes` of item A.
+
+- Lead gates: the nets of 6.1 and FM1 green; G-OPGOLDEN equal to the log of
+  HEAD; `rs_cam_core --lib` the same 8 red; `rs_cam_viz --lib` 718 passed;
+  `rs_cam_mcp`, `rs_cam_cli`, format and the full lint green; the P2 sentry
+  12 passed.
+- Benchmark job with A and P2: wall 1:08.7 and 1:08.5; `simulate_s` 10.8;
+  `carve_s` 5.8; peak RSS 1.21 GB. The output is identical to the P2 runs
+  before item A (G-code, cut trace, reports).
+- New baseline for later items: `~/.cache/rs_cam_simperf/p2b/run1`.

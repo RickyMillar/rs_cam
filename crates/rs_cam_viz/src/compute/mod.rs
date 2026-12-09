@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 pub use worker::{
     ArtifactPolicy, CollisionRequest, CollisionResult, ComputeRequest, ComputeResult, JobRequest,
-    JobResult, ReachRequest, ReachResult, SetupTransformInfo, SimulationRequest, SimulationResult,
-    ThreadedComputeBackend, VizExtras,
+    JobResult, PlanCarveRequest, PlanCarveResult, ReachRequest, ReachResult, SetupTransformInfo,
+    SimulationRequest, SimulationResult, ThreadedComputeBackend, VizExtras,
 };
 
 /// Identifies one [`JobRequest`] submit, so the drain routes its answer
@@ -477,6 +477,10 @@ pub enum ComputeMessage {
     /// `Job` lane completion (WP14a). Boxed: a `JobAnswer` carries a whole
     /// tier map on one of its arms.
     Job(Box<JobResult>),
+    /// P2: a plan carve of the analysis lane finished
+    /// ([`ComputeBackend::submit_plan_carve`]). Boxed: the payload holds a
+    /// stock record.
+    PlanCarve(Box<PlanCarveResult>),
 }
 
 pub trait ComputeBackend: Send {
@@ -503,6 +507,17 @@ pub trait ComputeBackend: Send {
     /// Reach lane overrides it.
     fn submit_reach_map(&mut self, _request: ReachRequest) {}
 
+    /// P2: carve the prior stock of one plan step on the analysis lane
+    /// (`rs_cam_core::compute::plan_carve::carve_prior_stock`). The answer
+    /// is [`ComputeMessage::PlanCarve`]. A carve is not a simulation: it
+    /// releases no view and stores no simulation.
+    ///
+    /// Defaulted to a no-op for the same reason
+    /// [`Self::submit_simulation`] is a no-op in a silent test backend: no
+    /// lane runs, and a plan step that gets no answer stays in flight. A
+    /// backend whose simulation answers overrides this too.
+    fn submit_plan_carve(&mut self, _request: PlanCarveRequest) {}
+
     fn cancel_lane(&mut self, lane: ComputeLane);
     fn drain_results(&mut self) -> Vec<ComputeMessage>;
     fn lane_snapshot(&self, lane: ComputeLane) -> LaneSnapshot;
@@ -518,7 +533,8 @@ pub trait ComputeBackend: Send {
     /// to drop, and a memo that is never populated is never stale. The GUI
     /// calls this when the `generate_all` fixpoint ladder settles, so the
     /// snapshot's memory is released at a known point instead of waiting for
-    /// the next simulation to consume it.
+    /// the next simulation to consume it. P2: it also drops the running
+    /// stock of the plan carves (`PlanStockCache`).
     fn clear_sim_prefix_cache(&mut self) {}
 
     /// The memory budget of the heavy lanes (plan B1).

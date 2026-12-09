@@ -22,6 +22,20 @@ use crate::session::{ProjectSession, SessionError, SimulationOptions};
 
 use super::{FeedContext, SimRequestContext, build_sim_request, modulate_annotated_against_trace};
 
+/// What one plan carve did ([`ProjectSession::carve_plan_stock`]).
+pub struct PlanCarveReport {
+    /// The consumer of the stock.
+    pub upto: ToolpathId,
+    /// The entries the carve stamped.
+    pub entries_carved: usize,
+    /// The entries the cache gave.
+    pub entries_reused: usize,
+    /// The stored stock (the same `Arc` the plan slot holds).
+    pub stock: Arc<crate::dexel_stock::TriDexelStock>,
+    /// The stored record.
+    pub source: crate::compute::source_stock::SourceStock,
+}
+
 impl ProjectSession {
     /// Shared `SimulationRequest` assembly for [`run_simulation`](Self::run_simulation)
     /// and `simulate_candidate_isolated` (S.12 dedup).
@@ -348,6 +362,67 @@ impl ProjectSession {
         self.store_simulation(free, result);
         #[expect(clippy::unwrap_used, reason = "we just assigned Some")]
         Ok(self.simulation.as_ref().unwrap())
+    }
+
+    /// P2: a plan step. Carve the prior stock of `upto` and store it in the
+    /// plan slot of the session (`Command::AdoptPlanStock`).
+    ///
+    /// The request is the simulation's (`simulation_groups`, the cell rule
+    /// `resolution_mm`) with no model mesh. The carve is
+    /// [`crate::compute::plan_carve::carve_prior_stock`]: the stock only,
+    /// with no trace, checkpoint, mesh, deviation, playback stock or feed
+    /// modulation. It does not release or store the simulation, so
+    /// [`Self::simulation_result`], the simulation epoch and the run counter
+    /// stay as they were (constraint 3). The cache is the caller's, as for
+    /// [`Self::run_simulation_memoized`].
+    ///
+    /// `Ok(None)`: the request holds no slot for `upto` (the phantom scan
+    /// latched on an earlier operation with no result). Nothing is stored.
+    ///
+    /// # Errors
+    /// - a tool outside its domain (the request builder);
+    /// - [`crate::compute::simulate::SimulationError`] from the carve (an
+    ///   obstacle that does not resolve, a stock change that cannot apply,
+    ///   a cancel);
+    /// - [`SessionError::StalePlanStock`] from the store.
+    #[instrument(skip(self, opts, cancel, cache))]
+    pub fn carve_plan_stock(
+        &mut self,
+        upto: ToolpathId,
+        opts: &SimulationOptions,
+        cancel: &AtomicBool,
+        cache: &mut crate::compute::plan_carve::PlanStockCache,
+    ) -> Result<Option<PlanCarveReport>, SessionError> {
+        let stock_bbox = self.stock_bbox();
+        let groups = self.simulation_groups(opts)?;
+        let resolution = self.resolution_mm(opts.resolution);
+        let request = self.build_sim_request(
+            groups,
+            stock_bbox,
+            resolution,
+            None,
+            opts.use_predicted_feed_in_gates,
+        );
+        let carve = crate::compute::plan_carve::carve_prior_stock(&request, upto, cache, cancel)?;
+        drop(request);
+        let Some(carve) = carve else {
+            return Ok(None);
+        };
+        let report = PlanCarveReport {
+            upto: carve.upto,
+            entries_carved: carve.entries_carved,
+            entries_reused: carve.entries_reused,
+            stock: Arc::clone(&carve.stock),
+            source: carve.source.clone(),
+        };
+        let _ = self.apply(crate::session::Command::AdoptPlanStock(
+            crate::session::AdoptPlanStockArgs {
+                upto: carve.upto,
+                stock: carve.stock,
+                source: carve.source,
+            },
+        ))?;
+        Ok(Some(report))
     }
 
     /// G-ROUGHCOV / G-THINSTAND: the coverage reading of each enabled 3D

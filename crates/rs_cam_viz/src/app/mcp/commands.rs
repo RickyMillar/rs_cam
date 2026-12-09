@@ -1920,6 +1920,8 @@ impl RsCamApp {
             | CommandId::BuildModelPickIndex
             | CommandId::WriteRunBook
             | CommandId::AdoptSimulation
+            // P2: the CLI plan walk stores a plan stock; no MCP tool does.
+            | CommandId::AdoptPlanStock
             // WP15a rows. Every one declares `mcp: Reach::Skip`, so no
             // wire tool builds one. The GUI dispatches twelve of them;
             // eleven carry no caller at all.
@@ -3046,6 +3048,8 @@ impl RsCamApp {
             | CommandId::BuildModelPickIndex
             | CommandId::WriteRunBook
             | CommandId::AdoptSimulation
+            // P2: the CLI plan walk stores a plan stock; no MCP tool does.
+            | CommandId::AdoptPlanStock
             // WP15a rows. Every one declares `mcp: Reach::Skip`, so
             // `CoreRequest` names no variant for any of them either. The
             // GUI dispatches twelve of them; eleven carry no caller.

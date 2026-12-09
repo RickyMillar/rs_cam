@@ -2190,7 +2190,7 @@ fn carve_entry(
                 overreach,
             }),
         );
-        group_stock.apply_drill_op(drill_op_arc, env.direction);
+        carve_drill_entry(group_stock, drill_op_arc, env.direction);
         group_drill_ops.push(Arc::clone(drill_op_arc));
         // PR2: emit per-peck drill samples + per-toolpath summary
         // (the analytical kernel doesn't produce
@@ -2289,6 +2289,17 @@ fn carve_entry(
     Ok(())
 }
 
+/// The analytic removal of a drill entry (§6.E): the one stock change of
+/// the drill arm of [`carve_entry`]. The P2 plan carve (`plan_carve.rs`)
+/// calls it too, so the two cannot differ.
+pub(crate) fn carve_drill_entry(
+    group_stock: &mut TriDexelStock,
+    drill: &crate::ops::drill_op::DrillOp,
+    direction: StockCutDirection,
+) {
+    group_stock.apply_drill_op(drill, direction);
+}
+
 /// Append one entry's samples to the run's, copying the SMALLER of the two.
 ///
 /// G-SIMMEM: `Vec::append` copies `src` into `dst` even when `dst` is empty,
@@ -2370,8 +2381,8 @@ fn record_pre_carve(
 /// - A Z-axis group starts from the final stock of the last Z-axis group
 ///   before it, mapped into its own frame ([`carry_stock_into_group`]).
 /// - The first Z-axis group starts from a full block.
-fn group_start_stock<F>(
-    run: &PrefixState,
+pub(crate) fn group_start_stock<F>(
+    carry: Option<&CarrySource>,
     request: &SimulationRequest,
     group: &SimGroupEntry,
     local_bbox: &BoundingBox3,
@@ -2387,7 +2398,7 @@ where
             StockCarry::FreshLateral,
         );
     }
-    let Some(source) = run.carry.as_ref() else {
+    let Some(source) = carry else {
         return (
             TriDexelStock::from_bounds(local_bbox, request.resolution),
             StockCarry::FreshFirst,
@@ -2529,8 +2540,14 @@ where
             // The S5 snapshot holds this group's start record too.
             Some(stock) => (stock, std::mem::take(&mut resumed_group_drill_ops)),
             None => {
-                let (mut stock, carry) =
-                    group_start_stock(&run, request, group, local_bbox, lateral, &mut set_phase);
+                let (mut stock, carry) = group_start_stock(
+                    run.carry.as_ref(),
+                    request,
+                    group,
+                    local_bbox,
+                    lateral,
+                    &mut set_phase,
+                );
                 // S3: the group's stock changes, in order, before its first
                 // entry, on the group stock. A resumed group (the arm above)
                 // restores a stock that already holds them.
@@ -2811,7 +2828,7 @@ where
 
 /// K1: per group, per entry, the obstacle view for the entry's tool. An
 /// empty group set gives an empty inner list.
-fn group_obstacle_views(
+pub(crate) fn group_obstacle_views(
     request: &SimulationRequest,
 ) -> Result<Vec<Vec<crate::compute::obstacle::ObstacleToolView>>, SimulationError> {
     request

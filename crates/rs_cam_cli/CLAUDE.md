@@ -28,7 +28,9 @@ parameter-sweep entry points. Read root `CLAUDE.md` first and
   `per_toolpath` and the report rows come in the run order (setup order,
   then `toolpath_indices`), not in the order of the stored list.
 - Generation order is core's: walk `session::generation_plan::plan`. Do not
-  hold a CLI ladder or a cap.
+  hold a CLI ladder or a cap. P2: a Simulate step carves
+  (`ProjectSession::carve_plan_stock`, one `PlanStockCache` per walk); only
+  the closing run simulates (`PlanWalk::carves`, `simulations`).
 - The simulation cell size is the project file's stored value
   (G-RESTRES, ruling 2026-09-24); a rest cascade needs no `--resolution`.
   `--resolution` overrides it through `SetSimulationResolution`, and

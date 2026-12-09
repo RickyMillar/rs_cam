@@ -250,3 +250,59 @@ fn a_snapshot_taken_before_the_upstream_generates_is_not_current_for_the_plan_w1
         "a current project plans no simulation"
     );
 }
+
+/// P2: the CLI walk carves at a Simulate step
+/// (`ProjectSession::carve_plan_stock`). One walk with the carve generates
+/// every row across the three setups (the S0 carry), and it stores no
+/// simulation. Each rest result is the result of the walk with full
+/// simulations.
+#[test]
+fn one_walk_with_the_plan_carve_generates_every_row_p2() {
+    let cancel = AtomicBool::new(false);
+    let mut simulated = three_setups();
+    let _ = walk(&mut simulated);
+    let mut carved = three_setups();
+    let opts = SimulationOptions {
+        resolution: carved.simulation_resolution(),
+        adaptive_feed_modulation: false,
+        ..SimulationOptions::default()
+    };
+    let mut cache = rs_cam_core::compute::plan_carve::PlanStockCache::new();
+    let mut carves = 0;
+    for step in plan(&carved, Scope::Project) {
+        match step {
+            Step::Simulate { upto, .. } => {
+                carves += 1;
+                let _ = carved
+                    .carve_plan_stock(upto, &opts, &cancel, &mut cache)
+                    .expect("carve")
+                    .expect("the rest operation has a slot");
+            }
+            Step::Generate { index, .. } => {
+                let name = carved.toolpath_configs()[index].name.clone();
+                carved
+                    .generate_toolpath(index, &cancel)
+                    .unwrap_or_else(|e| panic!("one walk must generate '{name}': {e}"));
+            }
+        }
+    }
+    assert_eq!(carves, 2, "one carve per rest operation");
+    assert!(
+        carved.simulation_result().is_none(),
+        "a carve stores no simulation"
+    );
+    for index in 0..3 {
+        let a = simulated.result_at(index).expect("generated");
+        let b = carved.result_at(index).expect("generated");
+        assert_eq!(
+            rs_cam_core::compute::source_stock::carve_digest(a.toolpath()),
+            rs_cam_core::compute::source_stock::carve_digest(b.toolpath()),
+            "row {index}"
+        );
+    }
+    assert_eq!(
+        simulate_steps(&carved),
+        0,
+        "a current project plans no step"
+    );
+}

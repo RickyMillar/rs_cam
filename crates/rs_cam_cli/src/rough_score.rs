@@ -354,7 +354,7 @@ pub(crate) fn score_session(
             kinematics_declared: session.machine().kinematics.is_some(),
         },
         feeds_basis,
-        resolution_mm: (walk.simulations > 0).then_some(walk.resolution.mm),
+        resolution_mm: (walk.simulations + walk.carves > 0).then_some(walk.resolution.mm),
         simulation_resolution: walk.resolution.clone(),
         closing_simulation: !opts.no_sim,
         set_overrides: opts.set.clone(),
