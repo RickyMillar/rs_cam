@@ -33,6 +33,10 @@ pub struct RadialProfileLUT {
     /// that does not cut at its centre. `None`: the whole disc
     /// cuts. See [`RadialProfileLUT::blade_ring_core_sq`].
     core_radius_sq: Option<f64>,
+    /// K0: every bin slope `(h[i + 1] - h[i]) * inv_step` is exactly zero
+    /// for `i` in `0..num_samples` (a flat end mill). The sentinel is not
+    /// part of it. See [`RadialProfileLUT::lowest_surface_dist_sq`].
+    all_bins_flat: bool,
 }
 
 impl RadialProfileLUT {
@@ -65,6 +69,14 @@ impl RadialProfileLUT {
             }
             prev = h;
         }
+        // K0: the bins that `lowest_surface_dist_sq` reads are `0..n` with
+        // `n = num_samples`; bin `i` reads the samples `i` and `i + 1`. The
+        // windows of the samples `0..=num_samples` are exactly these bins,
+        // before the sentinel goes in. The slope expression is the one of
+        // the search.
+        let all_bins_flat = heights
+            .windows(2)
+            .all(|w| matches!(w, [h0, h1] if (h1 - h0) * inv_step == 0.0));
         // Extra sentinel for interpolation past the last sample
         heights.push(f64::INFINITY);
         Self {
@@ -73,6 +85,7 @@ impl RadialProfileLUT {
             inv_step,
             nonneg_total,
             core_radius_sq: None,
+            all_bins_flat,
         }
     }
 
@@ -210,6 +223,14 @@ impl RadialProfileLUT {
         if n == 0 {
             return None;
         }
+        // K0: with every bin slope `b == 0.0`, the left side of the condition
+        // is `0.0` (or NaN when `q1 - p_sq` is infinite). For `k_sq > 0.0`
+        // the condition is then false in every bin, so the search ends at
+        // `lo == n` and returns `radius_sq`. A NaN, zero or negative `k_sq`
+        // takes the search.
+        if self.all_bins_flat && k_sq > 0.0 {
+            return Some(self.radius_sq);
+        }
         let step = 1.0 / self.inv_step;
         // The slope of `H` in bin `i` (between samples `i` and `i + 1`).
         let slope = |i: usize| -> f64 {
@@ -326,6 +347,208 @@ mod tests {
                 prev = h;
             }
         }
+    }
+
+    /// K0 reference: the body of `lowest_surface_dist_sq` before the flat
+    /// fast path (HEAD `e2089b491`). Do not change it; the sentry compares
+    /// the live function with it bit for bit.
+    fn reference_lowest_surface_dist_sq(
+        lut: &RadialProfileLUT,
+        p_sq: f64,
+        k_sq: f64,
+        q_lo: f64,
+    ) -> Option<f64> {
+        let in_reach = q_lo <= lut.radius_sq && q_lo >= p_sq;
+        if !lut.nonneg_total || !in_reach {
+            return None;
+        }
+        let n = lut.heights.len().checked_sub(2)?;
+        if n == 0 {
+            return None;
+        }
+        let step = 1.0 / lut.inv_step;
+        let slope = |i: usize| -> f64 {
+            match (lut.heights.get(i), lut.heights.get(i + 1)) {
+                (Some(h0), Some(h1)) => (h1 - h0) * lut.inv_step,
+                _ => 0.0,
+            }
+        };
+        let holds = |i: usize| -> bool {
+            let b = slope(i);
+            let q1 = (i + 1) as f64 * step;
+            4.0 * b * b * (q1 - p_sq) >= k_sq
+        };
+        let first = ((q_lo * lut.inv_step) as usize).min(n - 1);
+        let (mut lo, mut hi) = (first, n);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if holds(mid) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        if lo >= n {
+            return Some(lut.radius_sq);
+        }
+        let b = slope(lo);
+        let bin_lo = (lo as f64 * step).max(q_lo);
+        let bin_hi = ((lo + 1) as f64 * step).min(lut.radius_sq);
+        if bin_lo > bin_hi {
+            return Some(bin_hi.max(q_lo).min(lut.radius_sq));
+        }
+        let q = if b > 0.0 {
+            p_sq + k_sq / (4.0 * b * b)
+        } else {
+            bin_lo
+        };
+        Some(q.clamp(bin_lo, bin_hi))
+    }
+
+    /// The input values of the K0 sentry for one table: the special values,
+    /// fractions of the reach, and bin edges with one ulp each side.
+    fn k0_values(lut: &RadialProfileLUT) -> Vec<f64> {
+        let r_sq = lut.radius_sq;
+        let step = 1.0 / lut.inv_step;
+        let mut v = vec![
+            0.0,
+            -0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            1e-300,
+            -1e-300,
+            f64::MAX,
+            f64::MIN,
+            -1.0,
+            -1e9,
+            r_sq,
+            r_sq.next_up(),
+            r_sq.next_down(),
+            2.0 * r_sq,
+            1e9,
+        ];
+        for frac in [1e-6, 0.01, 0.1, 0.25, 0.333, 0.5, 0.75, 0.9, 0.999] {
+            v.push(frac * r_sq);
+        }
+        let n = LUT_SAMPLES;
+        for i in [0, 1, 2, 3, 17, 255, 1000, 2048, 3333, n - 2, n - 1, n] {
+            let e = i as f64 * step;
+            v.push(e);
+            v.push(e.next_up());
+            v.push(e.next_down());
+        }
+        v
+    }
+
+    /// The `k_sq` values of the K0 sentry: the special values and slopes
+    /// `k = tan(angle)` over the range of a sloped move, squared.
+    fn k0_k_values() -> Vec<f64> {
+        let mut k = vec![
+            0.0,
+            -0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MIN_POSITIVE,
+            1e-300,
+            -1e-300,
+            -1.0,
+            f64::MAX,
+        ];
+        for deg in [
+            0.01_f64, 0.5, 1.0, 3.0, 10.0, 20.0, 30.0, 45.0, 60.0, 75.0, 85.0, 89.9,
+        ] {
+            let t = deg.to_radians().tan();
+            k.push(t * t);
+        }
+        k
+    }
+
+    /// K0 sentry: the flat fast path of `lowest_surface_dist_sq` returns
+    /// the bits of the binary search of today for every shipped tool shape
+    /// and for a grid of edge inputs. Only the flat tables set the flag.
+    #[test]
+    fn the_fast_path_returns_the_bits_of_the_search_k0() {
+        let shapes: Vec<(&str, Box<dyn MillingCutter>, bool)> = vec![
+            ("flat_6", Box::new(FlatEndmill::new(6.0, 25.0)), true),
+            ("flat_0p5", Box::new(FlatEndmill::new(0.5, 6.0)), true),
+            ("flat_3p175", Box::new(FlatEndmill::new(3.175, 12.0)), true),
+            ("flat_25", Box::new(FlatEndmill::new(25.0, 40.0)), true),
+            ("ball_6", Box::new(BallEndmill::new(6.0, 25.0)), false),
+            ("ball_1", Box::new(BallEndmill::new(1.0, 8.0)), false),
+            (
+                "bullnose_6r1",
+                Box::new(BullNoseEndmill::new(6.0, 1.0, 25.0).unwrap()),
+                false,
+            ),
+            (
+                "vbit_60",
+                Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
+                false,
+            ),
+            (
+                "tapered_ball_1_7deg",
+                Box::new(TaperedBallEndmill::new(1.0, 7.0, 6.0, 25.0).unwrap()),
+                false,
+            ),
+        ];
+        let mut tables: Vec<(String, RadialProfileLUT, bool)> = Vec::new();
+        for (name, cutter, flat) in &shapes {
+            tables.push((
+                (*name).to_owned(),
+                RadialProfileLUT::from_cutter(cutter.as_ref(), LUT_SAMPLES),
+                *flat,
+            ));
+        }
+        // A blade ring does not change the heights, so it keeps the flag.
+        let flat = FlatEndmill::new(6.0, 25.0);
+        tables.push((
+            "flat_6_ring1".to_owned(),
+            RadialProfileLUT::from_cutter(&flat, LUT_SAMPLES).with_blade_ring(1.0),
+            true,
+        ));
+        let ball = BallEndmill::new(6.0, 25.0);
+        tables.push((
+            "ball_6_ring1".to_owned(),
+            RadialProfileLUT::from_cutter(&ball, LUT_SAMPLES).with_blade_ring(1.0),
+            false,
+        ));
+
+        let k_values = k0_k_values();
+        let mut triples = 0_usize;
+        let mut fast_hits = 0_usize;
+        for (name, lut, flat) in &tables {
+            assert_eq!(
+                lut.all_bins_flat, *flat,
+                "{name}: the K0 flag is {} but must be {flat}",
+                lut.all_bins_flat
+            );
+            let values = k0_values(lut);
+            for &p_sq in &values {
+                for &k_sq in &k_values {
+                    let q_list = values.iter().copied().chain(std::iter::once(p_sq));
+                    for q_lo in q_list {
+                        triples += 1;
+                        let got = lut.lowest_surface_dist_sq(p_sq, k_sq, q_lo);
+                        let want = reference_lowest_surface_dist_sq(lut, p_sq, k_sq, q_lo);
+                        if *flat && got.is_some() && k_sq > 0.0 {
+                            fast_hits += 1;
+                        }
+                        assert_eq!(
+                            got.map(f64::to_bits),
+                            want.map(f64::to_bits),
+                            "{name}: p_sq={p_sq:e} k_sq={k_sq:e} q_lo={q_lo:e}: \
+                             got {got:?}, want {want:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(triples >= 100_000, "only {triples} input triples");
+        assert!(fast_hits > 0, "the fast path was never taken");
     }
 
     /// P2.g sentry (2026-07-09): the dist²-uniform LUT must stay accurate
