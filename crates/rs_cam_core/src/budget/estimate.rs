@@ -203,11 +203,40 @@ impl SimulationLoad {
             .saturating_add(self.trace_samples.saturating_mul(trace_sample_bytes()))
     }
 
-    /// The estimate at `cells` grid columns, term by term.
+    /// The estimate at `cells` grid columns, term by term. The display
+    /// meshes have the full resolution (display stride 1).
     #[must_use]
     pub fn estimate(&self, cells: u64) -> SimulationEstimate {
-        let dexel = cells.saturating_mul(dexel_cell_bytes());
-        let mesh = cells.saturating_mul(mesh_cell_bytes());
+        self.estimate_cells(cells, cells)
+    }
+
+    /// The estimate of a `rows` x `cols` grid whose display meshes sample
+    /// every `stride`-th row and column, term by term.
+    ///
+    /// Only [`SimulationEstimate::composite_mesh`] and ONE of the two
+    /// meshes of [`SimulationEstimate::scrub`] read the stride. They count
+    /// [`display_mesh_blocks`], not `rows x cols`. The second scrub mesh
+    /// stays at `rows x cols`: while the playback runs, the viewer shows the
+    /// preview mesh (`stock/dexel_mesh.rs`,
+    /// `dexel_stock_to_entry_surface_mesh`), which has one vertex for each
+    /// grid cell at every stride. A full mesh term is an upper bound of it.
+    /// At stride 1 the block count is `rows x cols`, so the estimate is
+    /// [`Self::estimate`]`(rows x cols)` exactly.
+    #[must_use]
+    pub fn estimate_at_stride(&self, rows: u64, cols: u64, stride: u32) -> SimulationEstimate {
+        self.estimate_cells(
+            rows.saturating_mul(cols),
+            display_mesh_blocks(rows, cols, stride),
+        )
+    }
+
+    /// The estimate with `dexel_cells` grid columns in each grid term and
+    /// `mesh_cells` cells in each display mesh term that reads the stride.
+    fn estimate_cells(&self, dexel_cells: u64, mesh_cells: u64) -> SimulationEstimate {
+        let dexel = dexel_cells.saturating_mul(dexel_cell_bytes());
+        let mesh = mesh_cells.saturating_mul(mesh_cell_bytes());
+        // The playback preview mesh does not read the stride.
+        let full_mesh = dexel_cells.saturating_mul(mesh_cell_bytes());
         let e = self.simulated_toolpaths;
         let g = self.setup_groups;
         SimulationEstimate {
@@ -215,11 +244,24 @@ impl SimulationLoad {
             prior_stock: e.saturating_mul(dexel),
             group_tail_stock: g.saturating_mul(dexel),
             composite_mesh: g.saturating_mul(mesh),
-            scrub: mesh.saturating_mul(2).saturating_add(dexel),
+            scrub: mesh.saturating_add(full_mesh).saturating_add(dexel),
             moves: self.moves.saturating_mul(move_bytes()),
             trace: self.trace_samples.saturating_mul(trace_sample_bytes()),
         }
     }
+}
+
+/// The cells of one display mesh of a `rows` x `cols` grid at `stride`.
+///
+/// `stock/dexel_mesh_mc.rs` (`marching_cubes_on_blocks`, step 1) builds
+/// `rows.div_ceil(k) x cols.div_ceil(k)` blocks for a stride `k`, and the
+/// emit step (`emit_envelope`) reserves per block what
+/// [`mesh_cell_bytes`] counts per cell. A stride of 0 is 1. At stride 1
+/// the count is `rows x cols`.
+#[must_use]
+pub fn display_mesh_blocks(rows: u64, cols: u64, stride: u32) -> u64 {
+    let k = u64::from(stride.max(1));
+    rows.div_ceil(k).saturating_mul(cols.div_ceil(k))
 }
 
 /// The bytes one kept simulation result holds (the plan's R), total.
@@ -462,6 +504,39 @@ impl SimulationNeed {
     pub fn bytes(&self) -> u64 {
         self.load.estimate(self.cells()).total()
     }
+
+    /// The rows and the columns of the largest grid, after the floor and the
+    /// ceiling clamp.
+    ///
+    /// Each count is [`grid_cells`] of one axis at the effective cell (a
+    /// zero extent on the other axis counts one column), so the dexel
+    /// rounding stays in `grid.rs`. The product is [`Self::cells`].
+    #[must_use]
+    pub fn grid_dims(&self) -> (u64, u64) {
+        let cell = self.effective_cell_mm();
+        let rows = bytes(grid_cells(0.0, self.footprint_d, cell));
+        let cols = bytes(grid_cells(self.footprint_w, 0.0, cell));
+        (rows, cols)
+    }
+
+    /// The estimate in bytes when the display meshes sample every
+    /// `stride`-th row and column ([`SimulationLoad::estimate_at_stride`]).
+    /// At stride 1 it equals [`Self::bytes`].
+    #[must_use]
+    pub fn bytes_at_stride(&self, stride: u32) -> u64 {
+        let (rows, cols) = self.grid_dims();
+        self.load.estimate_at_stride(rows, cols, stride).total()
+    }
+
+    /// The largest display stride that changes the estimate: at
+    /// `max(rows, cols)` each display mesh is one block, and a larger stride
+    /// gives the same block count (`stock/dexel_mesh_mc.rs`,
+    /// `marching_cubes_on_blocks`).
+    #[must_use]
+    pub fn display_stride_cap(&self) -> u32 {
+        let (rows, cols) = self.grid_dims();
+        u32::try_from(rows.max(cols).max(1)).unwrap_or(u32::MAX)
+    }
 }
 
 /// Why the preflight refused a simulation.
@@ -503,7 +578,7 @@ pub fn preflight_simulation(
         return Ok(());
     };
     let need_bytes = need.bytes();
-    if baseline_bytes.saturating_add(need_bytes) <= limit_bytes {
+    if fits_beside(limit_bytes, baseline_bytes, need_bytes) {
         return Ok(());
     }
     let room = MemoryBudget::with_limit(limit_bytes.saturating_sub(baseline_bytes));
@@ -515,6 +590,80 @@ pub fn preflight_simulation(
         fit,
         requested_cell_mm: need.effective_cell_mm(),
     })
+}
+
+/// The one test of the preflight: the idle baseline plus the estimate is
+/// no more than the limit.
+fn fits_beside(limit_bytes: u64, baseline_bytes: u64, need_bytes: u64) -> bool {
+    baseline_bytes.saturating_add(need_bytes) <= limit_bytes
+}
+
+/// The preflight with the display stride as a degrade (sim perf item D,
+/// operator ruling OR6).
+///
+/// - `Ok(1)` when [`preflight_simulation`] passes. A job that fits at
+///   stride 1 does not change.
+/// - `Ok(k)` with `k > 1` when the preflight refuses at stride 1, and `k` is
+///   the smallest stride whose estimate
+///   ([`SimulationNeed::bytes_at_stride`]) passes the same test.
+/// - `Err` with the refusal of [`preflight_simulation`], unchanged, when no
+///   stride up to [`SimulationNeed::display_stride_cap`] passes.
+///
+/// The stride changes only the display meshes. The grid, the stock, the cut
+/// trace and the rest stock do not read it.
+///
+/// # Errors
+/// [`PreflightRefusal`] when no display stride makes the run fit.
+pub fn preflight_display_stride(
+    budget: &MemoryBudget,
+    baseline_bytes: u64,
+    need: &SimulationNeed,
+) -> Result<u32, PreflightRefusal> {
+    let refusal = match preflight_simulation(budget, baseline_bytes, need) {
+        Ok(()) => return Ok(1),
+        Err(refusal) => refusal,
+    };
+    let limit_bytes = refusal.limit_bytes;
+    let fits = |stride: u32| fits_beside(limit_bytes, baseline_bytes, need.bytes_at_stride(stride));
+    // The estimate does not grow with the stride (the block count of each
+    // axis does not grow), so when the cap does not fit, no stride fits.
+    let cap = need.display_stride_cap();
+    if cap < 2 || !fits(cap) {
+        return Err(refusal);
+    }
+    // The first candidate: `display_stride_for` counts `ceil(cells / k²)`
+    // mesh cells, which is never more than the real block count. So no
+    // stride below its answer fits, and the search starts there.
+    // `fixed` is every term but the display meshes; `mesh_per_block` is the
+    // display mesh bytes of one block over all mesh terms.
+    let (rows, cols) = need.grid_dims();
+    let cells = rows.saturating_mul(cols);
+    let fixed = need.load.estimate_cells(cells, 0).total();
+    let per_block = need.load.estimate_cells(0, 1).total();
+    let mesh_per_block = per_block.saturating_sub(need.load.estimate_cells(0, 0).total());
+    let allowance = limit_bytes
+        .saturating_sub(baseline_bytes)
+        .saturating_sub(fixed);
+    let first = crate::stock::dexel_mesh_mc::display_stride_for(allowance, cells, mesh_per_block)
+        .unwrap_or(cap)
+        .clamp(2, cap);
+    // `low` does not fit and `high` fits. Double the candidate, then halve
+    // the gap: a few steps, never one step per stride.
+    let mut low = first - 1;
+    let mut high = first;
+    while !fits(high) {
+        low = high;
+        high = high.saturating_mul(2).min(cap);
+    }
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if fits(mid) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    Ok(high)
 }
 
 #[expect(

@@ -3379,12 +3379,11 @@ fn the_preflight_refuses_a_simulation_that_cannot_fit_and_names_the_cell() {
     let expected = long_simulation_request().core;
     let need = SimulationNeed::of_request(&expected);
     let need_bytes = need.bytes();
-    // The idle baseline is a quarter of the need. Above it, the limit holds
-    // the part that no cell changes (the moves and the trace) and half of
-    // the grid part, so the run does not fit and a coarser cell does.
-    let fixed_bytes = need.load.fixed_bytes();
+    // The idle baseline is a quarter of the need. Above it, the limit is one
+    // byte under the estimate at the largest display stride (sim perf item
+    // D), so no display stride makes the run fit, and a coarser cell does.
     let baseline = need_bytes / 4;
-    let limit = baseline + fixed_bytes + (need_bytes - fixed_bytes) / 2;
+    let limit = baseline + need.bytes_at_stride(need.display_stride_cap()) - 1;
     let budget = MemoryBudget::with_limit(limit);
     let refusal =
         preflight_simulation(&budget, baseline, &need).expect_err("half of the need does not fit");
@@ -3450,6 +3449,196 @@ fn the_preflight_refuses_a_simulation_that_cannot_fit_and_names_the_cell() {
     assert_eq!(
         controller.state().simulation.submitted_simulation_epoch,
         None
+    );
+}
+
+/// A backend that keeps each simulation request and answers the preflight
+/// with the core decision, as `ThreadedComputeBackend` does.
+struct CapturingBackend {
+    budget: MemoryBudget,
+    baseline: u64,
+    captured: Arc<std::sync::Mutex<Vec<SimulationRequest>>>,
+}
+
+impl ComputeBackend for CapturingBackend {
+    fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
+        ToolpathSubmitOutcome::Queued
+    }
+    fn submit_simulation(&mut self, request: SimulationRequest) {
+        self.captured
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(request);
+    }
+    fn submit_collision(&mut self, _request: CollisionRequest) {}
+    fn cancel_lane(&mut self, _lane: ComputeLane) {}
+    fn drain_results(&mut self) -> Vec<ComputeMessage> {
+        Vec::new()
+    }
+    fn lane_snapshot(&self, lane: ComputeLane) -> LaneSnapshot {
+        LaneSnapshot::idle(lane)
+    }
+    fn generation_control(&self) -> GenerationControl {
+        GenerationControl::detached()
+    }
+    fn memory_budget(&self) -> MemoryBudget {
+        self.budget
+    }
+    fn preflight_display_stride(
+        &self,
+        need: &rs_cam_core::budget::estimate::SimulationNeed,
+    ) -> Result<u32, rs_cam_core::budget::estimate::PreflightRefusal> {
+        rs_cam_core::budget::estimate::preflight_display_stride(&self.budget, self.baseline, need)
+    }
+}
+
+/// Sim perf item D (operator ruling OR6): the three viz callers of the
+/// preflight use the one core decision, `preflight_display_stride`.
+///
+/// - The run builder: a run that stride 1 refuses and stride 2 fits runs at
+///   stride 2, with no refusal, and the result states it.
+/// - The ledger: it books the bytes at the stride the request carries.
+/// - `plan_preflight_refusal`: it does not refuse a plan that stride 2 makes
+///   fit, and it refuses with the text of today under the cap estimate.
+#[test]
+fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
+    use crate::controller::generate_all::{GenerateAllSink, GenerationPlan, PlanStep};
+    use crate::controller::{AppController, Severity};
+    use rs_cam_core::budget::estimate::{
+        SimulationLoad, SimulationNeed, preflight_display_stride, preflight_simulation,
+    };
+
+    let with_budget = |limit: u64, baseline: u64| {
+        AppController::with_backend(ThreadedComputeBackend::with_job_budget(
+            JobBudget::with_probe(
+                MemoryBudget::with_limit(limit),
+                Arc::new(FixedProbe(baseline)),
+                Duration::ZERO,
+            ),
+        ))
+    };
+
+    // 1. The run builder. The capturing backend keeps the request it gets
+    //    and asks the core decision, as the worker does.
+    let expected = small_simulation_request_with_metrics().core;
+    let need = SimulationNeed::of_request(&expected);
+    let baseline = need.bytes() / 4;
+    let limit = baseline + need.bytes_at_stride(2);
+    let budget = MemoryBudget::with_limit(limit);
+    assert!(
+        preflight_simulation(&budget, baseline, &need).is_err(),
+        "stride 1 is refused today"
+    );
+    assert_eq!(preflight_display_stride(&budget, baseline, &need), Ok(2));
+    let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut controller = AppController::with_backend(CapturingBackend {
+        budget,
+        baseline,
+        captured: Arc::clone(&captured),
+    });
+    let _ = controller
+        .set_simulation_resolution(rs_cam_core::session::SimulationResolution::Fixed(
+            expected.resolution,
+        ))
+        .expect("a positive cell");
+    let reported = controller.submit_simulation_for_groups(
+        small_simulation_request_with_metrics().core.groups,
+        &[],
+        expected.stock_bbox,
+        None,
+        false,
+    );
+    assert!(reported, "the run reached the lane");
+    assert!(
+        controller
+            .notifications()
+            .iter()
+            .all(|note| note.severity != Severity::Warning),
+        "no refusal: {:?}",
+        controller
+            .notifications()
+            .iter()
+            .map(|note| note.message.as_str())
+            .collect::<Vec<_>>()
+    );
+    let captured = captured.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(captured.len(), 1, "one request reached the backend");
+    assert_eq!(
+        captured[0].core.display_stride, 2,
+        "the request takes stride 2"
+    );
+    assert_eq!(SimulationNeed::of_request(&captured[0].core), need);
+
+    // 2. The ledger books the bytes at the stride of the request.
+    let mut backend = ThreadedComputeBackend::with_job_budget(JobBudget::with_probe(
+        MemoryBudget::with_limit(u64::MAX / 2),
+        Arc::new(FixedProbe(0)),
+        Duration::ZERO,
+    ));
+    let mut long = long_simulation_request();
+    long.core.display_stride = 2;
+    let long_need = SimulationNeed::of_request(&long.core);
+    assert!(long_need.bytes_at_stride(2) < long_need.bytes());
+    backend.submit_simulation(long);
+    let _ = wait_until_running(&backend, ComputeLane::Analysis);
+    let start = Instant::now();
+    while backend.memory_reserved_bytes() == 0 {
+        assert!(start.elapsed() < LANE_START_BUDGET, "no reservation");
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        backend.memory_reserved_bytes(),
+        long_need.bytes_at_stride(2),
+        "the ledger books the bytes of stride 2"
+    );
+    backend.cancel_lane(ComputeLane::Analysis);
+
+    // 3. The plan check. Its need: the stored cell over the stock, and the
+    //    load of the plan (the default session has no toolpath).
+    let probe = AppController::with_backend(ScriptedDrain::default());
+    let session = probe.state().session();
+    assert!(!session.list_setups().is_empty(), "the plan covers a setup");
+    assert!(
+        session.toolpath_configs().is_empty(),
+        "no toolpath, no load"
+    );
+    let bbox = session.stock_bbox();
+    let plan_need = SimulationNeed::over_largest(
+        [&bbox],
+        session.simulation_resolution_mm(),
+        SimulationLoad::default(),
+    );
+    let plan = || GenerationPlan::new(vec![PlanStep::SimulateAll], GenerateAllSink::Gui);
+    let plan_baseline = plan_need.bytes() / 4;
+    let fits_at_two = plan_baseline + plan_need.bytes_at_stride(2);
+    assert!(
+        preflight_simulation(
+            &MemoryBudget::with_limit(fits_at_two),
+            plan_baseline,
+            &plan_need
+        )
+        .is_err(),
+        "stride 1 refuses the plan today"
+    );
+    assert_eq!(
+        with_budget(fits_at_two, plan_baseline).plan_preflight_refusal(&plan()),
+        None,
+        "stride 2 makes the plan fit"
+    );
+    let under_cap = plan_baseline + plan_need.bytes_at_stride(plan_need.display_stride_cap()) - 1;
+    let today = preflight_simulation(
+        &MemoryBudget::with_limit(under_cap),
+        plan_baseline,
+        &plan_need,
+    )
+    .expect_err("no stride fits");
+    assert_eq!(
+        with_budget(under_cap, plan_baseline).plan_preflight_refusal(&plan()),
+        Some(crate::compute::ComputeError::preflight_refusal_message(
+            "Generate All",
+            &today
+        )),
+        "the refusal of today"
     );
 }
 

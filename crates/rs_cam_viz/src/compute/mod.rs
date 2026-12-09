@@ -560,22 +560,28 @@ pub trait ComputeBackend: Send {
         MemoryControl::detached()
     }
 
-    /// The simulation preflight (memory programme wave 3): `Err` when even
-    /// an otherwise idle process cannot hold `need` under the budget.
+    /// The simulation preflight (memory programme wave 3) with the display
+    /// stride as a degrade (sim perf item D): the display stride the run
+    /// takes, or `Err` when even an otherwise idle process cannot hold
+    /// `need` under the budget at any display stride.
+    ///
+    /// Core `budget::estimate::preflight_display_stride` decides. `Ok(1)`
+    /// is the run of today; `Ok(k)` with `k > 1` builds the display meshes
+    /// on every k-th row and column, and the result states it.
     ///
     /// The controller calls it BEFORE it releases the view of the previous
     /// run and before it submits, so a refusal allocates nothing and
-    /// changes nothing. Defaulted to `Ok`: a backend with no budget refuses
-    /// nothing.
+    /// changes nothing. Defaulted to `Ok(1)`: a backend with no budget
+    /// refuses nothing and degrades nothing.
     ///
     /// # Errors
-    /// The refusal, with the need, the limit, the baseline and the finest
-    /// cell that fits.
-    fn preflight_simulation(
+    /// The refusal of today, with the need, the limit, the baseline and the
+    /// finest cell that fits.
+    fn preflight_display_stride(
         &self,
         _need: &rs_cam_core::budget::estimate::SimulationNeed,
-    ) -> Result<(), rs_cam_core::budget::estimate::PreflightRefusal> {
-        Ok(())
+    ) -> Result<u32, rs_cam_core::budget::estimate::PreflightRefusal> {
+        Ok(1)
     }
 
     fn cancel_all(&mut self) {

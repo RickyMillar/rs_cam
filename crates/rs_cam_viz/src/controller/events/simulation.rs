@@ -412,7 +412,7 @@ impl<B: ComputeBackend> AppController<B> {
                 use_predicted_feed_in_gates: true,
             }
         });
-        let core = rs_cam_core::compute::simulate::SimulationRequest {
+        let mut core = rs_cam_core::compute::simulate::SimulationRequest {
             groups,
             stock_bbox,
             stock_top_z: stock_bbox.max.z,
@@ -435,13 +435,25 @@ impl<B: ComputeBackend> AppController<B> {
         // The default limit is half of the RAM (operator ruling
         // 2026-10-02); File > Preferences sets it. With no limit nothing is
         // counted and nothing changes.
+        //
+        // Sim perf item D (operator ruling OR6): before a refusal, a larger
+        // display stride is tried. When one fits, the request takes it; the
+        // result states it (`display_degrade`), and the timeline banner and
+        // the MCP reply show it. The grid, the stock, the cut trace and the
+        // rest stock do not read the stride. A run that fits at stride 1
+        // keeps stride 1.
         if self.compute.memory_budget().is_limited() {
             let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core);
-            if let Err(refusal) = self.compute.preflight_simulation(&need) {
-                let message =
-                    crate::compute::ComputeError::preflight_refusal_message("Simulation", &refusal);
-                self.report_simulation_over_budget(message);
-                return true;
+            match self.compute.preflight_display_stride(&need) {
+                Ok(stride) => core.display_stride = stride,
+                Err(refusal) => {
+                    let message = crate::compute::ComputeError::preflight_refusal_message(
+                        "Simulation",
+                        &refusal,
+                    );
+                    self.report_simulation_over_budget(message);
+                    return true;
+                }
             }
         }
 

@@ -41,6 +41,14 @@ fn stock_bbox() -> rs_cam_core::geo::BoundingBox3 {
 }
 
 fn lane_artifacts(controller: &AppController<ScriptedBackend>) -> LaneArtifacts {
+    lane_artifacts_at(controller, 1)
+}
+
+/// [`lane_artifacts`] of a run whose display meshes take `display_stride`.
+fn lane_artifacts_at(
+    controller: &AppController<ScriptedBackend>,
+    display_stride: u32,
+) -> LaneArtifacts {
     let toolpath = controller.state.session().toolpath_configs()[0].id;
     let stock = TriDexelStock::from_bounds(&stock_bbox(), 1.0);
     LaneArtifacts {
@@ -59,7 +67,7 @@ fn lane_artifacts(controller: &AppController<ScriptedBackend>) -> LaneArtifacts 
             mesh_stock_min: stock_bbox().min,
             stock,
             stock_local_to_global: None,
-            display_stride: 1,
+            display_stride,
         }),
         prior: Arc::new(TriDexelStock::from_bounds(&stock_bbox(), 1.0)),
         toolpath,
@@ -103,7 +111,9 @@ fn land_run(controller: &mut AppController<ScriptedBackend>, artifacts: &LaneArt
                 resolution_clamped: false,
                 prior_stocks,
                 prior_stock_sources: std::collections::HashMap::new(),
-                display_degrade: None,
+                display_degrade: rs_cam_core::stock::stock_mesh::DisplayMeshDegrade::for_stride(
+                    artifacts.checkpoint.display_stride,
+                ),
                 group_starts: Vec::new(),
                 stock_change_volumes: Vec::new(),
                 obstacle_collisions: Vec::new(),
@@ -130,6 +140,36 @@ fn controller_with_a_landed_run() -> (AppController<ScriptedBackend>, LaneArtifa
         "the control: the fixture run landed and the core adopted it"
     );
     (controller, artifacts)
+}
+
+/// Sim perf item D: the session copy keeps the display stride of the run,
+/// and the view read of the banner and the MCP reply gives the same value.
+/// At stride 1 both are `None`.
+#[test]
+fn the_session_copy_states_the_display_stride_of_the_run_d() {
+    use rs_cam_core::stock::stock_mesh::DisplayMeshDegrade;
+    for stride in [1, 2] {
+        let mut controller = sample_controller();
+        generate_all_for_test(&mut controller);
+        let artifacts = lane_artifacts_at(&controller, stride);
+        controller.handle_internal_event(AppEvent::RunSimulation);
+        land_run(&mut controller, &artifacts);
+        let session = controller
+            .state
+            .session()
+            .simulation_result()
+            .expect("the session adopted the run");
+        assert_eq!(
+            session.display_degrade,
+            DisplayMeshDegrade::for_stride(stride),
+            "stride {stride}"
+        );
+        assert_eq!(
+            controller.shown_display_degrade(),
+            DisplayMeshDegrade::for_stride(stride),
+            "stride {stride}"
+        );
+    }
 }
 
 #[test]

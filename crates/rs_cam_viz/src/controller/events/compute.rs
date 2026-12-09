@@ -1124,15 +1124,16 @@ impl<B: ComputeBackend> AppController<B> {
     /// known yet. This check uses a LOWER bound of its largest simulation:
     /// the grid at the stored cell, the enabled operations the largest
     /// simulation step covers, the moves of the results held now, and no
-    /// trace. When even that does not fit beside the idle baseline, no
-    /// simulation of the plan can run, so the plan is refused before it
+    /// trace. When even that does not fit beside the idle baseline at any
+    /// display stride, no simulation of the plan can run, so the plan is
+    /// refused before it
     /// generates anything. Each simulation step is checked again at its own
     /// submit with its real moves.
     ///
     /// `None` when the plan runs no simulation, when the budget has no
     /// limit, when the plan names one target operation, or when the lower
     /// bound fits.
-    fn plan_preflight_refusal(
+    pub(crate) fn plan_preflight_refusal(
         &self,
         plan: &crate::controller::generate_all::GenerationPlan,
     ) -> Option<String> {
@@ -1188,8 +1189,10 @@ impl<B: ComputeBackend> AppController<B> {
         }
         let bbox = super::simulation::build_world_stock_bbox(session);
         let need = SimulationNeed::over_largest([&bbox], session.simulation_resolution_mm(), load);
+        // Sim perf item D: the same decision as the run builder, so a plan
+        // that a larger display stride makes fit is not refused here.
         self.compute
-            .preflight_simulation(&need)
+            .preflight_display_stride(&need)
             .err()
             .map(|refusal| ComputeError::preflight_refusal_message("Generate All", &refusal))
     }
@@ -2411,11 +2414,41 @@ impl<B: ComputeBackend> AppController<B> {
                     "feed_modulation".to_owned(),
                     serde_json::json!(self.state.session().feed_modulation()),
                 );
+                // Sim perf item D: the display stride of the run, only when
+                // the memory budget made it larger than 1. The source is the
+                // one the timeline banner reads (the view's checkpoints), so
+                // a run that the session did not adopt states it too.
+                if let Some(degrade) = self.shown_display_degrade() {
+                    let _ = object.insert(
+                        "display_degrade".to_owned(),
+                        serde_json::json!({
+                            "stride": degrade.stride,
+                            "message": degrade.describe(),
+                        }),
+                    );
+                }
             }
             let _ = sender.send(McpResponse {
                 result: Ok(json_str(resp)),
             });
         }
+    }
+
+    /// The display degrade of the run the view shows: the stride of its
+    /// first checkpoint, as the timeline banner reads it
+    /// (`ui/sim_timeline.rs`). `None` at stride 1 or with no run.
+    #[cfg(any(feature = "mcp", test))]
+    pub(crate) fn shown_display_degrade(
+        &self,
+    ) -> Option<rs_cam_core::stock::stock_mesh::DisplayMeshDegrade> {
+        let stride = self
+            .state
+            .simulation
+            .results
+            .as_ref()
+            .and_then(|results| results.checkpoints.first())
+            .map_or(1, |checkpoint| checkpoint.core.display_stride);
+        rs_cam_core::stock::stock_mesh::DisplayMeshDegrade::for_stride(stride)
     }
 
     #[cfg(feature = "mcp")]
@@ -2736,9 +2769,10 @@ fn core_simulation_from_lane(
         column_grid_cell_mm: core.column_grid_cell_mm,
         prior_stocks: core.prior_stocks.clone(),
         prior_stock_sources: core.prior_stock_sources.clone(),
-        // The degrade describes the display mesh. The session copy holds an
-        // empty mesh, so it records no degrade; the view keeps the record.
-        display_degrade: None,
+        // The display stride of the run (sim perf item D). The session copy
+        // holds an empty mesh, but the record states how the run built its
+        // display meshes, so a session reader and the MCP reply read it.
+        display_degrade: core.display_degrade,
         group_starts: core.group_starts.clone(),
         stock_change_volumes: core.stock_change_volumes.clone(),
         obstacle_collisions: core.obstacle_collisions.clone(),

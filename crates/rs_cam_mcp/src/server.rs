@@ -4264,6 +4264,12 @@ pub fn build_info() -> serde_json::Value {
             // feed and RPM), and refuses without it.
             "planner_tier_feeds",
             "reorder_toolpath",
+            // Sim perf item D (operator ruling OR6): when the memory budget
+            // refuses a simulation at display stride 1 and a larger stride
+            // fits, the run takes it. The `run_simulation` reply then
+            // carries `display_degrade` ({stride, message}); the key is
+            // absent at stride 1.
+            "simulation_display_degrade",
         ],
     })
 }

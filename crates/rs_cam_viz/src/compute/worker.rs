@@ -1227,9 +1227,12 @@ impl ComputeBackend for ThreadedComputeBackend {
 
     fn submit_simulation(&mut self, request: SimulationRequest) {
         // The ledger reads the estimate. With no limit the ledger never
-        // waits, so the submit does not count.
+        // waits, so the submit does not count. Sim perf item D: the ledger
+        // books the bytes at the display stride the request carries, which
+        // `preflight_display_stride` chose in the builder.
         let estimate = self.budget.budget().is_limited().then(|| {
-            rs_cam_core::budget::estimate::SimulationNeed::of_request(&request.core).bytes()
+            rs_cam_core::budget::estimate::SimulationNeed::of_request(&request.core)
+                .bytes_at_stride(request.core.display_stride)
         });
         self.submit_analysis(AnalysisRequest::Simulation(Box::new(request), estimate));
     }
@@ -1268,16 +1271,20 @@ impl ComputeBackend for ThreadedComputeBackend {
         }))
     }
 
-    fn preflight_simulation(
+    fn preflight_display_stride(
         &self,
         need: &rs_cam_core::budget::estimate::SimulationNeed,
-    ) -> Result<(), rs_cam_core::budget::estimate::PreflightRefusal> {
+    ) -> Result<u32, rs_cam_core::budget::estimate::PreflightRefusal> {
         // No baseline: no limit, or no reading on this platform. Then there
         // is nothing to judge, and the run goes ahead as it does today.
         let Some(baseline) = self.baseline_bytes else {
-            return Ok(());
+            return Ok(1);
         };
-        rs_cam_core::budget::estimate::preflight_simulation(&self.budget.budget(), baseline, need)
+        rs_cam_core::budget::estimate::preflight_display_stride(
+            &self.budget.budget(),
+            baseline,
+            need,
+        )
     }
 
     fn clear_sim_prefix_cache(&mut self) {
