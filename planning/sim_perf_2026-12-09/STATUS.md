@@ -130,6 +130,10 @@ as an identity check (`~/.cache/rs_cam_simperf/bench.sh`, baseline
 
 In order:
 
+Done since this list was written: step 1 (`ef432d098`; history in
+`planning/folder_notes/`) and step 2 (`fee5b4006`; job output identical, nets as at
+HEAD). Next: step 3.
+
 1. Trim the folder `CLAUDE.md` files over 4,000 characters (token review F6;
    13 files; `feeds/CLAUDE.md` is the largest). Move dated history to
    `planning/`; keep invariants, sentries and traps.
