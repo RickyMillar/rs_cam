@@ -784,6 +784,178 @@ impl SegmentSurface {
     }
 }
 
+/// K1: the switch of the surface skip of the two chunk kernels
+/// (`stamp_segment_on_band`, `swept::stamp_swept_chunk`). The production
+/// callers pass `On`; `Off` is the code before K1, for the K1 sentry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SurfaceSkip {
+    On,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the K1 sentry passes `Off`")
+    )]
+    Off,
+}
+
+/// K1: the safety factor on the rounding bound of [`SurfaceSkipFloor`]. A
+/// margin that is too large only skips fewer cells; a margin that is too
+/// small breaks the bit identity. The bound is in the doc of
+/// [`SurfaceSkipFloor::new`].
+const SURFACE_SKIP_SAFETY: f64 = 8.0;
+
+/// K1: the per-segment part of the test "the stamp cannot cut this cell",
+/// so that a kernel can skip the surface search ([`SegmentSurface::at`]).
+///
+/// The math. Each candidate position `x` of the search is on the segment,
+/// so `z(x) >= tip_lo` (the lowest tip, [`segment_tip_low`]) and `d(x)` is
+/// not under the distance from the cell centre to the segment. The table
+/// `H` does not decrease ([`RadialProfileLUT::profile_is_nonneg_total`]).
+/// So the surface is not under `tip_lo + h_center`, where `h_center` is the
+/// height at the squared distance from the cell centre to the segment, apart
+/// from rounding. The rounding is less than `margin` (see [`Self::new`]).
+///
+/// A cell with `next_up(conservative_top) <= tip_lo - margin + h_center` (as
+/// `f64`) then has `surface >= next_up(conservative_top)` in `f64`, so the
+/// `f32` surface is strictly above `conservative_top >= ray_top` (the `f32`
+/// rounding is monotone). The cut then writes nothing when the cell has no
+/// level slot in the replay record (`K1_REPORT.md`, obligation 3). The
+/// strict step (`next_up`) also keeps a zero-length top segment at exactly
+/// the surface out of the skip: a full mask removes such a segment.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SurfaceSkipFloor {
+    /// `tip_lo - margin`.
+    tip_lo_less_margin: f64,
+}
+
+impl SurfaceSkipFloor {
+    /// The floor of the segment of `rule`, or `None` when the skip does not
+    /// apply. It applies only for `SurfaceSkip::On`, a sloped segment (a
+    /// level segment returns from [`SegmentSurface::at`] at once), a cut from
+    /// the high side, a total non-decreasing table, no blade ring, and a band
+    /// with no added material (`K1_REPORT.md`, obligation 5 is not proved).
+    ///
+    /// The margin. Let `u = 2^-53` (the unit rounding of `f64`), `L` the
+    /// planar length of the segment, `s` the scan radius, `c` the cell size,
+    /// `P = L + s + c`. A covered cell has a sub-sample within `R` of the
+    /// segment, so its centre is within `s = R + ext_diag` of it; then
+    /// `|p|`, `|x_c|` and `|x - x_c|` are at most `L + s`, and `c` is
+    /// slack. `M = |sd| + |seg_dd| + H(R²)` (a bound on every
+    /// height) and `b` the largest bin slope of the table
+    /// ([`RadialProfileLUT::max_bin_slope`]). The two kernels and
+    /// [`SegmentSurface::at`] use the same `pu = cell_u - su`, so the inputs
+    /// agree. The error terms:
+    ///
+    /// 1. `center_d_sq` (`segment_cell_coverage`) is at most `12 u P²` over
+    ///    the true least squared distance: the products and differences, and
+    ///    the second-order error of `t_center`.
+    /// 2. `d_sq` of [`SegmentSurface::at`] is at least the true squared
+    ///    distance to a point of the segment minus `50 u P²`: `p_sq` cancels
+    ///    (`pu² + pv² - x_c²`, about `12 u P²`), `x_c` has about `6 u P`,
+    ///    so `dx²` has about `28 u P²`, the sum `5 u P²`, and `x` can pass the
+    ///    end of the segment by the rounding of `len` (`4 u P²`).
+    /// 3. So `d_sq >= center_d_sq - 62 u P²`, and the two table reads give
+    ///    `h_low >= h_center - b (62 u P² + 4 u R²) - 6 u M`: the slope over
+    ///    the distance error, the rounding of `dist_sq * inv_step`, and three
+    ///    roundings of the interpolation in each read (also at a bin edge).
+    /// 4. `z = sd + (x * inv_len) * seg_dd`: `x * inv_len` can be about
+    ///    `2 u` over 1, so `z >= tip_lo - 5 u M` on a descent; on a climb
+    ///    `z >= sd = tip_lo` exactly.
+    /// 5. The sums `z + h_low`, `tip_lo - margin` and `+ h_center` round by
+    ///    at most `5 u M` together.
+    ///
+    /// The total is `u (16 M + b (64 P² + 4 R²))` (the terms rounded up).
+    /// The margin is that total times [`SURFACE_SKIP_SAFETY`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each parameter is a separate input that the callers supply"
+    )]
+    #[inline]
+    pub(super) fn new(
+        mode: SurfaceSkip,
+        lut: &RadialProfileLUT,
+        rule: &SegmentSurface,
+        from_high: bool,
+        has_added_material: bool,
+        scan_radius: f64,
+        cell_size: f64,
+        tip_lo: f64,
+    ) -> Option<Self> {
+        let applies = match mode {
+            SurfaceSkip::On => true,
+            SurfaceSkip::Off => false,
+        };
+        if !applies
+            || !rule.sloped
+            || !from_high
+            || !rule.from_high
+            || !lut.profile_is_nonneg_total()
+            || lut.blade_ring_core_sq().is_some()
+            || rule.core_sq != 0.0
+            || has_added_material
+        {
+            return None;
+        }
+        let u = 0.5 * f64::EPSILON;
+        let r_sq = lut.radius_sq();
+        let h_max = lut_h_with_edge_fallback(lut, r_sq)?;
+        let m = rule.sd.abs() + rule.seg_dd.abs() + h_max;
+        let p = rule.len + scan_radius + cell_size;
+        let b = lut.max_bin_slope();
+        let total = u * (16.0 * m + b * (64.0 * p * p + 4.0 * r_sq));
+        let margin = SURFACE_SKIP_SAFETY * total;
+        let tip_lo_less_margin = tip_lo - margin;
+        // A NaN or an infinity anywhere gives no skip.
+        if !(margin >= 0.0 && tip_lo_less_margin.is_finite()) {
+            return None;
+        }
+        Some(Self { tip_lo_less_margin })
+    }
+
+    /// `true` when the stamp cannot cut a cell whose sliver-safe bound is
+    /// `conservative_top` and whose centre height is `h_center` (see the
+    /// type docs). The caller also checks that the cell has no level slot.
+    /// False for a NaN.
+    #[inline]
+    pub(super) fn cannot_cut(&self, conservative_top: f32, h_center: f64) -> bool {
+        f64::from(conservative_top.next_up()) <= self.tip_lo_less_margin + h_center
+    }
+
+    /// The bound `tip_lo - margin + h_center` of [`Self::cannot_cut`], for
+    /// the K1 sentry.
+    #[cfg(test)]
+    pub(super) fn bound(&self, h_center: f64) -> f64 {
+        self.tip_lo_less_margin + h_center
+    }
+
+    /// The margin of this floor, for the K1 sentry.
+    #[cfg(test)]
+    pub(super) fn margin(&self, tip_lo: f64) -> f64 {
+        tip_lo - self.tip_lo_less_margin
+    }
+}
+
+/// K1 test probe: the count of cells that took the surface skip on this
+/// thread. It does not exist in a build without `cfg(test)`.
+#[cfg(test)]
+pub(super) mod surface_skip_probe {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNT: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Count one skipped cell.
+    #[inline]
+    pub(in crate::dexel_stock) fn bump() {
+        COUNT.with(|c| c.set(c.get() + 1));
+    }
+
+    /// The count since the last call, and reset it to zero.
+    pub(in crate::dexel_stock) fn take() -> u64 {
+        COUNT.with(|c| c.replace(0))
+    }
+}
+
 /// G-SIMSCAN F4 (2026-12-08): THE cut of one covered cell. Every stamp
 /// kernel cuts a cell through this function, and nowhere else.
 ///
@@ -1541,6 +1713,7 @@ pub(super) fn stamp_segment_on_band(
     from_high: bool,
     mip: Option<&TileMaxTop>,
     fast: CoverageFastPath,
+    skip: SurfaceSkip,
 ) -> PlaybackPartial {
     let (su, sv, sd) = start;
     let (eu, ev, ed) = end;
@@ -1686,6 +1859,17 @@ pub(super) fn stamp_segment_on_band(
     let ring = BladeRing::of(lut);
     let deep_end = deeper_at_end(seg_dd, from_high);
     let rule = SegmentSurface::new(lut, (su, sv, sd), (seg_du, seg_dv, seg_dd), from_high);
+    // K1: the per-segment part of the surface skip, once per segment.
+    let skip_floor = SurfaceSkipFloor::new(
+        skip,
+        lut,
+        &rule,
+        from_high,
+        band.has_added_material,
+        scan_radius,
+        cs,
+        tip_lo,
+    );
     for_each_covered_cell(
         band,
         &scan,
@@ -1718,6 +1902,19 @@ pub(super) fn stamp_segment_on_band(
             else {
                 return;
             };
+            // K1: `h` is the height at `dist_sq`, the squared distance from
+            // the cell centre to this segment (`swept_coverage` without a
+            // ring), so it is the `h_center` of the floor. A cell that the
+            // stamp cannot cut takes no search and no cut; the driver still
+            // runs its `lower_top` after this closure, as before.
+            if let Some(floor) = skip_floor
+                && floor.cannot_cut(band.top_at_index(idx), h)
+                && !band.has_level_slot(idx)
+            {
+                #[cfg(test)]
+                surface_skip_probe::bump();
+                return;
+            }
             let surface = rule.at(lut, cell_u, cell_v, t_center, h) as f32;
             let (ray, cell) = band.cut_parts(idx);
             cut_cell(ray, surface, mask, from_high, cell, None);
@@ -2911,7 +3108,15 @@ mod tests {
             let view = mip.as_ref();
             for mut band in grid.serial_bands(row_lo, row_hi) {
                 reduced.merge(&stamp_segment_on_band(
-                    &mut band, &lut, radius, s, e, true, view, fast,
+                    &mut band,
+                    &lut,
+                    radius,
+                    s,
+                    e,
+                    true,
+                    view,
+                    fast,
+                    SurfaceSkip::On,
                 ));
             }
             if let Some(m) = mip.as_mut() {

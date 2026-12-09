@@ -44,6 +44,10 @@ pub struct RadialProfileLUT {
     /// search reads one value for each probe. See
     /// [`RadialProfileLUT::lowest_surface_dist_sq`].
     slope_terms: Vec<f64>,
+    /// K1: the largest bin slope `(h[i + 1] - h[i]) * inv_step` for `i` in
+    /// `0..num_samples`, in mm of height per mm² of `dist_sq`. See
+    /// [`RadialProfileLUT::max_bin_slope`].
+    max_bin_slope: f64,
 }
 
 impl RadialProfileLUT {
@@ -97,6 +101,16 @@ impl RadialProfileLUT {
                 _ => 0.0,
             })
             .collect();
+        // K1: the same windows and the same slope expression. A NaN slope
+        // (a table that is not total) gives NaN, and the K1 skip then never
+        // fires; it also needs `nonneg_total`.
+        let max_bin_slope = heights
+            .windows(2)
+            .map(|w| match w {
+                [h0, h1] => (h1 - h0) * inv_step,
+                _ => 0.0,
+            })
+            .fold(0.0_f64, |m, b| if b > m || b.is_nan() { b } else { m });
         // Extra sentinel for interpolation past the last sample
         heights.push(f64::INFINITY);
         Self {
@@ -107,7 +121,19 @@ impl RadialProfileLUT {
             core_radius_sq: None,
             all_bins_flat,
             slope_terms,
+            max_bin_slope,
         }
+    }
+
+    /// K1: the largest slope of the table between two samples, mm of height
+    /// per mm² of `dist_sq`. `height_at_dist_sq` interpolates linearly in
+    /// `dist_sq`, so the table changes by at most this value times a change
+    /// of `dist_sq` (apart from rounding). A ball of radius `R` gives about
+    /// `sqrt(num_samples) / R` in its last bin. NaN when a sample is not
+    /// finite.
+    #[inline]
+    pub fn max_bin_slope(&self) -> f64 {
+        self.max_bin_slope
     }
 
     /// This table with the blade ring of a tool that does not cut at its

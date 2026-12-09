@@ -52,9 +52,9 @@ use super::band::{self, BAND_ROWS, GridBand};
 use super::stamping::{
     BladeRing, CoverageFastPath, EngagedSpan, FRESH_MATERIAL_THRESHOLD_MM, FULL_COVERAGE,
     PERP_COVERAGE_GATE, SUBSAMPLE_HALF_EXTENT, SegmentSurface, StampPartial, StampTarget,
-    cell_can_remove, cell_upper_bound_height, cell_upper_bound_surface, clamped_cell_bbox,
-    cut_cell, deeper_at_end, lut_h_with_edge_fallback, point_coverage, segment_tip_low,
-    stamp_segment_with_metrics, swept_coverage,
+    SurfaceSkip, SurfaceSkipFloor, cell_can_remove, cell_upper_bound_height,
+    cell_upper_bound_surface, clamped_cell_bbox, cut_cell, deeper_at_end, lut_h_with_edge_fallback,
+    point_coverage, segment_tip_low, stamp_segment_with_metrics, swept_coverage,
 };
 use super::tile_mip::TileMaxTop;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
@@ -197,6 +197,10 @@ fn chunk_fits(job: &SweptJob, radius: f64, cs: f64) -> bool {
 /// `out.len()` must be `job.bins`; anything shorter is a programming error and
 /// the extra bins are dropped rather than panicking (this runs inside a rayon
 /// closure).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is a separate input that the callers supply"
+)]
 pub(super) fn stamp_chunk(
     band: &mut GridBand<'_>,
     lut: &RadialProfileLUT,
@@ -205,6 +209,7 @@ pub(super) fn stamp_chunk(
     from_high: bool,
     mip: Option<&TileMaxTop>,
     out: &mut [StampPartial],
+    skip: SurfaceSkip,
 ) {
     match job.kind {
         ChunkKind::PerBin => {
@@ -217,7 +222,7 @@ pub(super) fn stamp_chunk(
             }
         }
         ChunkKind::PureVertical => stamp_plunge_chunk(band, lut, radius, job, from_high, mip, out),
-        ChunkKind::Swept => stamp_swept_chunk(band, lut, radius, job, from_high, mip, out),
+        ChunkKind::Swept => stamp_swept_chunk(band, lut, radius, job, from_high, mip, out, skip),
     }
 }
 
@@ -409,6 +414,10 @@ fn stamp_plunge_chunk(
     clippy::indexing_slicing,
     reason = "bounded by clamped bbox / bin count"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is a separate input that the callers supply"
+)]
 fn stamp_swept_chunk(
     band: &mut GridBand<'_>,
     lut: &RadialProfileLUT,
@@ -417,6 +426,7 @@ fn stamp_swept_chunk(
     from_high: bool,
     mip: Option<&TileMaxTop>,
     out: &mut [StampPartial],
+    skip: SurfaceSkip,
 ) {
     let bins = out.len();
     if bins == 0 {
@@ -490,6 +500,17 @@ fn stamp_swept_chunk(
     let ring = BladeRing::of(lut);
     let deep_end = deeper_at_end(seg_dd, from_high);
     let rule = SegmentSurface::new(lut, (su, sv, sd), (seg_du, seg_dv, seg_dd), from_high);
+    // K1: the per-segment part of the surface skip, once per chunk.
+    let skip_floor = SurfaceSkipFloor::new(
+        skip,
+        lut,
+        &rule,
+        from_high,
+        band.has_added_material,
+        scan_radius,
+        cs,
+        tip_lo,
+    );
     let seg_len = seg_len_sq.sqrt();
     let inv_seg_len = if seg_len > 1e-9 { 1.0 / seg_len } else { 0.0 };
     let bins_f = bins as f64;
@@ -646,8 +667,31 @@ fn stamp_swept_chunk(
             // against the lower of the two; on a level chunk that is `depth`,
             // as before (`h >= 0` when the skip runs: a total profile).
             let h_center = lut_h_with_edge_fallback(lut, center_d_sq);
-            let surface = h_center.map(|h| rule.at(lut, cell_u, cell_v, t_center, h));
-            let reject = surface.map_or(depth, |s| depth.min(s));
+            // K1: `h_center` is the height at the squared distance from the
+            // cell centre to this chunk, the segment of `rule`. A cell that
+            // the stamp cannot cut takes no surface search. Its surface is
+            // above `conservative_top`, so the inert test of today reduces to
+            // `conservative_top <= depth`.
+            let unreachable = match (skip_floor, h_center) {
+                (Some(floor), Some(h)) => {
+                    floor.cannot_cut(band.conservative_top[idx], h) && !band.has_level_slot(idx)
+                }
+                (Some(_) | None, _) => false,
+            };
+            let surface = if unreachable {
+                None
+            } else {
+                h_center.map(|h| rule.at(lut, cell_u, cell_v, t_center, h))
+            };
+            let reject = if unreachable {
+                depth
+            } else {
+                surface.map_or(depth, |s| depth.min(s))
+            };
+            #[cfg(test)]
+            if unreachable {
+                super::stamping::surface_skip_probe::bump();
+            }
             if air_skip && !cell_can_remove(band.conservative_top[idx], reject) {
                 let inert = ray_material_length(&band.rays[idx]) as f64 * cell_area;
                 if single {
@@ -668,6 +712,31 @@ fn stamp_swept_chunk(
                     }
                 }
                 out[0].cells_skipped += 1;
+                continue;
+            }
+            if unreachable {
+                // K1: the addends of the cut branch below with
+                // `post_len == pre_len`, the same expressions. The cut writes
+                // nothing, so the slot tally (off: no added material), the
+                // conservative top and the engagement block add nothing.
+                let pre_len = ray_material_length(&band.rays[idx]) as f64;
+                if single {
+                    out[0].pre_volume += pre_len * cell_area;
+                    out[0].post_volume += pre_len * cell_area;
+                } else {
+                    #[expect(
+                        clippy::needless_range_loop,
+                        reason = "`b` addresses `weight(b)` as well as `out[b]`, as in the volume loop of the cut branch, so `enumerate()` would only move the integer."
+                    )]
+                    for b in b_lo..=b_hi {
+                        let w = weight(b);
+                        if w <= 0.0 {
+                            continue;
+                        }
+                        out[b].pre_volume += w * pre_len * cell_area;
+                        out[b].post_volume += w * pre_len * cell_area;
+                    }
+                }
                 continue;
             }
             let Some(cell_tool_surface) = surface else {
@@ -1079,7 +1148,16 @@ impl SweptDispatch {
                         let Some(slice) = out.get_mut(off..off + job.bins) else {
                             continue;
                         };
-                        stamp_chunk(&mut band, lut, radius, job, from_high, mip, slice);
+                        stamp_chunk(
+                            &mut band,
+                            lut,
+                            radius,
+                            job,
+                            from_high,
+                            mip,
+                            slice,
+                            SurfaceSkip::On,
+                        );
                     }
                 });
         }
@@ -1288,7 +1366,16 @@ mod tests {
                 let mut b = StampPartial::empty();
                 for mut band in g_new.serial_bands(0, last) {
                     let mut out = [StampPartial::empty()];
-                    stamp_chunk(&mut band, &lut, radius, &job, true, None, &mut out);
+                    stamp_chunk(
+                        &mut band,
+                        &lut,
+                        radius,
+                        &job,
+                        true,
+                        None,
+                        &mut out,
+                        SurfaceSkip::On,
+                    );
                     b.merge(&out[0]);
                 }
 
@@ -1350,3 +1437,14 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "swept_surface_skip_tests.rs"]
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+mod surface_skip_tests;

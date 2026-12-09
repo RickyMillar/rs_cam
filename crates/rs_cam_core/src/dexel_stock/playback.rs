@@ -52,7 +52,7 @@
 
 use super::band::BAND_ROWS;
 use super::band_batch::{BandBatch, BandJob, BandPartial, BatchCaps};
-use super::stamping::{CoverageFastPath, PlaybackPartial, stamp_segment_on_band};
+use super::stamping::{CoverageFastPath, PlaybackPartial, SurfaceSkip, stamp_segment_on_band};
 use super::tile_mip::TileMaxTop;
 use crate::interrupt::{CancelCheck, Cancelled};
 use crate::stock::dexel::DexelGrid;
@@ -288,7 +288,17 @@ impl PlaybackBandDispatch {
             air_mip,
             cancel,
             |band, job, mip| {
-                stamp_segment_on_band(band, lut, radius, job.start, job.end, from_high, mip, fast)
+                stamp_segment_on_band(
+                    band,
+                    lut,
+                    radius,
+                    job.start,
+                    job.end,
+                    from_high,
+                    mip,
+                    fast,
+                    SurfaceSkip::On,
+                )
             },
             |_job, r, air_mip| {
                 if let Some(m) = air_mip.as_mut() {

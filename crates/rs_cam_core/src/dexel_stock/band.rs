@@ -37,7 +37,7 @@
 
 use rayon::prelude::*;
 
-use crate::stock::dexel::{DexelGrid, DexelRay, LevelPool, ToolpathCell};
+use crate::stock::dexel::{DexelGrid, DexelRay, LevelPool, NO_SLOT, ToolpathCell};
 
 /// A contiguous run of rows of a [`DexelGrid`].
 pub(super) struct GridBand<'a> {
@@ -97,6 +97,16 @@ impl GridBand<'_> {
             self.conservative_top[local] = surface;
             self.machined[local] = true;
         }
+    }
+
+    /// K1: `true` when the replay record of the cell holds sub-sample levels
+    /// (a partial stamp of this replay cut the cell). Outside a replay, or
+    /// for a cell with no slot, `false`.
+    #[inline]
+    pub(super) fn has_level_slot(&self, local: usize) -> bool {
+        self.toolpath_cells
+            .get(local)
+            .is_some_and(|cell| cell.slot != NO_SLOT)
     }
 }
 
