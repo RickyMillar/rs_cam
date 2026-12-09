@@ -116,3 +116,36 @@ Job `planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml`,
 15. Generation is 43.5 s of the 65 s wall; about half of the job CPU is
     push-cutter and drop-cutter work for the tapered ball. Not in the scope
     of this campaign.
+
+## Next steps for the next session (written 2026-12-10, at `4753548b8`)
+
+The tree is clean under `crates/`. Nothing is pushed. Launch
+`rs-cam-implementer` and `rs-cam-designer` (`.claude/agents/`), one stage
+for each agent; the Bash guard hook holds the machine rules.
+
+Operator rule of 2026-12-10: take NO timing, profile or memory-peak result
+until the operator says that the machine is free. Run the benchmark job only
+as an identity check (`~/.cache/rs_cam_simperf/bench.sh`, baseline
+`BASE=~/.cache/rs_cam_simperf/p2b/run_01`).
+
+In order:
+
+1. Trim the folder `CLAUDE.md` files over 4,000 characters (token review F6;
+   13 files; `feeds/CLAUDE.md` is the largest). Move dated history to
+   `planning/`; keep invariants, sentries and traps.
+2. T, step 1 only: remove the free `band_rows` argument of
+   `begin_toolpath` (`T_R3_DESIGN.md`); no bit changes. The 4-row and 2-row
+   test waits for the timing pass (keep bar: 3 % of `simulate_s`).
+3. R1-lite: the GUI keeps the simulation snapshot between runs and resumes
+   at the first entry that differs (`R1_R2_DESIGN.md`).
+4. Move the scrub map (`SimCheckpointMesh::scrub_stock`) off the UI thread.
+5. When the machine is free: the timing pass (benchmark pair, a profile),
+   the wanaka 0.1 mm memory test with an RSS sample every 5 s in a larger
+   scope (the cap is gone, so the grid is 18.2 M cells now), the quick-job
+   timing of `rivmap100_single_step` and `rivmap100_memory_small`, and the
+   core full gate (needs `RS_CAM_GUARD=off` and about 60 GB of disk).
+6. Measure one work item with `planning/token_efficiency_tools/` to see
+   what the agent types and the trimmed start save.
+
+Not to do without a new operator word: R3, R2, W6, W7, the V-bit table
+defect (open decisions 1, 4, 6, 7 above), generation speed.
