@@ -8,7 +8,19 @@ Evidence: `~/.cache/rs_cam_simperf/` (not in the repository).
 | Step | State | Commit | Time before, after | Memory before, after | Identity | Open points |
 |---|---|---|---|---|---|---|
 | Baseline repeat (6.2) | done 2026-12-09 | none | 2:34.6 and 2:32.6 wall; `simulate_s` 81.3 and 79.5; the machine was not quiet | 1.536 GB and 1.528 GB | `base_e2089b491` = `base_e2089b491_check`: IDENTICAL | take a quiet timing pair before K0 |
-| Base nets at HEAD (6.1, G-OPGOLDEN, FM1) | in progress | none | | | logs in `base_nets/` | |
+| Base nets at HEAD (6.1, G-OPGOLDEN, FM1) | done | none | | | 15 nets and FM1 green; G-OPGOLDEN red with its known rows; raw logs in `base_nets/` | |
+| Quiet timing of HEAD (`head_quiet/`) | done | none | wall 1:45.9 and 1:46.0; `simulate_s` 55.7 and 56.9; `generate_s` 43.0 and 42.0; plan simulations 0.85, 11.4, 16.1 s | 1.525 GB and 1.531 GB | IDENTICAL, two runs | this pair is the "before" of K0 |
+| K0 | done | `4401ef085` | wall 1:45.9 to 1:38.2; `simulate_s` 55.7 to 49.1 | 1.525 to 1.523 GB | IDENTICAL, two runs; nets green | 8 core `--lib` tests are red at HEAD too (list in `K0_REPORT.md`) |
+| K2 | done | `545893944` | wall 1:38.2 to 1:36.8; `simulate_s` 49.1 to 47.7 | 1.523 GB, no change | IDENTICAL, two runs; nets green; G-OPGOLDEN and FM1 as at HEAD | `rs_cam_viz --lib` is not stable (one hang, one file race; see `K2_REPORT.md`) |
+
+## Operator rulings (2026-12-09, evening)
+
+- OR5 stays "no": P2 is a patch file if a report number moves.
+- OR3 changes: one core full gate at the end of the run, with no other job.
+- OR8 changes: one wanaka 0.1 mm run after item A, under
+  `MemoryMax=12G`, `MemorySwapMax=0`, with no other job.
+- W2.2 continues after W2.1. It is a patch file if a net is red.
+- The other rulings of `HANDOVER.md` section 3 keep their defaults.
 
 ## Notes
 
