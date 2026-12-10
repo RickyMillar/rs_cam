@@ -1553,7 +1553,7 @@ fn snapshot_point(request: &SimulationRequest) -> Option<(usize, usize)> {
 /// phantom moved elsewhere, leave a `prior_stocks` key a full replay would
 /// never have produced. Re-derivation from the live request
 /// ([`rederive_phantom_prior_stocks`]) is what makes the two agree.
-fn replayed_prior_stocks(
+pub(crate) fn replayed_prior_stocks(
     prior_stocks: &std::collections::HashMap<ToolpathId, Arc<TriDexelStock>>,
     request: &SimulationRequest,
     resume_group: usize,
@@ -1874,6 +1874,7 @@ fn cold_prefix_state(request: &SimulationRequest) -> PrefixState {
         group_starts: Vec::new(),
         composite_from_z: false,
         stock_change_volumes: Vec::new(),
+        marks: Vec::new(),
     }
 }
 
@@ -2582,6 +2583,8 @@ where
                     group_ordinal,
                     carry,
                 });
+                // R1: the marks belong to the group that carves now.
+                run.marks.clear();
                 (stock, Vec::new())
             }
         };
@@ -2618,6 +2621,12 @@ where
                 continue;
             }
             let entry_toolpath = &entry.annotated.toolpath;
+            // R1: the state before this entry, for a later resume at `k`.
+            run.marks.push(crate::compute::sim_prefix::EntryMark::of(
+                &run,
+                entry.id,
+                group_drill_ops.len(),
+            ));
             record_pre_carve(
                 &mut run,
                 &group_stock,
@@ -2778,6 +2787,7 @@ where
         group_starts,
         composite_from_z: _,
         stock_change_volumes,
+        marks: _,
     } = run;
 
     // Every simulation keeps its cut trace (operator ruling 2026-10-02,

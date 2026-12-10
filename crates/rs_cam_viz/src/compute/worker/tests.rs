@@ -3718,7 +3718,8 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
     backend.cancel_lane(ComputeLane::Analysis);
 
     // 3. The plan check. Its need: the stored cell over the stock, and the
-    //    load of the plan (the default session has no toolpath).
+    //    load of the plan (the default session has no toolpath). R1: the
+    //    closing simulation of a plan stores a prefix snapshot.
     let probe = AppController::with_backend(ScriptedDrain::default());
     let session = probe.state().session();
     assert!(!session.list_setups().is_empty(), "the plan covers a setup");
@@ -3730,7 +3731,7 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
     let plan_need = SimulationNeed::over_largest(
         [&bbox],
         session.simulation_resolution_mm(),
-        SimulationLoad::default(),
+        SimulationLoad::default().with_prefix_snapshot(true),
     );
     let plan = || GenerationPlan::new(vec![PlanStep::SimulateAll], GenerateAllSink::Gui);
     let plan_baseline = plan_need.bytes() / 4;
@@ -3916,4 +3917,50 @@ fn the_gui_and_the_session_build_one_need() {
     };
     let core = session.simulation_need(&opts).expect("the session need");
     assert_eq!(SimulationNeed::of_request(gui), core);
+}
+
+/// R1: the S5 prefix snapshot stays between simulations, and a project
+/// open drops it (`ComputeBackend::drop_prefix_snapshot`). The old
+/// project's grids do not stay alive under the new one.
+#[test]
+fn a_project_open_drops_the_prefix_snapshot_r1() {
+    use crate::controller::AppController;
+    let mut backend = ThreadedComputeBackend::new();
+    let memo = Arc::clone(&backend.sim_prefix_cache);
+    let mut request = small_simulation_request_with_metrics();
+    request.memoize_prefix = true;
+    backend.submit_simulation(request);
+    let result = wait_for(&mut backend, Duration::from_secs(60), |message| {
+        matches!(message, ComputeMessage::Simulation(_))
+    });
+    assert!(
+        matches!(result, Some(ComputeMessage::Simulation(Ok(_)))),
+        "the storing simulation completes"
+    );
+    assert!(
+        memo.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_populated(),
+        "a storing simulation leaves a snapshot"
+    );
+
+    let mut controller = AppController::with_backend(backend);
+    let path =
+        std::env::temp_dir().join(format!("rs_cam_prefix_drop_r1_{}.toml", std::process::id()));
+    controller.save_job_to_path(&path).expect("save");
+    assert!(
+        memo.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_populated(),
+        "a save keeps the snapshot"
+    );
+    controller.open_job_from_path(&path).expect("open");
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        !memo
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_populated(),
+        "a project open drops the snapshot"
+    );
 }

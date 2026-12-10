@@ -26,7 +26,7 @@ The background workers that run generation, simulation, reach maps and core
 - A heavy job with an estimate waits in its queue while another heavy job
   runs and RSS + reserved + estimate > limit.
 - A file goes where `ArtifactPolicy` says (cut trace off; tests: `temp_dir()`).
-- P2: a plan carve (`AnalysisRequest::PlanCarve`, the lane `PlanStockCache`, cleared by `clear_sim_prefix_cache`) is never replaced: a later simulation or collision waits behind it (`a_later_analysis_submit_waits_behind_a_plan_carve_p2`).
+- P2: a plan carve (`AnalysisRequest::PlanCarve`, the lane `PlanStockCache`, cleared by `clear_plan_carve_cache` at plan end; R1: the S5 prefix snapshot stays between runs; a project open drops it, `drop_prefix_snapshot`) is never replaced: a later simulation or collision waits behind it (`a_later_analysis_submit_waits_behind_a_plan_carve_p2`).
 
 ## Sentries
 

@@ -19,10 +19,11 @@
 - `geometry_default::write_rule_values` is THE geometry default writer; no default without a tool.
 - K1: one `ObstacleSet::resolve` and one `ObstacleToolView` serve every reader. A reader skips a `MoveIntent::ObstacleClearance` move by its intent.
 - No finding refuses (K6): export warns `safety.cuts_into_model`. G-SIMMEM: the loop holds the cut trace once, by `Arc`.
+- R1: a resume cuts `PrefixState` to the `EntryMark` of the first changed entry, last group only.
 - `execute/` denies `cast_possible_truncation` and `cast_sign_loss`: use `util::steps` (F195).
 
 ## Sentries
-`cargo test -p rs_cam_core -q`: `--test every_op_keeps_its_toolpath_g_opgolden` (re-bless with `RS_CAM_BLESS_OPGOLDEN=1` only the ops a change names), `--test every_op_states_its_capabilities_w2_4`, `--test every_op_conforms_w4`, `--test every_op_declares_its_cuts_p29_3`, `--lib catalog`, `--test layered_framework_owns_the_ladder_w3`, `--test sim_prefix_memo_s5`, `--test a_plan_carve_is_the_simulated_prior_stock_p2`. Full list: history file.
+`cargo test -p rs_cam_core -q`: `--test every_op_keeps_its_toolpath_g_opgolden` (re-bless with `RS_CAM_BLESS_OPGOLDEN=1` only the ops a change names), `--test every_op_states_its_capabilities_w2_4`, `--test every_op_conforms_w4`, `--lib catalog`, `--test sim_prefix_memo_s5`, `--test a_resume_at_the_first_changed_entry_is_the_cold_run_r1`, `--test a_plan_carve_is_the_simulated_prior_stock_p2`. Full list: history file.
 
 ## Traps
 - `BitCutDirection::Straight` is the one straight-flute fact; `ToolConfig::hold_flute_form` writes helix 0 at every write door.

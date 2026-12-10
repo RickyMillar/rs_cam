@@ -59,6 +59,7 @@ fn load(e: u64, g: u64) -> SimulationLoad {
         setup_groups: g,
         moves: 1_000,
         trace_samples: 2_000,
+        prefix_snapshot: false,
     }
 }
 

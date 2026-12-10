@@ -324,8 +324,9 @@ impl ProjectSession {
 
         // Sim perf item C: the one memory preflight, before the release. A
         // refusal changes nothing: the old simulation stays and no grid is
-        // allocated.
-        let need = crate::budget::estimate::SimulationNeed::of_request(&request);
+        // allocated. R1: a run that stores a prefix snapshot books it.
+        let need = crate::budget::estimate::SimulationNeed::of_request(&request)
+            .with_prefix_snapshot(memo.as_ref().is_some_and(|memo| memo.store));
         let admission = crate::budget::estimate::admit(room, &need).map_err(|refusal| {
             SessionError::OverMemoryBudget {
                 job: crate::budget::estimate::PreflightJob::Simulation,

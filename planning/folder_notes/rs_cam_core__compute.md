@@ -44,3 +44,9 @@ The operation registry and its dispatch, the configuration types, the guards, an
 - A config copy patched by session code is a second path: pins reach Pin Drill as `ctx.alignment_pins`.
 - `every_op_conforms_w4` check 6 is a known red (`contour_each_level` skips serialising its default).
 - Never bless the fields of the 46 known G-OPGOLDEN rows; diff against `planning/feeds_contract_2026-11-03/opgolden_known_46_rows.txt`.
+
+## R1-lite (2026-12-10)
+- `compute/sim_prefix.rs`: `SimPrefixCache::take_match` matches the groups before the resume group in full, and the resume group (the last key group) up to its first changed entry (`GroupKey::matched_prefix`). `PrefixState::truncated_to_entry` cuts each per-entry field back to the `EntryMark` of that entry (a destructure with no `..`); the group stock is the prior stock of that entry. The per-group fields do not change, so a resume stays inside the last group. A match of zero entries is a miss.
+- `compute/simulate.rs`: the entry loop pushes one `EntryMark` before each entry; a group start clears the marks.
+- Sentry: `--test a_resume_at_the_first_changed_entry_is_the_cold_run_r1` (bit-equal to a cold run; the carved entries; the reused checkpoint `Arc`s). The folder file moved `--test every_op_declares_its_cuts_p29_3` and `--test layered_framework_owns_the_ladder_w3` to the list above to stay under 4,000 characters.
+- Report: `planning/sim_perf_2026-12-09/R1_LITE_REPORT.md`.

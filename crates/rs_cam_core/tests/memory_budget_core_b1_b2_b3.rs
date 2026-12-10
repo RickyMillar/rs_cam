@@ -88,6 +88,7 @@ fn the_simulation_estimate_is_the_held_result_formula() {
         setup_groups: g,
         moves,
         trace_samples: samples,
+        prefix_snapshot: false,
     };
     assert_eq!(load.bytes_per_cell(), per_cell);
     assert_eq!(
@@ -128,6 +129,7 @@ fn the_held_result_estimate_sits_at_or_below_the_measured_anchors() {
         setup_groups: 2,
         moves: 0,
         trace_samples: 0,
+        prefix_snapshot: false,
     };
     let w1_held = (428 - 65) * GIB / 100;
     let gui = gui_metrics_off.estimate(cells);
@@ -178,6 +180,7 @@ fn the_finest_cell_that_fits_is_on_the_budget_boundary() {
         setup_groups: 2,
         moves: 800_000,
         trace_samples: 0,
+        prefix_snapshot: false,
     };
     let (w, d) = (380.0, 510.0);
     let limit = 8_u64 << 30;
@@ -374,6 +377,7 @@ fn the_bytes_per_cell_come_from_the_estimate_functions_a() {
             setup_groups: 1,
             moves: 0,
             trace_samples: 0,
+            prefix_snapshot: false,
         };
         for stride in [1_u32, 2, 4] {
             let total = load.estimate_at_stride(SIDE, SIDE, stride).total();

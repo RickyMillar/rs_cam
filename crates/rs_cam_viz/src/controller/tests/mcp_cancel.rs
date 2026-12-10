@@ -144,7 +144,7 @@ fn drain_compute_results_repopulates_session_results() {
 }
 
 /// An MCP `run_simulation` on a project with nothing to simulate must get
-/// an error reply. `run_simulation_all` refuses before submit and toasts;
+/// an error reply. `run_simulation_with_all` refuses before submit and toasts;
 /// before this test the waiting oneshot was never resolved, so the MCP
 /// call hung until the client timed out (W14b finding).
 #[cfg(feature = "mcp")]

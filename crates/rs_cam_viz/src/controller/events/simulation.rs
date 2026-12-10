@@ -457,8 +457,10 @@ impl<B: ComputeBackend> AppController<B> {
         //
         // Sim perf item C: the decision is the one core preflight, `admit`,
         // over the room of the backend. It runs with no limit too, so every
-        // run holds an `Admission`.
-        let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core);
+        // run holds an `Admission`. R1: a run that stores a prefix snapshot
+        // books it.
+        let need = rs_cam_core::budget::estimate::SimulationNeed::of_request(&core)
+            .with_prefix_snapshot(memoize_prefix);
         let admission =
             match rs_cam_core::budget::estimate::admit(&self.compute.memory_room(), &need) {
                 Ok(admission) => admission,
@@ -512,17 +514,13 @@ impl<B: ComputeBackend> AppController<B> {
     /// Returns `false` when there was nothing to simulate and no request was
     /// submitted. A plan step must know that, or it would wait forever for a
     /// completion that will never drain.
-    pub(crate) fn run_simulation_with_all(&mut self) -> bool {
-        self.run_simulation_all(false)
-    }
-
-    /// [`Self::run_simulation_with_all`] with the S5 prefix memo and the
-    /// plan's cell size.
     ///
-    /// `memoize_prefix` is `false` for the plan's CLOSING simulation: it is
-    /// the last one and leaves nothing behind. P2: a plan prefix step
-    /// carves ([`Self::submit_plan_carve`]); it runs no simulation.
-    pub(crate) fn run_simulation_all(&mut self, memoize_prefix: bool) -> bool {
+    /// R1: the run stores a prefix snapshot on the analysis lane
+    /// (`memoize_prefix: true`). After an edit of one toolpath, the next
+    /// run resumes at the first entry that differs, inside the last group.
+    /// The plan's closing simulation takes this door too. P2: a plan prefix
+    /// step carves ([`Self::submit_plan_carve`]); it runs no simulation.
+    pub(crate) fn run_simulation_with_all(&mut self) -> bool {
         let Some((groups, all_tools_flat, stock_bbox)) =
             self.build_simulation_groups(|_setup_idx, tc| tc.enabled, |_setup_idx| false)
         else {
@@ -534,13 +532,7 @@ impl<B: ComputeBackend> AppController<B> {
             return false;
         };
         // `true` also for a preflight refusal: that path has reported it.
-        self.submit_simulation_for_groups(
-            groups,
-            &all_tools_flat,
-            stock_bbox,
-            Some(0),
-            memoize_prefix,
-        )
+        self.submit_simulation_for_groups(groups, &all_tools_flat, stock_bbox, Some(0), true)
     }
 
     /// P2: carve the prior stock of `upto` for a plan step, on the analysis

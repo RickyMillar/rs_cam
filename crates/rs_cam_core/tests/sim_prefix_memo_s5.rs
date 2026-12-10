@@ -380,9 +380,10 @@ fn a_three_round_ladder_resumes_at_increasing_depth() {
 /// A changed toolpath invalidates its own position and everything after it.
 /// This is the case that makes the memo safe to leave switched on: a
 /// regenerated op produces a NEW `Arc<AnnotatedToolpath>`, so the pointer key
-/// misses.
+/// misses from that entry on. R1: the entries before it stay, so the run
+/// resumes at the changed entry (`tests/a_resume_at_the_first_changed_entry_is_the_cold_run_r1.rs`).
 #[test]
-fn a_regenerated_prefix_toolpath_misses_and_the_result_still_matches() {
+fn a_regenerated_prefix_toolpath_resumes_at_it_and_the_result_still_matches() {
     let chain = chain(4);
     let mut cache = SimPrefixCache::new();
     let _ = run_memo(&request(&chain, 3), &mut cache, true);
@@ -399,8 +400,13 @@ fn a_regenerated_prefix_toolpath_misses_and_the_result_still_matches() {
 
     assert_eq!(
         cache.stats().hits,
-        0,
-        "a changed toolpath inside the prefix must miss"
+        1,
+        "R1: a changed toolpath inside the prefix resumes at it"
+    );
+    assert_eq!(
+        cache.stats().entries_reused,
+        1,
+        "R1: only pass 0, before the changed pass 1, is reused"
     );
     assert_eq!(fingerprint(&resumed), fingerprint(&run(&req)));
 }
@@ -631,9 +637,8 @@ fn the_size_ceiling_refuses_rather_than_growing() {
 /// stock its mesh is built from, M2), one per toolpath — the heaviest artifact a simulation produces. `strong_count == 2`
 /// while the snapshot is held (the result and the snapshot), falling to 1 when
 /// it is cleared, is exactly what says the snapshot added a refcount and not a
-/// second copy. The `held_bytes` bound is the same claim in the size estimate:
-/// the snapshot's own footprint must sit well under the checkpoint bytes it
-/// points at.
+/// second copy. The `held_bytes` bounds are the R1 stage 2 rule: the count
+/// takes each kept grid once, at full cost.
 #[test]
 fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
     let chain = chain(3);
@@ -674,12 +679,21 @@ fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
             + SPAN_PATH_ALLOWANCE)
         + last.z_grid.cell_count() * rs_cam_core::stock::dexel::DexelGrid::column_bytes()
         + last.z_grid.overflow_bytes();
-    // A snapshot that copied the checkpoints would hold `owned` plus the
-    // checkpoint grids.
+    // R1 stage 2: the memo counts each grid it keeps alive at full cost,
+    // because an edit drops the result and the snapshot is then the only
+    // owner. So the count covers the owned part plus the checkpoint grids.
+    // It also counts each grid once: a second count of the shared grids
+    // goes over the upper bound. (The extra grid between the bounds is
+    // `prior_stocks[0]`, the group stock after its stock changes.)
     assert!(
-        held < owned + checkpoint_bytes,
-        "snapshot footprint {held} B should stay under {owned} B owned plus the \
-         {checkpoint_bytes} B of checkpoints it shares"
+        held >= owned + checkpoint_bytes,
+        "snapshot count {held} B must cover {owned} B owned plus the \
+         {checkpoint_bytes} B of checkpoint grids it keeps alive"
+    );
+    assert!(
+        held < owned + 2 * checkpoint_bytes,
+        "snapshot count {held} B must count each checkpoint grid once \
+         ({owned} B owned, {checkpoint_bytes} B of checkpoint grids)"
     );
     // Recorded rather than printed: the measured figures for this fixture are
     // in `DELTA_sim_w3.md` §4. A lower bound keeps the estimate honest in the

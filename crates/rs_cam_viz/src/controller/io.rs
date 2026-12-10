@@ -556,6 +556,8 @@ impl<B: ComputeBackend> AppController<B> {
         }
 
         self.state.replace_session(session);
+        // R1: the S5 prefix snapshot belongs to the old project.
+        self.compute.drop_prefix_snapshot();
         self.state.gui = gui;
         self.set_focus(Selection::None);
         self.state.panels.pending_setup_removal = None;

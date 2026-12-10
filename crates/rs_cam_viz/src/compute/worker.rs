@@ -220,11 +220,11 @@ pub struct SimulationRequest {
     /// S5 — leave a prefix snapshot behind for the next simulation to resume
     /// from (`rs_cam_core::compute::sim_prefix`).
     ///
-    /// Set only by the `generate_all` fixpoint ladder, which is the one caller
-    /// that runs several simulations over a growing project in quick
-    /// succession. Every other simulation still *consumes* a held snapshot if
-    /// it matches — that is free — but leaves none, so the memo's memory is
-    /// released at the next run rather than held for the life of the session.
+    /// R1: the full simulation sets it (`run_simulation_with_all`, the plan's
+    /// closing simulation too). After an edit of one toolpath, the next run
+    /// resumes at the first entry that differs. The preflight and the ledger
+    /// book the snapshot (`SimulationLoad::prefix_snapshot`). A targeted
+    /// simulation leaves none: it consumes a held snapshot, which frees it.
     pub memoize_prefix: bool,
     /// Whether, and where, the run writes its cut-trace file.
     pub artifacts: ArtifactPolicy,
@@ -1074,14 +1074,11 @@ pub struct ThreadedComputeBackend {
     analysis_handle: Option<std::thread::JoinHandle<()>>,
     reach_handle: Option<std::thread::JoinHandle<()>>,
     job_handle: Option<std::thread::JoinHandle<()>>,
-    /// S5 — the analysis lane's simulation prefix memo. Shared so the GUI
-    /// thread can drop the snapshot at a known point (`clear_sim_prefix_cache`)
-    /// without waiting behind whatever is queued on the lane. The lane
-    /// serialises simulations, so the mutex is only ever contended by that
-    /// explicit clear.
+    /// R1: the S5 prefix memo of the analysis lane. It stays between
+    /// simulations; `drop_prefix_snapshot` clears it when a project opens.
     sim_prefix_cache: Arc<Mutex<rs_cam_core::compute::sim_prefix::SimPrefixCache>>,
     /// P2: the running stock of the plan carves, held by the analysis lane
-    /// for one plan. `clear_sim_prefix_cache` clears it.
+    /// for one plan. `clear_plan_carve_cache` clears it.
     plan_carve_cache: Arc<Mutex<rs_cam_core::compute::plan_carve::PlanStockCache>>,
     /// P2: the analysis lane runs a plan carve now. A later simulation or
     /// collision submit waits behind it and does not cancel it, so the plan
@@ -1175,6 +1172,8 @@ impl ThreadedComputeBackend {
             Arc::clone(&analysis_lane),
             result_tx.clone(),
             AnalysisCaches {
+                // R1: the memo stays between simulations. Only a project
+                // open clears it (`drop_prefix_snapshot`).
                 sim_prefix: Arc::clone(&sim_prefix_cache),
                 plan_carve: Arc::clone(&plan_carve_cache),
                 carve_running: Arc::clone(&carve_running),
@@ -1284,6 +1283,7 @@ impl ComputeBackend for ThreadedComputeBackend {
         // `budget::estimate::admit` chose in the builder.
         let estimate = self.budget.budget().is_limited().then(|| {
             rs_cam_core::budget::estimate::SimulationNeed::of_request(&request.core)
+                .with_prefix_snapshot(request.memoize_prefix)
                 .bytes_at_stride(request.admission.display_stride())
         });
         self.submit_analysis(AnalysisRequest::Simulation(Box::new(request), estimate));
@@ -1333,12 +1333,15 @@ impl ComputeBackend for ThreadedComputeBackend {
         }
     }
 
-    fn clear_sim_prefix_cache(&mut self) {
-        self.sim_prefix_cache
+    fn clear_plan_carve_cache(&mut self) {
+        self.plan_carve_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        self.plan_carve_cache
+    }
+
+    fn drop_prefix_snapshot(&mut self) {
+        self.sim_prefix_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();

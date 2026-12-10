@@ -34,8 +34,6 @@
 //!   the column deviations when it adopts the run
 //!   (`rs_cam_viz/src/controller/events/compute.rs`,
 //!   `core_simulation_from_lane`); the session and the CLI keep them.
-//! - the prefix memo snapshot (`compute/sim_prefix.rs`, at most
-//!   `SimPrefixCache::max_bytes`), which a Generate All ladder can hold.
 //! - the live grid of a run in progress (the group stock), and the
 //!   per-group mesh build before it is composited.
 
@@ -63,6 +61,33 @@ fn bytes(n: usize) -> u64 {
 #[must_use]
 pub fn dexel_cell_bytes() -> u64 {
     bytes(DexelGrid::column_bytes())
+}
+
+/// Bytes that one held dexel grid holds now: the cells by
+/// [`dexel_cell_bytes`] plus the overflow pools
+/// ([`DexelGrid::overflow_bytes`]). A plan cannot know the pools; a grid
+/// that exists can.
+#[must_use]
+pub fn held_grid_bytes(grid: &DexelGrid) -> u64 {
+    bytes(grid.cell_count())
+        .saturating_mul(dexel_cell_bytes())
+        .saturating_add(bytes(grid.overflow_bytes()))
+}
+
+/// Bytes that one held stock holds now: [`held_grid_bytes`] of the Z grid
+/// and of the X and Y grids when the stock has them. R1: the S5 memo counts
+/// each grid it keeps alive with this function.
+#[must_use]
+pub fn held_stock_bytes(stock: &crate::dexel_stock::TriDexelStock) -> u64 {
+    [
+        Some(&stock.z_grid),
+        stock.x_grid.as_ref(),
+        stock.y_grid.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(held_grid_bytes)
+    .fold(0, u64::saturating_add)
 }
 
 /// Vertices per grid corner of a display mesh: the top and the bottom
@@ -139,6 +164,11 @@ pub struct SimulationLoad {
     /// (`compute/simulate.rs`, the `append_samples` call), so the estimate
     /// always counts them.
     pub trace_samples: u64,
+    /// R1: the run leaves a prefix memo snapshot behind
+    /// (`compute/sim_prefix.rs`, `SimMemo::store`). The snapshot owns a
+    /// copy of the trace and one grid; see
+    /// [`SimulationEstimate::prefix_snapshot`].
+    pub prefix_snapshot: bool,
 }
 
 /// The estimate of one kept simulation result, term by term, in bytes.
@@ -186,6 +216,16 @@ pub struct SimulationEstimate {
     pub moves: u64,
     /// The cut trace.
     pub trace: u64,
+    /// R1: the prefix memo snapshot that a storing run leaves behind, zero
+    /// when the run does not store. The snapshot owns a copy of the cut
+    /// samples (`PrefixState::cut_samples`) and the group stock
+    /// (`PrefixState::group_stock`, one grid); it shares the checkpoint and
+    /// prior stock `Arc`s with the result (`compute/sim_prefix.rs`,
+    /// `PrefixState::estimated_snapshot_bytes`), and the result's own terms
+    /// count those grids while it lives. `SimPrefixCache::admits` caps the
+    /// snapshot at `SimPrefixCache::max_bytes` and counts the shared grids
+    /// at full cost ([`held_stock_bytes`]), because an edit drops the result.
+    pub prefix_snapshot: u64,
 }
 
 impl SimulationEstimate {
@@ -205,6 +245,7 @@ impl SimulationEstimate {
             self.composite_mesh,
             self.moves,
             self.trace,
+            self.prefix_snapshot,
         ]
         .iter()
         .fold(0u64, |sum, term| sum.saturating_add(*term))
@@ -213,19 +254,33 @@ impl SimulationEstimate {
 
 impl SimulationLoad {
     /// The cost of one grid column over the whole result:
-    /// `E x dexel + G x (dexel + mesh) + 2 x mesh + 2 x dexel + top`.
+    /// `E x dexel + G x (dexel + mesh) + 2 x mesh + 2 x dexel + top`, plus
+    /// one `dexel` for a stored prefix snapshot.
     #[must_use]
     pub fn bytes_per_cell(&self) -> u64 {
         self.estimate(1).total().saturating_sub(self.fixed_bytes())
     }
 
     /// The part of the estimate that the cell size does not change: the
-    /// moves and the trace.
+    /// moves and the trace, and the snapshot copy of the trace when the run
+    /// stores one.
     #[must_use]
     pub fn fixed_bytes(&self) -> u64 {
+        let trace = self.trace_samples.saturating_mul(trace_sample_bytes());
+        let copies = if self.prefix_snapshot { 2 } else { 1 };
         self.moves
             .saturating_mul(move_bytes())
-            .saturating_add(self.trace_samples.saturating_mul(trace_sample_bytes()))
+            .saturating_add(trace.saturating_mul(copies))
+    }
+
+    /// The load of a run that leaves a prefix memo snapshot behind when
+    /// `stored` is true (R1).
+    #[must_use]
+    pub fn with_prefix_snapshot(self, stored: bool) -> Self {
+        Self {
+            prefix_snapshot: stored,
+            ..self
+        }
     }
 
     /// The estimate at `cells` grid columns, term by term. The display
@@ -268,13 +323,19 @@ impl SimulationLoad {
         let scrub_stocks = dexel
             .saturating_mul(2)
             .saturating_add(dexel_cells.saturating_mul(scrub_top_list_bytes()));
+        let trace = self.trace_samples.saturating_mul(trace_sample_bytes());
         SimulationEstimate {
             prior_stock: e.saturating_mul(dexel),
             group_tail_stock: g.saturating_mul(dexel),
             composite_mesh: g.saturating_mul(mesh),
             scrub: mesh.saturating_add(full_mesh).saturating_add(scrub_stocks),
             moves: self.moves.saturating_mul(move_bytes()),
-            trace: self.trace_samples.saturating_mul(trace_sample_bytes()),
+            trace,
+            prefix_snapshot: if self.prefix_snapshot {
+                trace.saturating_add(dexel)
+            } else {
+                0
+            },
         }
     }
 }
@@ -309,6 +370,7 @@ pub fn estimate_simulation_bytes(
         setup_groups,
         moves,
         trace_samples,
+        prefix_snapshot: false,
     }
     .estimate(cells)
     .total()
@@ -509,6 +571,16 @@ impl SimulationNeed {
             footprint_d: best.1,
             cell_mm,
             load,
+        }
+    }
+
+    /// The need of a run that leaves a prefix memo snapshot behind when
+    /// `stored` is true (R1, [`SimulationLoad::with_prefix_snapshot`]).
+    #[must_use]
+    pub fn with_prefix_snapshot(self, stored: bool) -> Self {
+        Self {
+            load: self.load.with_prefix_snapshot(stored),
+            ..self
         }
     }
 
@@ -980,8 +1052,49 @@ mod wave3_tests {
             setup_groups: 1,
             moves: 10,
             trace_samples: 0,
+            prefix_snapshot: false,
         };
         SimulationNeed::over_largest([&bbox], 0.5, load)
+    }
+
+    /// R1: a run that stores a prefix snapshot books the trace a second
+    /// time and one more grid, at every cell count.
+    #[test]
+    fn the_snapshot_is_booked_r1() {
+        let load = SimulationLoad {
+            simulated_toolpaths: 3,
+            setup_groups: 2,
+            moves: 10,
+            trace_samples: 1000,
+            prefix_snapshot: false,
+        };
+        let stored = load.with_prefix_snapshot(true);
+        let trace = 1000 * super::trace_sample_bytes();
+        for cells in [1_u64, 64, 1_000_000] {
+            let grid = cells * super::dexel_cell_bytes();
+            let without = load.estimate(cells);
+            let with = stored.estimate(cells);
+            assert_eq!(without.prefix_snapshot, 0);
+            assert_eq!(with.prefix_snapshot, trace + grid);
+            assert_eq!(with.at_rest(), without.at_rest() + trace + grid);
+            assert_eq!(with.total(), without.total() + trace + grid);
+        }
+        // The split into the fixed part and the part per cell stays exact.
+        assert_eq!(stored.fixed_bytes(), load.fixed_bytes() + trace);
+        assert_eq!(
+            stored.bytes_per_cell(),
+            load.bytes_per_cell() + super::dexel_cell_bytes()
+        );
+        let need = SimulationNeed::over_largest(
+            [&BoundingBox3 {
+                min: P3::new(0.0, 0.0, 0.0),
+                max: P3::new(100.0, 50.0, 10.0),
+            }],
+            0.5,
+            load,
+        );
+        assert!(need.with_prefix_snapshot(true).load.prefix_snapshot);
+        assert!(!need.with_prefix_snapshot(false).load.prefix_snapshot);
     }
 
     #[test]

@@ -154,6 +154,7 @@ fn load(groups: u64) -> SimulationLoad {
         setup_groups: groups,
         moves: 1_000,
         trace_samples: 0,
+        prefix_snapshot: false,
     }
 }
 

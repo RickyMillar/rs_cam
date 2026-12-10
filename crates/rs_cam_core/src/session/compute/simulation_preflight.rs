@@ -36,7 +36,9 @@ impl ProjectSession {
     /// known yet. The need is a lower bound of its largest simulation: every
     /// enabled operation in the setups `0..=last_setup`, the moves of the
     /// results that exist now, and no trace, at
-    /// [`Self::simulation_resolution_mm`].
+    /// [`Self::simulation_resolution_mm`]. R1: the closing simulation of a
+    /// plan stores a prefix snapshot (the GUI and the CLI), so the need
+    /// books it (`SimulationLoad::prefix_snapshot`).
     ///
     /// The footprint reads the same boxes as [`SimulationNeed::of_request`]:
     /// the stock box and the local grid box of each setup with an enabled
@@ -73,5 +75,6 @@ impl ProjectSession {
             }
         }
         SimulationNeed::over_largest(&boxes, self.simulation_resolution_mm(), load)
+            .with_prefix_snapshot(true)
     }
 }

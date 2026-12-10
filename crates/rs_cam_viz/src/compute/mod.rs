@@ -449,7 +449,7 @@ pub trait ComputeBackend: Send {
 
     /// Submit a reach-map walk for the viewport overlay (P5).
     ///
-    /// Defaulted to a no-op for the same reason `clear_sim_prefix_cache` is:
+    /// Defaulted to a no-op for the same reason `clear_plan_carve_cache` is:
     /// a scripted test backend runs no lane, and an overlay that never
     /// arrives leaves the plain model on screen. A backend that grows a real
     /// Reach lane overrides it.
@@ -475,15 +475,22 @@ pub trait ComputeBackend: Send {
     /// real lane must decide explicitly whether the escape hatches reach it.
     fn generation_control(&self) -> GenerationControl;
 
-    /// S5 — drop the analysis lane's simulation prefix snapshot.
+    /// P2 — drop the running stock of the plan carves (`PlanStockCache`).
     ///
     /// Defaulted to a no-op: a backend with no real analysis lane has nothing
-    /// to drop, and a memo that is never populated is never stale. The GUI
-    /// calls this when the `generate_all` fixpoint ladder settles, so the
-    /// snapshot's memory is released at a known point instead of waiting for
-    /// the next simulation to consume it. P2: it also drops the running
-    /// stock of the plan carves (`PlanStockCache`).
-    fn clear_sim_prefix_cache(&mut self) {}
+    /// to drop. The GUI calls this when a plan ends (`finish_plan`), so the
+    /// stock is released at a known point. R1: the S5 prefix snapshot is not
+    /// dropped here. It stays for the next simulation, which resumes from it
+    /// after an edit, and `SimPrefixCache::take_match` removes it.
+    fn clear_plan_carve_cache(&mut self) {}
+
+    /// R1 — drop the S5 prefix snapshot (`SimPrefixCache::clear`).
+    ///
+    /// The snapshot stays between simulations, so a project open drops it:
+    /// the old project's grids must not stay alive under the new one.
+    /// Defaulted to a no-op: a backend with no real analysis lane holds no
+    /// snapshot.
+    fn drop_prefix_snapshot(&mut self) {}
 
     /// The memory budget of the heavy lanes (plan B1).
     ///

@@ -84,7 +84,7 @@ impl ComputeBackend for InlineBackend {
         )));
     }
 
-    fn clear_sim_prefix_cache(&mut self) {
+    fn clear_plan_carve_cache(&mut self) {
         self.plan_cache.clear();
     }
 

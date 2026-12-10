@@ -1983,8 +1983,9 @@ impl<B: ComputeBackend> AppController<B> {
                     ));
                     return;
                 }
-                // The last simulation leaves no snapshot behind.
-                if self.run_simulation_all(false) {
+                // R1: the closing simulation stores a prefix snapshot, so
+                // the next simulation after an edit resumes from it.
+                if self.run_simulation_with_all() {
                     if let Some(plan) = self.plan.as_mut() {
                         plan.simulations += 1;
                     }
@@ -2015,11 +2016,12 @@ impl<B: ComputeBackend> AppController<B> {
 
     /// Release the plan's held resources and report on its sink.
     ///
-    /// S5: the plan is the only thing that asks the analysis lane to retain a
-    /// prefix snapshot, so it is the thing that releases it. One exit path
-    /// means a plan stopped by a simulation error cannot leak the snapshot.
+    /// P2: the plan carve cache serves one plan, so the plan releases it.
+    /// One exit path means a plan stopped by an error cannot leak it. R1:
+    /// the S5 prefix snapshot stays; the next simulation reads it, and
+    /// `SimPrefixCache::take_match` removes it on a hit or a miss.
     fn finish_plan(&mut self) {
-        self.compute.clear_sim_prefix_cache();
+        self.compute.clear_plan_carve_cache();
         let Some(plan) = self.plan.take() else {
             return;
         };

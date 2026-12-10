@@ -174,11 +174,14 @@
 //!   again afterwards.
 //! * **Checkpoints are `Arc`-shared with the result** they came from
 //!   (`SimulationResult::checkpoints` is `Vec<Arc<SimCheckpointMesh>>`). Those
-//!   are the heavy items — a marching-cubes mesh plus a full grid clone, per
-//!   toolpath — and the snapshot adds a refcount, not a copy.
+//!   are the heavy items — a full grid clone per toolpath — and the snapshot
+//!   adds a refcount, not a copy, while the result lives.
 //! * **A hard size ceiling.** [`SimPrefixCache::max_bytes`] (default
-//!   `DEFAULT_MAX_BYTES`) is checked against an estimate of what the snapshot
-//!   actually owns; over it, the snapshot is dropped and `size_refusals` ticks.
+//!   `DEFAULT_MAX_BYTES`) is checked against the bytes the snapshot keeps
+//!   alive (`SnapshotBytes`): what it owns, plus each grid behind a shared
+//!   `Arc` at full cost, once per allocation (R1 stage 2: an edit drops the
+//!   result, and the memo then is the only owner). Over it, the snapshot is
+//!   dropped and `size_refusals` ticks.
 //! * **Explicit `clear()`** for the owner to drop it at a known point (the GUI
 //!   calls it when the fixpoint ladder settles).
 //!
@@ -221,9 +224,9 @@ use crate::trace::toolpath_spans::AnnotatedToolpath;
 ///
 /// Sized so a wanaka-scale project (600 k cut samples, ~250 k-cell grids)
 /// fits with headroom while a pathological one is refused rather than
-/// doubling the process's footprint. `Arc`-shared checkpoints are counted at
-/// their refcount cost, not their full size, because that is what the
-/// snapshot actually adds.
+/// doubling the process's footprint. R1 stage 2: the grids behind the
+/// `Arc`s that the snapshot shares with the result count at full cost, once
+/// per allocation, because the memo keeps them alive after the result goes.
 pub(crate) const DEFAULT_MAX_BYTES: usize = 1_500_000_000;
 
 /// How many points the tool key probes the radial profile at.
@@ -250,7 +253,8 @@ pub struct SimPrefixStats {
     /// Lookups refused because a group before the resume point carried a
     /// tail-position phantom snapshot (see the module doc).
     pub phantom_refusals: u64,
-    /// Estimated bytes owned by the currently held snapshot.
+    /// Estimated bytes that the held snapshot keeps alive: what it owns
+    /// plus the grids behind its shared `Arc`s (R1 stage 2).
     pub held_bytes: usize,
 }
 
@@ -561,13 +565,7 @@ impl GroupKey {
                 exact: self.exact,
             });
         }
-        let sources_ok = self.stock_change_sources.len() == stock_change_sources(group).count()
-            && self
-                .stock_change_sources
-                .iter()
-                .zip(stock_change_sources(group))
-                .all(|(key, source)| key.matches(source));
-        if !sources_ok {
+        if !self.sources_match(group) {
             return Err(GroupMiss::StockChangeSources);
         }
         for (index, (key, entry)) in self.entries.iter().zip(group.toolpaths.iter()).enumerate() {
@@ -575,6 +573,49 @@ impl GroupKey {
                 .map_err(|miss| GroupMiss::Entry { entry: index, miss })?;
         }
         Ok(())
+    }
+
+    /// True when the stock-change sources of `group` reproduce this key.
+    fn sources_match(&self, group: &SimGroupEntry) -> bool {
+        self.stock_change_sources.len() == stock_change_sources(group).count()
+            && self
+                .stock_change_sources
+                .iter()
+                .zip(stock_change_sources(group))
+                .all(|(key, source)| key.matches(source))
+    }
+
+    /// R1: the count of leading entries of `group` that reproduce this key,
+    /// for the last key group of a snapshot (not `exact`).
+    ///
+    /// The scalar, the count and the stock-change sources must match, as in
+    /// [`Self::is_prefix_of`]; else the error names the first check that
+    /// fails. The entries then match up to the first entry that differs.
+    /// The second value names that entry miss, for the log; it is `None`
+    /// when every keyed entry matches.
+    fn matched_prefix(
+        &self,
+        group: &SimGroupEntry,
+    ) -> Result<(usize, Option<GroupMiss>), GroupMiss> {
+        if self.scalar != hash_group_scalar(group) {
+            return Err(GroupMiss::Scalar);
+        }
+        if group.toolpaths.len() < self.entries.len() {
+            return Err(GroupMiss::Count {
+                key: self.entries.len(),
+                request: group.toolpaths.len(),
+                exact: false,
+            });
+        }
+        if !self.sources_match(group) {
+            return Err(GroupMiss::StockChangeSources);
+        }
+        for (index, (key, entry)) in self.entries.iter().zip(group.toolpaths.iter()).enumerate() {
+            if let Err(miss) = key.matches(entry) {
+                return Ok((index, Some(GroupMiss::Entry { entry: index, miss })));
+            }
+        }
+        Ok((self.entries.len(), None))
     }
 }
 
@@ -1011,15 +1052,164 @@ pub(crate) struct PrefixState {
     pub(crate) composite_from_z: bool,
     /// S3: the volume of every stock change applied so far.
     pub(crate) stock_change_volumes: Vec<crate::compute::stock_change_apply::StockChangeVolume>,
+    /// R1: `marks[k]` is the state before entry `k` of the group that the
+    /// run carves now. The group loop clears it when a group starts and
+    /// pushes one mark before each entry. A resume truncates the state to
+    /// the mark of the first entry that differs ([`SimPrefixCache::take_match`]).
+    pub(crate) marks: Vec<EntryMark>,
+}
+
+/// R1: the lengths of the per-entry state before one entry carves.
+///
+/// Each per-entry field of [`PrefixState`] only grows while an entry
+/// carves, so a length is enough to remove the work of that entry and of
+/// every entry after it in the same group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EntryMark {
+    /// The id of the entry that carves after this mark. Its prior stock is
+    /// the group stock at this mark (`simulate::record_pre_carve`).
+    pub(crate) id: ToolpathId,
+    pub(crate) total_moves: usize,
+    pub(crate) boundary_index: usize,
+    pub(crate) boundaries: usize,
+    pub(crate) checkpoints: usize,
+    pub(crate) cut_samples: usize,
+    pub(crate) drill_samples_all: usize,
+    pub(crate) drill_summaries_all: usize,
+    pub(crate) rapid_collisions: usize,
+    pub(crate) rapid_collision_move_indices: usize,
+    pub(crate) non_centre_cutting_descents: usize,
+    pub(crate) flute_overreach: usize,
+    pub(crate) body_contacts: usize,
+    /// The drill ops of the group so far. The group loop holds them outside
+    /// [`PrefixState`] while it runs, so the caller passes the length.
+    pub(crate) group_drill_ops: usize,
+}
+
+impl EntryMark {
+    /// The mark of `run` before entry `id` carves, with `group_drill_ops`
+    /// drill ops in the group so far.
+    pub(crate) fn of(run: &PrefixState, id: ToolpathId, group_drill_ops: usize) -> Self {
+        Self {
+            id,
+            total_moves: run.total_moves,
+            boundary_index: run.boundary_index,
+            boundaries: run.boundaries.len(),
+            checkpoints: run.checkpoints.len(),
+            cut_samples: run.cut_samples.len(),
+            drill_samples_all: run.drill_samples_all.len(),
+            drill_summaries_all: run.drill_summaries_all.len(),
+            rapid_collisions: run.rapid_collisions.len(),
+            rapid_collision_move_indices: run.rapid_collision_move_indices.len(),
+            non_centre_cutting_descents: run.non_centre_cutting_descents.len(),
+            flute_overreach: run.flute_overreach.len(),
+            body_contacts: run.body_contacts.len(),
+            group_drill_ops,
+        }
+    }
 }
 
 impl PrefixState {
-    /// Rough owned-byte estimate, used only to enforce the size ceiling.
+    /// R1: the state before entry `entry` of the resume group, from a
+    /// snapshot taken after a later entry of that group.
     ///
-    /// Counts what the snapshot *adds*: `Arc`-shared checkpoints and prior
-    /// stocks are counted at pointer cost because the result they came from
-    /// already owns them.
-    fn estimated_bytes(&self) -> usize {
+    /// Each per-entry field goes back to its length at `marks[entry]`. The
+    /// group stock is the prior stock of that entry, which
+    /// `simulate::record_pre_carve` took from the group stock just before
+    /// the entry carved. `prior_stocks` keeps the entries before the resume
+    /// point (`replayed_prior_stocks`). The per-group fields
+    /// (`composite_mesh`, `column_deviations`, `carry`, `group_starts`,
+    /// `composite_from_z`, `stock_change_volumes`) do not change: the
+    /// snapshot holds them before the group-end work of the resume group.
+    ///
+    /// `None` when the snapshot holds no mark or no prior stock for the
+    /// entry. The caller then treats the lookup as a miss.
+    fn truncated_to_entry(
+        self,
+        entry: usize,
+        request: &SimulationRequest,
+        resume_group: usize,
+    ) -> Option<Self> {
+        // No `..`: a new field of `PrefixState` stops this build until a
+        // person decides how a resume truncates it (R1.6).
+        let Self {
+            total_moves: _,
+            boundary_index: _,
+            mut boundaries,
+            mut checkpoints,
+            mut cut_samples,
+            mut drill_samples_all,
+            mut drill_summaries_all,
+            composite_mesh,
+            column_deviations,
+            mut rapid_collisions,
+            mut rapid_collision_move_indices,
+            mut non_centre_cutting_descents,
+            mut flute_overreach,
+            mut body_contacts,
+            prior_stocks,
+            group_stock: _,
+            mut group_drill_ops,
+            carry,
+            group_starts,
+            composite_from_z,
+            stock_change_volumes,
+            mut marks,
+        } = self;
+        let mark = *marks.get(entry)?;
+        let group_stock = Some(TriDexelStock::clone(prior_stocks.get(&mark.id)?));
+        let prior_stocks = crate::compute::simulate::replayed_prior_stocks(
+            &prior_stocks,
+            request,
+            resume_group,
+            entry,
+        );
+        boundaries.truncate(mark.boundaries);
+        checkpoints.truncate(mark.checkpoints);
+        cut_samples.truncate(mark.cut_samples);
+        drill_samples_all.truncate(mark.drill_samples_all);
+        drill_summaries_all.truncate(mark.drill_summaries_all);
+        rapid_collisions.truncate(mark.rapid_collisions);
+        rapid_collision_move_indices.truncate(mark.rapid_collision_move_indices);
+        non_centre_cutting_descents.truncate(mark.non_centre_cutting_descents);
+        flute_overreach.truncate(mark.flute_overreach);
+        body_contacts.truncate(mark.body_contacts);
+        group_drill_ops.truncate(mark.group_drill_ops);
+        marks.truncate(entry);
+        Some(Self {
+            total_moves: mark.total_moves,
+            boundary_index: mark.boundary_index,
+            boundaries,
+            checkpoints,
+            cut_samples,
+            drill_samples_all,
+            drill_summaries_all,
+            composite_mesh,
+            column_deviations,
+            rapid_collisions,
+            rapid_collision_move_indices,
+            non_centre_cutting_descents,
+            flute_overreach,
+            body_contacts,
+            prior_stocks,
+            group_stock,
+            group_drill_ops,
+            carry,
+            group_starts,
+            composite_from_z,
+            stock_change_volumes,
+            marks,
+        })
+    }
+
+    /// The bytes the snapshot keeps alive, used only to enforce the size
+    /// ceiling.
+    ///
+    /// R1 stage 2: an edit drops the result, and the memo then is the only
+    /// owner of the grids behind its `Arc`s. So each grid behind a shared
+    /// `Arc` (a checkpoint `mesh_stock`, a prior stock, the carry) counts at
+    /// full cost, once per allocation (`Arc::as_ptr`).
+    fn estimated_bytes(&self) -> SnapshotBytes {
         self.estimated_bytes_with(None)
     }
 
@@ -1028,29 +1218,20 @@ impl PrefixState {
     /// clone (G-SIMMEM). The loop's `run` has `group_stock: None` and the
     /// full `prior_stocks` map, a superset of the snapshot's restricted one,
     /// so this never under-estimates what [`SimPrefixCache::store`] would see.
-    pub(crate) fn estimated_snapshot_bytes(&self, group_stock: &TriDexelStock) -> usize {
+    pub(crate) fn estimated_snapshot_bytes(&self, group_stock: &TriDexelStock) -> SnapshotBytes {
         self.estimated_bytes_with(Some(group_stock))
     }
 
-    fn estimated_bytes_with(&self, loop_group_stock: Option<&TriDexelStock>) -> usize {
-        // W2.2: the cell arrays by `column_bytes`, plus the overflow pools.
+    fn estimated_bytes_with(&self, loop_group_stock: Option<&TriDexelStock>) -> SnapshotBytes {
         let grid = |stock: &TriDexelStock| {
-            stock.z_grid.cell_count() * crate::stock::dexel::DexelGrid::column_bytes()
-                + stock.z_grid.overflow_bytes()
+            usize::try_from(crate::budget::estimate::held_stock_bytes(stock)).unwrap_or(usize::MAX)
         };
-        self.cut_samples.len() * std::mem::size_of::<SimulationCutSample>()
+        let owned = self.cut_samples.len() * std::mem::size_of::<SimulationCutSample>()
             + self.cut_samples.len() * 16
             + self.drill_samples_all.len()
                 * std::mem::size_of::<crate::ops::drill_metrics::DrillSample>()
             + self.composite_mesh.vertices.len() * 4
             + self.composite_mesh.indices.len() * 4
-            // S0: the carry shares its `Arc` with a checkpoint, except when
-            // its group carved no entry in the run (a phantom-only group).
-            + self
-                .carry
-                .as_ref()
-                .filter(|c| Arc::strong_count(&c.stock) == 1)
-                .map_or(0, |c| grid(&c.stock))
             + self
                 .group_stock
                 .as_ref()
@@ -1059,10 +1240,44 @@ impl PrefixState {
             + self.checkpoints.len() * std::mem::size_of::<usize>()
             + self.prior_stocks.len() * std::mem::size_of::<usize>()
             + self.rapid_collision_move_indices.len() * std::mem::size_of::<usize>()
+            + self.marks.len() * std::mem::size_of::<EntryMark>()
             + self
                 .column_deviations
                 .as_ref()
-                .map_or(0, |d| d.len() * std::mem::size_of::<ColumnDeviation>())
+                .map_or(0, |d| d.len() * std::mem::size_of::<ColumnDeviation>());
+        // R1 stage 2: each grid behind a shared `Arc`, once per allocation.
+        // S0: the carry shares its `Arc` with a checkpoint, except when its
+        // group carved no entry in the run (a phantom-only group).
+        let mut seen = std::collections::HashSet::new();
+        let shared = self
+            .checkpoints
+            .iter()
+            .map(|checkpoint| &checkpoint.mesh_stock)
+            .chain(self.prior_stocks.values())
+            .chain(self.carry.as_ref().map(|carry| &carry.stock))
+            .filter(|stock| seen.insert(Arc::as_ptr(stock)))
+            .map(|stock| grid(stock))
+            .fold(0, usize::saturating_add);
+        SnapshotBytes { owned, shared }
+    }
+}
+
+/// The bytes one snapshot keeps alive (R1 stage 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SnapshotBytes {
+    /// The parts that only the snapshot holds: the cut samples copy, the
+    /// group stock, the composite mesh and the small vectors.
+    pub(crate) owned: usize,
+    /// The grids behind the `Arc`s that the snapshot shares with the
+    /// result, each allocation once. When the result goes, the memo alone
+    /// keeps them alive.
+    pub(crate) shared: usize,
+}
+
+impl SnapshotBytes {
+    /// The sum that the size ceiling reads.
+    pub(crate) fn total(self) -> usize {
+        self.owned.saturating_add(self.shared)
     }
 }
 
@@ -1205,13 +1420,23 @@ impl SimPrefixCache {
             );
             return None;
         }
+        // R1: the groups before the resume group match in full. The resume
+        // group (the last key group) matches up to its first entry that
+        // differs, and the run resumes there.
+        let resume_group = snapshot.resume_group;
+        let mut matched = (snapshot.resume_entry, None);
         for (gi, (key, group)) in snapshot
             .groups
             .iter()
             .zip(request.groups.iter())
             .enumerate()
         {
-            if let Err(miss) = key.is_prefix_of(group) {
+            let checked = if gi < resume_group {
+                key.is_prefix_of(group)
+            } else {
+                key.matched_prefix(group).map(|found| matched = found)
+            };
+            if let Err(miss) = checked {
                 tracing::debug!(
                     target: "rs_cam_core::sim_prefix",
                     reason = "group",
@@ -1221,6 +1446,23 @@ impl SimPrefixCache {
                 );
                 return None;
             }
+        }
+        let (resume_entry, first_miss) = matched;
+        let exact_entries: usize = snapshot
+            .groups
+            .iter()
+            .take(resume_group)
+            .map(|group| group.entries.len())
+            .sum();
+        if exact_entries + resume_entry == 0 {
+            tracing::debug!(
+                target: "rs_cam_core::sim_prefix",
+                reason = "first entry differs",
+                group = resume_group,
+                miss = ?first_miss,
+                "sim prefix cache miss"
+            );
+            return None;
         }
         // Every group before the resume group is replayed in full, so its
         // group-end tail phantom snapshot (`phantom_k == toolpaths.len()`) is
@@ -1247,24 +1489,46 @@ impl SimPrefixCache {
             }
         }
 
+        let stored_entries = snapshot.resume_entry;
+        let state = if resume_entry == stored_entries {
+            snapshot.state
+        } else {
+            let Some(state) =
+                snapshot
+                    .state
+                    .truncated_to_entry(resume_entry, request, resume_group)
+            else {
+                tracing::debug!(
+                    target: "rs_cam_core::sim_prefix",
+                    reason = "no mark for the resume entry",
+                    group = resume_group,
+                    resume_entry,
+                    stored_entries,
+                    "sim prefix cache miss"
+                );
+                return None;
+            };
+            state
+        };
+
         self.stats.hits += 1;
-        let reused: usize = snapshot
-            .groups
-            .iter()
-            .map(|group| group.entries.len())
-            .sum();
+        let reused = exact_entries + resume_entry;
         self.stats.entries_reused += reused as u64;
+        // P0 and R1: the hit log names the resume entry, the entries the
+        // snapshot holds in that group, and the first entry that differs.
         tracing::debug!(
             target: "rs_cam_core::sim_prefix",
-            resume_group = snapshot.resume_group,
-            resume_entry = snapshot.resume_entry,
+            resume_group,
+            resume_entry,
+            stored_entries,
+            first_miss = ?first_miss,
             entries_reused = reused,
             "sim prefix cache hit"
         );
         Some(ResumedPrefix {
-            resume_group: snapshot.resume_group,
-            resume_entry: snapshot.resume_entry,
-            state: snapshot.state,
+            resume_group,
+            resume_entry,
+            state,
         })
     }
 
@@ -1277,12 +1541,16 @@ impl SimPrefixCache {
     /// therefore still built: a full second copy of the cut trace at the
     /// simulation's peak, which is exactly the project the ceiling exists to
     /// protect. The loop now asks first and clones only what will be kept.
-    pub(crate) fn admits(&mut self, est_bytes: usize) -> bool {
-        if est_bytes > self.max_bytes {
+    ///
+    /// R1 stage 2: `est` counts the grids behind the shared `Arc`s at full
+    /// cost. A refusal is a miss at the next run.
+    pub(crate) fn admits(&mut self, est: SnapshotBytes) -> bool {
+        if est.total() > self.max_bytes {
             self.stats.size_refusals += 1;
             tracing::debug!(
                 target: "rs_cam_core::sim_prefix",
-                est_bytes,
+                owned_bytes = est.owned,
+                shared_bytes = est.shared,
                 max_bytes = self.max_bytes,
                 "sim prefix snapshot refused before capture: over size ceiling"
             );
@@ -1301,12 +1569,13 @@ impl SimPrefixCache {
         resume_entry: usize,
         state: PrefixState,
     ) {
-        let est_bytes = state.estimated_bytes();
-        if est_bytes > self.max_bytes {
+        let est = state.estimated_bytes();
+        if est.total() > self.max_bytes {
             self.stats.size_refusals += 1;
             tracing::debug!(
                 target: "rs_cam_core::sim_prefix",
-                est_bytes,
+                owned_bytes = est.owned,
+                shared_bytes = est.shared,
                 max_bytes = self.max_bytes,
                 "sim prefix snapshot refused: over size ceiling"
             );
@@ -1335,12 +1604,13 @@ impl SimPrefixCache {
             Some(_) | None => MeshKey::new(mesh),
         });
         self.stats.snapshots_stored += 1;
-        self.stats.held_bytes = est_bytes;
+        self.stats.held_bytes = est.total();
         tracing::debug!(
             target: "rs_cam_core::sim_prefix",
             resume_group,
             resume_entry,
-            est_bytes,
+            owned_bytes = est.owned,
+            shared_bytes = est.shared,
             "sim prefix snapshot stored"
         );
         self.snapshot = Some(SimPrefixSnapshot {
@@ -1367,17 +1637,19 @@ pub struct SimMemo<'a> {
 mod tests {
     use super::*;
 
+    /// R1 stage 2: the estimate counts each grid that the snapshot keeps
+    /// alive at full cost, once per allocation. An edit drops the result,
+    /// and the memo then is the only owner of the shared grids.
     #[test]
-    fn snapshot_bytes_estimate_ignores_arc_shared_checkpoints() {
-        // The estimate must count what the snapshot ADDS. A checkpoint is a
-        // marching-cubes mesh plus a full grid clone; if it were counted at
-        // full size the ceiling would refuse every real project even though
-        // the snapshot only adds a refcount.
+    fn the_snapshot_counts_each_kept_grid_once_r1() {
         let bbox = crate::geo::BoundingBox3 {
             min: crate::geo::P3::new(0.0, 0.0, 0.0),
             max: crate::geo::P3::new(10.0, 10.0, 5.0),
         };
         let stock = TriDexelStock::from_bounds(&bbox, 1.0);
+        let one_grid = usize::try_from(crate::budget::estimate::held_stock_bytes(&stock))
+            .unwrap_or(usize::MAX);
+        assert!(one_grid > 0, "the grid has cells");
         let state = PrefixState {
             total_moves: 0,
             boundary_index: 0,
@@ -1400,21 +1672,48 @@ mod tests {
             group_starts: Vec::new(),
             stock_change_volumes: Vec::new(),
             composite_from_z: false,
+            marks: Vec::new(),
         };
         let bare = state.estimated_bytes();
+        assert_eq!(bare.shared, 0);
+        assert!(bare.owned >= one_grid, "the group stock is owned");
+
+        let kept = Arc::new(stock.clone());
         let mut with_cp = state;
         with_cp.checkpoints = vec![Arc::new(SimCheckpointMesh {
             boundary_index: 0,
             group_ordinal: 0,
-            mesh_stock: Arc::new(stock),
+            mesh_stock: Arc::clone(&kept),
             mesh_drill_ops: Vec::new(),
             mesh_frame: None,
             mesh_stock_min: bbox.min,
             stock_local_to_global: None,
             display_stride: 1,
         })];
-        // One pointer, not one grid.
-        assert!(with_cp.estimated_bytes() - bare < 64);
+        assert_eq!(
+            with_cp.estimated_bytes().shared,
+            one_grid,
+            "a checkpoint grid counts at full cost"
+        );
+
+        // The prior stock of entry 1 is the `Arc` of checkpoint 0: one
+        // allocation, one count.
+        with_cp
+            .prior_stocks
+            .insert(ToolpathId::from_raw(2), Arc::clone(&kept));
+        assert_eq!(
+            with_cp.estimated_bytes().shared,
+            one_grid,
+            "two `Arc`s of one allocation count once"
+        );
+
+        // The prior stock of entry 0 is its own allocation.
+        with_cp
+            .prior_stocks
+            .insert(ToolpathId::from_raw(1), Arc::new(stock));
+        let both = with_cp.estimated_bytes();
+        assert_eq!(both.shared, 2 * one_grid, "a second allocation counts");
+        assert_eq!(both.total(), both.owned + both.shared);
     }
 
     /// S2: a group's stock changes are part of its key. An edit to the
