@@ -189,6 +189,50 @@ The two quick jobs, one run each at HEAD, the same loaded machine:
     push-cutter and drop-cutter work for the tapered ball. Not in the scope
     of this campaign.
 
+## Hand-over (written 2026-12-10 15:15; read this first)
+
+Committed and gated today, none pushed: the preflight door and the cap
+removal (`4753548b8`), the folder file trim (`ef432d098`), T step 1
+(`fee5b4006`), R1-lite (`b6ae8150d`), the scrub map off the UI thread
+(`d7e39b8ff`). The sections above hold the timing at HEAD, the wanaka run
+with RSS samples, the T band test and the quick-job timing.
+
+IN WORK when this was written, NOT committed: an `rs-cam-implementer` makes
+`BAND_ROWS` 4 (item T, value change). If `git status --short -- crates/
+planning/sim_perf_2026-12-09` shows changes in `stock/dexel.rs`,
+`dexel_stock/`, `tools/compare_runs.py` or a `T_REPORT.md`, they are that
+work. To finish it:
+
+1. Read `T_REPORT.md` (if it is not there, the agent did not finish: read
+   the diff, then give a new implementer the brief of `T_R3_DESIGN.md` 2.6
+   to 2.9 with the value 4).
+2. Run `BASE=~/.cache/rs_cam_simperf/band/full4 GOLDEN=golden
+   ~/.cache/rs_cam_simperf/gates.sh t4`. The job compare must use the
+   tolerance mode of `compare_runs.py` against `band/full8` (the G-code
+   byte for byte; only removed-volume keys inside the bound).
+3. Commit by path; the new identity baseline is then a 4-row run.
+
+Open, in order:
+
+1. The core full gate has not run. The disk has 32 GB free; the gate writes
+   about 40 GB (`target/` holds 129 GB). It needs the operator to free disk
+   space, then `RS_CAM_GUARD=off` and `~/.cache/rs_cam_simperf/full_gate.sh`.
+2. The wanaka memory: confirm with a heap profile that the `E x prior
+   stock` term fills the closing simulation, then ask the operator for a
+   ruling on "a surface that does not scrub keeps no stock that no report
+   reads" (see the wanaka section).
+3. R1-lite is not measured in the GUI: the gain after an edit, and whether
+   the rivmap100 snapshot at 0.1 mm fits under the 1.5 GB memo cap. Needs a
+   GUI built from HEAD (`gui_status`, then `gui_restart`).
+4. The scrub change is not seen on screen (a backward scrub in a rotated
+   setup).
+5. The token saving of the agent types is not measured
+   (`planning/token_efficiency_tools/`).
+6. Not without an operator word: R3, R2, W6, W7, the V-bit table defect,
+   generation speed. Generation is 45 s of the 69 s benchmark.
+
+The list below is the older one; its steps 1 to 4 are done.
+
 ## Next steps for the next session (written 2026-12-10, at `4753548b8`)
 
 The tree is clean under `crates/`. Nothing is pushed. Launch
