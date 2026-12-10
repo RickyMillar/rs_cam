@@ -197,32 +197,16 @@ removal (`4753548b8`), the folder file trim (`ef432d098`), T step 1
 (`d7e39b8ff`). The sections above hold the timing at HEAD, the wanaka run
 with RSS samples, the T band test and the quick-job timing.
 
-IN WORK when this was written, NOT committed: an `rs-cam-implementer` makes
-`BAND_ROWS` 4 (item T, value change). If `git status --short -- crates/
-planning/sim_perf_2026-12-09` shows changes in `stock/dexel.rs`,
-`dexel_stock/`, `tools/compare_runs.py` or a `T_REPORT.md`, they are that
-work. To finish it:
+Item T is done: `6a1d28b43` (`BAND_ROWS` 4, `T_REPORT.md`). Quiet machine, two
+runs: wall 1:07.7, `simulate_s` 10.0 (-6.8 %), `carve_s` 5.2 (-10.5 %), peak
+RSS 1.27 GB (+4 %). The identity baseline is now
+`~/.cache/rs_cam_simperf/band/full4b`. The sort of `semantic_summaries`
+compares the MRR at 6 significant digits; that moved 57 positions of the
+list once (first at 352, below the MCP cap of 200).
 
-1. Read `T_REPORT.md` (if it is not there, the agent did not finish: read
-   the diff, then give a new implementer the brief of `T_R3_DESIGN.md` 2.6
-   to 2.9 with the value 4).
-2. Run `BASE=~/.cache/rs_cam_simperf/band/full4 GOLDEN=golden
-   ~/.cache/rs_cam_simperf/gates.sh t4`. The job compare must use the
-   tolerance mode of `compare_runs.py` against `band/full8` (the G-code
-   byte for byte; only removed-volume keys inside the bound).
-3. Commit by path; the new identity baseline is then a 4-row run.
-
-Added 15:20: the operator said to free disk and start the full gate. The
-lead deleted the test executables of `target/debug/deps` older than one day
-(675 files, 94 GB; 120 GB free after). A detached unit
-`rs-cam-gate-after-t` (`systemctl --user status rs-cam-gate-after-t`) waits
-for the marker `~/.cache/rs_cam_simperf/T_DONE` that the T agent writes at
-its end, then runs `gates.sh t4` and the core full gate on that tree. Logs:
-`~/.cache/rs_cam_simperf/gate_after_t.log`, `t4_gates.txt`,
-`full_gate/gate.log`, `full_gate/summary.txt`. If the agent died with no
-marker, check the tree for an open injection, finish T, then `touch` the
-marker or run the two scripts by hand. The job compare inside `gates.sh`
-prints a difference for T: use the tolerance mode against `band/full8`.
+The disk: the lead deleted old test executables of `target/debug/deps`
+twice on the operator's word. The core full gate runs after that as the
+last job (`~/.cache/rs_cam_simperf/full_gate/gate.log`, `summary.txt`).
 
 Open, in order:
 
