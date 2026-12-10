@@ -208,6 +208,20 @@ The disk: the lead deleted old test executables of `target/debug/deps`
 twice on the operator's word. The core full gate runs after that as the
 last job (`~/.cache/rs_cam_simperf/full_gate/gate.log`, `summary.txt`).
 
+Operator rulings, 2026-12-10 evening ("all your recommendations"):
+
+- Wanaka memory: go. A heap profile (or an equal instrument), then a design
+  for "a surface that does not scrub keeps only the stocks a report reads".
+  This replaces R2.
+- Generation speed: one profile and a findings list, no code; the operator
+  then chooses.
+- The V-bit table defect (43 to 61 um near the tip axis): fix it. It moves
+  stock bits and goldens of V-bit jobs; the ruling accepts that.
+- R3: dropped. W6 and W7: closed, no work.
+- The full-gate failures: the lead fixes what the campaign caused and lists
+  the older ones (`FULL_GATE_TRIAGE.md`).
+- A push is the operator's call, after the full gate is clean or explained.
+
 Open, in order:
 
 1. The core full gate has not run. The disk has 32 GB free; the gate writes
