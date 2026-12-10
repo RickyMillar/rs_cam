@@ -85,6 +85,29 @@ Job `planning/rivmap_block_job/nz_wanaka_21_front_planner_review.toml`,
   5 s and a larger scope, when the operator does not need the machine.
 - The grid is clamped to 16 M cells (0.1066 mm) in both runs.
 
+### The run with RSS samples (2026-12-10, HEAD `d7e39b8ff`, no cell cap)
+
+Same job, `--resolution 0.1 --memory-limit 20GiB`, in a 24 GB scope, one RSS
+sample every 5 s (`~/.cache/rs_cam_simperf/wanaka_c/rss.tsv`). The machine
+load was high, so the times are not results.
+
+- The run completes (exit 0). Peak RSS 18.3 GB (17.5 GiB). The preflight
+  admits it at 20 GiB with the display mesh at every 2nd cell.
+- Generation and the plan carves (0 to 420 s): RSS stays at or below 5.8 GB.
+- The closing simulation starts at about 420 s. RSS goes from 3.4 GB to
+  13.0 GB in 40 s, then to the peak. So the closing simulation is the
+  consumer, and the two earlier 12 GB stops were its start.
+- Inference, not a heap profile: the job has 22 entries, and each entry
+  keeps one checkpoint stock (18.2 M cells). The early entries carve in
+  under a second each, so many checkpoint grids appear in the first seconds.
+- The CLI never scrubs, but it keeps every checkpoint stock (default O3).
+  Proposal for a ruling: a surface that does not scrub keeps no checkpoint
+  stock that a report does not read. Check with a heap profile first.
+- The S5 memo refused the snapshot by size (`size_refusals=1`), as the R1
+  stage 2 rule intends for a job of this size.
+- The `cavalier_contours` panic (`pline.rs:139`) is in this run too; the
+  offset cascade catches it and treats the ring as collapsed.
+
 ## Open decisions and open points
 
 1. R3 (closed-form surface rule): the lead recommends "do not do it". The
