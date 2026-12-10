@@ -314,21 +314,13 @@ fn the_playback_stock_and_the_metric_stock_agree() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// G-SIMSCAN F4, the memory of the replay record (2026-12-09). A raster cuts
-/// a patch in passes 1 mm apart with a D6 end mill at a 0.4 mm cell. The
-/// edge of each pass cuts a row of cells in part, and the next pass cuts
-/// them in full. A cell whose 16 levels become equal gives its slot back
-/// (`stock::dexel::LevelPool`), so the pool holds the cells at the edge of
-/// the cut, not each cell that an edge touched. Without the release, about
-/// every cut cell keeps a 64 B slot to the end of the toolpath. The metric
-/// walk releases its whole record when it ends; only the playback stock
-/// keeps one, for the scrub.
-#[test]
-fn the_replay_record_holds_only_the_edge_of_the_cut() {
+/// The raster of the replay-record test: the first `passes` passes, 1 mm
+/// apart, along X from 5 to 25 at Z -1, back and forth.
+fn raster(passes: u32) -> Toolpath {
     let mut tp = Toolpath::new();
     tp.rapid_to(P3::new(5.0, 4.0, SAFE_Z));
     tp.feed_to(P3::new(5.0, 4.0, -1.0), 300.0);
-    for pass in 0..13 {
+    for pass in 0..passes {
         let y = 4.0 + f64::from(pass);
         let (from, to) = if pass % 2 == 0 {
             (5.0, 25.0)
@@ -339,6 +331,38 @@ fn the_replay_record_holds_only_the_edge_of_the_cut() {
         tp.feed_to(P3::new(to, y, -1.0), 1000.0);
     }
     tp.final_retract(SAFE_Z);
+    tp
+}
+
+/// The slots in use over all level pools of a playback stock.
+fn live_slots(stock: &TriDexelStock) -> usize {
+    stock.z_grid.toolpath_pools.iter().map(|p| p.live()).sum()
+}
+
+/// G-SIMSCAN F4, the memory of the replay record (2026-12-09). A raster cuts
+/// a patch in passes 1 mm apart with a D6 end mill at a 0.4 mm cell. The
+/// edge of each pass cuts a row of cells in part, and the next pass cuts
+/// them in full. A cell whose 16 levels become equal gives its slot back
+/// (`stock::dexel::LevelPool`), so the pool holds the cells at the edge of
+/// the cut, not each cell that an edge touched. Without the release, about
+/// every cut cell keeps a 64 B slot to the end of the toolpath. The metric
+/// walk releases its whole record when it ends; only the playback stock
+/// keeps one, for the scrub.
+///
+/// Item T (2026-12-10): the peak is the largest live slot count at the end
+/// of each prefix of the raster (1 to 13 passes, each on a fresh stock). A
+/// live count is a property of the cut: it does not depend on the band
+/// partition. The sum of the per-pool `high_water()` peaks does: with one
+/// row per band it reaches the count of cells ever cut in part, release or
+/// no release. It stays in the message only.
+#[test]
+#[expect(
+    clippy::print_stderr,
+    reason = "the live count per prefix is the output"
+)]
+fn the_replay_record_holds_only_the_edge_of_the_cut() {
+    const PASSES: u32 = 13;
+    let tp = raster(PASSES);
     let flat = FlatEndmill::new(6.0, 25.0);
 
     let mut playback = block(0.4);
@@ -348,14 +372,29 @@ fn the_replay_record_holds_only_the_edge_of_the_cut() {
         .flat_map(|row| (0..grid.cols).map(move |col| (row, col)))
         .filter(|&(row, col)| grid.top_z_at(row, col).is_some_and(|z| z < -1e-3))
         .count();
-    let high_water: usize = grid.toolpath_pools.iter().map(|p| p.high_water()).sum();
-    let live: usize = grid.toolpath_pools.iter().map(|p| p.live()).sum();
-    // Measured 2026-12-09 on 2926 cut cells: 319 slots at the peak and 98 at
-    // the end (the outer edges of the patch stay in part cut); without the
-    // release, 669 and 669. The bounds sit between the two.
+    let pool_peak_sum: usize = grid.toolpath_pools.iter().map(|p| p.high_water()).sum();
+    let live = live_slots(&playback);
+    let prefix_live: Vec<usize> = (1..=PASSES)
+        .map(|passes| {
+            let mut stock = block(0.4);
+            simulate(&mut stock, &raster(passes), &flat, Route::Playback);
+            live_slots(&stock)
+        })
+        .collect();
+    let peak_live = prefix_live.iter().copied().max().unwrap_or(0);
+    eprintln!(
+        "cut cells {cut_cells}; live per prefix {prefix_live:?}; live at the end {live}; \
+         sum of per-pool peaks {pool_peak_sum} (depends on BAND_ROWS)"
+    );
+    // Measured 2026-12-10 on 2926 cut cells, equal at BAND_ROWS 4 and 8:
+    // live per prefix 38, 100, 48, 110, 58, 120, 68, 130, 78, 140, 88, 150,
+    // 98 (peak 150, 98 at the end). The sum of per-pool peaks was 435 at 4
+    // rows and 319 at 8. Without the release: 57 .. 669 per prefix, peak 669
+    // and 669 at the end; both bounds then fail.
     assert!(
-        cut_cells > 2000 && high_water * 7 <= cut_cells && live * 20 <= cut_cells,
-        "{high_water} slots at the peak ({live} at the end) for {cut_cells} cut cells"
+        cut_cells > 2000 && peak_live * 7 <= cut_cells && live * 20 <= cut_cells,
+        "peak live {peak_live} (per prefix {prefix_live:?}), {live} live at the end, \
+         for {cut_cells} cut cells (sum of per-pool peaks {pool_peak_sum}: depends on BAND_ROWS)"
     );
 
     for route in [

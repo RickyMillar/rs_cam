@@ -661,15 +661,24 @@ impl DexelAxis {
 /// threads — including one — and get the same answer, which is what the
 /// determinism sentry checks.
 ///
-/// 8 rows keeps a typical stamp footprint (a Ø6 tool on a 0.1 mm grid spans
-/// ~63 rows) spread across ~8 bands, which is enough to feed a desktop core
-/// count without cutting the footprint so fine that each task is smaller than
-/// a rayon dispatch.
+/// 4 rows spreads a typical stamp footprint (a Ø6 tool on a 0.1 mm grid spans
+/// ~63 rows) across up to 17 bands (`ceil(62 / 4) + 1`); 8 rows gave 9. The
+/// smaller bands feed a desktop core count better. Item T measured the
+/// rivmap100 tiered finish at 0.1 mm: mean `simulate_s` 11.34 s at 8 rows,
+/// 10.39 s at 4 rows, 10.49 s at 2 rows; peak RSS 1.21, 1.25 and 1.32 GB
+/// (`planning/sim_perf_2026-12-09/T_REPORT.md`). The stock bits and the
+/// G-code do not change with the value; the volume sums change in the last
+/// bits only (T_REPORT section 5).
+///
+/// Pool slack: an overflow pool compacts only when its dead slots exceed one
+/// row of its band ([`OverflowPool`]), so the worst-case slack is one 12-byte
+/// segment per `BAND_ROWS` cells: 3 B per cell at 4 rows (1.5 B at 8 rows).
+/// The budget estimate of a dexel cell does not count the pools.
 ///
 /// W2.2: this is the ONE row partition of a grid. The stamp bands
 /// (`dexel_stock/band.rs`), the level pools of a replay and the overflow
 /// pools of the ray storage all use it.
-pub(crate) const BAND_ROWS: usize = 8;
+pub(crate) const BAND_ROWS: usize = 4;
 
 /// The cells in one band of [`BAND_ROWS`] rows of a grid of `cols` columns
 /// (at least one cell, so a grid with no column still has a chunk size).
@@ -920,7 +929,7 @@ impl DexelGrid {
                 let ray = view(cell, || &overflow[band_of(idx, cols)]);
                 ToolpathCell::start(ray, from_high)
             }));
-        let bands = self.rows.div_ceil(BAND_ROWS);
+        let bands = pool_count(self.rays.len(), self.cols);
         self.toolpath_pools = (0..bands).map(|_| LevelPool::default()).collect();
     }
 
@@ -2788,7 +2797,7 @@ mod tests {
     #[test]
     fn the_bands_of_parts_mut_cover_each_cell_once_in_order() {
         use rayon::prelude::*;
-        // 19 rows: two full bands of BAND_ROWS rows and one short band.
+        // 19 rows: four full bands of BAND_ROWS rows and one short band.
         let (_, want) = mixed_grid_rows(19);
         let (mut g, _) = mixed_grid_rows(19);
         let cols = g.cols;

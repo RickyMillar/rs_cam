@@ -892,7 +892,7 @@ const BATCH_VISIT_BUDGET_PASSES: u64 = 4;
 /// reason is correctness rather than speed.** While swept was opt-in,
 /// "too small to bother batching" cost nothing: the caller had asked for a
 /// schedule and got a slightly different one. At the default it means
-/// something else entirely — a grid of fewer than `2 · BAND_ROWS = 16` rows
+/// something else entirely — a grid of fewer than `2 · BAND_ROWS = 8` rows
 /// would fall through to the per-stamp kernel and silently publish the *old*
 /// measure (sample-density-dependent removal, resolution-dependent air-cut,
 /// under-read axial DOC) while every other project published the new one. A
@@ -1418,6 +1418,103 @@ mod tests {
             }
         }
         assert_eq!(checked, 6, "the sweep was thinned");
+    }
+
+    /// Item T: a stamp that removes nothing publishes exactly `0.0` on a
+    /// grid of many bands. The tip of the chunk runs at the stock top, so
+    /// the cutter surface is at or above the stock in each cell. Each band
+    /// then gives `pre == post` bit for bit, so the merge in ascending band
+    /// order gives `pre == post` for any band count. `mip: None` and
+    /// `SurfaceSkip::Off` send each cell through the cut branch. (A second
+    /// pass of a cutting chunk is not such a stamp: outside a replay, a
+    /// partly covered cell takes a new cut from each stamp.)
+    #[test]
+    fn a_stamp_that_removes_nothing_gives_exactly_zero_on_many_bands() {
+        use crate::geo::{BoundingBox3, P3};
+        use crate::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
+        use crate::tool::{BallEndmill, FlatEndmill, MillingCutter};
+
+        let cutters: [Box<dyn MillingCutter>; 2] = [
+            Box::new(FlatEndmill::new(6.0, 25.0)),
+            Box::new(BallEndmill::new(6.0, 25.0)),
+        ];
+        let bbox = BoundingBox3 {
+            min: P3::new(0.0, 0.0, 0.0),
+            max: P3::new(16.0, 20.0, 5.0),
+        };
+        // A level chunk along Y in 4 bins of 3 mm: each bin covers about
+        // 90 rows (11 bands) at 0.1 mm.
+        let bins = 4;
+        let job = SweptJob {
+            m_start: (8.0, 4.0, 5.0),
+            m_end: (8.0, 16.0, 5.0),
+            subsegments: bins,
+            bin0: 0,
+            bins,
+            first_slot: 0,
+            kind: ChunkKind::Swept,
+        };
+        // The partials of each band, in ascending band order.
+        let stamp = |g: &mut DexelGrid, lut: &RadialProfileLUT, radius: f64| {
+            let last = g.rows - 1;
+            g.serial_bands(0, last)
+                .map(|mut band| {
+                    let mut out = vec![StampPartial::empty(); bins];
+                    stamp_chunk(
+                        &mut band,
+                        lut,
+                        radius,
+                        &job,
+                        true,
+                        None,
+                        &mut out,
+                        SurfaceSkip::Off,
+                    );
+                    out
+                })
+                .collect::<Vec<_>>()
+        };
+        let reduce = |per_band: &[Vec<StampPartial>]| {
+            let mut sum = vec![StampPartial::empty(); bins];
+            for out in per_band {
+                for (s, p) in sum.iter_mut().zip(out.iter()) {
+                    s.merge(p);
+                }
+            }
+            sum
+        };
+        for cutter in cutters.iter() {
+            let lut = RadialProfileLUT::from_cutter(cutter.as_ref(), LUT_SAMPLES);
+            let radius = cutter.radius();
+            let mut g = DexelGrid::z_grid_from_bounds(&bbox, 0.1);
+            assert!(g.rows.div_ceil(BAND_ROWS) >= 8, "{} rows", g.rows);
+
+            let per_band = stamp(&mut g, &lut, radius);
+            let second = reduce(&per_band);
+            for (b, p) in second.iter().enumerate() {
+                let bands_with_stock = per_band
+                    .iter()
+                    .filter(|out| out.get(b).is_some_and(|p| p.pre_volume > 0.0))
+                    .count();
+                assert!(
+                    bands_with_stock >= 8,
+                    "bin {b}: only {bands_with_stock} band partials hold stock"
+                );
+                assert_eq!(
+                    p.pre_volume.to_bits(),
+                    p.post_volume.to_bits(),
+                    "bin {b}: pre {} != post {}",
+                    p.pre_volume,
+                    p.post_volume
+                );
+                let removed = p.finish(cutter.as_ref(), false).3;
+                assert_eq!(
+                    removed.to_bits(),
+                    0.0f64.to_bits(),
+                    "bin {b}: removed {removed}"
+                );
+            }
+        }
     }
 
     /// Degeneracy is a property of the SUBSEGMENT. A move with a planar length

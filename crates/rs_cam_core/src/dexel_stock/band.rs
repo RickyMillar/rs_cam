@@ -132,7 +132,7 @@ impl DexelGrid {
     /// `StampPartial::empty()`, which is the identity of `merge` — but it is
     /// the difference between visiting `grid_rows / BAND_ROWS` bands per stamp
     /// and visiting `footprint_rows / BAND_ROWS`. On a 500-row grid with a Ø6
-    /// tool at 0.1 mm that is 63 bands versus 9, per subsegment.
+    /// tool at 0.1 mm that is 125 bands versus 17, per subsegment.
     pub(super) fn band_span(&self, row_lo: usize, row_hi: usize) -> (usize, usize) {
         let total = self.rows.div_ceil(BAND_ROWS);
         if self.rows == 0 || self.cols == 0 || row_lo > row_hi || row_lo >= self.rows {
@@ -270,6 +270,13 @@ fn band_records<'g>(
             .map(|_| (<&mut [ToolpathCell]>::default(), None))
             .collect()
     } else {
+        // Item T: the level pools come from the partition of the cells
+        // (`pool_count`), so a second partition fails here.
+        debug_assert_eq!(
+            pools.len(),
+            cells.len().div_ceil(chunk),
+            "one level pool per band"
+        );
         cells
             .chunks_mut(chunk)
             .zip(
@@ -448,6 +455,65 @@ mod tests {
             seen.iter().all(|&n| n == 1),
             "some cell was visited by zero or more than one band"
         );
+    }
+
+    /// Item T: ONE row partition. After `begin_toolpath`, the level pools,
+    /// the overflow pools and the stamp bands have the same count, and each
+    /// stamp band holds the rows of its chunk and the pool of its chunk.
+    #[test]
+    fn the_level_pools_the_overflow_pools_and_the_stamp_bands_are_one_partition() {
+        use crate::stock::dexel::{DexelAxis, DexelRay, DexelSegment, MaterialSlot};
+        let mut checked = 0usize;
+        for rows in [1, 2, 3, BAND_ROWS, BAND_ROWS + 1, 19, 64] {
+            for cols in [1, 7] {
+                let ray: DexelRay =
+                    std::iter::once(DexelSegment::new(0.0, 5.0, MaterialSlot::STOCK)).collect();
+                let mut g = DexelGrid::from_rays(
+                    rows,
+                    cols,
+                    (0.0, 0.0),
+                    1.0,
+                    DexelAxis::Z,
+                    vec![ray; rows * cols],
+                    vec![5.0; rows * cols],
+                );
+                g.begin_toolpath(true);
+                let bands = rows.div_ceil(BAND_ROWS);
+                assert_eq!(
+                    g.toolpath_pools.len(),
+                    bands,
+                    "level pools of a {rows} x {cols} grid"
+                );
+                assert_eq!(
+                    g.parts_mut().rays.bands().count(),
+                    bands,
+                    "overflow pools of a {rows} x {cols} grid"
+                );
+                let mut seen = 0usize;
+                for (i, band) in g.serial_bands(0, rows - 1).enumerate() {
+                    let chunk_rows = BAND_ROWS.min(rows - i * BAND_ROWS);
+                    assert_eq!(
+                        (band.row_offset, band.rows),
+                        (i * BAND_ROWS, chunk_rows),
+                        "rows of band {i} of a {rows} x {cols} grid"
+                    );
+                    assert_eq!(band.rays.len(), chunk_rows * cols, "ray cells of band {i}");
+                    assert_eq!(
+                        band.toolpath_cells.len(),
+                        chunk_rows * cols,
+                        "record cells of band {i}"
+                    );
+                    assert!(
+                        band.toolpath_pool.is_some(),
+                        "band {i} of a {rows} x {cols} grid has no level pool"
+                    );
+                    seen += 1;
+                }
+                assert_eq!(seen, bands, "stamp bands of a {rows} x {cols} grid");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 14, "the sweep was thinned");
     }
 
     /// The band granularity must not move with the machine. If it did, the

@@ -531,8 +531,9 @@ fn pool_rule_holds(g: &DexelGrid) {
 
 #[test]
 fn every_ray_operation_keeps_the_bits_of_the_reference_model() {
-    // (rows, cols): one cell; one band; a band edge after row 8; rows that
-    // are not a multiple of BAND_ROWS; an exact multiple of BAND_ROWS.
+    // (rows, cols): one cell (one band); band edges after rows 4 and 8 with
+    // a short last band (5, 9, 17, 13 rows: not a multiple of BAND_ROWS);
+    // an exact multiple of BAND_ROWS (24 rows).
     let shapes = [(1, 1), (5, 3), (9, 7), (17, 5), (24, 4), (13, 11)];
     let seeds = [0x5EED_0001_u64, 0x5EED_0002];
     let ops = 17_000;

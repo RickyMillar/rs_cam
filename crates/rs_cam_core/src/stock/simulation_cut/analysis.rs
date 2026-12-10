@@ -252,14 +252,7 @@ impl SimulationCutTrace {
                 Some(acc.finish(toolpath_id, item))
             })
             .collect();
-        semantic_summaries.sort_by(|left, right| {
-            right
-                .wasted_runtime_s
-                .total_cmp(&left.wasted_runtime_s)
-                .then_with(|| left.average_mrr_mm3_s.total_cmp(&right.average_mrr_mm3_s))
-                .then_with(|| right.total_runtime_s.total_cmp(&left.total_runtime_s))
-                .then_with(|| left.move_start.cmp(&right.move_start))
-        });
+        semantic_summaries.sort_by(semantic_summary_order);
         let mut hotspots: Vec<_> = hotspot_accs
             .into_values()
             .map(HotspotAccumulator::finish)
@@ -311,6 +304,45 @@ impl SimulationCutTrace {
             .iter()
             .find(|s| s.toolpath_id == toolpath_id)
     }
+}
+
+/// The order of `semantic_summaries`: the most wasted runtime first; among
+/// equal waste the lowest MRR first (compared through [`mrr_order_key`]);
+/// then the longest runtime; then the lowest `move_start`.
+fn semantic_summary_order(
+    left: &SimulationSemanticCutSummary,
+    right: &SimulationSemanticCutSummary,
+) -> std::cmp::Ordering {
+    right
+        .wasted_runtime_s
+        .total_cmp(&left.wasted_runtime_s)
+        .then_with(|| {
+            mrr_order_key(left.average_mrr_mm3_s).total_cmp(&mrr_order_key(right.average_mrr_mm3_s))
+        })
+        .then_with(|| right.total_runtime_s.total_cmp(&left.total_runtime_s))
+        .then_with(|| left.move_start.cmp(&right.move_start))
+}
+
+/// Significant decimal digits that the MRR tie-break of
+/// [`semantic_summary_order`] reads.
+const MRR_ORDER_SIGNIFICANT_DIGITS: usize = 6;
+
+/// The MRR, rounded to [`MRR_ORDER_SIGNIFICANT_DIGITS`] significant decimal
+/// digits, as the sort key of the MRR tie-break.
+///
+/// The MRR is a quotient of sums of band partials. Its last bits move with
+/// the summation order, and the summation order changes with `BAND_ROWS`
+/// (`planning/sim_perf_2026-12-09/T_R3_DESIGN.md` 2.5). A raw `total_cmp`
+/// on the MRR lets that noise reorder the list. The key is a pure function
+/// of the value, so the comparator stays a total order. The decimal
+/// rounding is correct rounding, so the key does not decrease when the
+/// value increases. Two MRR values that agree to 6 digits fall through to
+/// the next key.
+fn mrr_order_key(mrr_mm3_s: f64) -> f64 {
+    let digits = MRR_ORDER_SIGNIFICANT_DIGITS - 1;
+    format!("{mrr_mm3_s:.digits$e}")
+        .parse()
+        .unwrap_or(mrr_mm3_s)
 }
 
 struct HotspotAccumulator {
@@ -442,5 +474,81 @@ impl SemanticSummaryAccumulator {
             air_cut_issue_count: self.summary.air_cut_issue_count,
             low_engagement_issue_count: self.summary.low_engagement_issue_count,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SimulationSemanticCutSummary, semantic_summary_order};
+    use crate::ids::ToolpathId;
+    use crate::trace::semantic_trace::ToolpathSemanticKind;
+    use std::cmp::Ordering;
+
+    fn summary(move_start: usize, average_mrr_mm3_s: f64) -> SimulationSemanticCutSummary {
+        SimulationSemanticCutSummary {
+            toolpath_id: ToolpathId::from_wire(7),
+            semantic_item_id: move_start as u64,
+            label: format!("Run {move_start}"),
+            kind: ToolpathSemanticKind::Pass,
+            move_start,
+            move_end: move_start + 16,
+            sample_count: 10,
+            representative_sample_index: 0,
+            total_runtime_s: 3.0,
+            cutting_runtime_s: 3.0,
+            rapid_runtime_s: 0.0,
+            air_cut_time_s: 1.0,
+            low_engagement_time_s: 1.172726101052844,
+            wasted_runtime_s: 2.172726101052844,
+            average_engagement: 0.15,
+            peak_engagement: 0.2,
+            peak_chipload_mm_per_tooth: 0.0,
+            peak_axial_doc_mm: 0.0,
+            peak_plunge_descent_mm: 0.0,
+            total_removed_volume_est_mm3: 0.0,
+            average_mrr_mm3_s,
+            peak_mrr_mm3_s: 0.0,
+            air_cut_issue_count: 0,
+            low_engagement_issue_count: 0,
+        }
+    }
+
+    /// Item T: the MRR tie-break of `semantic_summaries` reads no float
+    /// noise. Two items of equal waste whose MRR differ by 1 part in 1e13
+    /// order by `move_start`, in each input order. Two items whose MRR
+    /// differ by 1 % order by MRR, the lower MRR first.
+    #[test]
+    fn the_mrr_tie_break_reads_no_last_bit_noise() {
+        // The values of the first swap of the 8 to 4 row compare
+        // (`planning/sim_perf_2026-12-09/T_REPORT.md` section 5).
+        let mrr: f64 = 40.480488356619496;
+        let noisy = mrr * (1.0 + 1e-13);
+        assert_ne!(
+            mrr.to_bits(),
+            noisy.to_bits(),
+            "the fixture holds two values"
+        );
+
+        let early = summary(894, noisy);
+        let late = summary(1056, mrr);
+        assert_eq!(semantic_summary_order(&early, &late), Ordering::Less);
+        assert_eq!(semantic_summary_order(&late, &early), Ordering::Greater);
+        let mut list = [late, early];
+        list.sort_by(semantic_summary_order);
+        assert_eq!(
+            list.iter().map(|s| s.move_start).collect::<Vec<_>>(),
+            vec![894, 1056],
+            "MRR values that agree to 6 digits order by move_start"
+        );
+
+        let low = summary(1056, mrr);
+        let high = summary(894, mrr * 1.01);
+        let mut list = [high, low];
+        list.sort_by(semantic_summary_order);
+        assert_eq!(
+            list.iter().map(|s| s.move_start).collect::<Vec<_>>(),
+            vec![1056, 894],
+            "the lower MRR comes first among equal waste"
+        );
     }
 }
