@@ -2084,6 +2084,241 @@ fn finish_group<F>(
     }
 }
 
+/// RETENTION edit 0: the bytes that one simulation run holds at one point.
+///
+/// Each size is the `capacity` of a `Vec` times `size_of` of its element
+/// type, or the existing byte owner of a grid
+/// ([`crate::budget::estimate::held_stock_bytes`],
+/// [`crate::stock::dexel::DexelGrid::overflow_bytes`]). The census is only
+/// for the debug line of [`log_sim_memory`]; no output reads it.
+#[derive(Default)]
+struct SimMemoryCensus {
+    /// Distinct held grids (`Arc::as_ptr`), each counted once.
+    held_grids: usize,
+    /// `held_stock_bytes` summed over the distinct held grids.
+    held_grid_bytes: u64,
+    /// The overflow pools of the distinct held grids. `held_grid_bytes`
+    /// holds them too.
+    held_overflow_bytes: usize,
+    /// `held_stock_bytes` of the live group stock (or the stock that a
+    /// snapshot keeps for its group).
+    group_stock_bytes: u64,
+    /// The display mesh: vertex, index, colour and slot buffers.
+    mesh_bytes: usize,
+    deviations_len: usize,
+    deviations_bytes: usize,
+    column_deviations_len: usize,
+    column_deviations_bytes: usize,
+    cut_samples_len: usize,
+    cut_samples_capacity: usize,
+    cut_samples_bytes: usize,
+    /// The `span_path` heap of every cut sample.
+    span_path_bytes: usize,
+    drill_samples_len: usize,
+    drill_samples_bytes: usize,
+    drill_summaries_len: usize,
+    drill_summaries_bytes: usize,
+    marks_len: usize,
+}
+
+/// The bytes of the buffer of `v`: the capacity times the element size.
+fn vec_bytes<T>(v: &Vec<T>) -> usize {
+    v.capacity().saturating_mul(size_of::<T>())
+}
+
+impl SimMemoryCensus {
+    /// Add the distinct grids of `stocks` to the census. `seen` holds the
+    /// pointers already counted, so a grid that two owners share counts once.
+    fn add_held<'a>(
+        &mut self,
+        seen: &mut std::collections::HashSet<*const TriDexelStock>,
+        stocks: impl Iterator<Item = &'a Arc<TriDexelStock>>,
+    ) {
+        for stock in stocks {
+            if !seen.insert(Arc::as_ptr(stock)) {
+                continue;
+            }
+            self.held_grids += 1;
+            self.held_grid_bytes = self
+                .held_grid_bytes
+                .saturating_add(crate::budget::estimate::held_stock_bytes(stock));
+            self.held_overflow_bytes = [
+                Some(&stock.z_grid),
+                stock.x_grid.as_ref(),
+                stock.y_grid.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(crate::stock::dexel::DexelGrid::overflow_bytes)
+            .fold(self.held_overflow_bytes, usize::saturating_add);
+        }
+    }
+
+    fn add_mesh(&mut self, mesh: &StockMesh) {
+        self.mesh_bytes = self
+            .mesh_bytes
+            .saturating_add(vec_bytes(&mesh.vertices))
+            .saturating_add(vec_bytes(&mesh.indices))
+            .saturating_add(vec_bytes(&mesh.colors))
+            .saturating_add(vec_bytes(&mesh.material_slots));
+    }
+
+    fn add_column_deviations(&mut self, deviations: Option<&Vec<ColumnDeviation>>) {
+        if let Some(d) = deviations {
+            self.column_deviations_len += d.len();
+            self.column_deviations_bytes =
+                self.column_deviations_bytes.saturating_add(vec_bytes(d));
+        }
+    }
+
+    fn add_samples(&mut self, samples: &Vec<crate::stock::simulation_cut::SimulationCutSample>) {
+        self.cut_samples_len += samples.len();
+        self.cut_samples_capacity += samples.capacity();
+        self.cut_samples_bytes = self.cut_samples_bytes.saturating_add(vec_bytes(samples));
+        self.span_path_bytes = samples
+            .iter()
+            .map(|s| vec_bytes(&s.span_path))
+            .fold(self.span_path_bytes, usize::saturating_add);
+    }
+
+    fn add_drill(
+        &mut self,
+        samples: &Vec<crate::ops::drill_metrics::DrillSample>,
+        summaries: &Vec<crate::ops::drill_metrics::DrillToolpathSummary>,
+    ) {
+        self.drill_samples_len += samples.len();
+        self.drill_samples_bytes = self.drill_samples_bytes.saturating_add(vec_bytes(samples));
+        self.drill_summaries_len += summaries.len();
+        self.drill_summaries_bytes = self
+            .drill_summaries_bytes
+            .saturating_add(vec_bytes(summaries));
+    }
+
+    /// The census of one loop state. `seen` is shared between the run and
+    /// its pending snapshot, so a grid that both hold counts once.
+    fn of_state(
+        run: &PrefixState,
+        group_stock: Option<&TriDexelStock>,
+        carried_stock: Option<&Arc<TriDexelStock>>,
+        seen: &mut std::collections::HashSet<*const TriDexelStock>,
+    ) -> Self {
+        let mut census = Self::default();
+        census.add_held(
+            seen,
+            run.checkpoints
+                .iter()
+                .map(|checkpoint| &checkpoint.mesh_stock)
+                .chain(run.prior_stocks.values())
+                .chain(run.carry.as_ref().map(|carry| &carry.stock))
+                .chain(carried_stock),
+        );
+        census.group_stock_bytes = run
+            .group_stock
+            .as_ref()
+            .or(group_stock)
+            .map_or(0, crate::budget::estimate::held_stock_bytes);
+        census.add_mesh(&run.composite_mesh);
+        census.add_column_deviations(run.column_deviations.as_ref());
+        census.add_samples(&run.cut_samples);
+        census.add_drill(&run.drill_samples_all, &run.drill_summaries_all);
+        census.marks_len = run.marks.len();
+        census
+    }
+
+    /// The census of a finished result.
+    fn of_result(result: &SimulationResult) -> Self {
+        let mut census = Self::default();
+        let mut seen = std::collections::HashSet::new();
+        census.add_held(
+            &mut seen,
+            result
+                .checkpoints
+                .iter()
+                .map(|checkpoint| &checkpoint.mesh_stock)
+                .chain(result.prior_stocks.values()),
+        );
+        census.add_mesh(&result.mesh);
+        if let Some(d) = &result.deviations {
+            census.deviations_len = d.len();
+            census.deviations_bytes = vec_bytes(d);
+        }
+        census.add_column_deviations(result.column_deviations.as_ref());
+        if let Some(trace) = &result.cut_trace {
+            census.add_samples(&trace.samples);
+            census.add_drill(&trace.drill_samples, &trace.drill_summaries);
+        }
+        census
+    }
+}
+
+/// RETENTION edit 0: one debug line of the memory that the run holds.
+///
+/// `stage` is `"before first group"`, `"after group"` or `"after run"`.
+/// The `snapshot_*` fields are the pending S5 snapshot (a deep copy of the
+/// trace and of the group stock), zero when the run holds none. The caller
+/// guards the call with `tracing::enabled!`, so a run with debug logging
+/// off does no census work.
+fn log_sim_memory(
+    stage: &str,
+    group: Option<usize>,
+    entries_done: usize,
+    census: &SimMemoryCensus,
+    snapshot: &SimMemoryCensus,
+) {
+    use crate::budget::UsageProbe;
+    let rss_bytes = crate::budget::ProcessRss.used_bytes();
+    tracing::debug!(
+        stage,
+        group,
+        entries_done,
+        held_grids = census.held_grids + snapshot.held_grids,
+        held_grid_bytes = census.held_grid_bytes + snapshot.held_grid_bytes,
+        held_overflow_bytes = census.held_overflow_bytes + snapshot.held_overflow_bytes,
+        group_stock_bytes = census.group_stock_bytes,
+        mesh_bytes = census.mesh_bytes,
+        deviations_len = census.deviations_len,
+        deviations_bytes = census.deviations_bytes,
+        column_deviations_len = census.column_deviations_len,
+        column_deviations_bytes = census.column_deviations_bytes,
+        cut_samples_len = census.cut_samples_len,
+        cut_samples_capacity = census.cut_samples_capacity,
+        cut_samples_bytes = census.cut_samples_bytes,
+        span_path_bytes = census.span_path_bytes,
+        drill_samples_len = census.drill_samples_len,
+        drill_samples_bytes = census.drill_samples_bytes,
+        drill_summaries_len = census.drill_summaries_len,
+        drill_summaries_bytes = census.drill_summaries_bytes,
+        marks_len = census.marks_len,
+        snapshot_group_stock_bytes = snapshot.group_stock_bytes,
+        snapshot_mesh_bytes = snapshot.mesh_bytes,
+        snapshot_column_deviations_bytes = snapshot.column_deviations_bytes,
+        snapshot_cut_samples_bytes = snapshot.cut_samples_bytes,
+        snapshot_span_path_bytes = snapshot.span_path_bytes,
+        snapshot_drill_samples_bytes = snapshot.drill_samples_bytes,
+        rss_bytes,
+        "sim memory"
+    );
+}
+
+/// RETENTION edit 0: the census of the loop state (and of the pending S5
+/// snapshot), then the debug line. Only call it under
+/// `tracing::enabled!(tracing::Level::DEBUG)`.
+fn log_loop_memory(
+    stage: &str,
+    group: Option<usize>,
+    run: &PrefixState,
+    group_stock: Option<&TriDexelStock>,
+    carried_stock: Option<&Arc<TriDexelStock>>,
+    pending_snapshot: Option<&PrefixState>,
+) {
+    let mut seen = std::collections::HashSet::new();
+    let census = SimMemoryCensus::of_state(run, group_stock, carried_stock, &mut seen);
+    let snapshot = pending_snapshot.map_or_else(SimMemoryCensus::default, |snap| {
+        SimMemoryCensus::of_state(snap, None, None, &mut seen)
+    });
+    log_sim_memory(stage, group, run.boundaries.len(), &census, &snapshot);
+}
+
 /// CMP-18 seam: publish one playback checkpoint.
 ///
 /// The inputs of the display mesh, which are also the inputs of the scrub
@@ -2525,6 +2760,20 @@ where
 
     let mut pending_snapshot: Option<PrefixState> = None;
 
+    // RETENTION edit 0: the memory census lines. One check here, so a run
+    // with debug logging off does no census work.
+    let census_on = tracing::enabled!(tracing::Level::DEBUG);
+    if census_on {
+        log_loop_memory(
+            "before first group",
+            None,
+            &run,
+            resumed_group_stock.as_ref(),
+            None,
+            None,
+        );
+    }
+
     for (group_ordinal, group) in request.groups.iter().enumerate() {
         // Groups before the resume point are entirely inside the restored
         // state — including their end-of-group column deviations and
@@ -2741,6 +2990,19 @@ where
             &mut set_phase,
         );
 
+        // RETENTION edit 0: the census after the end-of-group work and
+        // before the carry takes the group stock.
+        if census_on {
+            log_loop_memory(
+                "after group",
+                Some(group_ordinal),
+                &run,
+                Some(&group_stock),
+                carried_stock.as_ref(),
+                pending_snapshot.as_ref(),
+            );
+        }
+
         // S0: this group's final stock is the start of the next Z-axis
         // group. The `Arc` is the last checkpoint's `mesh_stock` when this
         // run carved an entry of the group, so the carry holds no grid of
@@ -2834,7 +3096,7 @@ where
     // boundaries, so a memo resume gives the same list as a full replay.
     let obstacle_collisions = obstacle_collisions(request, &obstacle_views, &boundaries);
 
-    Ok(SimulationResult {
+    let result = SimulationResult {
         mesh,
         total_moves,
         deviations,
@@ -2854,7 +3116,19 @@ where
         non_centre_cutting_descents,
         flute_overreach,
         body_contacts,
-    })
+    };
+    // RETENTION edit 0: the end state. The S5 store above took the pending
+    // snapshot, so the line does not see it.
+    if census_on {
+        log_sim_memory(
+            "after run",
+            None,
+            result.boundaries.len(),
+            &SimMemoryCensus::of_result(&result),
+            &SimMemoryCensus::default(),
+        );
+    }
+    Ok(result)
 }
 
 /// K1: per group, per entry, the obstacle view for the entry's tool. An

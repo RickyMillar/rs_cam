@@ -736,6 +736,24 @@ pub(crate) fn run_generation_plan_under(
         }
     }
 
+    // RETENTION edit 1: the walk has no more plan carves. Keep the counters
+    // and drop the held plan stock, so that the closing simulation does not
+    // run beside it.
+    let plan_carve_stats = plan_cache.stats();
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        use rs_cam_core::budget::UsageProbe;
+        let rss_before_bytes = rs_cam_core::budget::ProcessRss.used_bytes();
+        let held = plan_cache.is_held();
+        plan_cache.clear();
+        let rss_after_bytes = rs_cam_core::budget::ProcessRss.used_bytes();
+        debug!(
+            held,
+            rss_before_bytes, rss_after_bytes, "plan carve cache cleared"
+        );
+    } else {
+        plan_cache.clear();
+    }
+
     // 4. The closing simulation. The plan emits no trailing full step, and
     // every reading below (metrics, collisions, the diagnostics) is taken
     // from one simulation over the whole project.
@@ -772,7 +790,6 @@ pub(crate) fn run_generation_plan_under(
         generated,
         already_current, generate_s, simulate_s, carve_s, "generation plan counts"
     );
-    let plan_carve_stats = plan_cache.stats();
     tracing::info!(
         lookups = plan_carve_stats.lookups,
         hits = plan_carve_stats.hits,
