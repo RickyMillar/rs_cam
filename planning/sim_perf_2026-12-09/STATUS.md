@@ -127,6 +127,36 @@ of `b6ae8150d` is the code of HEAD (the scrub change is viz only).
   included. Read a run only when its CPU share is near 710 %.
 - Every run: output `IDENTICAL` to `p2b/run_01`.
 
+### The T band test and the quick jobs (2026-12-10)
+
+Three rounds in turn (8, 4, 2 rows; `~/.cache/rs_cam_simperf/band_test.txt`),
+the benchmark job, a loaded machine. The order in turn gives each variant
+the same load.
+
+| `BAND_ROWS` | `simulate_s` (3 runs) | mean | `carve_s` mean | peak RSS |
+|---|---|---|---|---|
+| 8 (HEAD) | 11.20, 11.78, 11.05 | 11.34 | 6.16 | 1.21 GB |
+| 4 | 10.93, 10.18, 10.06 | 10.39 (-8.4 %) | 5.47 (-11 %) | 1.25 GB (+2.6 %) |
+| 2 | 10.39, 10.64, 10.43 | 10.49 | 5.50 | 1.32 GB (+9 %) |
+
+- 4 rows passes the keep bar of 3 %. 2 rows gains no more and costs memory.
+- G-code, `summary.json` and each `tp_*.json`: identical for 8, 4 and 2.
+  Only `simulation.json` (the cut trace) differs, as `T_R3_DESIGN.md` 2.5
+  predicts for the volume sums.
+- The value change to 4 is in work (`T_REPORT.md` when done).
+
+The two quick jobs, one run each at HEAD, the same loaded machine:
+
+| Job | wall | `generate_s` | `simulate_s` | `carve_s` | peak RSS |
+|---|---|---|---|---|---|
+| `rivmap100_single_step` | 1:23 | 40.4 | 22.2 | 9.0 | 1.66 GB |
+| `rivmap100_memory_small` | 0:51 | 22.9 | 18.6 | 0.03 | 1.42 GB |
+
+- `rivmap100_memory_small` is the better job for a simulation flame graph:
+  51 s, and the closing simulation is 36 % of the wall.
+- `rivmap100_single_step` is slower than the benchmark of record; it is not
+  a quick job.
+
 ## Open decisions and open points
 
 1. R3 (closed-form surface rule): the lead recommends "do not do it". The
