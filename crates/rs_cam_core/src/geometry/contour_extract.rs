@@ -21,7 +21,7 @@
 
 use crate::geo::{P2, P3};
 use crate::geometry::fiber::Fiber;
-use crate::geometry::marching_squares::{self, cell_case, cell_segments};
+use crate::geometry::marching_squares::{self, ORIENTED_CASES, cell_case, cell_segments};
 
 /// Build a boolean grid from fiber intervals and extract contour loops
 /// using marching squares.
@@ -31,6 +31,11 @@ use crate::geometry::marching_squares::{self, cell_case, cell_segments};
 /// - The Y-fiber at column `col` is blocked at the Y-coordinate of X-fiber `row`.
 ///
 /// Returns closed contour loops as sequences of 3D points.
+///
+/// The direction convention (WATERLINE_DIRECTION_DESIGN 2.1): every ring
+/// runs with the material (the blocked nodes) on its right. Thus a boss
+/// ring is clockwise and a hole ring counter-clockwise. A ring starts at
+/// `p1` of its first segment in row-major cell order ([`chain_oriented`]).
 pub fn weave_contours(x_fibers: &[Fiber], y_fibers: &[Fiber], z: f64) -> Vec<Vec<P3>> {
     if x_fibers.is_empty() || y_fibers.is_empty() {
         return Vec::new();
@@ -56,7 +61,7 @@ pub fn weave_contours(x_fibers: &[Fiber], y_fibers: &[Fiber], z: f64) -> Vec<Vec
     let segments = fiber_marching_squares(&grid, n_rows, n_cols, x_fibers, y_fibers);
 
     // Chain segments into closed 2D loops, then attach the constant Z.
-    marching_squares::chain_segments(&segments)
+    chain_oriented(&segments)
         .into_iter()
         .map(|loop2d| loop2d.into_iter().map(|p| P3::new(p.x, p.y, z)).collect())
         .collect()
@@ -100,7 +105,8 @@ fn build_boolean_grid(x_fibers: &[Fiber], y_fibers: &[Fiber]) -> Vec<Vec<bool>> 
 )]
 /// Run marching squares on the boolean grid.
 /// Returns 2D line segments at boundaries between inside/outside cells (Z is
-/// constant across a single weave and is reattached by the caller).
+/// constant across a single weave and is reattached by the caller). Each
+/// segment comes from `ORIENTED_CASES`: the blocked side lies on its right.
 ///
 /// Grid orientation: cell `(r, c)` has corners `bl = grid[r][c]`,
 /// `br = grid[r][c+1]`, `tr = grid[r+1][c+1]`, `tl = grid[r+1][c]` — i.e.
@@ -108,14 +114,16 @@ fn build_boolean_grid(x_fibers: &[Fiber], y_fibers: &[Fiber]) -> Vec<Vec<bool>> 
 /// same local frame `marching_squares::cell_case` expects, so no adapter is
 /// needed here (see that module's doc for why the *other* marching-squares
 /// entry point in this file, `ms_bool_segments`, indexes rows the opposite
-/// way and still agrees).
+/// way and still agrees). The lattice edges of cell `(r, c)`: LEFT =
+/// `Vertical { r, c }`, RIGHT = `Vertical { r, c + 1 }`, BOTTOM =
+/// `Horizontal { r, c }`, TOP = `Horizontal { r + 1, c }`.
 fn fiber_marching_squares(
     grid: &[Vec<bool>],
     n_rows: usize,
     n_cols: usize,
     x_fibers: &[Fiber],
     y_fibers: &[Fiber],
-) -> Vec<(P2, P2)> {
+) -> Vec<OrientedSegment> {
     let mut segments = Vec::new();
 
     // Marching squares operates on cells between grid vertices.
@@ -129,8 +137,8 @@ fn fiber_marching_squares(
             let tl = grid[r + 1][c]; // top-left
 
             let case = cell_case(bl, br, tr, tl);
-            let edges = cell_segments(case);
-            if edges.is_empty() {
+            let pairs = &ORIENTED_CASES[case as usize];
+            if pairs[0].is_none() {
                 continue;
             }
 
@@ -141,14 +149,149 @@ fn fiber_marching_squares(
             let top = edge_point_x(x_fibers, y_fibers, r + 1, c, c + 1);
             let left = edge_point_y(x_fibers, y_fibers, c, r, r + 1);
             let pts = [left, bottom, right, top];
+            let edges = [
+                LatticeEdge::Vertical { row: r, col: c },
+                LatticeEdge::Horizontal { row: r, col: c },
+                LatticeEdge::Vertical { row: r, col: c + 1 },
+                LatticeEdge::Horizontal { row: r + 1, col: c },
+            ];
 
-            for &(a, b) in edges {
-                segments.push((pts[a as usize], pts[b as usize]));
+            for &(a, b) in pairs.iter().flatten() {
+                segments.push(OrientedSegment {
+                    from: edges[a as usize],
+                    to: edges[b as usize],
+                    p1: pts[a as usize],
+                    p2: pts[b as usize],
+                });
             }
         }
     }
 
     segments
+}
+
+/// One lattice edge: `Horizontal { row, col }` joins node (row, col) and
+/// (row, col + 1); `Vertical { row, col }` joins (row, col) and (row + 1, col).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum LatticeEdge {
+    Horizontal { row: usize, col: usize },
+    Vertical { row: usize, col: usize },
+}
+
+/// One oriented weave segment with the lattice edges of its two ends: the
+/// segment runs from the crossing point `p1` on edge `from` to the crossing
+/// point `p2` on edge `to`, with the blocked side on its right.
+#[derive(Clone, Copy, Debug)]
+struct OrientedSegment {
+    from: LatticeEdge,
+    to: LatticeEdge,
+    p1: P2,
+    p2: P2,
+}
+
+/// Chain oriented segments by topology. On a bool grid each crossed edge
+/// holds one crossing point, one segment that ends on it and one that
+/// starts on it, so the successor of a segment is the ONE segment whose
+/// `from` is its `to`. No eps, no float hash. Rings come out in the push
+/// order of their first segment and start at its `p1` (the ring-start
+/// rule: `p1` of the first segment in row-major cell order). Then each
+/// point bit-equal to the point before it goes (and a last point bit-equal
+/// to the first). A ring of fewer than three points goes.
+///
+/// A chain whose successor is missing (an edge on the grid border; the pad
+/// of `waterline_contours_with_cancel` makes this unreachable) stays open:
+/// `debug_assert!` plus the open chain, started at its segment with no
+/// predecessor.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "segment indices come from the segment list itself"
+)]
+fn chain_oriented(segments: &[OrientedSegment]) -> Vec<Vec<P2>> {
+    let n = segments.len();
+    // The successor and the predecessor index of each lattice edge, by a
+    // binary search in two sorted lists.
+    let mut by_from: Vec<(LatticeEdge, usize)> = segments
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.from, i))
+        .collect();
+    let mut by_to: Vec<(LatticeEdge, usize)> = segments
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.to, i))
+        .collect();
+    by_from.sort_unstable();
+    by_to.sort_unstable();
+    debug_assert!(
+        by_from.windows(2).all(|w| w[0].0 != w[1].0),
+        "two weave segments start on one lattice edge"
+    );
+    let find = |list: &[(LatticeEdge, usize)], edge: LatticeEdge| -> Option<usize> {
+        list.binary_search_by(|probe| probe.0.cmp(&edge))
+            .ok()
+            .map(|k| list[k].1)
+    };
+    let successor = |i: usize| find(&by_from, segments[i].to);
+    let predecessor = |i: usize| find(&by_to, segments[i].from);
+
+    let mut used = vec![false; n];
+    let mut loops: Vec<Vec<P2>> = Vec::new();
+    for start in 0..n {
+        if used[start] {
+            continue;
+        }
+        // A ring starts at `start`. An open chain starts at its segment with
+        // no predecessor.
+        let mut head = start;
+        let mut steps = 0;
+        loop {
+            match predecessor(head) {
+                // The walk back meets `start` again: a ring.
+                Some(prev) if prev == start => {
+                    head = start;
+                    break;
+                }
+                Some(prev) if !used[prev] && steps <= n => {
+                    head = prev;
+                    steps += 1;
+                }
+                Some(_) | None => break,
+            }
+        }
+        let mut chain = Vec::new();
+        let mut cur = head;
+        loop {
+            used[cur] = true;
+            chain.push(segments[cur].p1);
+            match successor(cur) {
+                Some(next) if next == head => break,
+                Some(next) if !used[next] => cur = next,
+                Some(_) | None => {
+                    debug_assert!(false, "a weave chain is open at {:?}", segments[cur].p2);
+                    chain.push(segments[cur].p2);
+                    break;
+                }
+            }
+        }
+        let mut ring: Vec<P2> = Vec::with_capacity(chain.len());
+        for p in chain {
+            if ring.last().is_none_or(|q: &P2| !bit_equal(*q, p)) {
+                ring.push(p);
+            }
+        }
+        while ring.len() > 1 && bit_equal(ring[0], ring[ring.len() - 1]) {
+            ring.pop();
+        }
+        if ring.len() >= 3 {
+            loops.push(ring);
+        }
+    }
+    loops
+}
+
+/// True when two points have the same bits in X and in Y.
+fn bit_equal(a: P2, b: P2) -> bool {
+    a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits()
 }
 
 #[expect(
@@ -361,6 +504,222 @@ fn ms_bool_segments(
 mod tests {
     use super::*;
     use crate::geometry::fiber::{Fiber, Interval};
+
+    /// The X and Y fibers of a node grid with spacing 1 and the origin at
+    /// node (0, 0). `rows[r]` is the node row at y = r; `#` is a blocked
+    /// node. A blocked run of nodes gets one interval that reaches
+    /// `0.25` past each end node. The border nodes must be free.
+    fn fibers_of(rows: &[&str]) -> (Vec<Fiber>, Vec<Fiber>) {
+        let grid: Vec<Vec<bool>> = rows
+            .iter()
+            .map(|row| row.chars().map(|ch| ch == '#').collect())
+            .collect();
+        let (n_rows, n_cols) = (grid.len(), grid[0].len());
+        let x_max = (n_cols - 1) as f64;
+        let y_max = (n_rows - 1) as f64;
+        // The blocked runs of one line of nodes, as (first, last) indices.
+        let runs = |line: Vec<bool>| -> Vec<(usize, usize)> {
+            let mut out = Vec::new();
+            let mut start = None;
+            for (i, &b) in line.iter().chain(std::iter::once(&false)).enumerate() {
+                match (b, start) {
+                    (true, None) => start = Some(i),
+                    (false, Some(s)) => {
+                        out.push((s, i - 1));
+                        start = None;
+                    }
+                    (true, Some(_)) | (false, None) => {}
+                }
+            }
+            out
+        };
+        let x_fibers = (0..n_rows)
+            .map(|r| {
+                let mut f = Fiber::new_x(r as f64, 0.0, 0.0, x_max);
+                for (a, b) in runs(grid[r].clone()) {
+                    f.add_interval(Interval::new(
+                        (a as f64 - 0.25) / x_max,
+                        (b as f64 + 0.25) / x_max,
+                    ));
+                }
+                f
+            })
+            .collect();
+        let y_fibers = (0..n_cols)
+            .map(|c| {
+                let mut f = Fiber::new_y(c as f64, 0.0, 0.0, y_max);
+                for (a, b) in runs(grid.iter().map(|row| row[c]).collect()) {
+                    f.add_interval(Interval::new(
+                        (a as f64 - 0.25) / y_max,
+                        (b as f64 + 0.25) / y_max,
+                    ));
+                }
+                f
+            })
+            .collect();
+        (x_fibers, y_fibers)
+    }
+
+    /// The signed area of a ring in XY (positive: counter-clockwise).
+    fn signed_area(ring: &[P3]) -> f64 {
+        let n = ring.len();
+        (0..n)
+            .map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % n]);
+                a.x * b.y - b.x * a.y
+            })
+            .sum::<f64>()
+            * 0.5
+    }
+
+    /// The ring as bits, with each point by `to_bits`.
+    fn ring_bits(ring: &[P2]) -> Vec<(u64, u64)> {
+        ring.iter()
+            .map(|p| (p.x.to_bits(), p.y.to_bits()))
+            .collect()
+    }
+
+    /// True when `b` is `a` turned by some shift (a cyclic rotation).
+    fn cyclic_equal(a: &[(u64, u64)], b: &[(u64, u64)]) -> bool {
+        a.len() == b.len()
+            && (0..a.len().max(1)).any(|k| a.iter().cycle().skip(k).take(a.len()).eq(b.iter()))
+    }
+
+    /// WATERLINE_DIRECTION_DESIGN 6.1 on synthetic grids: the oriented weave
+    /// has the undirected segment multiset of the unoriented weave
+    /// (`MS_CASES`, `chain_segments`), and each old ring comes back equal
+    /// (a boss ring, with the same start) or reversed (a hole ring).
+    #[test]
+    fn the_oriented_weave_keeps_the_segments_of_the_unoriented_weave() {
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let (mut kept, mut reversed) = (0, 0);
+        for _ in 0..200 {
+            let rows: Vec<String> = (0..8)
+                .map(|r| {
+                    (0..8)
+                        .map(|c| {
+                            state = state
+                                .wrapping_mul(6_364_136_223_846_793_005)
+                                .wrapping_add(1);
+                            let inner = (1..7).contains(&r) && (1..7).contains(&c);
+                            if inner && (state >> 33).is_multiple_of(2) {
+                                '#'
+                            } else {
+                                '.'
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+            let (xf, yf) = fibers_of(&refs);
+            let grid = build_boolean_grid(&xf, &yf);
+            let new = fiber_marching_squares(&grid, xf.len(), yf.len(), &xf, &yf);
+            // The old weave: the same cells, the unoriented table.
+            let mut old = Vec::new();
+            for r in 0..xf.len() - 1 {
+                for c in 0..yf.len() - 1 {
+                    let case = cell_case(
+                        grid[r][c],
+                        grid[r][c + 1],
+                        grid[r + 1][c + 1],
+                        grid[r + 1][c],
+                    );
+                    let pts = [
+                        edge_point_y(&xf, &yf, c, r, r + 1),
+                        edge_point_x(&xf, &yf, r, c, c + 1),
+                        edge_point_y(&xf, &yf, c + 1, r, r + 1),
+                        edge_point_x(&xf, &yf, r + 1, c, c + 1),
+                    ];
+                    for &(a, b) in cell_segments(case) {
+                        old.push((pts[a as usize], pts[b as usize]));
+                    }
+                }
+            }
+            let undirected = |pairs: Vec<(P2, P2)>| {
+                let mut out: Vec<_> = pairs
+                    .iter()
+                    .map(|&(a, b)| {
+                        let (a, b) = (ring_bits(&[a])[0], ring_bits(&[b])[0]);
+                        (a.min(b), a.max(b))
+                    })
+                    .collect();
+                out.sort_unstable();
+                out
+            };
+            assert_eq!(
+                undirected(new.iter().map(|s| (s.p1, s.p2)).collect()),
+                undirected(old.clone()),
+                "the segment multiset moved on grid {rows:?}"
+            );
+            let old_rings = marching_squares::chain_segments(&old);
+            let new_rings = chain_oriented(&new);
+            assert_eq!(new_rings.len(), old_rings.len(), "grid {rows:?}");
+            for (o, n) in old_rings.iter().zip(&new_rings) {
+                let (o, n) = (ring_bits(o), ring_bits(n));
+                if o == n {
+                    kept += 1;
+                } else {
+                    let mut back = o.clone();
+                    back.reverse();
+                    assert!(
+                        cyclic_equal(&back, &n),
+                        "a ring is neither equal nor reversed on grid {rows:?}"
+                    );
+                    reversed += 1;
+                }
+            }
+        }
+        assert!(kept > 0 && reversed > 0, "kept {kept}, reversed {reversed}");
+    }
+
+    /// WATERLINE_DIRECTION_DESIGN S2: every weave ring keeps the blocked
+    /// nodes on its right. A boss ring is clockwise, a hole ring
+    /// counter-clockwise. A boss ring starts at the RIGHT point of its
+    /// first cell (case 4 keeps its pair); a hole ring starts at the TOP
+    /// point of its first cell (case 11 turns its pair).
+    #[test]
+    fn a_boss_ring_and_a_hole_ring_run_with_the_material_on_the_right() {
+        // Evidence E1: 3x3 nodes, only node (1, 1) blocked.
+        let (xf, yf) = fibers_of(&["...", ".#.", "..."]);
+        let boss = weave_contours(&xf, &yf, 0.0);
+        assert_eq!(boss.len(), 1, "the boss gives {} rings", boss.len());
+        assert!(
+            signed_area(&boss[0]) < 0.0,
+            "the boss ring is not clockwise: {:?}",
+            boss[0]
+        );
+        assert_eq!(
+            (boss[0][0].x, boss[0][0].y),
+            (1.0, 0.75),
+            "the boss ring does not start at the RIGHT point of cell (0, 0)"
+        );
+
+        // The complement inside a free border: a blocked block of 3x3 nodes
+        // with the centre node (2, 2) free. The outer ring is a boss ring,
+        // the inner ring a hole ring.
+        let (xf, yf) = fibers_of(&[".....", ".###.", ".#.#.", ".###.", "....."]);
+        let rings = weave_contours(&xf, &yf, 0.0);
+        assert_eq!(rings.len(), 2, "the block gives {} rings", rings.len());
+        let (outer, inner) = if signed_area(&rings[0]).abs() > signed_area(&rings[1]).abs() {
+            (&rings[0], &rings[1])
+        } else {
+            (&rings[1], &rings[0])
+        };
+        assert!(
+            signed_area(outer) < 0.0,
+            "the outer (boss) ring is not clockwise: {outer:?}"
+        );
+        assert!(
+            signed_area(inner) > 0.0,
+            "the inner (hole) ring is not counter-clockwise: {inner:?}"
+        );
+        assert_eq!(
+            (inner[0].x, inner[0].y),
+            (1.25, 2.0),
+            "the hole ring does not start at the TOP point of cell (1, 1)"
+        );
+    }
 
     #[test]
     fn test_weave_no_intervals() {

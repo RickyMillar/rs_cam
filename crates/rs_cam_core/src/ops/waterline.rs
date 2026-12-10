@@ -1363,6 +1363,80 @@ mod tests {
         }
     }
 
+    /// A 40 mm floor at Z 0 with a 10 mm box at its centre, 10 mm tall:
+    /// four vertical walls at X ±5 and Y ±5.
+    fn pedestal_mesh() -> TriangleMesh {
+        let vertices = vec![
+            P3::new(-20.0, -20.0, 0.0),
+            P3::new(20.0, -20.0, 0.0),
+            P3::new(20.0, 20.0, 0.0),
+            P3::new(-20.0, 20.0, 0.0),
+            P3::new(-5.0, -5.0, 0.0),
+            P3::new(5.0, -5.0, 0.0),
+            P3::new(5.0, 5.0, 0.0),
+            P3::new(-5.0, 5.0, 0.0),
+            P3::new(-5.0, -5.0, 10.0),
+            P3::new(5.0, -5.0, 10.0),
+            P3::new(5.0, 5.0, 10.0),
+            P3::new(-5.0, 5.0, 10.0),
+        ];
+        let mut triangles = vec![[0, 1, 2], [0, 2, 3], [8, 9, 10], [8, 10, 11]];
+        for k in 0..4_u32 {
+            let n = (k + 1) % 4;
+            triangles.push([4 + k, 4 + n, 8 + n]);
+            triangles.push([4 + k, 8 + n, 8 + k]);
+        }
+        TriangleMesh::from_raw(vertices, triangles)
+    }
+
+    /// WATERLINE_DIRECTION_DESIGN S2: the pedestal at Z 5.0 with a 6 mm
+    /// ball and sampling 0.5 puts the cutter-location walls at X ±8.0 and
+    /// Y ±8.0, ON lattice nodes. The crossing points of two lattice edges
+    /// are then bit-equal, and the old chainer by distance ran this boss
+    /// ring counter-clockwise (`pcw/step3_lib.log`). The chainer by lattice
+    /// edge keeps the material on the right of every segment: the point a
+    /// quarter `sampling` to the right of each segment midpoint lies in the
+    /// analytic blocked set (closer than the tool radius to the box).
+    #[test]
+    fn a_ring_on_lattice_nodes_keeps_its_direction() {
+        let mesh = pedestal_mesh();
+        let index = SpatialIndex::build(&mesh, 2.0);
+        let tool = BallEndmill::new(6.0, 25.0);
+        let sampling = 0.5;
+        let contours = waterline_contours(&mesh, &index, &tool, 5.0, sampling);
+        assert_eq!(
+            contours.len(),
+            1,
+            "the pedestal gives {} rings",
+            contours.len()
+        );
+        let ring = &contours[0];
+        let box_distance = |x: f64, y: f64| {
+            let dx = (x.abs() - 5.0).max(0.0);
+            let dy = (y.abs() - 5.0).max(0.0);
+            (dx * dx + dy * dy).sqrt()
+        };
+        let n = ring.len();
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let len = (dx * dx + dy * dy).sqrt();
+            assert!(len > 0.0, "segment {i} has zero length: {a:?}");
+            // A segment of a few ulps joins two crossing points of one
+            // node. It runs across the wall, so its side carries no
+            // direction; the segments on each side of it do.
+            if len < 1e-9 {
+                continue;
+            }
+            let probe_x = 0.5 * (a.x + b.x) + 0.25 * sampling * dy / len;
+            let probe_y = 0.5 * (a.y + b.y) - 0.25 * sampling * dx / len;
+            assert!(
+                box_distance(probe_x, probe_y) < 3.0,
+                "segment {i} {a:?} -> {b:?} has the material on its left"
+            );
+        }
+    }
+
     // ── P2.3: boundary_regions pre-clip ──────────────────────────────
 
     #[test]

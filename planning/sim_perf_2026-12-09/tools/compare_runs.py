@@ -87,7 +87,7 @@ class Stats:
 
     def lines(self):
         out = []
-        for key in sorted(self.per_key):
+        for key in sorted(self.per_key, key=lambda k: (k is None, str(k))):
             count, worst, first, fails = self.per_key[key]
             named = "named" if key in self.keys else "NOT NAMED"
             out.append(f"key {key!r} ({named}): {count} differences, "

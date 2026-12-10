@@ -424,3 +424,25 @@ target folder (2.6 GB; both are deleted).
   are fixed (`f95e69345`). 75 failures remain (the 4-row run had 77), all older than the campaign, in 37 targets.
 
 The core full gate is thus not clean, but each failure is explained.
+
+## Waterline rings have a direction rule: steps S1 and S2 (2026-12-11)
+
+`WATERLINE_DIRECTION_DESIGN.md`, `WATERLINE_DIRECTION_REPORT.md`. Operator rulings: the default is climb;
+`unified_finish` gets its own `waterline_climb` field (step S4, not yet done).
+
+- The marching-squares table gives each segment a travel direction with the material on its right (climb with M3).
+  The chainer joins segments by the shared lattice edge.
+- Benchmark: all 89 levels keep the same undirected segment set. All 943 boss rings are bit-identical;
+  all 1345 hole rings are reversed. No golden of the repository moves (their fixtures hold only boss rings).
+- `Finish tier 1 [R1.0]`: the ring length is equal (31675.479 against 31675.470 mm; the largest path deviation
+  is 0.026 mm, bound 0.030 mm from the arc fit). The links are 180.09 mm (3.9 %) longer with the same link and
+  retract counts: a reversed open arc swaps its entry and its exit, and the linker never reverses a fragment.
+  The removed volume moves by -0.025418 mm3 of 1070.07 (lead ruling: the toolpath moved, not the simulation).
+- The first proof item P6 (cutting length within 1e-3) failed at 4.8e-3. The lead did not widen it: P6a (rings),
+  P6b (links) and P6c (the label order) replaced it, and each passed.
+- Gates: core `--lib` 2963 passed, the same 8 red; opgolden the same 36 lines; viz `--lib` 726; mcp 40; cli; clippy clean.
+- New benchmark reference: `~/.cache/rs_cam_simperf/band/wldir` (two lead runs `IDENTICAL` to it).
+  `band/full4b` stays the reference of the commits before this one.
+- `compare_runs.py`: a `None` key no longer stops the sort.
+
+Next: S4 (the parameter), S5 (the sort), S6 (the window; byte-equal to S5).

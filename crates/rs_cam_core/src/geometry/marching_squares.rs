@@ -121,6 +121,68 @@ const MS_CASES: [&[(u8, u8)]; 16] = [
     &[],                                                 // 15: 1111 — all inside
 ];
 
+/// The cases of [`MS_CASES`], each pair turned so that the blocked corners
+/// (and the saddle centre, which counts as inside) lie on the RIGHT of
+/// `p1 -> p2`. Derived from `MS_CASES` at compile time; never typed by hand.
+/// The waterline weave (`contour_extract::weave_contours`) reads it: with
+/// an M3 spindle, material on the right of the travel is a climb cut.
+pub(crate) const ORIENTED_CASES: [[Option<(u8, u8)>; 2]; 16] = orient_all(&MS_CASES);
+
+/// The midpoint of a local edge, in half-cell units of the unit cell
+/// (`bl` at (0, 0), `tr` at (2, 2)).
+const fn edge_midpoint(edge: u8) -> (i32, i32) {
+    match edge {
+        EDGE_LEFT => (0, 1),
+        EDGE_BOTTOM => (1, 0),
+        EDGE_RIGHT => (2, 1),
+        _ => (1, 2),
+    }
+}
+
+/// The side test of one pair `a -> b` in one case. The test corner is the
+/// corner that the two edges cut off (L-B: `bl`, B-R: `br`, R-T: `tr`,
+/// T-L: `tl`); for an opposite pair (L-R, B-T) it is `bl`. The pair keeps
+/// its order when "the corner is blocked" equals "the corner is right of
+/// `a -> b`", else it turns.
+const fn orient_pair(case: u8, a: u8, b: u8) -> (u8, u8) {
+    // The corner as (bit of the case index, x, y) in half-cell units.
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    let (bit, cx, cy) = match (lo, hi) {
+        (EDGE_BOTTOM, EDGE_RIGHT) => (1, 2, 0),
+        (EDGE_RIGHT, EDGE_TOP) => (2, 2, 2),
+        (EDGE_LEFT, EDGE_TOP) => (3, 0, 2),
+        // L-B cuts off `bl`; the opposite pairs L-R and B-T test `bl` too.
+        _ => (0, 0, 0),
+    };
+    let blocked = (case >> bit) & 1 == 1;
+    let (ax, ay) = edge_midpoint(a);
+    let (bx, by) = edge_midpoint(b);
+    // Negative cross product: the corner is right of a -> b.
+    let right = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0;
+    if blocked == right { (a, b) } else { (b, a) }
+}
+
+/// [`orient_pair`] over every pair of every case of `cases`.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "const fn loops over 16 cases of at most 2 pairs; an out-of-range index fails the build"
+)]
+const fn orient_all(cases: &[&[(u8, u8)]; 16]) -> [[Option<(u8, u8)>; 2]; 16] {
+    let mut out = [[None; 2]; 16];
+    let mut case = 0;
+    while case < 16 {
+        let pairs = cases[case];
+        let mut j = 0;
+        while j < pairs.len() {
+            let (a, b) = pairs[j];
+            out[case][j] = Some(orient_pair(case as u8, a, b));
+            j += 1;
+        }
+        case += 1;
+    }
+    out
+}
+
 /// Return the local edge pairs forming contour segments for a case index
 /// (0..16). Returns an empty slice for case 0/15 (no contour) and is
 /// defensive for any other out-of-range index (case indices are always
@@ -282,6 +344,86 @@ mod tests {
                 1,
                 "case {case} should emit exactly one segment"
             );
+        }
+    }
+
+    /// The corners of the unit cell as (case bit, x, y), in half-cell units.
+    const CORNERS: [(u8, i32, i32); 4] = [(0, 0, 0), (1, 2, 0), (2, 2, 2), (3, 0, 2)];
+
+    /// The midpoint of a local edge, in half-cell units (an oracle written
+    /// apart from the one of the table).
+    fn midpoint(edge: u8) -> (i32, i32) {
+        [(0, 1), (1, 0), (2, 1), (1, 2)][edge as usize]
+    }
+
+    /// The cross product sign of corner `(x, y)` against `a -> b`:
+    /// negative is right, positive is left.
+    fn side(a: u8, b: u8, x: i32, y: i32) -> i32 {
+        let (ax, ay) = midpoint(a);
+        let (bx, by) = midpoint(b);
+        ((bx - ax) * (y - ay) - (by - ay) * (x - ax)).signum()
+    }
+
+    /// WATERLINE_DIRECTION_DESIGN S1. For all 16 cases: in a case with one
+    /// pair, each blocked corner lies strictly right of the pair and each
+    /// free corner strictly left. In a saddle (5, 10) the centre counts as
+    /// inside: the corner that the pair cuts off is free and lies left, the
+    /// other three corners lie right.
+    #[test]
+    fn each_oriented_pair_has_the_material_on_its_right() {
+        for case in 0u8..16 {
+            let pairs: Vec<(u8, u8)> = ORIENTED_CASES[case as usize]
+                .iter()
+                .flatten()
+                .copied()
+                .collect();
+            let saddle = case == 5 || case == 10;
+            for &(a, b) in &pairs {
+                let sides: Vec<i32> = CORNERS.iter().map(|&(_, x, y)| side(a, b, x, y)).collect();
+                if saddle {
+                    let left: Vec<usize> = (0..4).filter(|&k| sides[k] > 0).collect();
+                    let right = (0..4).filter(|&k| sides[k] < 0).count();
+                    assert_eq!(
+                        left.len(),
+                        1,
+                        "case {case} pair ({a}, {b}): left corners {left:?}"
+                    );
+                    assert_eq!(right, 3, "case {case} pair ({a}, {b}): {sides:?}");
+                    let (bit, _, _) = CORNERS[left[0]];
+                    assert_eq!(
+                        (case >> bit) & 1,
+                        0,
+                        "case {case} pair ({a}, {b}): the corner on the left is blocked"
+                    );
+                } else {
+                    for (k, &(bit, _, _)) in CORNERS.iter().enumerate() {
+                        let blocked = (case >> bit) & 1 == 1;
+                        let want = if blocked { -1 } else { 1 };
+                        assert_eq!(
+                            sides[k], want,
+                            "case {case} pair ({a}, {b}): corner bit {bit} (blocked {blocked}) is on the wrong side"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// WATERLINE_DIRECTION_DESIGN S1: the oriented table holds the pairs of
+    /// `MS_CASES`, each as an unordered pair, in the same order.
+    #[test]
+    fn the_oriented_table_has_the_pairs_of_ms_cases() {
+        for case in 0..16 {
+            let want: Vec<(u8, u8)> = MS_CASES[case]
+                .iter()
+                .map(|&(a, b)| (a.min(b), a.max(b)))
+                .collect();
+            let got: Vec<(u8, u8)> = ORIENTED_CASES[case]
+                .iter()
+                .flatten()
+                .map(|&(a, b)| (a.min(b), a.max(b)))
+                .collect();
+            assert_eq!(got, want, "case {case}");
         }
     }
 
