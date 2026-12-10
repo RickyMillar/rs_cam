@@ -212,6 +212,18 @@ work. To finish it:
    byte for byte; only removed-volume keys inside the bound).
 3. Commit by path; the new identity baseline is then a 4-row run.
 
+Added 15:20: the operator said to free disk and start the full gate. The
+lead deleted the test executables of `target/debug/deps` older than one day
+(675 files, 94 GB; 120 GB free after). A detached unit
+`rs-cam-gate-after-t` (`systemctl --user status rs-cam-gate-after-t`) waits
+for the marker `~/.cache/rs_cam_simperf/T_DONE` that the T agent writes at
+its end, then runs `gates.sh t4` and the core full gate on that tree. Logs:
+`~/.cache/rs_cam_simperf/gate_after_t.log`, `t4_gates.txt`,
+`full_gate/gate.log`, `full_gate/summary.txt`. If the agent died with no
+marker, check the tree for an open injection, finish T, then `touch` the
+marker or run the two scripts by hand. The job compare inside `gates.sh`
+prints a difference for T: use the tolerance mode against `band/full8`.
+
 Open, in order:
 
 1. The core full gate has not run. The disk has 32 GB free; the gate writes
