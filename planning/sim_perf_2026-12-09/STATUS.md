@@ -393,3 +393,19 @@ shape; only the V-bit gives `Cone`. `RadialProfileLUT` reads a cone as `sqrt(q)/
 
 `UNREAD_FIELDS_SWEEP.md`: no second owner of the size of `column_deviations`. Largest: the display mesh on the
 CLI path (424 MB on wanaka), then copies in the cut sample (60 MB each).
+
+## The push cutter window stopped at step 3 (2026-12-11)
+
+`GEN_PUSHCUTTER_DESIGN.md`, `GEN_PUSHCUTTER_REPORT.md`. Nothing of this item is in the tree.
+The work is the patch `~/.cache/rs_cam_simperf/pcw/step3_full.patch`.
+
+- Step 0: a VerySteep region uses 2.6 to 4.2 % of the fibers that it pushes; about 96 % of the push work is waste.
+- Step 2 (the sort): moved nothing.
+- Step 3 (the window): the G-code is not byte-equal. A loop that crosses the region edge can run in the
+  opposite direction, and the minimum-segment floor then gives a different point count.
+- Cause: `chain_segments` gives a loop the direction of its first segment in row-major order, from the
+  `MS_CASES` edge-pair order. The direction does not depend on the material side. No later stage sets the
+  cut direction of a waterline ring (report section 10).
+- One loaded run of the wrong-output window: `generate_s` 38.5 against 45.5.
+
+Open for the operator: a direction rule for waterline rings (it moves the goldens of every waterline op).
