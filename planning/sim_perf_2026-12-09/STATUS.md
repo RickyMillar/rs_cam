@@ -305,3 +305,30 @@ The log is `~/.cache/rs_cam_simperf/full_gate/gate.log`.
 
 Next: `RETENTION_DESIGN.md` edit 0 (one log line for each group) and edit 1
 (clear the plan stock cache before the closing simulation), then one wanaka run.
+
+## Wanaka 0.1 mm with the memory log (2026-12-10, HEAD `05d391263`)
+
+Run: `~/.cache/rs_cam_simperf/wanaka_d` (`wanaka_rss.sh`, 24 GB scope, limit 20GiB).
+Exit 0. Wall 7:06 on a quiet machine. Peak RSS 17.23 GB (16.05 GiB); before edit 1 it was 18.3 GB.
+`plan_cache.clear()` freed 0.54 GiB of RSS (6.23 to 5.65 GB).
+
+The owners at each log line, in GiB (`mem.txt` in the run folder):
+
+| Line | Grids | Grid bytes | of which overflow | `column_deviations` | Cut samples | Mesh | RSS |
+|---|---|---|---|---|---|---|---|
+| before first group | 0 | 0 | 0 | 0 | 0 | 0 | 2.03 |
+| after group 0 | 16 | 4.61 | 0.00 | 1.31 | 0.40 | 0.41 | 7.99 |
+| after group 1 | 18 | 5.18 | 0.00 | 2.62 | 0.40 | 0.41 | 9.27 |
+| after group 2 | 18 | 5.18 | 0.00 | 2.62 | 0.40 | 0.41 | 10.20 |
+| after group 3 | 26 | 9.28 | 1.80 | 5.25 | 1.61 | 0.39 | 15.74 |
+| after run | 25 | 8.71 | 1.51 | 5.25 | 1.61 | 0.39 | 15.50 |
+
+Findings:
+
+- `column_deviations` is the owner that the account did not have: 5.25 GiB, one third of the peak.
+  The memory estimate does not book it. The GUI drops it when it adopts a run.
+  A search finds no production reader of the field in the CLI project walk (to verify before an edit).
+- The cut samples hold 1.61 GiB at a fill of 62 %: 0.6 GiB is unused capacity.
+- The overflow pools of group 3 hold 1.5 to 1.8 GiB.
+- The log now explains the RSS (the sum of the owners is near the RSS at each line).
+- The retention rule of `RETENTION_DESIGN.md` (edits 2 to 7) frees 2.0 to 2.6 GiB. `column_deviations` is the larger and simpler gain.
