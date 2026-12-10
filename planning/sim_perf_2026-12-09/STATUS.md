@@ -409,3 +409,18 @@ The work is the patch `~/.cache/rs_cam_simperf/pcw/step3_full.patch`.
 - One loaded run of the wrong-output window: `generate_s` 38.5 against 45.5.
 
 Open for the operator: a direction rule for waterline rings (it moves the goldens of every waterline op).
+
+## The 23 undecided full-gate failures are older (2026-12-11)
+
+Batch: `~/.cache/rs_cam_simperf/base23` (`run.sh`, `summary.txt`, one log for each target). The 15 targets ran
+on the code of `e2089b491` (the commit before the campaign) with the gate features, in a worktree with its own
+target folder (2.6 GB; both are deleted).
+
+- All 15 targets are red at `e2089b491`, with the same 23 test names.
+- 22 of the 23 panic messages are in the 4-row full-gate log, character for character.
+- The other one (`a_geodesic_arc_end_reads_the_stock`) differs only past the 13th digit of two ratios
+  (1.331434945323434 against 1.331434945323422). That is the sum order of item T; the failure is the same.
+- Verdict: the 23 are older. With `FULL_GATE_TRIAGE.md`: the campaign caused 2 full-gate failures, and both
+  are fixed (`f95e69345`). 74 failures remain, all older than the campaign, in 37 targets.
+
+The core full gate is thus not clean, but each failure is explained.
