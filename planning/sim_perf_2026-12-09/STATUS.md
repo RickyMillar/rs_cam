@@ -98,7 +98,8 @@ load was high, so the times are not results.
   13.0 GB in 40 s, then to the peak. So the closing simulation is the
   consumer, and the two earlier 12 GB stops were its start.
 - Inference, not a heap profile: the job has 22 entries, and each entry
-  keeps one checkpoint stock (18.2 M cells). The early entries carve in
+  keeps one prior stock of 18.2 M cells, which its checkpoint shares (the
+  term `E x dexel (prior stock)` of `budget/estimate.rs`). The early entries carve in
   under a second each, so many checkpoint grids appear in the first seconds.
 - The CLI never scrubs, but it keeps every checkpoint stock (default O3).
   Proposal for a ruling: a surface that does not scrub keeps no checkpoint
@@ -107,6 +108,24 @@ load was high, so the times are not results.
   stage 2 rule intends for a job of this size.
 - The `cavalier_contours` panic (`pline.rs:139`) is in this run too; the
   offset cascade catches it and treats the ring as collapsed.
+
+### Timing at HEAD (2026-12-10)
+
+The benchmark job, `rivmap100_tiered_finish` at 0.1 mm. The core and CLI code
+of `b6ae8150d` is the code of HEAD (the scrub change is viz only).
+
+| Run | Time of day | wall | generate_s | simulate_s | carve_s | CPU | peak RSS |
+|---|---|---|---|---|---|---|---|
+| `p2b/run_01`, `run_02` (P2 baseline) | 07:00 | 1:08.7, 1:08.5 | 45.0, 44.7 | 10.78, 10.74 | 5.77, 5.83 | 710 % | 1.21 GB |
+| `r1lite2/run_01`, `run_02` (HEAD core) | 12:56 | 1:08.9, 1:09.0 | 45.0, 45.0 | 10.73, 10.80 | 5.80, 5.84 | 708 % | 1.18 to 1.21 GB |
+| `timing_head/run_01..03` (HEAD, loaded machine) | 14:36 | 1:18.0 to 1:18.5 | 51.1 to 51.8 | 11.7 to 12.0 | 6.5 to 6.9 | 665 % | 1.18 to 1.22 GB |
+
+- The preflight door, the cap removal, W3, T step 1 and R1-lite do not
+  change the time or the peak memory of this CLI job. That is the intent:
+  none of them touches the stamp path, and the CLI stores no snapshot.
+- The loaded runs are slower in every phase by the same share, generation
+  included. Read a run only when its CPU share is near 710 %.
+- Every run: output `IDENTICAL` to `p2b/run_01`.
 
 ## Open decisions and open points
 
