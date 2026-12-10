@@ -332,3 +332,29 @@ Findings:
 - The overflow pools of group 3 hold 1.5 to 1.8 GiB.
 - The log now explains the RSS (the sum of the owners is near the RSS at each line).
 - The retention rule of `RETENTION_DESIGN.md` (edits 2 to 7) frees 2.0 to 2.6 GiB. `column_deviations` is the larger and simpler gain.
+
+## Generation profile of the benchmark (2026-12-10, no code change)
+
+Run: `~/.cache/rs_cam_simperf/gen_prof` (`perf record -F 199`, `rivmap100_tiered_finish`, 0.1 mm, HEAD `05d391263`).
+`generate_s` 44.6, `simulate_s` 10.0, `carve_s` 5.0. The call chains did not resolve, so the
+attribution uses the log times and the symbols of each time window (`perf report --time`).
+
+| Step (log times) | Wall | Top symbols of the window |
+|---|---|---|
+| 3D rough (adaptive3d, flat tool) | 7.0 s | `SpatialIndex::query_rect_into` 20 %, `point_drop_cutter` query 16 %, `Polygon2::contains_point` 14 %, flat `edge_drop` 10 %, `max_conservative_top_z_in_disc` 9 % |
+| Finish tier 0 (R2.0 tapered ball) | 3.2 s | not read |
+| Finish tier 1 (R1.0): decompose and field | 3.8 s | tapered ball drop cutter |
+| Finish tier 1: scallop rings and toolpath | 7.5 s | `edge_drop_by_profile` (tapered ball) 42 to 45 %, `drop_cutter` 15 to 17 %, `facet_drop` 14 to 15 %, `contains_point` 9 % |
+| Finish tier 1: from "Scallop toolpath complete" to the link line | 19.7 s | `push_cutter_triangle_hull` 55 %, tapered ball `width_at_height` 16 %, `Fiber::add_interval` 4 % |
+
+Whole run, self time: swept stamp batch 22 %, `push_cutter_triangle_hull` 17 %, tapered ball `edge_drop_by_profile` 13 %,
+the mesh index 10.6 % (two symbols), tapered ball `width_at_height` 5 %, `drop_cutter` 4.6 %, `facet_drop` 4.5 %.
+
+Findings (candidates for the operator; no edit is made):
+
+1. The push cutter phase of finish tier 1 is 19.7 s, 44 % of the generation. One function holds 55 % of it.
+   It is the waterline part of `unified_finish` for the steep regions (51 very steep islands). The largest candidate.
+2. `width_at_height` of the tapered ball is 16 % of that phase (3 s). The push cutter calls it for each triangle; a table or a value held for each fiber level is a candidate.
+3. The drop cutter of the tapered ball (`edge_drop_by_profile`) is about 60 to 75 % of the scallop steps (about 11 s). It is a profile search for each edge; a closed form or a tighter triangle filter is a candidate.
+4. The rough step spends 36 % in the mesh index and 14 % in `Polygon2::contains_point`. Smaller: 7 s in total.
+5. Each candidate can move toolpath bits (G-OPGOLDEN); a change needs a design first.
