@@ -203,6 +203,13 @@ impl MillingCutter for TaperedBallEndmill {
         (2.0 * self.engagement_radius(axial_doc_mm)).clamp(0.0, self.diameter())
     }
 
+    /// VBIT_TABLE: the tapered ball keeps the sampled table. Its ball part
+    /// is convex in `dist_sq` (the chord reads on the safe side), and the
+    /// chord error of its cone part is under 2e-6 mm (E4 of the design).
+    fn radial_form(&self) -> super::RadialForm {
+        super::RadialForm::Sampled
+    }
+
     fn width_at_height(&self, h: f64) -> f64 {
         // The ball region never passes the tip radius, and the constructor
         // holds the shaft at least the tip, so the clamp acts on the cone

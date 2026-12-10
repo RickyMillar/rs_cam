@@ -397,9 +397,9 @@ fn a_level_pass_keeps_its_pinned_bits_on_every_route() {
 /// (G-SIMSCAN "centre truth"). A round tip leaves at most
 /// `REF_STEP^2 / (8 r)` between two stamps: 1.3e-5 mm at `r = 1`.
 const REF_STEP: f64 = 0.01;
-/// The tolerance against the reference, mm: the reference step, the f32
-/// ray, and the LUT error near a cone tip (G-SIMSCAN F12: 0.0021 mm on a
-/// level V-bit cut).
+/// The tolerance against the reference for a round tip, mm: the reference
+/// step and the f32 ray. A cone row has its own tolerance (see
+/// `every_route_meets_fine_point_stamps_at_the_interior_cells`).
 const REF_TOL: f64 = 0.003;
 
 /// The feed moves of `tp` as (from, to) pairs.
@@ -498,6 +498,14 @@ fn error_to_reference(
 /// (G-SIMSCAN F3), and a near-vertical move (F1: XY 0.02 mm, 2 mm down)
 /// cut every interior cell to the fine point-stamp reference on every
 /// route.
+///
+/// VBIT_TABLE: the table reads the exact cone. Near `p = 0` the exact
+/// surface along the move, `-k u + c |u|`, has a kink with the slopes
+/// `c - k` and `-(c + k)`. A point grid of step `s` that misses the kink
+/// reads up to `s (c^2 - k^2) / (2 c)` above it, so the route lies under the
+/// reference by up to that value (an error of the reference). The V-bit row
+/// gets that value plus `TOL` (the f32 ray and the route): 3.33e-3 + 1e-3 =
+/// 4.33e-3 mm. The old table rounded the kink off, so `REF_TOL` held then.
 #[test]
 fn every_route_meets_fine_point_stamps_at_the_interior_cells() {
     let ball = BallEndmill::new(3.0, 20.0);
@@ -513,34 +521,43 @@ fn every_route_meets_fine_point_stamps_at_the_interior_cells() {
     near_vertical.feed_to(P3::new(8.0, 8.0, -0.5), 300.0);
     near_vertical.feed_to(P3::new(8.02, 8.0, -2.5), 300.0);
     near_vertical.rapid_to(P3::new(8.02, 8.0, SAFE_Z));
-    let cases: [(&str, &dyn MillingCutter, f64, Toolpath); 4] = [
+    // The kink alias of the point reference for the V-bit row: `c` of the
+    // V90 cone and `k` of the slope.
+    let c = 1.0 / 45.0_f64.to_radians().tan();
+    let k = slope.dz.abs();
+    let vbit_tol = REF_STEP * (c * c - k * k) / (2.0 * c) + TOL;
+    let cases: [(&str, &dyn MillingCutter, f64, Toolpath, f64); 4] = [
         (
             "bull D6 r1, one move at slope 0.577",
             &bull,
             3.0,
             slope.path(LEN),
+            REF_TOL,
         ),
         (
             "V-bit 90, one move at slope 0.577",
             &vbit,
             3.0,
             slope.path(LEN),
+            vbit_tol,
         ),
         (
             "ball D3, 0.2 mm moves to the path end",
             &ball,
             1.5,
             slope.path(0.2),
+            REF_TOL,
         ),
         (
             "ball D3, near-vertical 0.02 x 2 mm",
             &ball,
             1.5,
             near_vertical,
+            REF_TOL,
         ),
     ];
     let mut failures = Vec::new();
-    for (what, cutter, r, tp) in &cases {
+    for (what, cutter, r, tp, tol) in &cases {
         let truth = reference(tp, *cutter);
         let moves = feed_moves(tp);
         for route in ROUTES {
@@ -548,9 +565,10 @@ fn every_route_meets_fine_point_stamps_at_the_interior_cells() {
             simulate(&mut stock, tp, *cutter, route);
             let (lo, hi, n, at) = error_to_reference(&stock, &truth, &moves, *r);
             assert!(n > 100, "{what}: {n} interior cells");
-            if hi > REF_TOL || lo < -REF_TOL {
+            if hi > *tol || lo < -*tol {
                 failures.push(format!(
-                    "{what}, {route:?}: {lo:+.5} .. {hi:+.5} mm (max at {:.2}, {:.2})",
+                    "{what}, {route:?}: {lo:+.5} .. {hi:+.5} mm over {tol:.5} mm \
+                     (max at {:.2}, {:.2})",
                     at.0, at.1
                 ));
             }
@@ -558,7 +576,7 @@ fn every_route_meets_fine_point_stamps_at_the_interior_cells() {
     }
     assert!(
         failures.is_empty(),
-        "{} rows leave the point-stamp reference by more than {REF_TOL} mm:\n{}",
+        "{} rows leave the point-stamp reference by more than their tolerance:\n{}",
         failures.len(),
         failures.join("\n")
     );

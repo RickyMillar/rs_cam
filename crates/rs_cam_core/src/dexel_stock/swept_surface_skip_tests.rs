@@ -10,12 +10,12 @@
 
 use super::*;
 use crate::dexel_stock::stamping::{
-    PlaybackPartial, SurfaceSkip, SurfaceSkipFloor, segment_cell_coverage, stamp_segment_on_band,
-    surface_skip_probe,
+    PlaybackPartial, SURFACE_SKIP_SAFETY, SurfaceSkip, SurfaceSkipFloor, segment_cell_coverage,
+    stamp_segment_on_band, surface_skip_probe,
 };
 use crate::geo::{BoundingBox3, P3};
 use crate::stock::material_slot::MaterialSlot;
-use crate::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
+use crate::stock::radial_profile::{DropModel, LUT_SAMPLES, RadialProfileLUT};
 use crate::tool::{
     BallEndmill, BullNoseEndmill, FlatEndmill, MillingCutter, TaperedBallEndmill, VBitEndmill,
 };
@@ -681,10 +681,14 @@ fn the_cells_at_the_bound_change_no_bit_k1() {
     assert!(fired_at > 0 && cases > 0 && own_fired > 0);
 }
 
-/// The margin of each shipped shape, for the report: the largest bin slope
-/// and the margin of a 10 mm and a 300 mm segment. The margin must be
-/// positive. Near one `f32` step at the stock top (about 1e-6 mm at 10 mm)
-/// it loses almost no cells; the check is only a coarse upper limit.
+/// The margin of each shipped shape, for the report: the drop model of the
+/// table and the margin of a 10 mm and a 300 mm segment. The margin must be
+/// positive. VBIT_TABLE: a cone table (`DropModel::Sqrt(c)`) bounds the drop
+/// by `c sqrt(dq)`, so its margin must be at least
+/// `SURFACE_SKIP_SAFETY * c * sqrt(u (64 P² + 4 R²))` (injection I4 sets
+/// that term to zero). The largest margin is 3.58e-4 mm (vbit_60, 300 mm,
+/// VBIT_REPORT.md); the cap 1e-3 mm is the stop rule 5 of the design and
+/// only a coarse upper limit.
 #[test]
 #[expect(
     clippy::print_stderr,
@@ -714,11 +718,23 @@ fn the_margin_of_each_shipped_shape_k1() {
             )
             .expect("floor");
             let margin = floor.margin(tip_lo);
-            eprintln!(
-                "K1 margin: {name} slope_max={:.6e} mm/mm2 len={len} mm margin={margin:.3e} mm",
-                lut.max_bin_slope()
-            );
-            assert!(margin > 0.0 && margin < 1e-5, "{name}: margin {margin}");
+            let drop = lut.drop_model();
+            eprintln!("K1 margin: {name} drop={drop:?} len={len} mm margin={margin:.3e} mm");
+            assert!(margin > 0.0 && margin <= 1e-3, "{name}: margin {margin}");
+            match drop {
+                DropModel::Linear(_) => {}
+                DropModel::Sqrt(c) => {
+                    let u = 0.5 * f64::EPSILON;
+                    let p = len + scan_radius + cs;
+                    let r_sq = lut.radius_sq();
+                    let floor_term =
+                        SURFACE_SKIP_SAFETY * c * (u * (64.0 * p * p + 4.0 * r_sq)).sqrt();
+                    assert!(
+                        margin >= floor_term,
+                        "{name}: the cone margin {margin:e} is under its drop term {floor_term:e}"
+                    );
+                }
+            }
         }
     }
 }

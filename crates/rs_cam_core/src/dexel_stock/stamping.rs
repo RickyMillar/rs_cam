@@ -18,7 +18,7 @@ use crate::stock::dexel::{
     ray_material_length_above, union_cut_height_above, union_cut_height_below,
 };
 use crate::stock::material_slot::{MaterialCut, SlotTally, tally_blend_above, tally_blend_below};
-use crate::stock::radial_profile::RadialProfileLUT;
+use crate::stock::radial_profile::{DropModel, RadialProfileLUT};
 use crate::stock::simulation_cut::{CutKinematics, SimulationCutSample};
 use crate::tool::MillingCutter;
 use crate::trace::semantic_trace::ToolpathSemanticTrace;
@@ -801,7 +801,19 @@ pub(super) enum SurfaceSkip {
 /// margin that is too large only skips fewer cells; a margin that is too
 /// small breaks the bit identity. The bound is in the doc of
 /// [`SurfaceSkipFloor::new`].
-const SURFACE_SKIP_SAFETY: f64 = 8.0;
+pub(super) const SURFACE_SKIP_SAFETY: f64 = 8.0;
+
+/// K1: the rounding bound of [`SurfaceSkipFloor::new`] before the safety
+/// factor: `16 u M + D(u (64 P² + 4 R²))`, with `D` the drop bound of the
+/// table ([`RadialProfileLUT::drop_model`]). The `Linear` arm is the
+/// expression before VBIT_TABLE, so a sampled table keeps its bits.
+#[inline]
+fn skip_total(lut: &RadialProfileLUT, u: f64, m: f64, p: f64, r_sq: f64) -> f64 {
+    match lut.drop_model() {
+        DropModel::Linear(b) => u * (16.0 * m + b * (64.0 * p * p + 4.0 * r_sq)),
+        DropModel::Sqrt(c) => u * 16.0 * m + c * (u * (64.0 * p * p + 4.0 * r_sq)).sqrt(),
+    }
+}
 
 /// K1: the per-segment part of the test "the stamp cannot cut this cell",
 /// so that a kernel can skip the surface search ([`SegmentSurface::at`]).
@@ -840,8 +852,10 @@ impl SurfaceSkipFloor {
     /// segment, so its centre is within `s = R + ext_diag` of it; then
     /// `|p|`, `|x_c|` and `|x - x_c|` are at most `L + s`, and `c` is
     /// slack. `M = |sd| + |seg_dd| + H(R²)` (a bound on every
-    /// height) and `b` the largest bin slope of the table
-    /// ([`RadialProfileLUT::max_bin_slope`]). The two kernels and
+    /// height). `D(dq)` is the drop bound of the table over a change `dq`
+    /// of `dist_sq` ([`RadialProfileLUT::drop_model`]): `b dq` for a
+    /// sampled table (`b` the largest bin slope), `c sqrt(dq)` for a cone
+    /// table (`c = 1 / tan_half_angle`, VBIT_TABLE). The two kernels and
     /// [`SegmentSurface::at`] use the same `pu = cell_u - su`, so the inputs
     /// agree. The error terms:
     ///
@@ -854,17 +868,20 @@ impl SurfaceSkipFloor {
     ///    so `dx²` has about `28 u P²`, the sum `5 u P²`, and `x` can pass the
     ///    end of the segment by the rounding of `len` (`4 u P²`).
     /// 3. So `d_sq >= center_d_sq - 62 u P²`, and the two table reads give
-    ///    `h_low >= h_center - b (62 u P² + 4 u R²) - 6 u M`: the slope over
-    ///    the distance error, the rounding of `dist_sq * inv_step`, and three
-    ///    roundings of the interpolation in each read (also at a bin edge).
+    ///    `h_low >= h_center - D(62 u P² + 4 u R²) - 6 u M`: the drop bound
+    ///    over the distance error and the rounding of `dist_sq * inv_step`,
+    ///    and three roundings of the interpolation in each read (also at a
+    ///    bin edge). A cone read has two roundings (`sqrt`, `/`), so the
+    ///    `6 u M` term also holds for it.
     /// 4. `z = sd + (x * inv_len) * seg_dd`: `x * inv_len` can be about
     ///    `2 u` over 1, so `z >= tip_lo - 5 u M` on a descent; on a climb
     ///    `z >= sd = tip_lo` exactly.
     /// 5. The sums `z + h_low`, `tip_lo - margin` and `+ h_center` round by
     ///    at most `5 u M` together.
     ///
-    /// The total is `u (16 M + b (64 P² + 4 R²))` (the terms rounded up).
-    /// The margin is that total times [`SURFACE_SKIP_SAFETY`].
+    /// The total is `16 u M + D(u (64 P² + 4 R²))` (the terms rounded up,
+    /// [`skip_total`]). The margin is that total times
+    /// [`SURFACE_SKIP_SAFETY`].
     #[expect(
         clippy::too_many_arguments,
         reason = "each parameter is a separate input that the callers supply"
@@ -900,8 +917,7 @@ impl SurfaceSkipFloor {
         let h_max = lut_h_with_edge_fallback(lut, r_sq)?;
         let m = rule.sd.abs() + rule.seg_dd.abs() + h_max;
         let p = rule.len + scan_radius + cell_size;
-        let b = lut.max_bin_slope();
-        let total = u * (16.0 * m + b * (64.0 * p * p + 4.0 * r_sq));
+        let total = skip_total(lut, u, m, p, r_sq);
         let margin = SURFACE_SKIP_SAFETY * total;
         let tip_lo_less_margin = tip_lo - margin;
         // A NaN or an infinity anywhere gives no skip.
@@ -3046,6 +3062,11 @@ mod tests {
     /// Replay the script through `stamp_segment_on_grid` — the whole-grid
     /// kernel, and through its delegation the point kernel too.
     fn replay_on_grid(cutter: &dyn MillingCutter, air_skip: bool) -> u64 {
+        grid_bit_hash(&replay_grid(cutter, air_skip))
+    }
+
+    /// The grid that `replay_on_grid` hashes.
+    fn replay_grid(cutter: &dyn MillingCutter, air_skip: bool) -> DexelGrid {
         let mut grid = cell_driver_grid();
         let lut = RadialProfileLUT::from_cutter(cutter, crate::stock::radial_profile::LUT_SAMPLES);
         let radius = cutter.radius();
@@ -3057,7 +3078,7 @@ mod tests {
         for (s, e) in cell_driver_script() {
             stamp_segment_on_grid(&mut grid, &lut, radius, s, e, true, mip.as_mut());
         }
-        grid_bit_hash(&grid)
+        grid
     }
 
     /// Replay the script through `stamp_segment_on_band` — the playback
@@ -3213,6 +3234,12 @@ mod tests {
     /// the removed volume of a vertical stamp is now the length difference of
     /// the ray (`cut_cell` cuts to a level), not `coverage * above`. Every
     /// grid row kept its bits.
+    ///
+    /// G-VBITCONE (2026-12-11) changed the six `vbit60` rows on purpose: the
+    /// table reads the cone exactly. The four grid rows stay equal, the two
+    /// `with_metrics` rows stay equal, and no `flat6` or `ball6` row moved.
+    /// `the_exact_cone_cuts_no_deeper_than_the_old_table_vbitcone` holds the
+    /// direction and the size of the move.
     #[test]
     fn the_six_cell_loops_write_the_bits_they_wrote_before_the_driver() {
         const PINNED: [(&str, u64); 18] = [
@@ -3228,12 +3255,12 @@ mod tests {
             ("ball6/mip/on_grid", 2877188092313091237),
             ("ball6/mip/on_band", 2877188092313091237),
             ("ball6/mip/with_metrics", 18022645682894865257),
-            ("vbit60/nomip/on_grid", 2591068941031782879),
-            ("vbit60/nomip/on_band", 2591068941031782879),
-            ("vbit60/nomip/with_metrics", 3269415557503514673),
-            ("vbit60/mip/on_grid", 2591068941031782879),
-            ("vbit60/mip/on_band", 2591068941031782879),
-            ("vbit60/mip/with_metrics", 3269415557503514673),
+            ("vbit60/nomip/on_grid", 11577088503861643689),
+            ("vbit60/nomip/on_band", 11577088503861643689),
+            ("vbit60/nomip/with_metrics", 4711893419058981478),
+            ("vbit60/mip/on_grid", 11577088503861643689),
+            ("vbit60/mip/on_band", 11577088503861643689),
+            ("vbit60/mip/with_metrics", 4711893419058981478),
         ];
         let readings = cell_driver_readings();
         assert_eq!(readings.len(), PINNED.len(), "reading count");
@@ -3251,6 +3278,111 @@ mod tests {
              Current readings:\n{}",
             wrong.join("\n")
         );
+    }
+
+    /// A V-bit that hides its cone: the table samples it, as before G-VBITCONE.
+    struct SampledVBit(VBitEndmill);
+
+    impl MillingCutter for SampledVBit {
+        fn diameter(&self) -> f64 {
+            self.0.diameter()
+        }
+        fn length(&self) -> f64 {
+            self.0.length()
+        }
+        fn chip_geometry(
+            &self,
+            axial_doc_mm: f64,
+            arc_engagement_radians: f64,
+            feed_per_tooth_mm: f64,
+            flute_count: u32,
+            mode: crate::tool::EngagementMode,
+        ) -> Result<crate::tool::ChipGeometry, crate::tool::EngagementError> {
+            self.0.chip_geometry(
+                axial_doc_mm,
+                arc_engagement_radians,
+                feed_per_tooth_mm,
+                flute_count,
+                mode,
+            )
+        }
+        fn height_at_radius(&self, r: f64) -> Option<f64> {
+            self.0.height_at_radius(r)
+        }
+        fn radial_form(&self) -> crate::tool::RadialForm {
+            crate::tool::RadialForm::Sampled
+        }
+        fn width_at_height(&self, h: f64) -> f64 {
+            self.0.width_at_height(h)
+        }
+        fn geometry_hint(&self) -> crate::feeds::ToolGeometryHint {
+            self.0.geometry_hint()
+        }
+        fn center_height(&self) -> f64 {
+            self.0.center_height()
+        }
+        fn normal_length(&self) -> f64 {
+            self.0.normal_length()
+        }
+        fn xy_normal_length(&self) -> f64 {
+            self.0.xy_normal_length()
+        }
+        fn edge_drop(&self, cl: &mut crate::tool::CLPoint, p1: &P3, p2: &P3) {
+            self.0.edge_drop(cl, p1, p2);
+        }
+    }
+
+    /// **G-VBITCONE, the direction of the move.** The old table sampled the
+    /// cone `c sqrt(q)` at uniform `q`. The cone is concave in `q`, so each
+    /// chord reads under the cone, by at most `c R / (4 sqrt(LUT_SAMPLES))`
+    /// (bin 0, at `q = q1 / 4`). So the exact cone leaves each segment end
+    /// at or above the old value, and at most that bound above it.
+    ///
+    /// The script is the one of `the_six_cell_loops`, on `vbit60`.
+    #[test]
+    #[expect(
+        clippy::print_stderr,
+        reason = "test: prints the measured shift for the report"
+    )]
+    fn the_exact_cone_cuts_no_deeper_than_the_old_table_vbitcone() {
+        let exact = VBitEndmill::new(6.0, 60.0, 20.0).unwrap();
+        let sampled = SampledVBit(VBitEndmill::new(6.0, 60.0, 20.0).unwrap());
+        let crate::tool::RadialForm::Cone { tan_half_angle } = exact.radial_form() else {
+            unreachable!("a V-bit is a cone")
+        };
+        let bound = exact.radius()
+            / tan_half_angle
+            / (4.0 * (crate::stock::radial_profile::LUT_SAMPLES as f64).sqrt());
+        // f32 storage: a few ULP at the stock top (8 mm).
+        let noise = 8.0 * f64::from(f32::EPSILON) * 8.0;
+        for air_skip in [false, true] {
+            let new = replay_grid(&exact, air_skip);
+            let old = replay_grid(&sampled, air_skip);
+            assert_eq!(new.cell_count(), old.cell_count(), "ray count");
+            let (mut lo, mut hi, mut moved) = (f64::INFINITY, f64::NEG_INFINITY, 0_usize);
+            for (i, (rn, ro)) in new.rays().zip(old.rays()).enumerate() {
+                assert_eq!(rn.len(), ro.len(), "cell {i}: segment count");
+                for (sn, so) in rn.iter().zip(ro.iter()) {
+                    for d in [
+                        f64::from(sn.enter) - f64::from(so.enter),
+                        f64::from(sn.exit) - f64::from(so.exit),
+                    ] {
+                        lo = lo.min(d);
+                        hi = hi.max(d);
+                        if d > noise {
+                            moved += 1;
+                        }
+                    }
+                }
+            }
+            eprintln!(
+                "vbitcone direction air_skip={air_skip}: shift in [{lo:e}, {hi:e}], \
+                 {moved} ends moved, bound {bound:e}, noise {noise:e}"
+            );
+            assert!(lo >= -noise, "the exact cone cuts deeper by {lo:e}");
+            assert!(hi <= bound + noise, "the shift {hi:e} is over {bound:e}");
+            assert!(moved > 0, "no segment end moved: the check is empty");
+        }
     }
 
     fn assert_grids_bit_identical(a: &DexelGrid, b: &DexelGrid, what: &str) {

@@ -216,6 +216,9 @@ impl MillingCutter for DirectlyOverridingCutter {
     fn height_at_radius(&self, r: f64) -> Option<f64> {
         self.inner.height_at_radius(r)
     }
+    fn radial_form(&self) -> rs_cam_core::tool::RadialForm {
+        self.inner.radial_form()
+    }
     fn width_at_height(&self, h: f64) -> f64 {
         self.inner.width_at_height(h)
     }

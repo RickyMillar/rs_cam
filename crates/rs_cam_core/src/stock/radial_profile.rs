@@ -1,6 +1,6 @@
 //! Precomputed radial profile lookup table for milling cutters.
 
-use crate::tool::MillingCutter;
+use crate::tool::{MillingCutter, RadialForm};
 
 /// Standard sample count for [`RadialProfileLUT::from_cutter`].
 ///
@@ -14,7 +14,7 @@ use crate::tool::MillingCutter;
 /// through 80° for that geometry (error scales with the SQUARE of bin
 /// width). Cost: about 64 KB per LUT (4098 heights and, K2, 4096 slope
 /// terms of 8 bytes: (4098 + 4096) * 8 = 65 552 bytes), built once per
-/// simulated toolpath.
+/// simulated toolpath. A cone table (VBIT_TABLE) holds no samples.
 pub const LUT_SAMPLES: usize = 4096;
 
 /// Precomputed radial profile lookup table for a cutter.
@@ -22,12 +22,15 @@ pub const LUT_SAMPLES: usize = 4096;
 /// Indexes by dist_sq to avoid per-cell sqrt() calls. Bilinear interpolation
 /// between samples gives sub-micron accuracy with 256+ samples for uniform
 /// tools; use [`LUT_SAMPLES`] so small-tip tapered tools stay accurate too.
+///
+/// VBIT_TABLE: a cone (`MillingCutter::radial_form` is
+/// [`RadialForm::Cone`]) gets no samples. The table reads
+/// `sqrt(dist_sq) / tan_half_angle` exactly. A sampled table of the cone
+/// `h(q) = c sqrt(q)` is concave in `q`, so each chord reads UNDER the cone
+/// (up to `c R / 256` in bin 0).
 pub struct RadialProfileLUT {
-    /// Height values indexed by dist_sq. Entry N corresponds to dist_sq = N / inv_step.
-    heights: Vec<f64>,
     radius_sq: f64,
-    inv_step: f64, // num_samples / radius_sq
-    /// Every sampled height inside the cutter radius is finite, `>= 0`, and
+    /// Every height inside the cutter radius is finite, `>= 0`, and
     /// non-decreasing. See [`RadialProfileLUT::profile_is_nonneg_total`].
     nonneg_total: bool,
     /// G-SIMCORE (P22-0a): the squared radius of the centre core that removes
@@ -35,6 +38,25 @@ pub struct RadialProfileLUT {
     /// that does not cut at its centre. `None`: the whole disc
     /// cuts. See [`RadialProfileLUT::blade_ring_core_sq`].
     core_radius_sq: Option<f64>,
+    /// The form of the profile. Only the shape decides it
+    /// (`MillingCutter::radial_form`).
+    form: Form,
+}
+
+/// The form of a table (VBIT_TABLE). A cone table has no bins, so the
+/// compiler refuses a bin read on it.
+enum Form {
+    /// The sampled table of `height_at_radius`.
+    Sampled(Sampled),
+    /// `h(q) = sqrt(q) / tan_half_angle` exactly.
+    Cone { tan_half_angle: f64 },
+}
+
+/// The bins of a sampled table.
+struct Sampled {
+    /// Height values indexed by dist_sq. Entry N corresponds to dist_sq = N / inv_step.
+    heights: Vec<f64>,
+    inv_step: f64, // num_samples / radius_sq
     /// K0: every bin slope `(h[i + 1] - h[i]) * inv_step` is exactly zero
     /// for `i` in `0..num_samples` (a flat end mill). The sentinel is not
     /// part of it. See [`RadialProfileLUT::lowest_surface_dist_sq`].
@@ -46,8 +68,19 @@ pub struct RadialProfileLUT {
     slope_terms: Vec<f64>,
     /// K1: the largest bin slope `(h[i + 1] - h[i]) * inv_step` for `i` in
     /// `0..num_samples`, in mm of height per mm² of `dist_sq`. See
-    /// [`RadialProfileLUT::max_bin_slope`].
+    /// [`RadialProfileLUT::drop_model`].
     max_bin_slope: f64,
+}
+
+/// K1: how [`RadialProfileLUT::height_at_dist_sq`] can drop over a change
+/// `dq >= 0` of `dist_sq` (apart from rounding).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DropModel {
+    /// Drop <= slope * dq (mm per mm² of `dist_sq`): the largest bin slope
+    /// of a sampled table. NaN when a sample is not finite.
+    Linear(f64),
+    /// Drop <= c * sqrt(dq), with c = 1 / tan_half_angle (a cone table).
+    Sqrt(f64),
 }
 
 impl RadialProfileLUT {
@@ -55,6 +88,26 @@ impl RadialProfileLUT {
     pub fn from_cutter(cutter: &dyn MillingCutter, num_samples: usize) -> Self {
         let r = cutter.radius();
         let r_sq = r * r;
+        let tan_half_angle = match cutter.radial_form() {
+            RadialForm::Sampled => return Self::sampled(cutter, num_samples, r_sq),
+            RadialForm::Cone { tan_half_angle } => tan_half_angle,
+        };
+        // VBIT_TABLE: `sqrt` and division by `t > 0` are monotone in f64
+        // and give a value `>= 0`, so a finite positive `t` and a finite
+        // reach make the cone total, non-negative and non-decreasing at
+        // every query.
+        let nonneg_total = tan_half_angle.is_finite() && tan_half_angle > 0.0 && r_sq.is_finite();
+        Self {
+            radius_sq: r_sq,
+            nonneg_total,
+            core_radius_sq: None,
+            form: Form::Cone { tan_half_angle },
+        }
+    }
+
+    /// The sampled table of `cutter` (every shape but the cone). The code
+    /// and its order are those of the table before VBIT_TABLE.
+    fn sampled(cutter: &dyn MillingCutter, num_samples: usize, r_sq: f64) -> Self {
         let inv_step = num_samples as f64 / r_sq;
         // num_samples + 2 to have room for interpolation at the boundary
         let mut heights = Vec::with_capacity(num_samples + 2);
@@ -114,26 +167,35 @@ impl RadialProfileLUT {
         // Extra sentinel for interpolation past the last sample
         heights.push(f64::INFINITY);
         Self {
-            heights,
             radius_sq: r_sq,
-            inv_step,
             nonneg_total,
             core_radius_sq: None,
-            all_bins_flat,
-            slope_terms,
-            max_bin_slope,
+            form: Form::Sampled(Sampled {
+                heights,
+                inv_step,
+                all_bins_flat,
+                slope_terms,
+                max_bin_slope,
+            }),
         }
     }
 
-    /// K1: the largest slope of the table between two samples, mm of height
-    /// per mm² of `dist_sq`. `height_at_dist_sq` interpolates linearly in
-    /// `dist_sq`, so the table changes by at most this value times a change
-    /// of `dist_sq` (apart from rounding). A ball of radius `R` gives about
-    /// `sqrt(num_samples) / R` in its last bin. NaN when a sample is not
-    /// finite.
+    /// K1: how the table can drop over a change of `dist_sq`.
+    ///
+    /// - A sampled table interpolates linearly in `dist_sq`, so it changes
+    ///   by at most its largest bin slope times the change
+    ///   ([`DropModel::Linear`]). A ball of radius `R` gives about
+    ///   `sqrt(num_samples) / R` in its last bin. NaN when a sample is not
+    ///   finite; the K1 skip then never fires.
+    /// - A cone table reads `c sqrt(q)` with `c = 1 / tan_half_angle`, and
+    ///   `c sqrt(q) - c sqrt(q - d) <= c sqrt(d)` for `0 <= d <= q`
+    ///   ([`DropModel::Sqrt`]).
     #[inline]
-    pub fn max_bin_slope(&self) -> f64 {
-        self.max_bin_slope
+    pub fn drop_model(&self) -> DropModel {
+        match &self.form {
+            Form::Sampled(s) => DropModel::Linear(s.max_bin_slope),
+            Form::Cone { tan_half_angle } => DropModel::Sqrt(1.0 / tan_half_angle),
+        }
     }
 
     /// This table with the blade ring of a tool that does not cut at its
@@ -149,7 +211,7 @@ impl RadialProfileLUT {
     /// guards stay exact.
     ///
     /// P22-0c-2: only the body builds it (`tool::body::cut_table`); the
-    /// core radius is the body's.
+    /// core radius is the body's. The ring is the same for each form.
     #[must_use]
     pub(crate) fn with_blade_ring(mut self, core_r: f64) -> Self {
         if core_r.is_finite() && core_r > 0.0 {
@@ -192,32 +254,40 @@ impl RadialProfileLUT {
     /// Every cutter shape in [`crate::tool`] satisfies all three
     /// (`radial_profile_nonneg_total_holds_for_every_shipped_shape`); the flag
     /// exists so that one which does not simply turns the optimisation off
-    /// instead of turning it wrong.
+    /// instead of turning it wrong. A cone table holds the three for a
+    /// finite `tan_half_angle > 0` (see [`Self::from_cutter`]).
     #[inline]
     pub fn profile_is_nonneg_total(&self) -> bool {
         self.nonneg_total
     }
 
-    /// Look up the cutter height at a given dist_sq (no sqrt needed).
-    /// Returns None if outside the cutter radius.
+    /// Look up the cutter height at a given dist_sq (no sqrt needed for a
+    /// sampled table). Returns None if outside the cutter radius.
     #[inline]
     pub fn height_at_dist_sq(&self, dist_sq: f64) -> Option<f64> {
         if dist_sq > self.radius_sq {
             return None;
         }
-        let idx_f = dist_sq * self.inv_step;
+        let s = match &self.form {
+            Form::Sampled(s) => s,
+            // VBIT_TABLE: for `dist_sq <= radius_sq` the root is at most
+            // `R`, so this value has the bits of the shape's
+            // `height_at_radius(dist_sq.sqrt())`.
+            Form::Cone { tan_half_angle } => return Some(dist_sq.sqrt() / tan_half_angle),
+        };
+        let idx_f = dist_sq * s.inv_step;
         let idx = idx_f as usize;
         let frac = idx_f - idx as f64;
         #[expect(
             clippy::indexing_slicing,
             reason = "dist_sq <= radius_sq guarantees idx+1 is within heights.len()"
         )]
-        let h0 = self.heights[idx];
+        let h0 = s.heights[idx];
         #[expect(
             clippy::indexing_slicing,
             reason = "dist_sq <= radius_sq guarantees idx+1 is within heights.len()"
         )]
-        let h1 = self.heights[idx + 1];
+        let h1 = s.heights[idx + 1];
         if h0 == f64::INFINITY {
             return None;
         }
@@ -244,29 +314,57 @@ impl RadialProfileLUT {
     /// line in the plane, and the tip moves `k` along the ray axis per mm of
     /// planar travel (`k_sq = k^2`). With `u` the planar distance from the
     /// foot of the perpendicular, the surface over the cell is
-    /// `k u + H(p_sq + u^2)` (`H` is this table, linear in `q` between two
-    /// samples). For a profile `h(d)` that is convex and non-decreasing the
-    /// surface is convex in `u`, so its lowest point is the first `q` where
+    /// `k u + H(p_sq + u^2)` (`H` is this table).
+    ///
+    /// A sampled table is linear in `q` between two samples. For a profile
+    /// `h(d)` that is convex and non-decreasing the surface is convex in
+    /// `u`, so its lowest point is the first `q` where
     /// `4 H'(q)^2 (q - p_sq) >= k_sq` (the slope of `H(p_sq + u^2)` meets
     /// `|k|`). Inside one bin `H'` is constant, so the stationary point
     /// there is exact for the table: `u^2 = k_sq / (4 H'^2)`.
+    ///
+    /// A cone table (VBIT_TABLE) reads `F(u) = -|k| u + c sqrt(p_sq + u^2)`
+    /// with `c = 1 / t`, which is convex in `u`. Its stationary point is
+    /// `q* = p_sq / (1 - k_sq t^2)` when `k_sq t^2 < 1`.
     ///
     /// The search covers `q` in `[q_lo, radius_sq]` (`q_lo >= p_sq`; a
     /// blade ring starts at its core). No bin meets the condition (a flat
     /// end mill; a cone steeper than its flank): the lowest point is at the
     /// edge of reach, `radius_sq`. The result is always a point the cutter
-    /// reaches, so a caller that evaluates the surface there never reads a
-    /// surface under the true one. `None`: the table is not total (the
-    /// stamp kernels then keep the projection rule) or `q_lo` is out of
-    /// reach.
+    /// reaches. A chord table of a concave `h(q)` reads UNDER the true
+    /// surface; the cone form ends that error, and the sampled shapes are
+    /// convex in `q` except the cone part of a tapered ball, which errs by
+    /// less than 2e-6 mm. `None`: the table is not total (the stamp kernels
+    /// then keep the projection rule) or `q_lo` is out of reach.
     pub fn lowest_surface_dist_sq(&self, p_sq: f64, k_sq: f64, q_lo: f64) -> Option<f64> {
         // Written so that a NaN argument also returns `None`.
         let in_reach = q_lo <= self.radius_sq && q_lo >= p_sq;
         if !self.nonneg_total || !in_reach {
             return None;
         }
+        let s = match &self.form {
+            Form::Sampled(s) => s,
+            Form::Cone { tan_half_angle } => {
+                let t = *tan_half_angle;
+                // The order gives the special values: a NaN `k_sq` gives NaN
+                // `a` and `radius_sq`; `+inf` gives `radius_sq`; a level or
+                // negative `k_sq` gives `q_lo` (no lead). A move steeper
+                // than the flank (`a >= 1`) is lowest at the edge of reach.
+                let a = k_sq * (t * t);
+                let q = if a < 1.0 {
+                    if k_sq > 0.0 {
+                        (p_sq / (1.0 - a)).clamp(q_lo, self.radius_sq)
+                    } else {
+                        q_lo
+                    }
+                } else {
+                    self.radius_sq
+                };
+                return Some(q);
+            }
+        };
         // `heights` holds the samples 0..=n and one sentinel.
-        let n = self.heights.len().checked_sub(2)?;
+        let n = s.heights.len().checked_sub(2)?;
         if n == 0 {
             return None;
         }
@@ -275,14 +373,14 @@ impl RadialProfileLUT {
         // the condition is then false in every bin, so the search ends at
         // `lo == n` and returns `radius_sq`. A NaN, zero or negative `k_sq`
         // takes the search.
-        if self.all_bins_flat && k_sq > 0.0 {
+        if s.all_bins_flat && k_sq > 0.0 {
             return Some(self.radius_sq);
         }
-        let step = 1.0 / self.inv_step;
+        let step = 1.0 / s.inv_step;
         // The slope of `H` in bin `i` (between samples `i` and `i + 1`).
         let slope = |i: usize| -> f64 {
-            match (self.heights.get(i), self.heights.get(i + 1)) {
-                (Some(h0), Some(h1)) => (h1 - h0) * self.inv_step,
+            match (s.heights.get(i), s.heights.get(i + 1)) {
+                (Some(h0), Some(h1)) => (h1 - h0) * s.inv_step,
                 _ => 0.0,
             }
         };
@@ -290,12 +388,12 @@ impl RadialProfileLUT {
         // `b = slope(i)`. A missing entry reads `0.0`, the term of the
         // slope `0.0` that `slope` gives for a missing sample.
         let holds = |i: usize| -> bool {
-            let c = self.slope_terms.get(i).copied().unwrap_or(0.0);
+            let c = s.slope_terms.get(i).copied().unwrap_or(0.0);
             let q1 = (i + 1) as f64 * step;
             c * (q1 - p_sq) >= k_sq
         };
         // The first bin in `first..n` where the condition holds.
-        let first = ((q_lo * self.inv_step) as usize).min(n - 1);
+        let first = ((q_lo * s.inv_step) as usize).min(n - 1);
         let (mut lo, mut hi) = (first, n);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -333,6 +431,15 @@ mod tests {
     use super::*;
     use crate::tool::TaperedBallEndmill;
     use crate::tool::{BallEndmill, BullNoseEndmill, FlatEndmill, MillingCutter, VBitEndmill};
+
+    /// The bins of a sampled table. The K0 and K2 sentries read only
+    /// sampled tables; a cone table here is a defect of the test.
+    fn bins(lut: &RadialProfileLUT) -> &Sampled {
+        let Form::Sampled(s) = &lut.form else {
+            unreachable!("a K0 or K2 table must be a sampled table")
+        };
+        s
+    }
 
     /// The S2 air-skip is gated on [`RadialProfileLUT::profile_is_nonneg_total`],
     /// and a gate that silently reads `false` everywhere would disable the
@@ -396,6 +503,13 @@ mod tests {
                 assert!(h >= prev, "{name}: h decreased at d_sq={d_sq}");
                 prev = h;
             }
+            // VBIT_TABLE (I5): past the edge the table answers `None` for
+            // each form.
+            let past = lut.radius_sq() * (1.0 + 1e-12);
+            assert!(
+                lut.height_at_dist_sq(past).is_none(),
+                "{name}: the table answers past the cutter radius"
+            );
         }
     }
 
@@ -412,14 +526,15 @@ mod tests {
         if !lut.nonneg_total || !in_reach {
             return None;
         }
-        let n = lut.heights.len().checked_sub(2)?;
+        let s = bins(lut);
+        let n = s.heights.len().checked_sub(2)?;
         if n == 0 {
             return None;
         }
-        let step = 1.0 / lut.inv_step;
+        let step = 1.0 / s.inv_step;
         let slope = |i: usize| -> f64 {
-            match (lut.heights.get(i), lut.heights.get(i + 1)) {
-                (Some(h0), Some(h1)) => (h1 - h0) * lut.inv_step,
+            match (s.heights.get(i), s.heights.get(i + 1)) {
+                (Some(h0), Some(h1)) => (h1 - h0) * s.inv_step,
                 _ => 0.0,
             }
         };
@@ -428,7 +543,7 @@ mod tests {
             let q1 = (i + 1) as f64 * step;
             4.0 * b * b * (q1 - p_sq) >= k_sq
         };
-        let first = ((q_lo * lut.inv_step) as usize).min(n - 1);
+        let first = ((q_lo * s.inv_step) as usize).min(n - 1);
         let (mut lo, mut hi) = (first, n);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -459,7 +574,7 @@ mod tests {
     /// fractions of the reach, and bin edges with one ulp each side.
     fn k0_values(lut: &RadialProfileLUT) -> Vec<f64> {
         let r_sq = lut.radius_sq;
-        let step = 1.0 / lut.inv_step;
+        let step = 1.0 / bins(lut).inv_step;
         let mut v = vec![
             0.0,
             -0.0,
@@ -520,6 +635,8 @@ mod tests {
     /// K0 sentry: the flat fast path of `lowest_surface_dist_sq` returns
     /// the bits of the binary search of today for every shipped tool shape
     /// and for a grid of edge inputs. Only the flat tables set the flag.
+    /// VBIT_TABLE: a V-bit table has no bins; the cone rows are in
+    /// `the_cone_table_is_the_cone_vbitcone`.
     #[test]
     fn the_fast_path_returns_the_bits_of_the_search_k0() {
         let shapes: Vec<(&str, Box<dyn MillingCutter>, bool)> = vec![
@@ -532,11 +649,6 @@ mod tests {
             (
                 "bullnose_6r1",
                 Box::new(BullNoseEndmill::new(6.0, 1.0, 25.0).unwrap()),
-                false,
-            ),
-            (
-                "vbit_60",
-                Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
                 false,
             ),
             (
@@ -572,9 +684,10 @@ mod tests {
         let mut fast_hits = 0_usize;
         for (name, lut, flat) in &tables {
             assert_eq!(
-                lut.all_bins_flat, *flat,
+                bins(lut).all_bins_flat,
+                *flat,
                 "{name}: the K0 flag is {} but must be {flat}",
-                lut.all_bins_flat
+                bins(lut).all_bins_flat
             );
             let values = k0_values(lut);
             for &p_sq in &values {
@@ -615,14 +728,15 @@ mod tests {
         if !lut.nonneg_total || !in_reach {
             return None;
         }
-        let n = lut.heights.len().checked_sub(2)?;
+        let s = bins(lut);
+        let n = s.heights.len().checked_sub(2)?;
         if n == 0 {
             return None;
         }
-        let step = 1.0 / lut.inv_step;
+        let step = 1.0 / s.inv_step;
         let slope = |i: usize| -> f64 {
-            match (lut.heights.get(i), lut.heights.get(i + 1)) {
-                (Some(h0), Some(h1)) => (h1 - h0) * lut.inv_step,
+            match (s.heights.get(i), s.heights.get(i + 1)) {
+                (Some(h0), Some(h1)) => (h1 - h0) * s.inv_step,
                 _ => 0.0,
             }
         };
@@ -631,7 +745,7 @@ mod tests {
             let q1 = (i + 1) as f64 * step;
             4.0 * b * b * (q1 - p_sq) >= k_sq
         };
-        let first = ((q_lo * lut.inv_step) as usize).min(n - 1);
+        let first = ((q_lo * s.inv_step) as usize).min(n - 1);
         let (mut lo, mut hi) = (first, n);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -670,7 +784,8 @@ mod tests {
     /// with `k_sq` log-uniform in `1e-12..1e6`. One `q_lo` in eight is
     /// `p_sq`; the others are uniform in `[p_sq, radius_sq]`. Each table
     /// also gets `3 * BOUNDARY` triples on the edge of the condition of one
-    /// bin.
+    /// bin. VBIT_TABLE: a V-bit table has no bins; the cone rows are in
+    /// `the_cone_table_is_the_cone_vbitcone`.
     #[test]
     fn the_slope_table_returns_the_bits_of_the_search_k2() {
         const TRIPLES: usize = 200_000;
@@ -687,14 +802,6 @@ mod tests {
             (
                 "bullnose_12r3",
                 Box::new(BullNoseEndmill::new(12.0, 3.0, 40.0).unwrap()),
-            ),
-            (
-                "vbit_60",
-                Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
-            ),
-            (
-                "vbit_90",
-                Box::new(VBitEndmill::new(25.4, 90.0, 20.0).unwrap()),
             ),
             (
                 "tapered_ball_1_7deg",
@@ -730,17 +837,18 @@ mod tests {
         let mut inner = 0_usize;
         let mut boundary = 0_usize;
         for (name, lut) in &tables {
+            let s = bins(lut);
             assert!(
-                !lut.all_bins_flat,
+                !s.all_bins_flat,
                 "{name}: a non-flat table sets the K0 flag"
             );
             let r_sq = lut.radius_sq;
-            let n = lut.heights.len() - 2;
+            let n = s.heights.len() - 2;
             // The two orders `(4.0 * b) * b` and `4.0 * (b * b)` give the
             // same bits for every bin of this table (see `K2_REPORT.md`).
-            for w in lut.heights.get(..=n).unwrap().windows(2) {
+            for w in s.heights.get(..=n).unwrap().windows(2) {
                 let [h0, h1] = w else { unreachable!() };
-                let b = (h1 - h0) * lut.inv_step;
+                let b = (h1 - h0) * s.inv_step;
                 assert_eq!(
                     (4.0 * b * b).to_bits(),
                     (4.0 * (b * b)).to_bits(),
@@ -774,7 +882,9 @@ mod tests {
                 }
             }
             // Each table must exercise the search, not only the exit at
-            // `radius_sq`. At this seed the lowest share is 50.4 % (vbit_90).
+            // `radius_sq`. VBIT_TABLE: without the V-bit rows the lowest
+            // share is 80.2 % (tapered_ball_1_7deg, read 2026-12-11; it was
+            // 50.4 %, vbit_90, with the V-bit rows).
             assert!(
                 table_inner * 5 >= TRIPLES * 2,
                 "{name}: only {table_inner} of {TRIPLES} searches end in an inner bin"
@@ -787,7 +897,7 @@ mod tests {
             // ulp each side. A slope term one ulp away from the reference
             // moves the bin that the search finds, so these triples see the
             // bits of each term. Random `k_sq` almost never does.
-            let step = 1.0 / lut.inv_step;
+            let step = 1.0 / s.inv_step;
             for t in 0..BOUNDARY {
                 let p_sq = edge_rng.unit() * r_sq;
                 let q_lo = if t % 2 == 0 {
@@ -795,11 +905,10 @@ mod tests {
                 } else {
                     (p_sq + edge_rng.unit() * (r_sq - p_sq)).min(r_sq)
                 };
-                let first = ((q_lo * lut.inv_step) as usize).min(n - 1);
+                let first = ((q_lo * s.inv_step) as usize).min(n - 1);
                 let i =
                     first + ((edge_rng.unit() * (n - first) as f64) as usize).min(n - 1 - first);
-                let b =
-                    (lut.heights.get(i + 1).unwrap() - lut.heights.get(i).unwrap()) * lut.inv_step;
+                let b = (s.heights.get(i + 1).unwrap() - s.heights.get(i).unwrap()) * s.inv_step;
                 let q1 = (i + 1) as f64 * step;
                 let edge = 4.0 * b * b * (q1 - p_sq);
                 for k_sq in [edge, edge.next_up(), edge.next_down()] {
@@ -815,12 +924,230 @@ mod tests {
                 }
             }
         }
-        assert!(total >= 2_000_000, "only {total} input triples");
-        assert!(boundary >= 1_500_000, "only {boundary} boundary triples");
-        // At this seed the share is 84.3 %.
+        // VBIT_TABLE: 9 tables (8 shapes and `ball_6_ring1`) give
+        // 9 * TRIPLES = 1 800 000 triples and 9 * 3 * BOUNDARY = 1 350 000
+        // boundary triples.
+        assert!(total >= 1_800_000, "only {total} input triples");
+        assert!(boundary >= 1_350_000, "only {boundary} boundary triples");
+        // 90.8 % without the V-bit rows (read 2026-12-11); 84.3 % with them.
         assert!(
             inner * 4 >= total * 3,
             "only {inner} of {total} searches end in an inner bin"
+        );
+    }
+
+    /// VBIT_TABLE sentry `g_vbitcone`, parts a and b
+    /// (`planning/sim_perf_2026-12-09/VBIT_TABLE_DESIGN.md` 4.1).
+    ///
+    /// a. For each V-bit, the point that `lowest_surface_dist_sq` returns
+    ///    is the lowest point of the swept surface
+    ///    `F(u) = -|k| u + H(p_sq + u^2)` over the reach: it is not above
+    ///    the lowest of `GRID` evenly spaced points, and not above its two
+    ///    near points (`F` is convex). The special values of the cone arm
+    ///    hold exactly.
+    /// b. Only the shape states the form: `radial_form()` is `Cone`
+    ///    exactly when `geometry_hint()` is `VBit`, for each shape of the
+    ///    nonneg list and for the shipped wrapper `build_cutter`. A cone
+    ///    table has the bits of `height_at_radius(q.sqrt())`.
+    ///
+    /// Injections (VBIT_REPORT.md): I1 (`VBitEndmill::radial_form` returns
+    /// `Sampled`) and I6 (`ToolDefinition::radial_form` returns `Sampled`)
+    /// make b red. I2 (`k_sq * t`) and I3 (the cone arm returns `q_lo`)
+    /// make a red.
+    #[test]
+    fn the_cone_table_is_the_cone_vbitcone() {
+        use crate::compute::cutter::build_cutter;
+        use crate::compute::tool_config::{ToolConfig, ToolId, ToolType};
+        use crate::feeds::ToolGeometryHint;
+        use crate::tool::RadialForm;
+
+        const TRIPLES: usize = 20_000;
+        const GRID: usize = 512;
+        // The V20 Ø5.5 is the rivmap100 tool (tools id 11).
+        let mut cfg = ToolConfig::test_default(ToolId::from_raw(0), ToolType::VBit);
+        cfg.diameter = 5.5;
+        cfg.included_angle = 20.0;
+        let wrapper = build_cutter(&cfg).unwrap();
+
+        // b. The owner.
+        let shapes: Vec<(&str, Box<dyn MillingCutter>)> = vec![
+            ("flat_6", Box::new(FlatEndmill::new(6.0, 25.0))),
+            ("flat_0p5", Box::new(FlatEndmill::new(0.5, 6.0))),
+            ("ball_6", Box::new(BallEndmill::new(6.0, 25.0))),
+            ("ball_1", Box::new(BallEndmill::new(1.0, 8.0))),
+            (
+                "bullnose_6r1",
+                Box::new(BullNoseEndmill::new(6.0, 1.0, 25.0).unwrap()),
+            ),
+            (
+                "bullnose_12r3",
+                Box::new(BullNoseEndmill::new(12.0, 3.0, 40.0).unwrap()),
+            ),
+            (
+                "vbit_20",
+                Box::new(VBitEndmill::new(5.5, 20.0, 20.0).unwrap()),
+            ),
+            (
+                "vbit_60",
+                Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
+            ),
+            (
+                "vbit_90",
+                Box::new(VBitEndmill::new(25.4, 90.0, 20.0).unwrap()),
+            ),
+            (
+                "tapered_ball_1_7deg",
+                Box::new(TaperedBallEndmill::new(1.0, 7.0, 6.0, 25.0).unwrap()),
+            ),
+            (
+                "tapered_ball_0p5_3deg",
+                Box::new(TaperedBallEndmill::new(0.5, 3.0, 6.0, 30.0).unwrap()),
+            ),
+        ];
+        let mut owners: Vec<(&str, &dyn MillingCutter)> = shapes
+            .iter()
+            .map(|(name, cutter)| (*name, cutter.as_ref()))
+            .collect();
+        let wrapper_dyn: &dyn MillingCutter = &wrapper;
+        owners.push(("build_cutter_vbit_20", wrapper_dyn));
+        let mut cone_rows = 0_usize;
+        for (name, cutter) in &owners {
+            let is_cone = match cutter.radial_form() {
+                RadialForm::Sampled => false,
+                RadialForm::Cone { .. } => true,
+            };
+            let is_vbit = match cutter.geometry_hint() {
+                ToolGeometryHint::VBit { .. } => true,
+                ToolGeometryHint::Flat
+                | ToolGeometryHint::Ball
+                | ToolGeometryHint::Bull { .. }
+                | ToolGeometryHint::TaperedBall { .. } => false,
+            };
+            assert_eq!(
+                is_cone, is_vbit,
+                "{name}: the form is Cone {is_cone} but the hint is VBit {is_vbit}"
+            );
+            if !is_cone {
+                continue;
+            }
+            cone_rows += 1;
+            let lut = RadialProfileLUT::from_cutter(*cutter, LUT_SAMPLES);
+            for i in 0..=4096 {
+                let q = lut.radius_sq() * i as f64 / 4096.0;
+                let got = lut.height_at_dist_sq(q).map(f64::to_bits);
+                let want = cutter.height_at_radius(q.sqrt()).map(f64::to_bits);
+                assert_eq!(got, want, "{name}: the cone table differs at q={q:e}");
+            }
+        }
+        assert_eq!(cone_rows, 4, "the owner rows hold 4 V-bits");
+
+        // a. The closed form.
+        let cones: Vec<(&str, &dyn MillingCutter)> = owners
+            .iter()
+            .copied()
+            .filter(|(name, _)| name.contains("vbit"))
+            .collect();
+        let max_angle = 89.9_f64.to_radians();
+        let (log_lo, log_hi) = (-12.0_f64, 6.0_f64);
+        let mut rng = XorShift64(0x9E37_79B9_7F4A_7C15);
+        let mut inner = 0_usize;
+        for (name, cutter) in &cones {
+            let lut = RadialProfileLUT::from_cutter(*cutter, LUT_SAMPLES);
+            let RadialForm::Cone { tan_half_angle: t } = cutter.radial_form() else {
+                unreachable!("{name}: a V-bit row must be a cone")
+            };
+            let r_sq = lut.radius_sq();
+            // The special values of the cone arm.
+            let half = 0.5 * r_sq;
+            let steep = 2.0 / (t * t);
+            for (k_sq, want) in [
+                (f64::NAN, r_sq),
+                (f64::INFINITY, r_sq),
+                (steep, r_sq),
+                (0.0, half),
+                (-0.0, half),
+                (-1.0, half),
+                (f64::NEG_INFINITY, half),
+            ] {
+                let got = lut.lowest_surface_dist_sq(0.25 * r_sq, k_sq, half);
+                assert_eq!(
+                    got.map(f64::to_bits),
+                    Some(want.to_bits()),
+                    "{name}: k_sq={k_sq:e}: got {got:?}, want {want:e}"
+                );
+            }
+            for (p_sq, q_lo) in [
+                (f64::NAN, half),
+                (0.25 * r_sq, f64::NAN),
+                (half, 0.25 * r_sq),
+                (0.25 * r_sq, r_sq.next_up()),
+            ] {
+                let got = lut.lowest_surface_dist_sq(p_sq, 1.0, q_lo);
+                assert!(
+                    got.is_none(),
+                    "{name}: p_sq={p_sq:e} q_lo={q_lo:e} is out of reach, got {got:?}"
+                );
+            }
+            // The surface over the cell at the distance `u` along the move.
+            let surface = |p_sq: f64, k: f64, u: f64| -> f64 {
+                let h = lut.height_at_dist_sq((p_sq + u * u).min(r_sq)).unwrap();
+                -k * u + h
+            };
+            for t_i in 0..TRIPLES {
+                let p_sq = rng.unit() * r_sq;
+                let q_lo = if t_i % 8 == 0 {
+                    p_sq
+                } else {
+                    (p_sq + rng.unit() * (r_sq - p_sq)).min(r_sq)
+                };
+                let k_sq = if t_i % 2 == 0 {
+                    let k = (rng.unit() * max_angle).tan();
+                    k * k
+                } else {
+                    10.0_f64.powf(log_lo + rng.unit() * (log_hi - log_lo))
+                };
+                let k = k_sq.sqrt();
+                let q = lut.lowest_surface_dist_sq(p_sq, k_sq, q_lo).unwrap();
+                assert!(
+                    (q_lo..=r_sq).contains(&q),
+                    "{name}: q={q:e} is out of [{q_lo:e}, {r_sq:e}]"
+                );
+                if q > q_lo && q < r_sq {
+                    inner += 1;
+                }
+                let u_lo = (q_lo - p_sq).max(0.0).sqrt();
+                let u_hi = (r_sq - p_sq).max(0.0).sqrt();
+                let u_q = (q - p_sq).max(0.0).sqrt();
+                let f_q = surface(p_sq, k, u_q);
+                let mut grid_min = f64::INFINITY;
+                for j in 0..=GRID {
+                    let u = u_lo + (u_hi - u_lo) * j as f64 / GRID as f64;
+                    grid_min = grid_min.min(surface(p_sq, k, u));
+                }
+                assert!(
+                    f_q <= grid_min + 1e-9,
+                    "{name}: p_sq={p_sq:e} k_sq={k_sq:e} q_lo={q_lo:e}: \
+                     F(q)={f_q} is above the grid minimum {grid_min}"
+                );
+                let h = (u_hi - u_lo) * 1e-6;
+                for u in [u_q - h, u_q + h] {
+                    if (u_lo..=u_hi).contains(&u) {
+                        let f_u = surface(p_sq, k, u);
+                        assert!(
+                            f_q <= f_u + 1e-12,
+                            "{name}: p_sq={p_sq:e} k_sq={k_sq:e} q_lo={q_lo:e}: \
+                             F(q)={f_q} is above F({u})={f_u}"
+                        );
+                    }
+                }
+            }
+        }
+        // The stationary point must be inside the reach for a share of the
+        // triples, else part a reads only the edges. A python model of this
+        // stream gives 9 011 of 80 000 (11.3 %); the floor is 5 %.
+        assert!(
+            inner * 20 >= cones.len() * TRIPLES,
+            "only {inner} triples end inside the reach"
         );
     }
 

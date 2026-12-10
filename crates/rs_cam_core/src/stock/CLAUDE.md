@@ -1,6 +1,6 @@
 # `stock/` — the stock data model and the cut record
 
-Entry for an operator answer: `stock::sim_triage::SimulationTriage`.
+Operator answer entry: `stock::sim_triage::SimulationTriage`.
 
 ## Files
 
@@ -8,7 +8,7 @@ Entry for an operator answer: `stock::sim_triage::SimulationTriage`.
 - `simulation_cut.rs` + `simulation_cut/`: the cut trace, assembly, reports.
 - `sim_triage.rs`: "what should I act on?" (`DedupKey::group`: a group load finding is its own entry). `sim_measurability.rs`: can it be measured?
 - `collision.rs`: three-state `HolderCollisionCheck`, `check_collisions*` (`MountedBody` zones via `ZoneProbe::on_mesh`), `RapidClearanceCheck` = the rapid arm only. `contact.rs`: THE contact kernel `zone_contact` / `zone_top_at` (`ContactSolid`: dexel stock, `ModelMesh`), `StockContactCheck` (`SHIPPED_RULE` = pre-move, `DiscSweep` = in-move), `WalkChecks::mounted`, `drill_flute_overreach`, `flute_top_zone`. `radial_profile.rs`: the LUT.
-- `stock_mesh.rs`, `dexel_mesh.rs`, `dexel_mesh_mc.rs` + `dexel_mesh_mc/`: mesh extraction; colours: `export/`.
+- `stock_mesh.rs`, `dexel_mesh.rs`, `dexel_mesh_mc.rs` + `dexel_mesh_mc/`: mesh extraction.
 - `material_slot.rs`: material slots. `cut_as.rs`: `CutAs`. `standing_islands.rs`: THE walk of material above a target and its islands.
 - `dexel_storage_tests.rs`: storage sentry.
 
@@ -18,14 +18,15 @@ Entry for an operator answer: `stock::sim_triage::SimulationTriage`.
 - A vertex id is `stock_mesh::vertex_id` (checked, never `as u32`); a build past `u32` is `overflow_mesh` (empty, one warning).
 - `DexelGrid::from_bounds` has no cell cap: the preflight decides. A transient generation grid takes `GridCapRole::TransientGrid.capped_cell`.
 - A `NotMeasurable` metric must abstain. Collision detection stays enabled.
-- On every summary field `None` = not measured, `Some(0.0)` = measured zero. Never publish `None` for a measured zero.
+- On every summary field `None` = not measured, `Some(0.0)` = measured zero.
 - The air-cut threshold reads `air_cut_pct_of_total_runtime`, not the cutting-time denominator. The air / low split is `SimulationCutSample::radial_engagement_class`.
-- `average_engagement` is comparative, not a pass or fail; a non-flat tool uses the engaged radius.
+- `average_engagement` is comparative only; a non-flat tool uses the engaged radius.
 - In a cascade, `claims_reference` must be `machined_stock`. Re-simulating stales no toolpath; regenerate the rest ops after.
 - Only a union writes a `MaterialSlot` (0 = stock); it never merges two. A slot `>= MATERIAL_SLOT_CAPACITY` is a storage tag; every grid door refuses it. `DexelGrid::machined`: only `lower_conservative_top` sets it.
-- `SimulationCutArtifact.trace` is an `Arc` SHARED with the result: pass `Arc::clone`, never a deep copy.
+- `SimulationCutArtifact.trace` is an `Arc` shared with the result: `Arc::clone`, never a deep copy.
 - `crosses_standing_material`: a stepped op is read against its realised step + one cell (`commanded_step_mm`), never its median bite.
 - `rough_leaves_islands`: target = `adaptive3d::intended_floor_grid` (never a copy) eroded by the tool disc; no centre in reach = not compared; `cell > stock to leave` abstains.
+- A cone table reads `sqrt(q)/t` exactly; only the shape's `radial_form` decides it.
 - Rapids test the zones above the flutes; a zone above the flutes no wider than the envelope is shadowed.
 
 ## Sentries (`cargo test -p rs_cam_core -q <args>`)

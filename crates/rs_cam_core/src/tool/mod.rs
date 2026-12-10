@@ -281,6 +281,17 @@ pub(crate) fn flat_chip_geometry_for_radius(
     })
 }
 
+/// The form of the radial profile that the stock table reads (VBIT_TABLE,
+/// `planning/sim_perf_2026-12-09/VBIT_TABLE_DESIGN.md`). Only the shape
+/// states it ([`MillingCutter::radial_form`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RadialForm {
+    /// The table samples `height_at_radius` (every shape but the cone).
+    Sampled,
+    /// `h(r) = r / tan_half_angle` exactly, for `r <= radius()`.
+    Cone { tan_half_angle: f64 },
+}
+
 /// Tool-scale accessors answer SIX different geometric questions, and a
 /// bare `f64` cannot tell them apart. The taxonomy, the full production
 /// census, and the per-site verdicts live in
@@ -476,6 +487,13 @@ pub trait MillingCutter: Send + Sync {
     /// that height and the guaranteed relation is `>= r`, not `== r`.
     /// `tests/tool_scale_semantics_pr2.rs` pins both forms.
     fn height_at_radius(&self, r: f64) -> Option<f64>;
+
+    /// The form of [`Self::height_at_radius`] that the stock table
+    /// (`stock::radial_profile::RadialProfileLUT`) reads. `Cone` makes the
+    /// table read the exact cone; `Sampled` makes it sample the profile.
+    /// The method has no default, so each new shape must state its form.
+    /// The answer is `Cone` exactly when [`Self::geometry_hint`] is `VBit`.
+    fn radial_form(&self) -> RadialForm;
 
     /// Profile radius at height h above tool tip.
     fn width_at_height(&self, h: f64) -> f64;
@@ -930,6 +948,9 @@ impl MillingCutter for ToolDefinition {
     }
     fn height_at_radius(&self, r: f64) -> Option<f64> {
         self.cutter.height_at_radius(r)
+    }
+    fn radial_form(&self) -> RadialForm {
+        self.cutter.radial_form()
     }
     fn width_at_height(&self, h: f64) -> f64 {
         self.cutter.width_at_height(h)

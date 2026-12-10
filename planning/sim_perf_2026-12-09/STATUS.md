@@ -375,3 +375,21 @@ A group with no entries gives no columns (no reader).
 - The real memory of the field was 2.73 GiB (the length), not 5.25 GiB (the capacity).
 
 The operator tried the GUI on wanaka at 0.2 mm (build of `a56704889`): scrub and run are usable.
+
+## The simulation reads a V-bit cone exactly (2026-12-11)
+
+`VBIT_TABLE_DESIGN.md`, `VBIT_REPORT.md`. `MillingCutter::radial_form()` (no default) gives the form of each
+shape; only the V-bit gives `Cone`. `RadialProfileLUT` reads a cone as `sqrt(q)/t`; K1 uses `DropModel`.
+
+- Moved, V-bit only: the six vbit60 pins of `the_six_cell_loops`. Ties: the six loops agree; no flat or ball
+  pin moved; the new sentry `a_vbit_cut_meets_the_exact_cone_g_vbitcone` is green (3) with six red injections;
+  the new stock is nowhere deeper than the old table gave and rises by at most 1.62e-5 mm on that fixture
+  (bound 2.03e-2 mm).
+- Gates: core `--lib` 2958 passed, the same 8 red; viz `--lib` 726; mcp 40; cli; clippy clean.
+- Lead: benchmark `IDENTICAL` twice (its V-bit toolpath is disabled); `simulate_s` 9.91 / 9.93, `carve_s` 4.83 / 5.06,
+  RSS 1.166 / 1.159 GB.
+- Not done: a flat-tip V-bit (`tip_diameter`) is still a sharp cone in the simulation. Separate defect.
+- The simulated V-bit output of wanaka, nz_south and ux_2d_star changes (not run again).
+
+`UNREAD_FIELDS_SWEEP.md`: no second owner of the size of `column_deviations`. Largest: the display mesh on the
+CLI path (424 MB on wanaka), then copies in the cut sample (60 MB each).

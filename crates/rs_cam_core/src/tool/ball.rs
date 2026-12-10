@@ -88,6 +88,10 @@ impl MillingCutter for BallEndmill {
         }
     }
 
+    fn radial_form(&self) -> super::RadialForm {
+        super::RadialForm::Sampled
+    }
+
     fn width_at_height(&self, h: f64) -> f64 {
         ball_radius_at_height(self.radius(), h)
     }

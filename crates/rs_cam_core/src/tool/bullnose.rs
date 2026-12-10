@@ -132,6 +132,10 @@ impl MillingCutter for BullNoseEndmill {
         }
     }
 
+    fn radial_form(&self) -> super::RadialForm {
+        super::RadialForm::Sampled
+    }
+
     fn width_at_height(&self, h: f64) -> f64 {
         bull_nose_radius_at_height(self.radius(), self.corner_radius, h)
     }

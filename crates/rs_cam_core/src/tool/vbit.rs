@@ -133,6 +133,15 @@ impl MillingCutter for VBitEndmill {
         }
     }
 
+    /// VBIT_TABLE: the stock table reads this cone exactly, with the bits of
+    /// `self.tan_half_angle`. `tip_diameter` is not part of the form: the
+    /// table reads the sharp cone, as `height_at_radius` does.
+    fn radial_form(&self) -> super::RadialForm {
+        super::RadialForm::Cone {
+            tan_half_angle: self.tan_half_angle,
+        }
+    }
+
     /// Engaged diameter at `axial_doc_mm`, used by the vendor-LUT
     /// chipload gate/lookup path.
     ///
