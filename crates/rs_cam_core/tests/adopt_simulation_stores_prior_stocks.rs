@@ -145,7 +145,6 @@ fn simulation_with_prior_stock(
         }),
         total_moves: 0,
         deviations: None,
-        column_deviations: None,
         boundaries: Vec::new(),
         checkpoints: Vec::new(),
         rapid_collisions: Vec::new(),

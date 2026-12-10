@@ -21,10 +21,9 @@
 //! One snapshot of every loop-carried accumulator in
 //! [`crate::compute::simulate::run_simulation_with_phase`], taken immediately
 //! after the request's **last** toolpath entry has carved and *before* that
-//! group's end-of-group work (column deviations, composite mesh, tail phantom
-//! snapshot). The next simulation whose group/entry sequence starts with the
-//! recorded one restores that state verbatim and continues from the first new
-//! entry.
+//! group's end-of-group work (composite mesh, tail phantom snapshot). The
+//! next simulation whose group/entry sequence starts with the recorded one
+//! restores that state verbatim and continues from the first new entry.
 //!
 //! Resume is **bit-identical by construction, not by argument**: nothing is
 //! recomputed or approximated. The restored accumulators are the exact values
@@ -205,8 +204,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 use crate::compute::simulate::{
-    ColumnDeviation, SimBoundary, SimCheckpointMesh, SimGroupEntry, SimToolpathEntry,
-    SimulationRequest,
+    SimBoundary, SimCheckpointMesh, SimGroupEntry, SimToolpathEntry, SimulationRequest,
 };
 use crate::compute::stock_change::StockChangeSource;
 use crate::dexel_stock::TriDexelStock;
@@ -513,7 +511,7 @@ struct GroupKey {
     /// moved invalidates every prefix of the group.
     stock_change_sources: Vec<StockChangeSourceKey>,
     /// `true` for a group the snapshot replayed in FULL — its end-of-group
-    /// work (column deviations, composite-mesh append) is baked into the
+    /// work (the composite-mesh append) is baked into the
     /// restored state, so it must match on the exact entry count, not merely
     /// on a prefix.
     ///
@@ -1022,7 +1020,6 @@ pub(crate) struct PrefixState {
     pub(crate) drill_samples_all: Vec<crate::ops::drill_metrics::DrillSample>,
     pub(crate) drill_summaries_all: Vec<crate::ops::drill_metrics::DrillToolpathSummary>,
     pub(crate) composite_mesh: StockMesh,
-    pub(crate) column_deviations: Option<Vec<ColumnDeviation>>,
     pub(crate) rapid_collisions: Vec<RapidCollision>,
     pub(crate) rapid_collision_move_indices: Vec<usize>,
     /// G-CENTRECUT: the core strikes of the entries replayed so far.
@@ -1118,8 +1115,8 @@ impl PrefixState {
     /// `simulate::record_pre_carve` took from the group stock just before
     /// the entry carved. `prior_stocks` keeps the entries before the resume
     /// point (`replayed_prior_stocks`). The per-group fields
-    /// (`composite_mesh`, `column_deviations`, `carry`, `group_starts`,
-    /// `composite_from_z`, `stock_change_volumes`) do not change: the
+    /// (`composite_mesh`, `carry`, `group_starts`, `composite_from_z`,
+    /// `stock_change_volumes`) do not change: the
     /// snapshot holds them before the group-end work of the resume group.
     ///
     /// `None` when the snapshot holds no mark or no prior stock for the
@@ -1141,7 +1138,6 @@ impl PrefixState {
             mut drill_samples_all,
             mut drill_summaries_all,
             composite_mesh,
-            column_deviations,
             mut rapid_collisions,
             mut rapid_collision_move_indices,
             mut non_centre_cutting_descents,
@@ -1185,7 +1181,6 @@ impl PrefixState {
             drill_samples_all,
             drill_summaries_all,
             composite_mesh,
-            column_deviations,
             rapid_collisions,
             rapid_collision_move_indices,
             non_centre_cutting_descents,
@@ -1240,11 +1235,7 @@ impl PrefixState {
             + self.checkpoints.len() * std::mem::size_of::<usize>()
             + self.prior_stocks.len() * std::mem::size_of::<usize>()
             + self.rapid_collision_move_indices.len() * std::mem::size_of::<usize>()
-            + self.marks.len() * std::mem::size_of::<EntryMark>()
-            + self
-                .column_deviations
-                .as_ref()
-                .map_or(0, |d| d.len() * std::mem::size_of::<ColumnDeviation>());
+            + self.marks.len() * std::mem::size_of::<EntryMark>();
         // R1 stage 2: each grid behind a shared `Arc`, once per allocation.
         // S0: the carry shares its `Arc` with a checkpoint, except when its
         // group carved no entry in the run (a phantom-only group).
@@ -1659,7 +1650,6 @@ mod tests {
             drill_samples_all: Vec::new(),
             drill_summaries_all: Vec::new(),
             composite_mesh: StockMesh::empty(),
-            column_deviations: None,
             rapid_collisions: Vec::new(),
             rapid_collision_move_indices: Vec::new(),
             non_centre_cutting_descents: Vec::new(),

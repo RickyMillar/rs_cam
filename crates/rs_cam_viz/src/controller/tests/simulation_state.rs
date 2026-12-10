@@ -669,7 +669,6 @@ mod stock_material_legend_s5 {
                     mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
                     total_moves: 0,
                     deviations: None,
-                    column_deviations: None,
                     boundaries: Vec::new(),
                     checkpoints: Vec::new(),
                     rapid_collisions: Vec::new(),

@@ -71,6 +71,9 @@
     reason = "test code: a panic is how a test reports a failure; the test prints its measurements for the reader"
 )]
 
+#[path = "common/column_deviations.rs"]
+mod column_deviations;
+
 use rs_cam_core::compute::tool_config::ToolFact;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1392,10 +1395,9 @@ fn simulate_window(ctx: &WindowCtx<'_>, cx: f64, cy: f64, cell: f64) -> WindowRu
         &cancel,
     )
     .expect("the window simulates");
-    let cols = result
-        .column_deviations
-        .clone()
-        .expect("a model gives deviations");
+    // `ctx.mesh` is the world model; the request holds it moved by
+    // `-bbox.min`, and the door makes the same move.
+    let cols = column_deviations::tail_column_deviations(&result, ctx.mesh);
     assert_eq!(
         result.checkpoints.len(),
         ctx.parts.len(),
@@ -1704,11 +1706,12 @@ fn tier_trial_350() {
 
     // Whole board at 0.25 mm: gross defects on the population.
     let board_cell = sim.column_grid_cell_mm;
-    let board_cols = sim.column_deviations.as_ref().expect("board deviations");
+    let board_cols =
+        column_deviations::session_tail_column_deviations(&session).expect("board deviations");
     let mut board_devs = Vec::new();
     let mut board_paint = Vec::new();
     let (mut over_030, mut gouge) = (0usize, 0usize);
-    for c in board_cols {
+    for c in &board_cols {
         let inside = pop.contains(c.x, c.y);
         let d = f64::from(c.dev);
         if inside {

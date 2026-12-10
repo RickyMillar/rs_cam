@@ -736,11 +736,8 @@ fn run_single_op_arm(
     let sim = session.simulation_result().expect("simulation result");
     let cell_moved = sim.column_grid_cell_mm.to_bits() != sim_mm.to_bits();
     let collisions = sim.rapid_collisions.len();
-    let columns = sim
-        .column_deviations
-        .as_ref()
-        .unwrap_or_else(|| panic!("{label}: no column_deviations (no reference model mesh?)"))
-        .clone();
+    let columns = common::column_deviations::session_tail_column_deviations(&session)
+        .unwrap_or_else(|| panic!("{label}: no column deviations (no reference model mesh?)"));
 
     let runtime_s = session
         .diagnostics()
@@ -891,11 +888,8 @@ fn run_cascade_arm(
         .expect("final simulation result");
     let cell_moved = sim.column_grid_cell_mm.to_bits() != sim_mm.to_bits();
     let collisions = sim.rapid_collisions.len();
-    let columns = sim
-        .column_deviations
-        .as_ref()
-        .unwrap_or_else(|| panic!("{label}: no column_deviations on the final cascade sim"))
-        .clone();
+    let columns = common::column_deviations::session_tail_column_deviations(&session)
+        .unwrap_or_else(|| panic!("{label}: no column deviations on the final cascade sim"));
 
     // Summing areas across two ops double-counts any ground both operations
     // crossed (`swept_footprint_area`'s doc: a footprint has no notion of
@@ -1668,10 +1662,8 @@ fn run_probe_arm(label: &str, op: OperationConfig, sim_mm: f64) -> ProbeArm {
             &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .unwrap_or_else(|e| panic!("{label}: measurement simulation failed: {e:?}"));
-    let columns = session
-        .simulation_result()
-        .and_then(|s| s.column_deviations.clone())
-        .unwrap_or_else(|| panic!("{label}: no column_deviations"));
+    let columns = common::column_deviations::session_tail_column_deviations(&session)
+        .unwrap_or_else(|| panic!("{label}: no column deviations"));
     ProbeArm {
         label: label.to_owned(),
         session,

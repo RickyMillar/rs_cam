@@ -66,7 +66,6 @@ fn land_run_with_rapids_on_second(
                 mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
                 total_moves: SECOND_END,
                 deviations: None,
-                column_deviations: None,
                 boundaries: vec![
                     boundary(first, "Scallop", 0, SECOND_START),
                     boundary(second, "Second", SECOND_START, SECOND_END),

@@ -109,7 +109,6 @@ fn simulation_results_land_on_pending_inspect_toolpath_start() {
                 }),
                 total_moves: 8,
                 deviations: None,
-                column_deviations: None,
                 boundaries: vec![crate::compute::worker::SimBoundary {
                     id: ToolpathId::from_raw(0),
                     name: "Adaptive 3D".to_owned(),

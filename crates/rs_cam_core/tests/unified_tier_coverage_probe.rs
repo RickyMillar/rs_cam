@@ -27,6 +27,9 @@
     reason = "test code: a panic is how a test reports a failure; the test prints its measurements for the reader"
 )]
 
+#[path = "common/column_deviations.rs"]
+mod column_deviations;
+
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
@@ -249,12 +252,12 @@ fn unified_tier_coverage_probe() {
     let outline = silhouette_machining_outline(&sil).unwrap();
     let pop = offset_polygon(&outline, 3.0);
     let sim = session.simulation_result().unwrap();
-    let cols = sim.column_deviations.as_ref().unwrap();
+    let cols = column_deviations::session_tail_column_deviations(&session).unwrap();
     let cell2 = sim.column_grid_cell_mm * sim.column_grid_cell_mm;
     let mut n_pop = 0usize;
     let mut n_uncut = 0usize;
     let mut uncut_pts = Vec::new();
-    for c in cols {
+    for c in &cols {
         let p = P2::new(c.x, c.y);
         if !pop.iter().any(|q| q.contains_point(&p)) {
             continue;

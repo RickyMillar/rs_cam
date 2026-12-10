@@ -366,11 +366,8 @@ fn run_branch(
          branches would be scored on different column populations",
         sim.column_grid_cell_mm
     );
-    let columns = sim
-        .column_deviations
-        .as_ref()
-        .expect("column_deviations (simulation ran without a reference model mesh?)")
-        .clone();
+    let columns = common::column_deviations::session_tail_column_deviations(&session)
+        .expect("column deviations (simulation ran without a reference model mesh?)");
     let collisions = sim.rapid_collisions.len();
 
     // Project runtime, kinematics-integrated where the profile carries it.

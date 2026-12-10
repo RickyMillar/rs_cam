@@ -774,7 +774,7 @@ impl<B: ComputeBackend> AppController<B> {
         result: Result<Box<crate::compute::SimulationResult>, ComputeError>,
     ) {
         match result {
-            Ok(mut simulation) => {
+            Ok(simulation) => {
                 // WP28 against G-LATESIM. Two different conditions, two
                 // different answers:
                 //
@@ -828,7 +828,7 @@ impl<B: ComputeBackend> AppController<B> {
                 // HERE, before the view state consumes the fields;
                 // the cut trace is attached below, after the
                 // modulation post-pass rewrites it.
-                let mut adopted = core_simulation_from_lane(&mut simulation);
+                let mut adopted = core_simulation_from_lane(&simulation);
                 if simulation.core.mesh.indices.is_empty() {
                     self.push_notification(
                         "Simulation produced an empty mesh — \
@@ -2865,8 +2865,8 @@ impl<B: ComputeBackend> AppController<B> {
 /// - Export, the tool-load report, diagnose and narration: the
 ///   cut trace (narration also reads `column_grid_cell_mm`).
 ///
-/// No session reader reads the display mesh, the checkpoints, the
-/// per-vertex deviations or the per-column deviations. G-ROUGHCOV A2: the
+/// No session reader reads the display mesh, the checkpoints or the
+/// per-vertex deviations. G-ROUGHCOV A2: the
 /// 3D Rough coverage needs the checkpoint stock, so the drain reads it at
 /// adopt from the VIEW's checkpoints (`RoughCoverageMemo::read`) and the
 /// evidence carries the readings; the session copy still keeps no
@@ -2878,10 +2878,6 @@ impl<B: ComputeBackend> AppController<B> {
 /// session handles still held the old mesh and checkpoints for the whole
 /// new run.
 ///
-/// The per-column deviations have no reader in the GUI process. This
-/// function takes them out of the lane's answer and drops them, so the
-/// adopt does not hold them either.
-///
 /// The function writes every field by name. A new field on the core type
 /// does not compile here until someone decides whether the session reads it.
 ///
@@ -2891,16 +2887,13 @@ impl<B: ComputeBackend> AppController<B> {
 /// `Arc` held at that moment makes `make_mut` copy the trace, and the two
 /// surfaces then publish two different traces.
 fn core_simulation_from_lane(
-    simulation: &mut crate::compute::SimulationResult,
+    simulation: &crate::compute::SimulationResult,
 ) -> rs_cam_core::compute::simulate::SimulationResult {
-    // No reader in the GUI process reads the per-column deviations.
-    simulation.core.column_deviations = None;
     let core = &simulation.core;
     rs_cam_core::compute::simulate::SimulationResult {
         mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
         total_moves: core.total_moves,
         deviations: None,
-        column_deviations: None,
         boundaries: core.boundaries.clone(),
         checkpoints: Vec::new(),
         rapid_collisions: core.rapid_collisions.clone(),

@@ -1,22 +1,32 @@
 //! G-DEVMODEL: `collect_checkpoint_column_deviations` takes a world-frame model and gives
-//! the numbers of the simulation's own `column_deviations` for that model.
+//! the column deviations of the group tail for that model.
 //! The stock origin is not zero. One test uses an identity setup; one uses a
 //! setup that is flipped and turned 90 degrees. A third test shows that a
 //! checkpoint keeps its group ordinal when the prefix memo replays it.
+//!
+//! Sim perf 2026-12 (`COLUMN_DEV_DESIGN.md`): the run stores no column
+//! deviations, so the door has no stored field to equal. Before the
+//! deletion, these tests held door == stored field, bit for bit. Now each
+//! test pins the FNV-1a digest of the door output. The door code and the
+//! fixture did not change, so the digest is the old field's digest.
 
 #![expect(
     clippy::expect_used,
     reason = "test code: a panic is how a test reports a failure"
 )]
 
+#[path = "common/column_deviations.rs"]
+mod column_deviations;
+
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use column_deviations::{columns_digest, tail_column_deviations};
+
 use rs_cam_core::compute::sim_prefix::{SimMemo, SimPrefixCache};
 use rs_cam_core::compute::simulate::{
-    ColumnDeviation, SimGroupEntry, SimToolpathEntry, SimulationRequest,
-    collect_checkpoint_column_deviations, group_stock_cut_direction, run_simulation,
-    run_simulation_memoized,
+    SimGroupEntry, SimToolpathEntry, SimulationRequest, collect_checkpoint_column_deviations,
+    group_stock_cut_direction, run_simulation, run_simulation_memoized,
 };
 use rs_cam_core::compute::tool_config::{ToolId, ToolMaterial};
 use rs_cam_core::compute::transform::{FaceUp, SetupTransformInfo, ZRotation};
@@ -198,20 +208,27 @@ fn build(parts: &Parts, bottom_entries: usize) -> SimulationRequest {
     }
 }
 
-fn columns_bits(columns: &[ColumnDeviation]) -> Vec<(usize, usize, u64, u64, u32, u32)> {
-    columns
-        .iter()
-        .map(|column| {
-            (
-                column.row,
-                column.col,
-                column.x.to_bits(),
-                column.y.to_bits(),
-                column.dev.to_bits(),
-                column.top_z.to_bits(),
-            )
-        })
-        .collect()
+/// The pinned (count, digest) of the group-1 door output of the flipped
+/// test. The value came from the first run after the deletion
+/// (COLUMN_DEV compile-and-gate stage, 2026-12-11). Its tie to the old
+/// stored field: at HEAD 35882545e this test asserted door == stored
+/// group-1 columns, bit for bit, on this fixture; the bodies of the door
+/// and of `collect_column_deviations` are unchanged since. The count is
+/// derived below (every column is inside the 2 mm threshold).
+const FLIPPED_GROUP_PIN: Option<(usize, u64)> = Some((357, 8_920_423_406_454_078_054));
+
+/// The pinned (count, digest) of the group-0 door output of the identity
+/// test. Same source and same tie as [`FLIPPED_GROUP_PIN`].
+const IDENTITY_GROUP_PIN: Option<(usize, u64)> = Some((357, 13_658_099_934_969_983_626));
+
+/// The column count of the stock grid at the 1 mm request cell:
+/// `budget::grid::grid_cells` gives `(ceil(W) + 1) * (ceil(D) + 1)` = 21 x 17.
+/// The flipped grid swaps the axes and has the same count. The flat model
+/// is within 1 mm of every column top of each tested group, inside the
+/// 2 mm relevance floor of `collect_column_deviations`, so each group
+/// gives one column per grid cell.
+fn grid_columns() -> usize {
+    rs_cam_core::budget::grid::grid_cells(W, D, 1.0)
 }
 
 #[test]
@@ -223,29 +240,43 @@ fn checkpoint_deviations_match_the_completed_group_under_nonzero_origin_and_flip
         &AtomicBool::new(false),
     )
     .expect("simulation");
-    let ordinary: Vec<_> = result
-        .column_deviations
-        .as_ref()
-        .expect("a stated model produces column deviations")
-        .iter()
-        .filter(|column| column.group == 1)
-        .cloned()
-        .collect();
     let checkpoint = result
         .checkpoints
         .last()
         .expect("the second group has checkpoints");
 
     assert_eq!(checkpoint.group_ordinal, 1, "target checkpoint is group 1");
+    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model);
     assert!(
-        !ordinary.is_empty(),
+        !checkpoint_columns.is_empty(),
         "the flipped group samples the flat model"
     );
-    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model);
+    assert!(
+        checkpoint_columns.iter().all(|column| column.group == 1),
+        "the group-1 tail checkpoint gives group-1 columns"
+    );
     assert_eq!(
-        columns_bits(&checkpoint_columns),
-        columns_bits(&ordinary),
-        "checkpoint deviations must equal the completed simulation's group-1 columns"
+        checkpoint_columns.len(),
+        grid_columns(),
+        "every group-1 column is inside the relevance threshold"
+    );
+    // Same-run cross-check: the test helper picks this checkpoint as the
+    // tail of group 1.
+    let tail_group_1: Vec<_> = tail_column_deviations(&result, &world_model)
+        .into_iter()
+        .filter(|column| column.group == 1)
+        .collect();
+    assert_eq!(
+        columns_digest(&tail_group_1),
+        columns_digest(&checkpoint_columns),
+        "the helper reads the group-1 tail checkpoint"
+    );
+    let actual = columns_digest(&checkpoint_columns);
+    assert_eq!(
+        Some(actual),
+        FLIPPED_GROUP_PIN,
+        "the group-1 door output must keep the digest of the old stored group-1 \
+         columns; pin FLIPPED_GROUP_PIN = Some({actual:?})"
     );
 }
 
@@ -258,14 +289,6 @@ fn checkpoint_deviations_match_the_completed_identity_group_under_nonzero_origin
         &AtomicBool::new(false),
     )
     .expect("simulation");
-    let ordinary: Vec<_> = result
-        .column_deviations
-        .as_ref()
-        .expect("a stated model produces column deviations")
-        .iter()
-        .filter(|column| column.group == 0)
-        .cloned()
-        .collect();
     // Group 0 holds one toolpath, so its first checkpoint is its final one.
     let checkpoint = result
         .checkpoints
@@ -277,21 +300,39 @@ fn checkpoint_deviations_match_the_completed_identity_group_under_nonzero_origin
         checkpoint.mesh_frame.is_none(),
         "group 0 is an identity setup"
     );
+    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model);
     assert!(
-        !ordinary.is_empty(),
+        !checkpoint_columns.is_empty(),
         "the identity group samples the flat model"
     );
     // The identity group reports world x: with ORIGIN_X < 0, some columns
     // have x < 0, which a stock-relative x (0..W) never has.
     assert!(
-        ordinary.iter().any(|column| column.x < 0.0),
+        checkpoint_columns.iter().any(|column| column.x < 0.0),
         "identity columns are in the world frame"
     );
-    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model);
     assert_eq!(
-        columns_bits(&checkpoint_columns),
-        columns_bits(&ordinary),
-        "checkpoint deviations must equal the completed simulation's group-0 columns"
+        checkpoint_columns.len(),
+        grid_columns(),
+        "every group-0 column is inside the relevance threshold"
+    );
+    // Same-run cross-check: the test helper picks this checkpoint as the
+    // tail of group 0.
+    let tail_group_0: Vec<_> = tail_column_deviations(&result, &world_model)
+        .into_iter()
+        .filter(|column| column.group == 0)
+        .collect();
+    assert_eq!(
+        columns_digest(&tail_group_0),
+        columns_digest(&checkpoint_columns),
+        "the helper reads the group-0 tail checkpoint"
+    );
+    let actual = columns_digest(&checkpoint_columns);
+    assert_eq!(
+        Some(actual),
+        IDENTITY_GROUP_PIN,
+        "the group-0 door output must keep the digest of the old stored group-0 \
+         columns; pin IDENTITY_GROUP_PIN = Some({actual:?})"
     );
 }
 

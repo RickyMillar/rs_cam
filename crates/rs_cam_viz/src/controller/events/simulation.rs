@@ -894,7 +894,6 @@ mod release_for_new_run_m1 {
             mesh: std::sync::Arc::new(mesh()),
             total_moves: 10,
             deviations: None,
-            column_deviations: None,
             boundaries: Vec::new(),
             checkpoints: Vec::new(),
             rapid_collisions: Vec::new(),

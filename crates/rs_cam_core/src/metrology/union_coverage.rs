@@ -44,8 +44,8 @@
 //!
 //! # What it deliberately does NOT reuse
 //!
-//! `SimulationResult::column_deviations` looks like this measurement but
-//! is not: `collect_column_deviations` drops any column whose stock top is
+//! The column deviations (`collect_checkpoint_column_deviations`) look
+//! like this measurement but are not: `collect_column_deviations` drops any column whose stock top is
 //! farther than `max(model_thickness/2, 2 mm)` from BOTH model faces — a
 //! relevance filter for deviation heat-maps. Standing material taller than
 //! that filter (a fully-missed patch at full stock height over a valley)

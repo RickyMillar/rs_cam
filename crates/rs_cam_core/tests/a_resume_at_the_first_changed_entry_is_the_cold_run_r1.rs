@@ -185,7 +185,6 @@ fn fingerprint(result: &SimulationResult) -> u64 {
         mesh,
         total_moves,
         deviations,
-        column_deviations,
         boundaries,
         checkpoints,
         rapid_collisions,
@@ -214,7 +213,6 @@ fn fingerprint(result: &SimulationResult) -> u64 {
         c.to_bits().hash(&mut h);
     }
     format!("{deviations:?}").hash(&mut h);
-    format!("{column_deviations:?}").hash(&mut h);
     format!("{boundaries:?}").hash(&mut h);
     checkpoints.len().hash(&mut h);
     for cp in checkpoints {

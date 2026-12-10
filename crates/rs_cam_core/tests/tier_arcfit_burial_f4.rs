@@ -415,10 +415,7 @@ fn gouge_tail(session: &mut ProjectSession, index: usize) -> (f64, f64, f64, usi
             &rs_cam_core::budget::MemoryRoom::UNLIMITED,
         )
         .expect("the fine tier simulates");
-    let sim = session.simulation_result().unwrap();
-    let mut devs: Vec<f64> = sim
-        .column_deviations
-        .as_ref()
+    let mut devs: Vec<f64> = common::column_deviations::session_tail_column_deviations(session)
         .expect("a reference mesh was supplied")
         .iter()
         .filter(|c| in_mask(c.x, c.y))

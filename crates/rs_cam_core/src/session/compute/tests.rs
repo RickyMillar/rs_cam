@@ -1517,7 +1517,6 @@ fn diagnostics_ranks_verdicts_by_severity() {
         }),
         total_moves: 5,
         deviations: None,
-        column_deviations: None,
         boundaries: vec![SimBoundary {
             id: pocket_tp_id,
             name: "test".to_owned(),
@@ -1593,7 +1592,6 @@ fn diagnostics_rapid_collision_verdict_carries_evidence() {
         }),
         total_moves: 10,
         deviations: None,
-        column_deviations: None,
         boundaries: vec![SimBoundary {
             id: tp_id,
             name: "test".to_owned(),

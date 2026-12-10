@@ -350,7 +350,6 @@ fn simulation_results_capture_setup_boundaries() {
                     }),
                     total_moves: 20,
                     deviations: None,
-                    column_deviations: None,
                     boundaries: vec![
                         crate::compute::worker::SimBoundary {
                             id: ToolpathId::from_raw(0),

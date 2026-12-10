@@ -16,7 +16,7 @@
 //! This file replaces `session_and_view_share_one_mesh_m4.rs`. That sentry
 //! held the session and the view to ONE mesh. Now the session holds none.
 
-use rs_cam_core::compute::simulate::{ColumnDeviation, SimCheckpointMesh};
+use rs_cam_core::compute::simulate::SimCheckpointMesh;
 use rs_cam_core::dexel_stock::TriDexelStock;
 use rs_cam_core::stock::stock_mesh::StockMesh;
 
@@ -85,15 +85,6 @@ fn land_run(controller: &mut AppController<ScriptedBackend>, artifacts: &LaneArt
                 mesh: Arc::clone(&artifacts.mesh),
                 total_moves: 10,
                 deviations: Some(vec![0.1; 3]),
-                column_deviations: Some(vec![ColumnDeviation {
-                    x: 1.0,
-                    y: 1.0,
-                    dev: 0.1,
-                    group: 0,
-                    top_z: 0.0,
-                    row: 0,
-                    col: 0,
-                }]),
                 boundaries: vec![crate::compute::worker::SimBoundary {
                     id: artifacts.toolpath,
                     name: "Op 1".to_owned(),
@@ -208,10 +199,6 @@ fn the_session_copy_holds_no_mesh_checkpoints_or_deviations_after_adopt_w2e() {
     assert!(
         session.deviations.is_none(),
         "the view keeps the per-vertex deviations"
-    );
-    assert!(
-        session.column_deviations.is_none(),
-        "no reader in the GUI process reads the per-column deviations"
     );
     // The memory claim: only the test and the view hold the mesh and the
     // checkpoint. A third holder would pin them across a release.

@@ -27,13 +27,10 @@
 //! The estimate does not count, and says so here:
 //!
 //! - the per-vertex `deviations` (one `f32` per composite vertex, about
-//!   2 x G x 4 B per column) and the `column_deviations` (at most one
-//!   `ColumnDeviation` per column per group). They exist only when the
-//!   request carries a model mesh (`compute/simulate.rs`,
-//!   `compute_deviations` and `collect_column_deviations`). The GUI drops
-//!   the column deviations when it adopts the run
-//!   (`rs_cam_viz/src/controller/events/compute.rs`,
-//!   `core_simulation_from_lane`); the session and the CLI keep them.
+//!   2 x G x 4 B per column). They exist only when the request carries a
+//!   model mesh (`compute/simulate.rs`, `compute_deviations`). The run
+//!   stores no column deviations; a reader collects them from one
+//!   checkpoint (`collect_checkpoint_column_deviations`).
 //! - the live grid of a run in progress (the group stock), and the
 //!   per-group mesh build before it is composited.
 

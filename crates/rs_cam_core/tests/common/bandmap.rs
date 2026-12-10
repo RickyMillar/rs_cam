@@ -293,11 +293,10 @@ pub fn band_shares(
     group: usize,
     band_code: u8,
 ) -> (usize, f64, f64, usize) {
-    let sim = s.simulation_result().expect("sim result");
-    let cols = sim
-        .column_deviations
-        .as_ref()
-        .expect("column deviations (sim ran without a reference model mesh?)");
+    // The run stores no column deviations; the helper reads the tail
+    // checkpoint of each group (sim perf 2026-12).
+    let cols = super::column_deviations::session_tail_column_deviations(s)
+        .expect("column deviations (no sim result, or no reference model mesh?)");
     let bin_of = |d: f32| -> usize {
         DEV_EDGES
             .iter()

@@ -475,7 +475,7 @@ fn burial_classes_stages_and_sim_on_the_rivmap100_fine_tier() {
         s.run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
             .expect("simulates");
         let sim = s.simulation_result().unwrap();
-        let cols = sim.column_deviations.as_ref().unwrap();
+        let cols = common::column_deviations::session_tail_column_deviations(s).unwrap();
         eprintln!(
             "  sim: cell {:.3} mm (asked {cell}), {} columns, {:.0} s",
             sim.column_grid_cell_mm,
@@ -496,7 +496,7 @@ fn burial_classes_stages_and_sim_on_the_rivmap100_fine_tier() {
         // Min dev within 0.3 mm of each buried sample, by class.
         let grid = cell.max(sim.column_grid_cell_mm);
         let mut near: std::collections::HashMap<(i64, i64), f64> = Default::default();
-        for c in cols {
+        for c in &cols {
             let key = ((c.x / grid).round() as i64, (c.y / grid).round() as i64);
             let e = near.entry(key).or_insert(f64::INFINITY);
             *e = e.min(f64::from(c.dev));

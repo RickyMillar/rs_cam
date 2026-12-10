@@ -201,21 +201,6 @@ fn fingerprint(result: &SimulationResult) -> u64 {
         }
         None => 0_u8.hash(&mut h),
     }
-    match &result.column_deviations {
-        Some(d) => {
-            d.len().hash(&mut h);
-            for c in d {
-                c.x.to_bits().hash(&mut h);
-                c.y.to_bits().hash(&mut h);
-                c.dev.to_bits().hash(&mut h);
-                c.top_z.to_bits().hash(&mut h);
-                c.group.hash(&mut h);
-                c.row.hash(&mut h);
-                c.col.hash(&mut h);
-            }
-        }
-        None => 0_u8.hash(&mut h),
-    }
 
     result.boundaries.len().hash(&mut h);
     for b in &result.boundaries {
@@ -1157,10 +1142,50 @@ fn plate_mesh() -> rs_cam_core::mesh::TriangleMesh {
     rs_cam_core::mesh::TriangleMesh::from_raw(vertices, triangles)
 }
 
+/// The model in world coordinates: `relative` moved by `stock().min`. The
+/// request takes the stock-relative mesh; the column door takes this one.
+fn world_mesh(relative: &rs_cam_core::mesh::TriangleMesh) -> rs_cam_core::mesh::TriangleMesh {
+    let min = stock().min;
+    rs_cam_core::mesh::TriangleMesh::from_raw(
+        relative
+            .vertices
+            .iter()
+            .map(|v| P3::new(v.x + min.x, v.y + min.y, v.z + min.z))
+            .collect(),
+        relative.triangles.clone(),
+    )
+}
+
+/// [`fingerprint`] plus the column deviations of every group tail
+/// (`common::column_deviations::tail_column_deviations`). The run stores
+/// no column deviations (sim perf 2026-12), so this hash reads them from
+/// the checkpoints against `world_model`.
+fn fingerprint_with_columns(
+    result: &SimulationResult,
+    world_model: &rs_cam_core::mesh::TriangleMesh,
+) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    fingerprint(result).hash(&mut h);
+    let columns = common::column_deviations::tail_column_deviations(result, world_model);
+    columns.len().hash(&mut h);
+    for c in &columns {
+        c.x.to_bits().hash(&mut h);
+        c.y.to_bits().hash(&mut h);
+        c.dev.to_bits().hash(&mut h);
+        c.top_z.to_bits().hash(&mut h);
+        c.group.hash(&mut h);
+        c.row.hash(&mut h);
+        c.col.hash(&mut h);
+    }
+    h.finish()
+}
+
 /// Two memo rounds with a model mesh: round one over 3 passes with a new
 /// `Arc` of `first`, then round one drops; round two over 5 passes with a
 /// new `Arc` of `second`. Returns the stats, the fingerprint of round two,
 /// the fingerprint of a cold run of the round-two request, and round two.
+/// Both fingerprints include the column deviations of the group tails
+/// against the world model of `second`.
 fn mesh_rounds(
     first: &rs_cam_core::mesh::TriangleMesh,
     second: &rs_cam_core::mesh::TriangleMesh,
@@ -1185,10 +1210,11 @@ fn mesh_rounds(
     round2.model_mesh = Some(Arc::new(second.clone()));
     let resumed = run_memo(&round2, &mut cache, true);
     let fresh = run(&round2);
+    let world = world_mesh(second);
     (
         cache.stats(),
-        fingerprint(&resumed),
-        fingerprint(&fresh),
+        fingerprint_with_columns(&resumed, &world),
+        fingerprint_with_columns(&fresh, &world),
         resumed,
     )
 }
@@ -1220,10 +1246,7 @@ fn an_equal_mesh_in_a_new_arc_hits_p1() {
         deviations.iter().any(|d| *d != 0.0),
         "the vertex deviation pass must read the mesh"
     );
-    let columns = result
-        .column_deviations
-        .as_ref()
-        .expect("column deviations");
+    let columns = common::column_deviations::tail_column_deviations(&result, &world_mesh(&mesh));
     assert!(
         !columns.is_empty(),
         "the column deviation pass must read the mesh"

@@ -290,7 +290,6 @@ fn queued_simulation_naming(ids: &[ToolpathId]) -> ComputeMessage {
             }),
             total_moves: 10 * ids.len(),
             deviations: None,
-            column_deviations: None,
             boundaries,
             checkpoints: Vec::new(),
             rapid_collisions: Vec::new(),

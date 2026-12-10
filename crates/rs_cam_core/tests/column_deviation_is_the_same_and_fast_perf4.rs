@@ -20,6 +20,17 @@
 //!
 //! The pinned numbers came from the code before P4 (HEAD 40cf411a7). A
 //! change to them is a change to the deviation output, not a re-bless.
+//!
+//! Sim perf 2026-12 (`COLUMN_DEV_DESIGN.md`): the run stores no column
+//! deviations. The column pin now reads `tail_column_deviations`, the
+//! checkpoint door on the tail checkpoint of each group. The pins came from
+//! the stored field, so this file is also the proof that the door gives the
+//! field, bit for bit. The door takes a world model: this file moves
+//! `model()` by `+STOCK_MIN`, and the door moves it back. That round trip
+//! is not exact in the last bit of some vertices. The f32 `dev` absorbs a
+//! drift of that size, so the pin holds; a red pin with small `dev`
+//! differences points at the round trip, a red pin with other columns at
+//! the logic.
 
 #![expect(
     clippy::unwrap_used,
@@ -30,8 +41,13 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+#[path = "common/column_deviations.rs"]
+mod column_deviations;
+
+use column_deviations::tail_column_deviations;
 use rs_cam_core::compute::simulate::{
-    SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult, run_simulation,
+    ColumnDeviation, SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult,
+    run_simulation,
 };
 use rs_cam_core::compute::tool_config::ToolMaterial;
 use rs_cam_core::dexel_stock::StockCutDirection;
@@ -52,7 +68,8 @@ const STOCK_MAX: [f64; 3] = [50.0, 48.0, 0.0];
 const MODEL_X: (f64, f64) = (6.0, 32.0);
 const MODEL_Y: (f64, f64) = (5.0, 22.0);
 
-/// The pinned FNV-1a digest of `column_deviations` (HEAD 40cf411a7).
+/// The pinned FNV-1a digest of the column deviations (HEAD 40cf411a7, from
+/// the stored field `column_deviations` that the run then held).
 const COLUMN_DIGEST: u64 = 9_523_803_477_485_249_676;
 /// The pinned FNV-1a digest of `deviations` (HEAD 40cf411a7).
 const VERTEX_DIGEST: u64 = 15_997_056_902_301_517_156;
@@ -85,6 +102,24 @@ fn model() -> TriangleMesh {
         }
     }
     TriangleMesh::from_raw(vertices, triangles)
+}
+
+/// The model in world coordinates: [`model`] moved by `+STOCK_MIN`.
+fn world_model() -> TriangleMesh {
+    let relative = model();
+    TriangleMesh::from_raw(
+        relative
+            .vertices
+            .iter()
+            .map(|v| P3::new(v.x + STOCK_MIN[0], v.y + STOCK_MIN[1], v.z + STOCK_MIN[2]))
+            .collect(),
+        relative.triangles.clone(),
+    )
+}
+
+/// The column deviations of the run, from the tail checkpoint of each group.
+fn columns(result: &SimulationResult) -> Vec<ColumnDeviation> {
+    tail_column_deviations(result, &world_model())
 }
 
 fn tool() -> ToolDefinition {
@@ -178,11 +213,7 @@ impl Fnv {
     }
 }
 
-fn column_digest(result: &SimulationResult) -> (usize, u64) {
-    let cols = result
-        .column_deviations
-        .as_ref()
-        .expect("column deviations");
+fn column_digest(cols: &[ColumnDeviation]) -> (usize, u64) {
     let mut h = Fnv::new();
     for c in cols {
         h.u64(c.x.to_bits());
@@ -218,12 +249,9 @@ fn run() -> SimulationResult {
 #[test]
 fn the_deviation_output_is_pinned_perf4() {
     let result = run();
-    let (n_cols, col_digest) = column_digest(&result);
+    let cols = columns(&result);
+    let (n_cols, col_digest) = column_digest(&cols);
     let (n_verts, vert_digest) = vertex_digest(&result);
-    let cols = result
-        .column_deviations
-        .as_ref()
-        .expect("column deviations");
     let devs = result.deviations.as_ref().expect("vertex deviations");
 
     // Non-vacuity: the fixture reaches every class of query point. The
@@ -260,6 +288,6 @@ fn the_deviation_output_is_pinned_perf4() {
 fn the_deviation_output_is_deterministic_perf4() {
     let a = run();
     let b = run();
-    assert_eq!(column_digest(&a), column_digest(&b));
+    assert_eq!(column_digest(&columns(&a)), column_digest(&columns(&b)));
     assert_eq!(vertex_digest(&a), vertex_digest(&b));
 }

@@ -116,7 +116,6 @@ fn land_run(
                 mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
                 total_moves: 10,
                 deviations: None,
-                column_deviations: None,
                 boundaries: vec![crate::compute::worker::SimBoundary {
                     id: toolpath,
                     name: "3D Rough".to_owned(),

@@ -73,7 +73,6 @@ fn inject_a_run_with_a_trace(controller: &mut AppController<ScriptedBackend>) {
                 mesh,
                 total_moves: 10,
                 deviations: None,
-                column_deviations: None,
                 boundaries: vec![crate::compute::worker::SimBoundary {
                     id: ToolpathId::from_raw(0),
                     name: "Op 1".to_owned(),

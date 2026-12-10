@@ -738,7 +738,7 @@ pub struct ColumnDeviation {
 /// The `Clone` exists for two reasons. [`Command`](crate::session::Command)
 /// derives it, and `AdoptSimulation` carries this type. Since WP14b
 /// [`ProjectSession`](crate::session::ProjectSession) derives `Clone` too.
-/// A clone copies the two deviation vectors and shares the display mesh,
+/// A clone copies the per-vertex deviations and shares the display mesh,
 /// the checkpoints, the cut trace and the prior stocks, which are each
 /// behind an `Arc`. That copied weight IS the session clone's cost.
 ///
@@ -762,10 +762,6 @@ pub struct SimulationResult {
     pub mesh: Arc<StockMesh>,
     pub total_moves: usize,
     pub deviations: Option<Vec<f32>>,
-    /// Pointwise per-dexel-column deviations (see [`ColumnDeviation`]).
-    /// `Some` whenever a reference model mesh was supplied. Aggregated
-    /// across setup groups, coordinates in world frame.
-    pub column_deviations: Option<Vec<ColumnDeviation>>,
     pub boundaries: Vec<SimBoundary>,
     /// Per-toolpath checkpoints, in boundary order.
     ///
@@ -788,7 +784,8 @@ pub struct SimulationResult {
     /// (sim perf item A), so each group grid, lateral groups included, has
     /// these bits (W3; `group_start_stock` asserts it in a debug build).
     ///
-    /// M1 provenance for [`Self::column_deviations`] and every count derived
+    /// M1 provenance for the column deviations of a checkpoint
+    /// ([`collect_checkpoint_column_deviations`]) and every count derived
     /// from them. A column population scales with cell⁻², so a consumer
     /// compares on-size percentages or collision counts only at one cell
     /// (`MEASUREMENT_DOMAINS.md` X-9).
@@ -818,7 +815,8 @@ pub struct SimulationResult {
     /// the banner, the MCP reply and the diagnostics.
     ///
     /// [`Self::deviations`] are per vertex of [`Self::mesh`], so they follow
-    /// the stride. [`Self::column_deviations`] read the grid and do not.
+    /// the stride. The column deviations of a checkpoint read the grid and
+    /// do not.
     pub display_degrade: Option<DisplayMeshDegrade>,
     /// S0: one record per group this run simulated, in group order: the
     /// stock the group started from (carried, or fresh and why). See
@@ -1851,7 +1849,7 @@ where
 ///
 /// CMP-18 seam 1. This was a `PrefixState` literal inside the 609-line
 /// `run_simulation_memoized`, on the `None` arm of the resume match.
-fn cold_prefix_state(request: &SimulationRequest) -> PrefixState {
+fn cold_prefix_state() -> PrefixState {
     PrefixState {
         total_moves: 0,
         boundary_index: 0,
@@ -1861,7 +1859,6 @@ fn cold_prefix_state(request: &SimulationRequest) -> PrefixState {
         drill_samples_all: Vec::new(),
         drill_summaries_all: Vec::new(),
         composite_mesh: StockMesh::empty(),
-        column_deviations: request.model_mesh.as_ref().map(|_| Vec::new()),
         rapid_collisions: Vec::new(),
         rapid_collision_move_indices: Vec::new(),
         non_centre_cutting_descents: Vec::new(),
@@ -1995,10 +1992,11 @@ fn added_material_slots(
 
 /// CMP-18 seam: the end-of-group work.
 ///
-/// Pointwise column deviations for this group's final stock, then the
-/// group's mesh extracted, drill cylinders appended, framed to the
+/// The group's mesh extracted, drill cylinders appended, framed to the
 /// zero-rooted stock-relative frame and composited. Runs once per group,
-/// after its last entry has carved.
+/// after its last entry has carved. The run stores no column deviations:
+/// a reader collects them from the tail checkpoint of the group
+/// ([`collect_checkpoint_column_deviations`]).
 ///
 /// S0: the stock carries across Z-axis groups, so a Z-axis group's final
 /// mesh holds the cuts of every Z-axis group before it. A Z-axis group
@@ -2009,43 +2007,15 @@ fn added_material_slots(
 /// only while no Z-axis group has written the composite. The replace keeps
 /// an S5 resume correct, because the restored composite never survives a
 /// later Z-axis group.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is a separate input that the callers supply"
-)]
-fn finish_group<F>(
+fn finish_group(
     run: &mut PrefixState,
     group_stock: &TriDexelStock,
     group_drill_ops: &[Arc<crate::ops::drill_op::DrillOp>],
     request: &SimulationRequest,
     group: &SimGroupEntry,
-    group_ordinal: usize,
     lateral: bool,
-    model_index: Option<&SpatialIndex>,
     display_stride: u32,
-    set_phase: &mut F,
-) where
-    F: FnMut(&str),
-{
-    // Pointwise column deviations for this group's final stock (world
-    // frame), before the local stock is dropped.
-    if let (Some(model), Some(index), Some(out)) = (
-        request.model_mesh.as_ref(),
-        model_index,
-        run.column_deviations.as_mut(),
-    ) {
-        set_phase("Compute column deviations");
-        collect_column_deviations(
-            group_stock,
-            &group.local_to_global,
-            index,
-            model,
-            group_ordinal,
-            request.stock_bbox.min,
-            out,
-        );
-    }
-
+) {
     if lateral && run.composite_from_z {
         return;
     }
@@ -2107,8 +2077,6 @@ struct SimMemoryCensus {
     mesh_bytes: usize,
     deviations_len: usize,
     deviations_bytes: usize,
-    column_deviations_len: usize,
-    column_deviations_bytes: usize,
     cut_samples_len: usize,
     cut_samples_capacity: usize,
     cut_samples_bytes: usize,
@@ -2163,14 +2131,6 @@ impl SimMemoryCensus {
             .saturating_add(vec_bytes(&mesh.material_slots));
     }
 
-    fn add_column_deviations(&mut self, deviations: Option<&Vec<ColumnDeviation>>) {
-        if let Some(d) = deviations {
-            self.column_deviations_len += d.len();
-            self.column_deviations_bytes =
-                self.column_deviations_bytes.saturating_add(vec_bytes(d));
-        }
-    }
-
     fn add_samples(&mut self, samples: &Vec<crate::stock::simulation_cut::SimulationCutSample>) {
         self.cut_samples_len += samples.len();
         self.cut_samples_capacity += samples.capacity();
@@ -2218,7 +2178,6 @@ impl SimMemoryCensus {
             .or(group_stock)
             .map_or(0, crate::budget::estimate::held_stock_bytes);
         census.add_mesh(&run.composite_mesh);
-        census.add_column_deviations(run.column_deviations.as_ref());
         census.add_samples(&run.cut_samples);
         census.add_drill(&run.drill_samples_all, &run.drill_summaries_all);
         census.marks_len = run.marks.len();
@@ -2242,7 +2201,6 @@ impl SimMemoryCensus {
             census.deviations_len = d.len();
             census.deviations_bytes = vec_bytes(d);
         }
-        census.add_column_deviations(result.column_deviations.as_ref());
         if let Some(trace) = &result.cut_trace {
             census.add_samples(&trace.samples);
             census.add_drill(&trace.drill_samples, &trace.drill_summaries);
@@ -2278,8 +2236,6 @@ fn log_sim_memory(
         mesh_bytes = census.mesh_bytes,
         deviations_len = census.deviations_len,
         deviations_bytes = census.deviations_bytes,
-        column_deviations_len = census.column_deviations_len,
-        column_deviations_bytes = census.column_deviations_bytes,
         cut_samples_len = census.cut_samples_len,
         cut_samples_capacity = census.cut_samples_capacity,
         cut_samples_bytes = census.cut_samples_bytes,
@@ -2291,7 +2247,6 @@ fn log_sim_memory(
         marks_len = census.marks_len,
         snapshot_group_stock_bytes = snapshot.group_stock_bytes,
         snapshot_mesh_bytes = snapshot.mesh_bytes,
-        snapshot_column_deviations_bytes = snapshot.column_deviations_bytes,
         snapshot_cut_samples_bytes = snapshot.cut_samples_bytes,
         snapshot_span_path_bytes = snapshot.span_path_bytes,
         snapshot_drill_samples_bytes = snapshot.drill_samples_bytes,
@@ -2737,7 +2692,7 @@ where
     // struct declaration.
     let mut run = match resumed {
         Some(r) => r.state,
-        None => cold_prefix_state(request),
+        None => cold_prefix_state(),
     };
     // The group the resume point sits inside carries its own stock and its
     // own drill ops. The group loop owns those, so take them out of `run`.
@@ -2750,13 +2705,6 @@ where
     // the replayed region is re-derived from the LIVE request instead, so a
     // resumed `prior_stocks` matches a full replay's exactly.
     rederive_phantom_prior_stocks(request, resume_group, resume_entry, &mut run.prior_stocks);
-
-    // Model spatial index for per-column deviations (shared across groups;
-    // `compute_deviations` builds its own for the vertex pass).
-    let model_index = request
-        .model_mesh
-        .as_ref()
-        .map(|model| SpatialIndex::build_auto(model));
 
     let mut pending_snapshot: Option<PrefixState> = None;
 
@@ -2983,11 +2931,8 @@ where
             &group_drill_ops,
             request,
             group,
-            group_ordinal,
             lateral,
-            model_index.as_ref(),
             display_stride,
-            &mut set_phase,
         );
 
         // RETENTION edit 0: the census after the end-of-group work and
@@ -3036,7 +2981,6 @@ where
         drill_samples_all,
         drill_summaries_all,
         composite_mesh,
-        column_deviations,
         rapid_collisions,
         rapid_collision_move_indices,
         non_centre_cutting_descents,
@@ -3100,7 +3044,6 @@ where
         mesh,
         total_moves,
         deviations,
-        column_deviations,
         boundaries,
         checkpoints,
         rapid_collisions,
@@ -3294,9 +3237,13 @@ fn apply_kinematics_cycle_time(
 /// The simulation compares with a stock-relative model
 /// (`SimulationRequest::model_mesh`). This function moves `world_model` by
 /// `-mesh_stock_min` (the request's `stock_bbox.min`) into that frame. Then
-/// it runs `collect_column_deviations` as `finish_group` does. When
-/// `world_model` is the model of the request, the result of the final
-/// checkpoint of a group equals the group's `column_deviations`, bit for bit.
+/// it runs `collect_column_deviations` on the checkpoint stock.
+///
+/// This is the one door to the column deviations: the run stores none.
+/// For the tail checkpoint of a group (the last checkpoint with that
+/// `group_ordinal`), the result is the column deviation set of the group
+/// tail. A group with no entries has no checkpoint, so its columns are not
+/// available.
 pub fn collect_checkpoint_column_deviations(
     checkpoint: &SimCheckpointMesh,
     world_model: &TriangleMesh,
@@ -3668,10 +3615,6 @@ mod tests {
         assert!(!result.mesh.vertices.is_empty());
         assert_eq!(result.boundaries.len(), 1);
         assert_eq!(result.checkpoints.len(), 1);
-        assert!(
-            result.column_deviations.is_none(),
-            "no model mesh -> no column deviations"
-        );
     }
 
     /// Degrade 4b (memory programme 2026-10-01): a display stride changes
@@ -3761,7 +3704,7 @@ mod tests {
         }
     }
 
-    /// P2.g sentry: `column_deviations` samples each dexel column's top
+    /// P2.g sentry: the column deviation door samples each dexel column's top
     /// POINTWISE against the model — no mesh-vertex corner averaging.
     /// A flat model plane at the trench floor must read dev ≈ 0 on the
     /// machined columns, and columns far from the model surface (uncut
@@ -3790,7 +3733,13 @@ mod tests {
             P3::new(0.0, 10.0, 4.0),
         ];
         let tris = vec![[0u32, 1, 2], [0, 2, 3]];
-        req.model_mesh = Some(Arc::new(TriangleMesh::from_raw(verts, tris)));
+        let relative_model = TriangleMesh::from_raw(verts, tris);
+        // The door takes the world model: the request model moved by
+        // `+stock_bbox.min`. Every value is a small integer, so the move
+        // and the door's move back are exact.
+        let min = req.stock_bbox.min;
+        let world_model = translate_mesh(&relative_model, min.x, min.y, min.z);
+        req.model_mesh = Some(Arc::new(relative_model));
 
         let cancel = AtomicBool::new(false);
         let result = run_simulation(
@@ -3799,12 +3748,14 @@ mod tests {
             &cancel,
         )
         .unwrap();
-        let cols = result
-            .column_deviations
-            .as_ref()
-            .expect("model supplied -> column deviations present");
+        // One group: its tail checkpoint is the last checkpoint.
+        let tail = result
+            .checkpoints
+            .last()
+            .expect("the group has a checkpoint");
+        let cols = collect_checkpoint_column_deviations(tail, &world_model);
         assert!(!cols.is_empty(), "trench floor columns must be sampled");
-        for cd in cols {
+        for cd in &cols {
             // Relevance threshold is max(thickness/2, 2.0) = 2.0 mm for a
             // flat plane; the uncut stock top at z=5 is 6 mm away and must
             // not appear. Machined floor columns read the dexel top at

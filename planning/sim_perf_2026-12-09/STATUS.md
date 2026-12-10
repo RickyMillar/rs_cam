@@ -358,3 +358,20 @@ Findings (candidates for the operator; no edit is made):
 3. The drop cutter of the tapered ball (`edge_drop_by_profile`) is about 60 to 75 % of the scallop steps (about 11 s). It is a profile search for each edge; a closed form or a tighter triangle filter is a candidate.
 4. The rough step spends 36 % in the mesh index and 14 % in `Polygon2::contains_point`. Smaller: 7 s in total.
 5. Each candidate can move toolpath bits (G-OPGOLDEN); a change needs a design first.
+
+## The run stores no column deviations (2026-12-11)
+
+`COLUMN_DEV_DESIGN.md`, `COLUMN_DEV_REPORT.md`. The stored `SimulationResult::column_deviations` and
+`PrefixState::column_deviations` are deleted. `collect_checkpoint_column_deviations` is the one door.
+A group with no entries gives no columns (no reader).
+
+- Proof: `column_deviation_is_the_same_and_fast_perf4` keeps every pin and reads the door: 2 passed.
+- Gates: clippy clean; core `--lib` 2956 passed, the same 8 red; viz `--lib` 726; cli; mcp 40; sentries
+  devmodel 3, cdev 2 (new), r1 6, s5 21, b1_b2_b3 13, preflight_c 5, p2 12, f140 4; five injections red.
+- Lead: benchmark `IDENTICAL` to `band/full4b`; RSS 1.165 GB (before 1.219 GB).
+- Wanaka 0.1 mm (`wanaka_e`): exit 0, peak RSS 13,756,244 KiB = 13.12 GiB. Before: 17,231,620 KiB = 16.43 GiB.
+  The peak is 3.3 GiB (20 %) lower. Correction: `/usr/bin/time` prints KiB; the older sections of this file
+  that give "17.2 GB" and "18.3 GB" are 16.43 GiB and 17.47 GiB.
+- The real memory of the field was 2.73 GiB (the length), not 5.25 GiB (the capacity).
+
+The operator tried the GUI on wanaka at 0.2 mm (build of `a56704889`): scrub and run are usable.
