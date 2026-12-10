@@ -900,6 +900,14 @@ impl RsCamApp {
         if self.controller.awaiting_deferred_completions() > 0 {
             return true;
         }
+        // An open scrub stock request: its answer can sit in the channel
+        // after the analysis lane went idle.
+        if matches!(
+            self.controller.state().simulation.playback.scrub_stock,
+            crate::state::simulation::ScrubStock::Waiting(_)
+        ) {
+            return true;
+        }
         self.controller
             .lane_snapshots()
             .into_iter()
@@ -1378,8 +1386,12 @@ impl RsCamApp {
             // Update after UI/event handling and playback advancement so the
             // rendered tool matches the same move as the stock preview/full mesh.
             self.update_sim_tool_position(frame);
-            // Incremental stock simulation: update live heightmap to match current_move
-            self.update_live_sim(frame);
+            // Incremental stock simulation: update live heightmap to match current_move.
+            // While a scrub stock request is open, ask for the frame that
+            // drains its answer: the lane can go idle before the drain.
+            if self.update_live_sim(frame) {
+                ctx.request_repaint();
+            }
         }
 
         self.controller.process_auto_regen();

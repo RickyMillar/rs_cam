@@ -27,6 +27,7 @@ The background workers that run generation, simulation, reach maps and core
   runs and RSS + reserved + estimate > limit.
 - A file goes where `ArtifactPolicy` says (cut trace off; tests: `temp_dir()`).
 - P2: a plan carve (`AnalysisRequest::PlanCarve`, the lane `PlanStockCache`, cleared by `clear_plan_carve_cache` at plan end; R1: the S5 prefix snapshot stays between runs; a project open drops it, `drop_prefix_snapshot`) is never replaced: a later simulation or collision waits behind it (`a_later_analysis_submit_waits_behind_a_plan_carve_p2`).
+- A scrub stock build (`AnalysisRequest::ScrubStock`) goes to the queue front, cancels nothing, and no other submit drops it; the drain drops an old generation.
 
 ## Sentries
 

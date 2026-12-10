@@ -447,6 +447,65 @@ impl<B: ComputeBackend> AppController<B> {
                     self.handle_job_result(*result);
                 }
                 ComputeMessage::PlanCarve(result) => self.adopt_plan_carve_result(*result),
+                ComputeMessage::ScrubStock(result) => self.adopt_scrub_stock(*result),
+            }
+        }
+    }
+
+    /// Send the start stock of a backward scrub to the analysis lane and
+    /// open the wait (sim perf, scrub off the UI thread). The frame maps no
+    /// stock. A new request raises the generation, so the newest request
+    /// wins: the drain drops the answer of an older one.
+    pub(crate) fn request_scrub_stock(
+        &mut self,
+        source: crate::compute::ScrubStockSource,
+        start: crate::state::simulation::ScrubStart,
+        group: usize,
+        resume_move: usize,
+    ) {
+        let generation = self.next_scrub_generation;
+        self.next_scrub_generation = self.next_scrub_generation.saturating_add(1);
+        self.compute
+            .submit_scrub_stock(crate::compute::ScrubStockRequest { generation, source });
+        self.state.simulation.playback.scrub_stock =
+            crate::state::simulation::ScrubStock::Waiting(crate::state::simulation::ScrubWait {
+                generation,
+                start,
+                group,
+                resume_move,
+            });
+    }
+
+    /// Adopt one scrub stock answer. Only the answer of the open
+    /// generation installs a stock; the drain drops any other. The live
+    /// stock fields take the values that the frame gave them before the
+    /// scrub moved off the UI thread, so the next forward stamp continues
+    /// from the same state.
+    fn adopt_scrub_stock(&mut self, result: crate::compute::ScrubStockResult) {
+        use crate::state::simulation::ScrubStock;
+        let playback = &mut self.state.simulation.playback;
+        let ScrubStock::Waiting(wait) = playback.scrub_stock else {
+            return;
+        };
+        if wait.generation != result.generation {
+            return;
+        }
+        playback.scrub_stock = ScrubStock::Ready;
+        match result.stock {
+            Ok(stock) => {
+                playback.live_stock = Some(stock);
+                playback.live_sim_move = wait.resume_move;
+                playback.live_stock_group = Some(wait.group);
+            }
+            Err(error) => {
+                // The build failed. The view keeps the stock it shows, and
+                // the failure holds the target: the frame does not ask again
+                // for the same start stock and group, so this logs once.
+                tracing::error!("the scrub stock build failed: {error}");
+                playback.scrub_stock = ScrubStock::Failed(crate::state::simulation::ScrubFailure {
+                    start: wait.start,
+                    group: wait.group,
+                });
             }
         }
     }
@@ -994,9 +1053,11 @@ impl<B: ComputeBackend> AppController<B> {
                 // LAZY. The adopt does not allocate a dexel grid. The
                 // first scrub or playback frame in the Simulation
                 // workspace (`app::simulation::update_live_sim`) reads
-                // `live_stock_group == None` and allocates the stock in
-                // the frame of the group under the playhead: a
-                // checkpoint clone or a fresh grid. Before, the adopt
+                // `live_stock_group == None` and asks the analysis lane
+                // for the stock in the frame of the group under the
+                // playhead: a checkpoint stock or a fresh grid
+                // (`request_scrub_stock`). The release also drops an
+                // open scrub request. Before, the adopt
                 // allocated a full grid here that that first frame
                 // always replaced, and a run that nobody scrubbed kept
                 // it for nothing.

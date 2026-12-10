@@ -43,6 +43,7 @@ impl SimulationState {
                 scrub_drag_active: false,
                 display_deviations: None,
                 display_mesh_is_final: false,
+                scrub_stock: super::ScrubStock::Ready,
             },
             checks: SimulationChecks {
                 rapid_collisions: Vec::new(),

@@ -246,6 +246,11 @@ pub struct AppController<B: ComputeBackend = ThreadedComputeBackend> {
     /// build. Both maps draw their keys from `next_job_request_id`, so an
     /// id names one submit on one map.
     pub(crate) gui_jobs: std::collections::HashMap<crate::compute::JobRequestId, PendingGuiJob>,
+    /// The generation of the next scrub stock request
+    /// (`request_scrub_stock`). It lives here, not on the playback: a
+    /// project open replaces the simulation state, and an answer from the
+    /// old project must not match a new request.
+    next_scrub_generation: u64,
     /// Pending MCP compute operations awaiting async results.
     /// `Some` when MCP mode is enabled, `None` otherwise.
     #[cfg(feature = "mcp")]
@@ -350,6 +355,7 @@ impl<B: ComputeBackend> AppController<B> {
             reach_overlay_shown: true,
             next_job_request_id: 0,
             gui_jobs: std::collections::HashMap::new(),
+            next_scrub_generation: 0,
             #[cfg(feature = "mcp")]
             pending_mcp: None,
         }

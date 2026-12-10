@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 pub use worker::{
     ArtifactPolicy, CollisionRequest, CollisionResult, ComputeRequest, ComputeResult, JobRequest,
-    JobResult, PlanCarveRequest, PlanCarveResult, ReachRequest, ReachResult, SetupTransformInfo,
-    SimulationRequest, SimulationResult, ThreadedComputeBackend, VizExtras,
+    JobResult, PlanCarveRequest, PlanCarveResult, ReachRequest, ReachResult, ScrubStockRequest,
+    ScrubStockResult, ScrubStockSource, SetupTransformInfo, SimulationRequest, SimulationResult,
+    ThreadedComputeBackend, VizExtras,
 };
 
 /// Identifies one [`JobRequest`] submit, so the drain routes its answer
@@ -429,6 +430,10 @@ pub enum ComputeMessage {
     /// ([`ComputeBackend::submit_plan_carve`]). Boxed: the payload holds a
     /// stock record.
     PlanCarve(Box<PlanCarveResult>),
+    /// A scrub stock build of the analysis lane finished
+    /// ([`ComputeBackend::submit_scrub_stock`]). Boxed: the payload holds a
+    /// stock grid.
+    ScrubStock(Box<ScrubStockResult>),
 }
 
 pub trait ComputeBackend: Send {
@@ -465,6 +470,14 @@ pub trait ComputeBackend: Send {
     /// lane runs, and a plan step that gets no answer stays in flight. A
     /// backend whose simulation answers overrides this too.
     fn submit_plan_carve(&mut self, _request: PlanCarveRequest) {}
+
+    /// Build the start stock of a backward scrub on the analysis lane. The
+    /// answer is [`ComputeMessage::ScrubStock`]. The frame maps no stock.
+    ///
+    /// Defaulted to a no-op for the same reason
+    /// [`Self::submit_plan_carve`] is: no lane runs in a silent test
+    /// backend, and a scrub that gets no answer keeps the stock on screen.
+    fn submit_scrub_stock(&mut self, _request: ScrubStockRequest) {}
 
     fn cancel_lane(&mut self, lane: ComputeLane);
     fn drain_results(&mut self) -> Vec<ComputeMessage>;

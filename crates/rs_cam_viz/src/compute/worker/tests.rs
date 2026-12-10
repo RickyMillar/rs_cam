@@ -1375,7 +1375,8 @@ fn analysis_cancel_completes_quickly() {
             | ComputeMessage::Collision(_)
             | ComputeMessage::Reach(_)
             | ComputeMessage::Job(_)
-            | ComputeMessage::PlanCarve(_) => "another message",
+            | ComputeMessage::PlanCarve(_)
+            | ComputeMessage::ScrubStock(_) => "another message",
         }),
     );
     assert!(
@@ -1523,7 +1524,8 @@ fn resubmitting_active_toolpath_cancels_and_replaces_it() {
                 | ComputeMessage::Collision(_)
                 | ComputeMessage::Reach(_)
                 | ComputeMessage::Job(_)
-                | ComputeMessage::PlanCarve(_) => {}
+                | ComputeMessage::PlanCarve(_)
+                | ComputeMessage::ScrubStock(_) => {}
             }
         }
         if !(saw_cancelled && saw_replacement) {
@@ -1578,7 +1580,8 @@ fn analysis_requests_replace_stale_work() {
                 | ComputeMessage::Collision(_)
                 | ComputeMessage::Reach(_)
                 | ComputeMessage::Job(_)
-                | ComputeMessage::PlanCarve(_) => {}
+                | ComputeMessage::PlanCarve(_)
+                | ComputeMessage::ScrubStock(_) => {}
             }
         }
         if !(saw_cancelled && saw_collision) {
@@ -1651,7 +1654,8 @@ fn a_later_analysis_submit_waits_behind_a_plan_carve_p2() {
                 | ComputeMessage::Simulation(_)
                 | ComputeMessage::Collision(_)
                 | ComputeMessage::Reach(_)
-                | ComputeMessage::Job(_) => {}
+                | ComputeMessage::Job(_)
+                | ComputeMessage::ScrubStock(_) => {}
             }
         }
         if !(carve.is_some() && saw_collision) {

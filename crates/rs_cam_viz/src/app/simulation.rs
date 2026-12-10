@@ -120,266 +120,26 @@ impl RsCamApp {
     /// playback stock of the group before it. The metrics, the gates and the
     /// checkpoint meshes read the carried stock, so the scrub shows the same
     /// material at the group boundary.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "cp_idx is from enumerate over boundaries; vertex loop uses step_by(3) within len"
-    )]
-    pub(super) fn update_live_sim(&mut self, frame: &mut eframe::Frame) {
-        use rs_cam_core::dexel_stock::TriDexelStock;
+    ///
+    /// # The frame maps no stock
+    ///
+    /// [`step_live_stock`] moves the live stock. A reset sends the start
+    /// stock build to the analysis lane (`request_scrub_stock`); the frame
+    /// keeps the mesh it shows until the drain installs the answer. The
+    /// return value is `true` while that request is open, so the caller
+    /// asks for a frame that drains the answer.
+    pub(super) fn update_live_sim(&mut self, frame: &mut eframe::Frame) -> bool {
         use rs_cam_core::stock::dexel_mesh::{
             dexel_stock_to_entry_surface_mesh, dexel_stock_to_mesh_strided,
         };
 
+        let active = match step_live_stock(&mut self.controller) {
+            LiveStep::Idle => return false,
+            LiveStep::Waiting => return true,
+            LiveStep::Stepped(active) => active,
+        };
         let target_move = self.controller.state().simulation.playback.current_move;
-        let live_move = self.controller.state().simulation.playback.live_sim_move;
-
-        let playback_needs_full_mesh = {
-            let pb = &self.controller.state().simulation.playback;
-            pb.display_mesh_preview && !pb.playing && !pb.scrub_drag_active
-        };
-        // F4 (render review 2026-10-09): the Deviation mode at the end of
-        // the run shows the final composite mesh, and every other state
-        // shows the live stock. A change of mode or of play state swaps the
-        // mesh, also when the playhead does not move.
         let wants_final_mesh = self.controller.state().simulation.wants_final_mesh();
-        let final_mesh_mismatch = wants_final_mesh
-            != self
-                .controller
-                .state()
-                .simulation
-                .playback
-                .display_mesh_is_final;
-        if target_move == live_move
-            && self
-                .controller
-                .state()
-                .simulation
-                .playback
-                .display_mesh_move
-                == Some(target_move)
-            && !playback_needs_full_mesh
-            && !final_mesh_mismatch
-        {
-            return; // nothing changed
-        }
-
-        // While the pointer is dragging a timeline/plot scrubber, do not replay
-        // stock or rebuild/upload a mesh on the UI thread. The playhead and tool
-        // marker stay responsive; the stock catches up on the first frame after
-        // release because `live_sim_move` remains behind/ahead of `current_move`.
-        if self
-            .controller
-            .state()
-            .simulation
-            .playback
-            .scrub_drag_active
-        {
-            return;
-        }
-
-        // Quick presence check — the actual playback_data is read by reference
-        // inside the forward-simulation block below to avoid a per-frame
-        // clone of the (Toolpath, Tool, StockCutDirection) vec.
-        let playback_empty = self
-            .controller
-            .state()
-            .simulation
-            .results
-            .as_ref()
-            .is_none_or(|r| r.playback_data.is_empty());
-        if playback_empty {
-            return;
-        }
-
-        // Which playback entry owns `target_move`, and in what frame does its
-        // group replay? Everything below keys off this: the live stock belongs
-        // to exactly one group at a time, because two groups need not share a
-        // frame.
-        let Some(active) = self
-            .controller
-            .state()
-            .simulation
-            .results
-            .as_ref()
-            .and_then(|r| active_playback_group(&r.playback_data, target_move))
-        else {
-            return;
-        };
-
-        // Reset when scrubbing backward, and also when the playhead has
-        // crossed into a different setup group — the stock in hand may be in
-        // the wrong frame for the new group entirely.
-        let live_group = self.controller.state().simulation.playback.live_stock_group;
-        if target_move < live_move || live_group != Some(active.group) {
-            // Resume from the nearest checkpoint whose stock is in the frame
-            // this group replays in. For a global-frame group that is any
-            // global checkpoint at or before the playhead (the pre-existing
-            // rule); for a setup-local group it must additionally be a
-            // checkpoint from THIS group, since a local stock carries only its
-            // own group's cuts.
-            let boundaries = self.controller.state().simulation.boundaries();
-            let mut best_cp: Option<usize> = None;
-            for (i, b) in boundaries.iter().enumerate() {
-                if b.end_move > target_move {
-                    continue;
-                }
-                let cp_is_local = self
-                    .controller
-                    .state()
-                    .simulation
-                    .checkpoints()
-                    .get(i)
-                    .is_some_and(|cp| cp.stock_local_to_global().is_some());
-                let usable = if active.frame.is_some() {
-                    cp_is_local && b.end_move > active.start_move
-                } else {
-                    !cp_is_local
-                };
-                if usable {
-                    best_cp = Some(i);
-                }
-            }
-
-            // S0: crossing into a Z-axis group with no checkpoint of its own
-            // yet. Resume from the group's carried start stock.
-            let carried_start = if active.frame.is_none()
-                && best_cp.is_none_or(|i| {
-                    boundaries
-                        .get(i)
-                        .is_none_or(|b| b.end_move <= active.start_move)
-                }) {
-                let stock_bbox = self.controller.state().session().stock_bbox();
-                self.controller
-                    .state()
-                    .simulation
-                    .results
-                    .as_ref()
-                    .and_then(|r| carried_group_start_stock(r, active.group, &stock_bbox))
-            } else {
-                None
-            };
-
-            if let Some(stock) = carried_start {
-                let pb = &mut self.controller.state_mut().simulation.playback;
-                pb.live_stock = Some(stock);
-                pb.live_sim_move = active.start_move;
-            } else if let Some(cp_idx) = best_cp {
-                if let Some(cp) = self.controller.state().simulation.checkpoints().get(cp_idx) {
-                    // Item A: the checkpoint holds no playback twin. The scrub
-                    // stock is the local stock of the checkpoint, mapped to
-                    // the global frame (a lateral checkpoint: a clone).
-                    let stock_bbox = self.controller.state().session().stock_bbox();
-                    let stock_clone = cp.scrub_stock(&stock_bbox);
-                    let cp_end = boundaries[cp_idx].end_move;
-                    let pb = &mut self.controller.state_mut().simulation.playback;
-                    pb.live_stock = Some(stock_clone);
-                    pb.live_sim_move = cp_end;
-                }
-            } else {
-                // Before any usable checkpoint — reset to fresh stock in the
-                // group's own frame, at the point that frame starts carving.
-                let res = self.controller.state().session().simulation_resolution_mm();
-                let fresh = TriDexelStock::from_bounds(&active.stock_bbox, res);
-                let pb = &mut self.controller.state_mut().simulation.playback;
-                pb.live_stock = Some(fresh);
-                pb.live_sim_move = if active.frame.is_some() {
-                    active.start_move
-                } else {
-                    0
-                };
-            }
-            self.controller
-                .state_mut()
-                .simulation
-                .playback
-                .live_stock_group = Some(active.group);
-        }
-
-        // Now simulate forward from live_sim_move to target_move
-        let current_live = self.controller.state().simulation.playback.live_sim_move;
-        if current_live < target_move {
-            // Take the stock out first. Doing this BEFORE we borrow
-            // playback_data immutably means the upcoming `state()` read
-            // can hold its borrow uninterrupted across the whole inner
-            // loop — and lets us read playback_data by reference instead
-            // of cloning a thousands-of-moves Vec every frame.
-            let mut stock = self
-                .controller
-                .state_mut()
-                .simulation
-                .playback
-                .live_stock
-                .take();
-
-            if let Some(ref mut stock) = stock
-                && let Some(results) = self.controller.state().simulation.results.as_ref()
-            {
-                let mut global_offset = 0;
-                for pb_tp in &results.playback_data {
-                    let (toolpath, tool, direction, drill_op) = (
-                        &pb_tp.toolpath,
-                        &pb_tp.tool,
-                        &pb_tp.direction,
-                        &pb_tp.drill_op,
-                    );
-                    let tp_moves = toolpath.moves.len();
-                    let tp_start = global_offset;
-                    let tp_end = global_offset + tp_moves;
-
-                    // Never stamp an entry into a stock of a different frame.
-                    // A setup-local stock takes only its own group's entries;
-                    // the global stock takes only global-frame entries, which
-                    // is what skips lateral groups rather than carving them
-                    // into a side grid nothing renders (G-LATERALSCRUB).
-                    let stampable = if active.frame.is_some() {
-                        pb_tp.group == active.group
-                    } else {
-                        pb_tp.frame.is_none()
-                    };
-
-                    if stampable && tp_end > current_live && tp_start < target_move {
-                        if let Some(drill_op_arc) = drill_op {
-                            // Drill ops use analytical removal (DEXEL Step 3 PR1).
-                            // `simulate_toolpath_range`'s degenerate-Z dexel
-                            // stamping doesn't match the analytical kernel — and
-                            // the live-sim mesh would diverge from the
-                            // checkpoint mesh during forward scrub. `apply_drill_op`
-                            // is idempotent, so re-calling on each forward replay
-                            // is safe.
-                            // `*direction` is the group's `cut_direction()`,
-                            // and `drill_op_arc` is already frame-mapped into
-                            // the global stock by `build_playback_data` — so
-                            // a flipped setup carves upward here, matching the
-                            // checkpoint meshes (G-DRILLFLIP).
-                            stock.apply_drill_op(drill_op_arc, *direction);
-                        } else {
-                            let local_start = current_live.saturating_sub(tp_start);
-                            let local_end = if target_move < tp_end {
-                                target_move - tp_start
-                            } else {
-                                tp_moves
-                            };
-
-                            stock.simulate_toolpath_range(
-                                toolpath,
-                                tool.as_ref(),
-                                *direction,
-                                local_start,
-                                local_end,
-                            );
-                        }
-                    }
-                    global_offset += tp_moves;
-                }
-            }
-
-            // Put it back — fresh mutable borrow, no overlap with the
-            // immutable borrow above (which dropped at the end of the
-            // `if let` block).
-            let pb = &mut self.controller.state_mut().simulation.playback;
-            pb.live_stock = stock;
-            pb.live_sim_move = target_move;
-        }
 
         // Convert stock to mesh and upload to GPU. During continuous playback,
         // throttle this expensive UI-thread work; the playhead/tool still move
@@ -395,7 +155,7 @@ impl RsCamApp {
                     .is_some_and(|last| last.elapsed() < LIVE_MESH_UPLOAD_INTERVAL)
         };
         if skip_mesh_refresh {
-            return;
+            return false;
         }
 
         if let Some(stock) = &self.controller.state().simulation.playback.live_stock {
@@ -565,6 +325,7 @@ impl RsCamApp {
                 );
             }
         }
+        false
     }
 
     /// The display stride of the shown simulation: `1` for the full
@@ -774,9 +535,318 @@ impl RsCamApp {
     }
 }
 
+/// What [`step_live_stock`] did in this frame.
+pub(crate) enum LiveStep {
+    /// Nothing to do: no change, a drag, no playback, or a failed scrub
+    /// build for this target.
+    Idle,
+    /// A scrub stock request is open. The live stock did not move, and the
+    /// frame must not remesh it.
+    Waiting,
+    /// The live stock is at the playhead, in the frame of this group.
+    Stepped(ActivePlaybackGroup),
+}
+
+/// Move the live stock to the playhead (`playback.current_move`).
+///
+/// A forward move stamps the new moves into the live stock. A reset (a
+/// backward scrub, or a group crossing) needs a new start stock: a
+/// checkpoint stock, the carried start stock or a fresh stock. The frame
+/// maps no stock: the reset sends the build to the analysis lane through
+/// `AppController::request_scrub_stock`, and the drain installs the answer
+/// (`adopt_scrub_stock`). While the request is open this function stamps
+/// nothing and returns [`LiveStep::Waiting`]. A later reset to another
+/// start stock sends a new request, and the newest request wins. A failed
+/// build holds its target: the function stamps nothing, returns
+/// [`LiveStep::Idle`] and asks again only for another start stock or group.
+///
+/// The drain gives the live stock fields the values that this function gave
+/// them in the frame before the move off the UI thread. The forward stamp
+/// then continues from the same state, so the end stock is the same bit for
+/// bit.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "cp_idx is from enumerate over boundaries"
+)]
+pub(crate) fn step_live_stock<B: crate::compute::ComputeBackend>(
+    controller: &mut crate::controller::AppController<B>,
+) -> LiveStep {
+    use crate::state::simulation::{ScrubStart, ScrubStock};
+
+    let target_move = controller.state().simulation.playback.current_move;
+    let live_move = controller.state().simulation.playback.live_sim_move;
+
+    let playback_needs_full_mesh = {
+        let pb = &controller.state().simulation.playback;
+        pb.display_mesh_preview && !pb.playing && !pb.scrub_drag_active
+    };
+    // F4 (render review 2026-10-09): the Deviation mode at the end of
+    // the run shows the final composite mesh, and every other state
+    // shows the live stock. A change of mode or of play state swaps the
+    // mesh, also when the playhead does not move.
+    let wants_final_mesh = controller.state().simulation.wants_final_mesh();
+    let final_mesh_mismatch =
+        wants_final_mesh != controller.state().simulation.playback.display_mesh_is_final;
+    if target_move == live_move
+        && controller.state().simulation.playback.display_mesh_move == Some(target_move)
+        && !playback_needs_full_mesh
+        && !final_mesh_mismatch
+    {
+        // The shown stock is the stock at the playhead, so an open request
+        // has nothing left to give.
+        controller.state_mut().simulation.playback.scrub_stock = ScrubStock::Ready;
+        return LiveStep::Idle; // nothing changed
+    }
+
+    // While the pointer is dragging a timeline/plot scrubber, do not replay
+    // stock or rebuild/upload a mesh on the UI thread. The playhead and tool
+    // marker stay responsive; the stock catches up on the first frame after
+    // release because `live_sim_move` remains behind/ahead of `current_move`.
+    if controller.state().simulation.playback.scrub_drag_active {
+        return LiveStep::Idle;
+    }
+
+    // Quick presence check — the actual playback_data is read by reference
+    // inside the forward-simulation block below to avoid a per-frame
+    // clone of the (Toolpath, Tool, StockCutDirection) vec.
+    let playback_empty = controller
+        .state()
+        .simulation
+        .results
+        .as_ref()
+        .is_none_or(|r| r.playback_data.is_empty());
+    if playback_empty {
+        return LiveStep::Idle;
+    }
+
+    // Which playback entry owns `target_move`, and in what frame does its
+    // group replay? Everything below keys off this: the live stock belongs
+    // to exactly one group at a time, because two groups need not share a
+    // frame.
+    let Some(active) = controller
+        .state()
+        .simulation
+        .results
+        .as_ref()
+        .and_then(|r| active_playback_group(&r.playback_data, target_move))
+    else {
+        return LiveStep::Idle;
+    };
+
+    // Reset when scrubbing backward, and also when the playhead has
+    // crossed into a different setup group — the stock in hand may be in
+    // the wrong frame for the new group entirely.
+    let live_group = controller.state().simulation.playback.live_stock_group;
+    if target_move < live_move || live_group != Some(active.group) {
+        // Resume from the nearest checkpoint whose stock is in the frame
+        // this group replays in. For a global-frame group that is any
+        // global checkpoint at or before the playhead (the pre-existing
+        // rule); for a setup-local group it must additionally be a
+        // checkpoint from THIS group, since a local stock carries only its
+        // own group's cuts.
+        let boundaries = controller.state().simulation.boundaries();
+        let mut best_cp: Option<usize> = None;
+        for (i, b) in boundaries.iter().enumerate() {
+            if b.end_move > target_move {
+                continue;
+            }
+            let cp_is_local = controller
+                .state()
+                .simulation
+                .checkpoints()
+                .get(i)
+                .is_some_and(|cp| cp.stock_local_to_global().is_some());
+            let usable = if active.frame.is_some() {
+                cp_is_local && b.end_move > active.start_move
+            } else {
+                !cp_is_local
+            };
+            if usable {
+                best_cp = Some(i);
+            }
+        }
+
+        // S0: crossing into a Z-axis group with no checkpoint of its own
+        // yet. Resume from the group's carried start stock.
+        let stock_bbox = controller.state().session().stock_bbox();
+        let carried_start = if active.frame.is_none()
+            && best_cp.is_none_or(|i| {
+                boundaries
+                    .get(i)
+                    .is_none_or(|b| b.end_move <= active.start_move)
+            }) {
+            controller
+                .state()
+                .simulation
+                .results
+                .as_ref()
+                .and_then(|r| carried_group_start_stock(r, active.group, &stock_bbox))
+        } else {
+            None
+        };
+
+        let request = if let Some(source) = carried_start {
+            Some((source, ScrubStart::Carried, active.start_move))
+        } else if let Some(cp_idx) = best_cp {
+            // Item A: the checkpoint holds no playback twin. The scrub
+            // stock is the local stock of the checkpoint, mapped to the
+            // global frame (a lateral checkpoint: a clone). The lane
+            // builds it from the shared checkpoint.
+            controller
+                .state()
+                .simulation
+                .checkpoints()
+                .get(cp_idx)
+                .map(|cp| {
+                    (
+                        crate::compute::ScrubStockSource::Checkpoint {
+                            checkpoint: std::sync::Arc::clone(&cp.core),
+                            stock_bbox,
+                        },
+                        ScrubStart::Checkpoint(cp_idx),
+                        boundaries[cp_idx].end_move,
+                    )
+                })
+        } else {
+            // Before any usable checkpoint — reset to fresh stock in the
+            // group's own frame, at the point that frame starts carving.
+            let cell_size = controller.state().session().simulation_resolution_mm();
+            let resume_move = if active.frame.is_some() {
+                active.start_move
+            } else {
+                0
+            };
+            Some((
+                crate::compute::ScrubStockSource::Fresh {
+                    stock_bbox: active.stock_bbox,
+                    cell_size,
+                },
+                ScrubStart::Fresh,
+                resume_move,
+            ))
+        };
+        // A checkpoint index with no checkpoint: the stock stays as it
+        // is, as it did before the move off the UI thread.
+        let Some((source, start, resume_move)) = request else {
+            controller.state_mut().simulation.playback.live_stock_group = Some(active.group);
+            return forward_stamp(controller, active, target_move);
+        };
+        // One request per target: an open request or a failed build for
+        // this start stock and group holds the target. A failed target
+        // keeps the shown stock and opens no request, so the frame asks for
+        // no repaint.
+        match controller.state().simulation.playback.scrub_stock {
+            ScrubStock::Waiting(wait) if wait.start == start && wait.group == active.group => {
+                return LiveStep::Waiting;
+            }
+            ScrubStock::Failed(failed) if failed.start == start && failed.group == active.group => {
+                return LiveStep::Idle;
+            }
+            ScrubStock::Ready | ScrubStock::Waiting(_) | ScrubStock::Failed(_) => {
+                controller.request_scrub_stock(source, start, active.group, resume_move);
+                return LiveStep::Waiting;
+            }
+        }
+    }
+
+    // No reset: the stock in hand is the stock to stamp. An open request
+    // belongs to a playhead that the operator left, so it goes.
+    controller.state_mut().simulation.playback.scrub_stock = ScrubStock::Ready;
+    forward_stamp(controller, active, target_move)
+}
+
+/// Stamp the moves from `live_sim_move` to `target_move` into the live
+/// stock, in the frame of `active`.
+fn forward_stamp<B: crate::compute::ComputeBackend>(
+    controller: &mut crate::controller::AppController<B>,
+    active: ActivePlaybackGroup,
+    target_move: usize,
+) -> LiveStep {
+    // Now simulate forward from live_sim_move to target_move
+    let current_live = controller.state().simulation.playback.live_sim_move;
+    if current_live < target_move {
+        // Take the stock out first. Doing this BEFORE we borrow
+        // playback_data immutably means the upcoming `state()` read
+        // can hold its borrow uninterrupted across the whole inner
+        // loop — and lets us read playback_data by reference instead
+        // of cloning a thousands-of-moves Vec every frame.
+        let mut stock = controller.state_mut().simulation.playback.live_stock.take();
+
+        if let Some(ref mut stock) = stock
+            && let Some(results) = controller.state().simulation.results.as_ref()
+        {
+            let mut global_offset = 0;
+            for pb_tp in &results.playback_data {
+                let (toolpath, tool, direction, drill_op) = (
+                    &pb_tp.toolpath,
+                    &pb_tp.tool,
+                    &pb_tp.direction,
+                    &pb_tp.drill_op,
+                );
+                let tp_moves = toolpath.moves.len();
+                let tp_start = global_offset;
+                let tp_end = global_offset + tp_moves;
+
+                // Never stamp an entry into a stock of a different frame.
+                // A setup-local stock takes only its own group's entries;
+                // the global stock takes only global-frame entries, which
+                // is what skips lateral groups rather than carving them
+                // into a side grid nothing renders (G-LATERALSCRUB).
+                let stampable = if active.frame.is_some() {
+                    pb_tp.group == active.group
+                } else {
+                    pb_tp.frame.is_none()
+                };
+
+                if stampable && tp_end > current_live && tp_start < target_move {
+                    if let Some(drill_op_arc) = drill_op {
+                        // Drill ops use analytical removal (DEXEL Step 3 PR1).
+                        // `simulate_toolpath_range`'s degenerate-Z dexel
+                        // stamping doesn't match the analytical kernel — and
+                        // the live-sim mesh would diverge from the
+                        // checkpoint mesh during forward scrub. `apply_drill_op`
+                        // is idempotent, so re-calling on each forward replay
+                        // is safe.
+                        // `*direction` is the group's `cut_direction()`,
+                        // and `drill_op_arc` is already frame-mapped into
+                        // the global stock by `build_playback_data` — so
+                        // a flipped setup carves upward here, matching the
+                        // checkpoint meshes (G-DRILLFLIP).
+                        stock.apply_drill_op(drill_op_arc, *direction);
+                    } else {
+                        let local_start = current_live.saturating_sub(tp_start);
+                        let local_end = if target_move < tp_end {
+                            target_move - tp_start
+                        } else {
+                            tp_moves
+                        };
+
+                        stock.simulate_toolpath_range(
+                            toolpath,
+                            tool.as_ref(),
+                            *direction,
+                            local_start,
+                            local_end,
+                        );
+                    }
+                }
+                global_offset += tp_moves;
+            }
+        }
+
+        // Put it back — fresh mutable borrow, no overlap with the
+        // immutable borrow above (which dropped at the end of the
+        // `if let` block).
+        let pb = &mut controller.state_mut().simulation.playback;
+        pb.live_stock = stock;
+        pb.live_sim_move = target_move;
+    }
+    LiveStep::Stepped(active)
+}
+
 /// The setup group the live playback stock must belong to at `move_idx`, and
 /// the frame it replays in.
-struct ActivePlaybackGroup {
+pub(crate) struct ActivePlaybackGroup {
     group: usize,
     /// First move index of the group — where a setup-local stock starts from
     /// fresh, because a local stock carries only its own group's cuts.
@@ -797,11 +867,14 @@ struct ActivePlaybackGroup {
 /// the same order. The start stock is that entry's `prior_stocks` snapshot
 /// (the carried stock, in the group's frame); the checkpoint names the frame
 /// (`SimCheckpointMesh::mesh_frame`). `stock_bbox` is the WORLD stock box.
+///
+/// The return value is the build request, not the stock: the frame maps no
+/// stock. The analysis lane runs [`crate::compute::ScrubStockSource::build`].
 fn carried_group_start_stock(
     results: &crate::state::simulation::SimulationResults,
     group: usize,
     stock_bbox: &rs_cam_core::geo::BoundingBox3,
-) -> Option<rs_cam_core::dexel_stock::TriDexelStock> {
+) -> Option<crate::compute::ScrubStockSource> {
     let first = results
         .playback_data
         .iter()
@@ -809,11 +882,11 @@ fn carried_group_start_stock(
     let boundary = results.boundaries.get(first)?;
     let checkpoint = results.checkpoints.get(first)?;
     let start = results.prior_stocks.get(&boundary.id)?;
-    Some(rs_cam_core::compute::stock_carry::map_stock_to_global(
-        start,
-        &checkpoint.core.mesh_frame,
-        stock_bbox,
-    ))
+    Some(crate::compute::ScrubStockSource::CarriedStart {
+        start: std::sync::Arc::clone(start),
+        frame: checkpoint.core.mesh_frame.clone(),
+        stock_bbox: *stock_bbox,
+    })
 }
 
 /// Resolve `move_idx` to the group that owns it. A playhead parked at the very
@@ -902,6 +975,9 @@ fn deflection_render_color(deflection_mm: Option<f64>) -> [f32; 3] {
         [1.0, 0.18, 0.12]
     }
 }
+
+#[cfg(test)]
+mod scrub_tests;
 
 #[cfg(test)]
 #[expect(
@@ -1051,7 +1127,9 @@ mod tests {
             prior_stocks: core.prior_stocks.clone(),
         };
 
-        let start = carried_group_start_stock(&results, 1, &bbox).expect("a carried start");
+        let start = carried_group_start_stock(&results, 1, &bbox)
+            .expect("a carried start")
+            .build();
         let top_final = &core.checkpoints[0].mesh_stock;
         assert_eq!(start.z_grid.cell_count(), top_final.z_grid.cell_count());
         assert!(

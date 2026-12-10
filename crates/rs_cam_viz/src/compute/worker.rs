@@ -257,6 +257,72 @@ pub struct PlanCarveResult {
     pub result: Result<Option<rs_cam_core::compute::plan_carve::PlanCarve>, ComputeError>,
 }
 
+/// Sim perf scrub off the UI thread: one scrub stock build for the
+/// analysis lane. The frame maps no stock: a backward scrub sends this
+/// request, and the drain installs the answer as the live stock.
+pub struct ScrubStockRequest {
+    /// The generation of the request. The drain drops an answer whose
+    /// generation is not the open one.
+    pub generation: u64,
+    /// The stock to build.
+    pub source: ScrubStockSource,
+}
+
+/// The three stocks a scrub can start from. Each arm holds an `Arc` or a
+/// box, so the UI thread copies no grid.
+pub enum ScrubStockSource {
+    /// A checkpoint: `SimCheckpointMesh::scrub_stock` on `stock_bbox`.
+    Checkpoint {
+        checkpoint: Arc<SimCheckpointMesh>,
+        stock_bbox: rs_cam_core::geo::BoundingBox3,
+    },
+    /// The carried start stock of a Z-axis group with no checkpoint of its
+    /// own: the prior stock of its first entry, mapped from `frame` to the
+    /// zero-rooted global frame.
+    CarriedStart {
+        start: Arc<rs_cam_core::dexel_stock::TriDexelStock>,
+        frame: Option<rs_cam_core::compute::SetupTransformInfo>,
+        stock_bbox: rs_cam_core::geo::BoundingBox3,
+    },
+    /// A fresh stock on `stock_bbox` at `cell_size` mm.
+    Fresh {
+        stock_bbox: rs_cam_core::geo::BoundingBox3,
+        cell_size: f64,
+    },
+}
+
+impl ScrubStockSource {
+    /// Build the stock. These are the calls that the frame made before the
+    /// scrub moved off the UI thread, on the same inputs, so the stock is
+    /// the same bit for bit.
+    #[must_use]
+    pub fn build(&self) -> rs_cam_core::dexel_stock::TriDexelStock {
+        match self {
+            Self::Checkpoint {
+                checkpoint,
+                stock_bbox,
+            } => checkpoint.scrub_stock(stock_bbox),
+            Self::CarriedStart {
+                start,
+                frame,
+                stock_bbox,
+            } => rs_cam_core::compute::stock_carry::map_stock_to_global(start, frame, stock_bbox),
+            Self::Fresh {
+                stock_bbox,
+                cell_size,
+            } => rs_cam_core::dexel_stock::TriDexelStock::from_bounds(stock_bbox, *cell_size),
+        }
+    }
+}
+
+/// The answer of one scrub stock build. An `Err` reports a panic of the
+/// build; the drain then drops the open request.
+pub struct ScrubStockResult {
+    /// The generation of the request.
+    pub generation: u64,
+    pub stock: Result<rs_cam_core::dexel_stock::TriDexelStock, ComputeError>,
+}
+
 /// One entry in the live-sim playback stream: a pre-transformed toolpath, the
 /// tool, the cut direction to stamp it with, and (for drill operations)
 /// the analytical `DrillOp` in the same frame.
@@ -360,6 +426,10 @@ enum AnalysisRequest {
     /// simulation estimate of the same request: it counts more than the
     /// carve holds, never less).
     PlanCarve(Box<PlanCarveRequest>, Option<u64>),
+    /// A scrub stock build. It books no estimate: the simulation estimate
+    /// already counts the scrub working set
+    /// (`rs_cam_core::budget::estimate`, the scrub term).
+    ScrubStock(Box<ScrubStockRequest>),
 }
 
 /// One reach-map walk for the viewport overlay (P5).
@@ -1358,6 +1428,10 @@ impl ComputeBackend for ThreadedComputeBackend {
         self.submit_analysis(AnalysisRequest::PlanCarve(Box::new(request), estimate));
     }
 
+    fn submit_scrub_stock(&mut self, request: ScrubStockRequest) {
+        self.submit_analysis(AnalysisRequest::ScrubStock(Box::new(request)));
+    }
+
     fn submit_collision(&mut self, request: CollisionRequest) {
         self.submit_analysis(AnalysisRequest::Collision(Box::new(request)));
     }
@@ -1492,13 +1566,36 @@ impl ThreadedComputeBackend {
         // step in flight. So a simulation or a collision check keeps each
         // queued carve ahead of it and does not cancel a running one. A new
         // carve replaces everything, as a simulation does.
+        //
+        // A scrub stock build is never dropped by another kind: the
+        // playback waits for its answer. A new scrub replaces only a queued
+        // scrub, goes to the queue front and cancels nothing. The
+        // generation check in the drain drops an old answer.
         let is_carve = matches!(request, AnalysisRequest::PlanCarve(..));
-        if is_carve {
-            inner.queue.clear();
-        } else {
+        if matches!(request, AnalysisRequest::ScrubStock(_)) {
             inner
                 .queue
-                .retain(|queued| matches!(queued, AnalysisRequest::PlanCarve(..)));
+                .retain(|queued| !matches!(queued, AnalysisRequest::ScrubStock(_)));
+            inner.queue.push_front(request);
+            if inner.started_at.is_none() {
+                inner.state = LaneState::Queued;
+                inner.current_job = inner.queue.front().map(analysis_job_label);
+                inner.current_phase = None;
+            }
+            self.analysis_lane.wake.notify_one();
+            return;
+        }
+        if is_carve {
+            inner
+                .queue
+                .retain(|queued| matches!(queued, AnalysisRequest::ScrubStock(_)));
+        } else {
+            inner.queue.retain(|queued| {
+                matches!(
+                    queued,
+                    AnalysisRequest::PlanCarve(..) | AnalysisRequest::ScrubStock(_)
+                )
+            });
         }
         inner.queue.push_back(request);
         let waits_behind_carve = !is_carve && self.carve_running.load(Ordering::SeqCst);
@@ -1534,6 +1631,7 @@ fn analysis_job_label(request: &AnalysisRequest) -> String {
         AnalysisRequest::PlanCarve(request, _) => {
             format!("Plan carve (stock before toolpath {})", request.upto.raw())
         }
+        AnalysisRequest::ScrubStock(_) => "Scrub stock".to_owned(),
     }
 }
 
@@ -1706,7 +1804,7 @@ fn spawn_analysis_lane(
                 let estimate = match request {
                     AnalysisRequest::Simulation(_, estimate)
                     | AnalysisRequest::PlanCarve(_, estimate) => *estimate,
-                    AnalysisRequest::Collision(_) => None,
+                    AnalysisRequest::Collision(_) | AnalysisRequest::ScrubStock(_) => None,
                 };
                 RunningJob::labelled(analysis_job_label(request)).reserving(estimate)
             }) else {
@@ -1723,7 +1821,17 @@ fn spawn_analysis_lane(
             // P2: a panic must still answer the plan step of a carve.
             let carve_upto = match &request {
                 AnalysisRequest::PlanCarve(request, _) => Some(request.upto),
-                AnalysisRequest::Simulation(..) | AnalysisRequest::Collision(_) => None,
+                AnalysisRequest::Simulation(..)
+                | AnalysisRequest::Collision(_)
+                | AnalysisRequest::ScrubStock(_) => None,
+            };
+            // A panic must still answer the open scrub, so the playback
+            // stops its wait.
+            let scrub_generation = match &request {
+                AnalysisRequest::ScrubStock(request) => Some(request.generation),
+                AnalysisRequest::Simulation(..)
+                | AnalysisRequest::Collision(_)
+                | AnalysisRequest::PlanCarve(..) => None,
             };
             carve_running.store(carve_upto.is_some(), Ordering::SeqCst);
 
@@ -1811,6 +1919,14 @@ fn spawn_analysis_lane(
                             result,
                         }))
                     }
+                    AnalysisRequest::ScrubStock(request) => {
+                        // The build reads no cancel flag and always sends
+                        // its answer. The drain drops an old generation.
+                        ComputeMessage::ScrubStock(Box::new(ScrubStockResult {
+                            generation: request.generation,
+                            stock: Ok(request.source.build()),
+                        }))
+                    }
                 };
                 carve_running.store(false, Ordering::SeqCst);
 
@@ -1841,6 +1957,15 @@ fn spawn_analysis_lane(
                             "the plan carve crashed: {msg}"
                         ))),
                     })));
+                }
+                if let Some(generation) = scrub_generation {
+                    let _ =
+                        result_tx.send(ComputeMessage::ScrubStock(Box::new(ScrubStockResult {
+                            generation,
+                            stock: Err(ComputeError::Message(format!(
+                                "the scrub stock build crashed: {msg}"
+                            ))),
+                        })));
                 }
 
                 // Reset lane state so subsequent jobs can still run.

@@ -1226,6 +1226,60 @@ pub struct SimulationPlayback {
     /// colours were mapped by vertex index onto whatever mesh was shown, so
     /// the uncut block at move 0 showed the final deviations.
     pub display_mesh_is_final: bool,
+    /// The scrub stock request of the playback. `Waiting` while the
+    /// analysis lane builds the start stock of a backward scrub; the frame
+    /// maps no stock (sim perf, scrub off the UI thread).
+    pub scrub_stock: ScrubStock,
+}
+
+/// The one owner of an open scrub stock request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrubStock {
+    /// No request is open. The forward stamp runs on `live_stock`.
+    #[default]
+    Ready,
+    /// A request is open. The playback keeps the stock it shows and stamps
+    /// nothing until the answer of this generation arrives.
+    Waiting(ScrubWait),
+    /// The build for this start stock and group failed. The playback keeps
+    /// the stock it shows and stamps nothing. The frame asks again only for
+    /// another start stock or group, so a build that fails each time asks
+    /// once (sim perf, scrub off the UI thread, stage 2).
+    Failed(ScrubFailure),
+}
+
+/// The scrub target whose start stock build failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrubFailure {
+    /// The stock that the failed request built.
+    pub start: ScrubStart,
+    /// The setup group of the failed request.
+    pub group: usize,
+}
+
+/// The open scrub stock request: what the answer installs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrubWait {
+    /// The generation of the request (`AppController` counts it). The
+    /// drain drops an answer of any other generation.
+    pub generation: u64,
+    /// The stock that the request builds.
+    pub start: ScrubStart,
+    /// The setup group of the new live stock.
+    pub group: usize,
+    /// The move index that the new live stock is simulated up to.
+    pub resume_move: usize,
+}
+
+/// The start stock of a scrub reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrubStart {
+    /// The carried start stock of a Z-axis group with no checkpoint.
+    Carried,
+    /// The checkpoint at this index of `SimulationResults::checkpoints`.
+    Checkpoint(usize),
+    /// A fresh stock.
+    Fresh,
 }
 
 impl SimulationPlayback {
@@ -1753,10 +1807,14 @@ impl SimulationPlayback {
     /// scrub or playback frame (`app::simulation::update_live_sim`) reads
     /// `live_stock_group == None` and allocates a stock in the frame of the
     /// group under the playhead. A run that nobody scrubs holds no live grid.
+    ///
+    /// It also drops the open scrub request: the drain then drops its
+    /// answer, which belongs to the released stock.
     pub fn release_live_stock(&mut self) {
         self.live_stock = None;
         self.live_stock_group = None;
         self.live_sim_move = 0;
+        self.scrub_stock = ScrubStock::Ready;
     }
 }
 
@@ -1835,6 +1893,7 @@ impl Default for SimulationPlayback {
             scrub_drag_active: false,
             display_deviations: None,
             display_mesh_is_final: false,
+            scrub_stock: ScrubStock::Ready,
         }
     }
 }

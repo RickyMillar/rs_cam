@@ -23,6 +23,7 @@ The view-side state; the core owns the project, so it is not an alternate data m
 
 - `last_run` marks the last accepted run; it pairs with `has_results()` except in `SimFreshness::Released`. A cancel or a failure keeps it.
 - Every run captures the cut trace. `save_cut_trace` decides the FILE only.
+- `SimulationPlayback::scrub_stock` is the one owner of an open scrub request; `release_live_stock` drops it.
 - Freshness is derived. A stored freshness flag drifts from the core answer.
 - `AppState::simulation_is_stale` is the ONE door onto simulation freshness: core inputs, never the counter.
 - A panel draft with CONTENT lives here, not in egui temporary memory. A view toggle or a drag index may stay in egui memory, named with a reason.

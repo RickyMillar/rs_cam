@@ -20,6 +20,7 @@ The egui application, its per-frame work and the GUI-side MCP requests. The serv
 
 ## Invariants
 
+- The frame maps no stock: a scrub reset asks the analysis lane (`step_live_stock`, `request_scrub_stock`); `scrub_tests.rs`.
 - An MCP mutation dispatches through the UI command path. `add_toolpath` drafts with core `draft_toolpath` and replies `unset` (`every_add_door_takes_one_model_and_tool_q7`).
 - A setter stales the result. Regenerate before you export. Tool and model rebinding uses its own endpoint, not a generic setter.
 - Export refuses no finding and takes no override. It leaves out an enabled op with no current result and names it (`export.op_left_out`). An MCP export takes `io::export`'s reporting door; do not re-run the validator. Each written file gets its run book (`io::export::write_run_book`).
