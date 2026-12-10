@@ -133,8 +133,9 @@ In order:
 Done since this list was written: step 1 (`ef432d098`; history in
 `planning/folder_notes/`) and step 2 (`fee5b4006`; job output identical, nets as at
 HEAD). Step 3 (R1-lite) is done: `b6ae8150d`, `R1_LITE_REPORT.md`; bits equal; the gain
-and the snapshot size against the 1.5 GB memo cap are not measured. Next:
-step 4.
+and the snapshot size against the 1.5 GB memo cap are not measured. Step 4
+(scrub map off the UI thread) is done: `d7e39b8ff`, `SCRUB_OFF_UI_REPORT.md`; not
+seen on screen. Next: step 5.
 
 1. Trim the folder `CLAUDE.md` files over 4,000 characters (token review F6;
    13 files; `feeds/CLAUDE.md` is the largest). Move dated history to
