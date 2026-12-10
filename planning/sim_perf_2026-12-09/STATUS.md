@@ -421,6 +421,6 @@ target folder (2.6 GB; both are deleted).
 - The other one (`a_geodesic_arc_end_reads_the_stock`) differs only past the 13th digit of two ratios
   (1.331434945323434 against 1.331434945323422). That is the sum order of item T; the failure is the same.
 - Verdict: the 23 are older. With `FULL_GATE_TRIAGE.md`: the campaign caused 2 full-gate failures, and both
-  are fixed (`f95e69345`). 74 failures remain, all older than the campaign, in 37 targets.
+  are fixed (`f95e69345`). 75 failures remain (the 4-row run had 77), all older than the campaign, in 37 targets.
 
 The core full gate is thus not clean, but each failure is explained.
