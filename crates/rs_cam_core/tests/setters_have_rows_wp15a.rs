@@ -102,6 +102,10 @@ const COMPUTE_DOORS: &[&str] = &[
     // CMP-23: the S5-memoized twin of `run_simulation`. It runs a
     // simulation with a held prefix snapshot and writes nothing else.
     "run_simulation_memoized",
+    // Sim perf P2: the plan carve. It carves the prior stock of a plan step
+    // and writes the session only through `apply(Command::AdoptPlanStock)`.
+    // The CLI calls it, so it cannot be `pub(crate)`.
+    "carve_plan_stock",
 ];
 
 /// Setters that are thin wrappers over [`ProjectSession::apply`].

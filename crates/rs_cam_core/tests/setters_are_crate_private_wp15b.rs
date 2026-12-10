@@ -102,6 +102,10 @@ const COMPUTE_DOORS: &[&str] = &[
     // `session/compute/simulation.rs`, so this list missed it until the
     // walk descended.
     "run_simulation_memoized",
+    // Sim perf P2: the plan carve. It carves the prior stock of a plan step
+    // and writes the session only through `apply(Command::AdoptPlanStock)`.
+    // The CLI calls it, so it cannot be `pub(crate)`.
+    "carve_plan_stock",
 ];
 
 /// The lowest number of `&mut self` methods the declaration scan must

@@ -282,3 +282,26 @@ seen on screen. Next: step 5.
 
 Not to do without a new operator word: R3, R2, W6, W7, the V-bit table
 defect (open decisions 1, 4, 6, 7 above), generation speed.
+
+## The core full gate at 4 rows (2026-12-10, 17:50 to 19:09)
+
+The lead ran the core full gate on the committed tree `927153ddf`.
+The log is `~/.cache/rs_cam_simperf/full_gate/gate.log`.
+
+- 6033 tests passed, 77 failed, 345 ignored, in 39 targets.
+- The 39 targets are the same 39 as in the run `recovery8` on the 8-row tree.
+- One more test failed: `feeds::envelope::tests::the_envelope_meets_its_time_budget`.
+  It is a time test and it is in the list of 8 known red lib tests.
+- Thus item T adds no failure to the full gate.
+
+`FULL_GATE_TRIAGE.md` gives the cause of each failure: 2 from this campaign,
+51 older, 23 not decided.
+
+- The 2 of this campaign are the scans `setters_are_crate_private_wp15b` and
+  `setters_have_rows_wp15a`. They did not know `carve_plan_stock` (P2).
+  The door is now in `COMPUTE_DOORS` of the two scans; the two scans are green (2 + 2).
+  The lead net set (`nets.sh`) now holds the two scans.
+- The 23 need a baseline batch on the code of `e2089b491`. Not yet done.
+
+Next: `RETENTION_DESIGN.md` edit 0 (one log line for each group) and edit 1
+(clear the plan stock cache before the closing simulation), then one wanaka run.
