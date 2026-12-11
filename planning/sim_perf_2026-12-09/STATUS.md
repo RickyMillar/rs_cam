@@ -642,3 +642,22 @@ the skips of 2274ddea4 and a9bb09eb9 read the same constant.
 - Open: `Triangle.v`, `.normal`, `.bbox` stay `pub` (about 890 readers); a write in place leaves the flag stale (no
   production code does it; two tests do). Breaks: `CellTop.all_within` is `all_slack_holds`; `point_acceptance` is in `geo`.
 - Lead error: the lead ruled "no typed constant" for one slack on 2026-12-12 and did not see this one in the same proof.
+
+## PAUSED 2026-12-12 (operator: pause to save tokens). Resume here
+
+Nothing of this campaign runs. Nothing of it is uncommitted. Local commits not pushed: 0985780a9, 4563e7d68 and this one
+(the push waits for the operator's word, because commits of the GUI flow review session sit on master before them).
+
+- Operator rulings of 2026-12-12: (2) move the benchmark fixture to the planner defaults: yes, after checks; (3) a coarser
+  rest heightmap cell: NOT to do; the tier map treatment is NOT a user choice: one planner behaviour, the lead makes it good.
+- `FIXTURE_REPLAN_CHECKS.md`: `formed` gives tier 1 -18 % time but a worse surface (area above 0.15 mm 1549 to 1693 mm2).
+  The fixture did not move.
+- `ONE_TIER_TREATMENT_DESIGN.md`: the cause is the island stage (it gives small tier 1 components and islands over the cap
+  back to the large tool), not the criterion. Design: `formed` only, speck rule, one union per tier. NEXT ACTION: one
+  implementer on its edit list (one stage), then the lead runs of its section 6. The tier 1 time is open (estimate 2233 to
+  2546 s against 2345.9 s); a slower result with a better surface goes to the operator.
+- Before that stage starts: the GUI flow review session must have committed `rs_cam_mcp/src/response.rs`,
+  `rs_cam_viz/src/ui/multitool_planner.rs`, `ui/properties/mod.rs` and the wire snapshot (its "Stage 0"), and its Agent B
+  must be done with `session/compute/generation.rs`. Check `git status --short crates` and ask that session.
+- Open questions for the operator: the push; `geo::Triangle` with private fields (about 300 reads, 52 files; closes the
+  stale `slack_holds`, normal and bbox); the plunge guard exception (lead recommendation: no).
