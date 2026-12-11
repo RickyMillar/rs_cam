@@ -4,7 +4,11 @@
 //!
 //! 1. `point_drop_cutter` gives the same `z` bits and the same `contacted`
 //!    as the oracle loop: every candidate of `SpatialIndex::query` in its
-//!    order, the G3 early-out, then `drop_cutter`. The cutters are every
+//!    order, each with the full body of `drop_cutter` and NO early-out
+//!    (G-DROPSLACK, `planning/sim_perf_2026-12-09/DROP_SLACK_DERIVATION.md`:
+//!    the oracle before 2026-12-12 kept G3, so it shared the fault of G3 on
+//!    an `Ill` sliver and on a steep triangle at large coordinates). The
+//!    cutters are every
 //!    shape, the tapered ball at the two fixture geometries and the
 //!    bit-identity geometry of `tool::tests`, and each wrapped in a
 //!    `ToolDefinition`. The meshes are a bumpy surface, a 70-degree ramp
@@ -135,7 +139,23 @@ fn patch() -> TriangleMesh {
     })
 }
 
-/// The oracle: the drop loop before G-DROPFLOOR.
+/// The body of `MillingCutter::drop_cutter` with no reject in front: the
+/// facet, then three vertex and three edge drops (a facet contact skips the
+/// vertices and the edges).
+fn full_drop(cutter: &dyn MillingCutter, cl: &mut CLPoint, tri: &rs_cam_core::geo::Triangle) {
+    if cutter.facet_drop(cl, tri) {
+        return;
+    }
+    for v in &tri.v {
+        cutter.vertex_drop(cl, v);
+    }
+    cutter.edge_drop(cl, &tri.v[0], &tri.v[1]);
+    cutter.edge_drop(cl, &tri.v[1], &tri.v[2]);
+    cutter.edge_drop(cl, &tri.v[2], &tri.v[0]);
+}
+
+/// The oracle: every query candidate in the query order, each with
+/// [`full_drop`]. No G3, no floor, no cell cut.
 fn oracle(
     x: f64,
     y: f64,
@@ -151,10 +171,7 @@ fn oracle(
     let mut candidates = Vec::new();
     index.query_into(x, y, radius, &mut QueryScratch::new(), &mut candidates);
     for idx in candidates {
-        let tri = &mesh.faces[idx];
-        if drop_cutter_can_contact(&cl, tri, radius) {
-            cutter.drop_cutter(&mut cl, tri);
-        }
+        full_drop(cutter, &mut cl, &mesh.faces[idx]);
     }
     cl
 }
@@ -179,10 +196,7 @@ fn seed_first(
     );
     let mut cl = CLPoint::new(x, y);
     for idx in order {
-        let tri = &mesh.faces[idx];
-        if drop_cutter_can_contact(&cl, tri, radius) {
-            cutter.drop_cutter(&mut cl, tri);
-        }
+        full_drop(cutter, &mut cl, &mesh.faces[idx]);
     }
     cl
 }
@@ -830,6 +844,11 @@ fn bad_level() -> (TriangleMesh, (f64, f64)) {
             true,
         ),
     ]);
+    // An in-place write of a `pub` field, on purpose: it builds the defect
+    // that `Triangle::is_level` guards (I5). The private flag of
+    // `Triangle::drop_slack_holds` keeps the value of `Triangle::new` (true
+    // for the level normal), so this triangle still reaches the `is_level`
+    // test. The derivation of the flag does not cover a hand normal.
     let s = 5e-5_f64;
     mesh.faces[2].normal = rs_cam_core::geo::V3::new(s, 0.0, (1.0 - s * s).sqrt());
     (mesh, p)
@@ -952,4 +971,125 @@ fn an_ill_sliver_is_evaluated_above_the_threshold() {
         pts.len()
     );
     check_points("sliver", &mesh, &index, &cutters, &pts);
+}
+
+// ── G-DROPSLACK: large coordinates, steep triangles, slivers ────────────
+//
+// `planning/sim_perf_2026-12-09/DROP_SLACK_DERIVATION.md` §4. At 1e3, 1e5
+// and 1e6 mm: a wavy grid, a level plateau over the point `P`, the steep
+// `Within` triangle of the counter case (its plane value is above its top
+// by more than the slack, and above the plateau), and the W1 sliver moved
+// to the offset. Every cutter, against the no-early-out oracle.
+
+/// One far case: the steep triangle, the point and the plateau height of
+/// `the_drop_slack_covers_each_skipped_triangle_g_dropslack.rs`.
+struct FarCase {
+    name: &'static str,
+    steep: [P3; 3],
+    point: (f64, f64),
+    plateau: f64,
+}
+
+fn far_cases() -> [FarCase; 3] {
+    [
+        FarCase {
+            name: "far_1e3",
+            steep: [
+                P3::new(999.279_809_370_911_8, 1_000.584_290_346_968_7, 0.0),
+                P3::new(1000.0, 1000.0, 100.0),
+                P3::new(999.222_950_550_551_4, 1_000.630_419_897_322_6, 100.0),
+            ],
+            point: (997.579_901_117_654_9, 998.100_283_603_342_6),
+            plateau: 100.000_829_331_242_16,
+        },
+        FarCase {
+            name: "far_1e5",
+            steep: [
+                P3::new(99_999.796_722_259_02, 100_000.182_570_564_18, 0.0),
+                P3::new(100_000.0, 100_000.0, 100.0),
+                P3::new(99_999.223_130_200_7, 100_000.697_781_127_92, 100.0),
+            ],
+            point: (99_997.972_699_085_8, 99_997.788_444_782_08),
+            plateau: 100.000_281_974_307_38,
+        },
+        FarCase {
+            name: "far_1e6",
+            steep: [
+                P3::new(999_999.279_809_371, 1_000_000.584_290_347, 0.0),
+                P3::new(1_000_000.0, 1_000_000.0, 100.0),
+                P3::new(999_999.222_950_550_5, 1_000_000.630_419_897_3, 100.0),
+            ],
+            point: (999_997.354_427_740_4, 999_998.283_210_061),
+            plateau: 101.727_185_033_254_54,
+        },
+    ]
+}
+
+/// The mesh of a far case and the index of its steep triangle and of its
+/// sliver: the grid first, then the plateau, the steep triangle and the
+/// sliver.
+fn far_mesh(c: &FarCase) -> (TriangleMesh, usize, usize) {
+    let (px, py) = c.point;
+    let grid = grid_mesh(8, 8, (px - 6.0, py - 2.0, 4.0, 4.0), |x, y| {
+        99.0 + 0.5 * ((x - px) * 1.3).sin() * ((y - py) * 0.9).cos()
+    });
+    let mut tris: Vec<[P3; 3]> = grid.faces.iter().map(|t| t.v).collect();
+    let h = 0.2;
+    tris.push(level(
+        (px - h, py - h),
+        (px + h, py - h),
+        (px + h, py + h),
+        c.plateau,
+        true,
+    ));
+    tris.push(level(
+        (px - h, py - h),
+        (px + h, py + h),
+        (px - h, py + h),
+        c.plateau,
+        true,
+    ));
+    let steep = tris.len();
+    tris.push(c.steep);
+    let sliver = tris.len();
+    let [a, ..] = SLIVER_XY;
+    tris.push(
+        SLIVER_XY.map(|(x, y)| P3::new(px - 190.0 + x, py - 30.0 + y, 99.0 + 0.001 * (x - a.0))),
+    );
+    (soup(&tris), steep, sliver)
+}
+
+#[test]
+fn the_skips_keep_every_bit_at_large_coordinates() {
+    let mut cutters = all_cutters();
+    cutters.extend(flat_cutters());
+    for c in far_cases() {
+        let (mesh, steep, sliver) = far_mesh(&c);
+        let (px, py) = c.point;
+        let index = SpatialIndex::build(&mesh, CELL);
+        let want = oracle(px, py, &mesh, &index, cutters[0].1.as_ref());
+        assert!(
+            want.z > c.plateau,
+            "{}: the steep triangle raises the flat(6) above the plateau, got {}",
+            c.name,
+            want.z
+        );
+        let s = &mesh.faces[sliver].v;
+        let mut pts = local(px, py, 0.5, 0.05);
+        pts.extend(local(px - 4.0, py, 2.5, 0.37));
+        pts.extend(local(s[1].x + 2.0, s[1].y, 1.5, 0.25));
+        check_points(c.name, &mesh, &index, &cutters, &pts);
+        // After the bit check, so that an injection shows its bit
+        // difference first.
+        assert!(
+            !mesh.faces[steep].drop_slack_holds(),
+            "{}: the steep triangle is not covered by the slack",
+            c.name
+        );
+        assert!(
+            !mesh.faces[sliver].drop_slack_holds(),
+            "{}: the sliver is not covered by the slack",
+            c.name
+        );
+    }
 }

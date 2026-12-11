@@ -38,6 +38,9 @@
 //! 2. `drop_cutter_can_contact`'s XY reject is a pure distance test against
 //!    the tool's envelope, so triangles pulled in by the larger window and
 //!    unreachable by a smaller tool are rejected before any contact math.
+//!    The reject applies only to a triangle whose
+//!    `Triangle::drop_slack_holds` is true; any other triangle goes to the
+//!    contact math, which gives it no contact outside the envelope.
 //!
 //! The walk additionally stops at the **first** (coarsest) tool that passes,
 //! so a cell of flat ground costs two drops (the finest reference plus the

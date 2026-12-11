@@ -621,3 +621,24 @@ Not started: stage 2 (a floor for the flat end mill, about 0.9 s) and a skip per
   or a counter case is owed.
 - Operator question from the design: the i2 rest heightmap uses the 0.1 mm stock cell, not a cell from the tool (25 times
   more cells); a change moves the output.
+
+## CORRECTNESS: the drop contact slack is guarded per triangle (2026-12-12)
+
+`DROP_SLACK_DERIVATION.md`, `DROP_SLACK_FIX_REPORT.md`. `DROP_CONTACT_SLACK_MM` (1e-4 mm) had no derivation. The
+derivation shows that it does not hold for a sliver, nor for a steep triangle at large coordinates (the error term
+grows with the coordinate size over `|nz|`; the loader does not recentre a model). A skipped triangle was then the
+true contact and the tool dropped too low. Reproduced in Rust at HEAD f15314e0c: 4 of 4 cases red; the worst gap is
+1.727 mm at coordinates near 1e6 mm. The early-out G3 (`drop_cutter_can_contact`) held the fault before the campaign;
+the skips of 2274ddea4 and a9bb09eb9 read the same constant.
+
+- Fix: `Triangle` holds a private `slack_holds` flag, set in `Triangle::new` by `geo::drop_slack_holds_of`; G3,
+  `can_raise` and `CellCut` read `Triangle::drop_slack_holds`. False means "evaluate". The constants of the pad
+  formula have their operation count at the function. The doc said 10 km; the figure is 10 m.
+- Sentry `the_drop_slack_covers_each_skipped_triangle_g_dropslack` (4 cases, red before, green after); the oracle of
+  `g_dropfloor` has no early-out now (the old one kept G3 and shared the fault). Injections a to e and I5 red.
+- The repo job meshes are inside the proven condition: benchmark `IDENTICAL`, `job.nc` byte-equal, `generate_s`
+  21.02 (before 20.76, load 3.5); wanaka `summary.json` equal (`wanaka_l`), wall 6:28. No pin moved.
+- Lead gates: core `--lib` 2981 passed, the same 8 red; viz 735; mcp 41; cli; f140; clippy clean.
+- Open: `Triangle.v`, `.normal`, `.bbox` stay `pub` (about 890 readers); a write in place leaves the flag stale (no
+  production code does it; two tests do). Breaks: `CellTop.all_within` is `all_slack_holds`; `point_acceptance` is in `geo`.
+- Lead error: the lead ruled "no typed constant" for one slack on 2026-12-12 and did not see this one in the same proof.

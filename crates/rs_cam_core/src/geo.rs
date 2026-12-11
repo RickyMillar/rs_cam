@@ -152,12 +152,203 @@ impl BoundingBox3 {
 /// cannot drift.
 pub const RAY_BARY_EPS: f64 = 1e-10;
 
+/// Slack that the drop cutter skips add to their rejects, in mm: the Z
+/// reject and the XY reject of `tool::drop_cutter_can_contact` (G3), the
+/// floor test of `tool::DropEnvelope::can_raise` and `tool::CellCut::skips`.
+/// Not cosmetic: without it the early-out is not exact.
+///
+/// The skips are exact only for a triangle whose
+/// [`Triangle::drop_slack_holds`] is true (G-DROPSLACK,
+/// `planning/sim_perf_2026-12-09/DROP_SLACK_DERIVATION.md` §2.1): each
+/// value that the triangle can write is at most `bbox.max.z + SLACK / 2`,
+/// and each contact point is at most `SLACK / 2` outside its XY box. The
+/// other half holds the rounding of the comparisons and of the `Line`
+/// floor. For any other triangle the skips evaluate it.
+///
+/// Every `edge_drop` accepts an edge parameter in `-1e-8..=1.0 + 1e-8` and
+/// evaluates the edge at it, so a contact can land up to `1e-8` of the edge
+/// span outside the box, laterally and in Z. The Z part occurs often: a
+/// flat cutter's `vertex_drop` sets `cl.z` to exactly a vertex height, and
+/// each triangle that shares the vertex then has `bbox.max.z == cl.z`. An
+/// unpadded `bbox.max.z <= cl.z` skips it, while the full drop lets the
+/// `1 + 1e-8` overshoot raise `cl.z` by `1e-8 dz`
+/// (`finish_resolution_policy_pr3::steep_shallow_fingerprint` caught it).
+///
+/// The edge part alone covers a Z or XY span up to
+/// `(SLACK / 2) / 1e-8 = 5e3` mm, and `1e-4 / 1e-8 = 1e4` mm (10 m) for the
+/// whole slack. An older text said 10 km; that was wrong by 1e3.
+pub(crate) const DROP_CONTACT_SLACK_MM: f64 = 1e-4;
+
+/// Where `Triangle::contains_point_xy` can accept a point for one triangle.
+/// [`point_acceptance`] gives it; the proof is the one of `mesh::PointReach`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PointAcceptance {
+    /// `|D| < 1e-15`: the predicate accepts no point.
+    Never,
+    /// The triangle fails the safe condition `1e-9 * W^2 <= |D|` (a sliver,
+    /// or a NaN or very large value). No bound holds: it can accept a point
+    /// millimetres outside its box.
+    Ill,
+    /// An accepted point is at most `margin` (mm) outside the triangle's XY
+    /// box, on each axis: `margin = 1e-5 * W + 1e-12 * size`.
+    Within { margin: f64 },
+}
+
+/// The determinant `D` of `Triangle::contains_point_xy` and the width sum
+/// `W` of `mesh::PointReach`, for the vertices `v`. The same expression as
+/// `contains_point_xy`, so the same value.
+#[inline]
+fn acceptance_terms(v: &[P3; 3]) -> (f64, f64) {
+    let [p0, p1, p2] = v;
+    let (x0, y0, x1, y1, x2, y2) = (p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+    let w = (y1 - y2).abs() + (x2 - x1).abs() + (y2 - y0).abs() + (x0 - x2).abs();
+    (denom, w)
+}
+
+/// The acceptance class of the vertices `v`: the one body of
+/// [`point_acceptance`] and of [`drop_slack_holds_of`].
+#[inline]
+fn acceptance_of(v: &[P3; 3]) -> PointAcceptance {
+    let (denom, w) = acceptance_terms(v);
+    if denom.abs() < 1e-15 {
+        return PointAcceptance::Never;
+    }
+    // A NaN fails this test, so a NaN triangle is `Ill`.
+    let safe = 1e-9 * w * w <= denom.abs();
+    if !safe {
+        return PointAcceptance::Ill;
+    }
+    let [p0, p1, p2] = v;
+    let size = p0.x.abs() + p1.x.abs() + p2.x.abs() + p0.y.abs() + p1.y.abs() + p2.y.abs();
+    PointAcceptance::Within {
+        margin: 1e-5 * w + 1e-12 * size,
+    }
+}
+
+/// THE owner of the acceptance margin of `Triangle::contains_point_xy`
+/// (the proof is on `mesh::PointReach`). `PointReach::of` and the drop
+/// floor (`tool::DropEnvelope::can_raise`) read it.
+#[inline]
+pub(crate) fn point_acceptance(face: &Triangle) -> PointAcceptance {
+    acceptance_of(&face.v)
+}
+
+/// THE rule of G-DROPSLACK (`DROP_SLACK_DERIVATION.md` §2.1): true if each
+/// value that the drop cutter can write for the triangle is at most
+/// `bbox.max.z + SLACK / 2`, and each contact point is at most `SLACK / 2`
+/// outside its XY box (`SLACK` = [`DROP_CONTACT_SLACK_MM`]). False means
+/// "always evaluate"; a false `false` only costs speed.
+///
+/// `normal` must be the normal that [`Triangle::new`] computes from `v`:
+/// the operation count below assumes it.
+///
+/// Notation: `u = f64::EPSILON / 2` (unit roundoff), `D` and `W` of
+/// [`acceptance_terms`], `k = W^2 / |D|`, `q = 2 u k`, `dz` = Z range,
+/// `e` = max(X range, Y range), `zabs` = max |z|, `M` = max |x|, |y| of the
+/// vertices `+ 1e-5 W` (the acceptance margin; its `1e-12 size` part is
+/// at most `6e-12 M` and the reserve of `C2` holds it).
+///
+/// ```text
+/// L_tri       = 1e-8 + 4 q
+/// pad_z       = (2 L_tri + 1e-8 + C1 u k) dz
+///               + C2 u (2 (|nx| + |ny|) M + |nz| |z0|) / |nz| + 8 u zabs
+/// pad_xy      = (2 L_tri + 1e-8) e + 1.01 q W + 8 u M + 1e-10
+/// pad_z_edge  = 1e-8 dz + 8 u zabs
+/// pad_xy_edge = 1e-8 e + 8 u M + 1e-10
+/// ```
+///
+/// - `Never`, or `Within` with `|nz| < 1e-12` (each `facet_drop` returns at
+///   `|nz| < 1e-12`, so no facet value): the edge pads.
+/// - `Within` with a finite margin and `|nz| >= 1e-12`: the facet pads.
+/// - `Ill`, a NaN or an infinite value: false.
+///
+/// The operation count (first order in `u`; `gamma_n = n u / (1 - n u)`):
+///
+/// - `C2` (the cancellation of `Triangle::z_at_xy`). `d = -(nx x0 + ny y0 +
+///   nz z0)` takes 3 products and 2 additions; the value `-(nx x + ny y +
+///   d) / nz` takes 2 products, 2 additions and 1 division. `nx x0` and
+///   `ny y0` pass through 4 roundings (product, 2 additions in `d`, the
+///   last addition); `nz z0`, `nx x` and `ny y` pass through 3. So the sum
+///   has an error of at most
+///   `u (4 |nx x0| + 4 |ny y0| + 3 |nz z0| + 3 |nx x| + 3 |ny y|) / |nz|`.
+///   The division adds `u |value|`, which `8 u zabs`
+///   holds. The normal components each carry a relative error `u` from the
+///   last division by the norm; against the exact normal this moves the
+///   value by
+///   `u (|nx| |x - x0| + |ny| |y - y0|) / |nz| <= 2 u (|nx| + |ny|) M / |nz|`.
+///   The total coefficient of `(|nx| + |ny|) M / |nz|` is
+///   `4 + 3 + 4 = 11 <= 2 C2 = 16`, and that of `|z0|` is `3 <= C2 = 8`.
+/// - `C1` (the tilt of the computed normal). Each edge component `v_i - v_0`
+///   has a relative error `u`. A cross term `a b - c d` takes 2 products and
+///   1 subtraction: with the edge errors, each part sees 4 roundings. With
+///   `W_x = |x2 - x1| + |x0 - x2|`, `W_y = |y1 - y2| + |y2 - y0|`: the error
+///   of `nx` and `ny` is at most `8 u W_y dz` and `8 u W_x dz`, and that of
+///   `nz` is at most `4 u * 2 W_x W_y <= 2 u W^2`, a relative error
+///   `<= 2 u k`. The `nx`, `ny` errors times a distance `<= W_x` or `W_y`
+///   in the box, over `|nz| = |D|`, give `<= 16 u W_x W_y dz / |D| <= 4 u k
+///   dz`; the `nz` error gives `2 u k dz`. The total is `6 u k dz <= C1 u k
+///   dz` with `C1 = 8`. The norm and the division scale all three
+///   components by one factor and do not tilt the plane.
+///
+/// Both counts are below 8, so `C1 = C2 = 8` of the design holds, with a
+/// reserve for the second-order terms.
+fn drop_slack_holds_of(v: &[P3; 3], normal: &V3) -> bool {
+    const C1: f64 = 8.0;
+    const C2: f64 = 8.0;
+    let limit = DROP_CONTACT_SLACK_MM / 2.0;
+    let u = f64::EPSILON / 2.0;
+    let finite = v
+        .iter()
+        .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+        && normal.iter().all(|c| c.is_finite());
+    if !finite {
+        return false;
+    }
+    let (denom, w) = acceptance_terms(v);
+    let lo = |f: fn(&P3) -> f64| v.iter().map(f).fold(f64::INFINITY, f64::min);
+    let hi = |f: fn(&P3) -> f64| v.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
+    let dz = hi(|p| p.z) - lo(|p| p.z);
+    let e = (hi(|p| p.x) - lo(|p| p.x)).max(hi(|p| p.y) - lo(|p| p.y));
+    let zabs = hi(|p| p.z.abs());
+    let m = hi(|p| p.x.abs().max(p.y.abs())) + 1e-5 * w;
+    let pad_z_edge = 1e-8 * dz + 8.0 * u * zabs;
+    let pad_xy_edge = 1e-8 * e + 8.0 * u * m + 1e-10;
+    let edge_holds = pad_z_edge <= limit && pad_xy_edge <= limit;
+    let nz = normal.z.abs();
+    match acceptance_of(v) {
+        PointAcceptance::Ill => false,
+        PointAcceptance::Never => edge_holds,
+        PointAcceptance::Within { .. } if nz < 1e-12 => edge_holds,
+        PointAcceptance::Within { margin } => {
+            if !margin.is_finite() {
+                return false;
+            }
+            let k = w * w / denom.abs();
+            let q = 2.0 * u * k;
+            let l_tri = 1e-8 + 4.0 * q;
+            let cancel =
+                C2 * u * (2.0 * (normal.x.abs() + normal.y.abs()) * m + nz * v[0].z.abs()) / nz;
+            let pad_z = (2.0 * l_tri + 1e-8 + C1 * u * k) * dz + cancel + 8.0 * u * zabs;
+            let pad_xy = (2.0 * l_tri + 1e-8) * e + 1.01 * q * w + 8.0 * u * m + 1e-10;
+            edge_holds && pad_z <= limit && pad_xy <= limit
+        }
+    }
+}
+
 /// A triangle in 3D space with precomputed normal.
+///
+/// The fields `v`, `normal` and `bbox` are `pub` for the readers. Do not
+/// write one in place; build a new triangle with [`Self::new`]. The private
+/// flag of [`Self::drop_slack_holds`] forces every construction through
+/// `new`, but it cannot see a later write.
 #[derive(Debug, Clone)]
 pub struct Triangle {
     pub v: [P3; 3],
     pub normal: V3,
     pub bbox: BoundingBox3,
+    /// [`drop_slack_holds_of`] of `v` and `normal`, set by [`Self::new`].
+    slack_holds: bool,
 }
 
 impl Triangle {
@@ -172,11 +363,28 @@ impl Triangle {
             V3::new(0.0, 0.0, 1.0)
         };
         let bbox = BoundingBox3::from_points([v0, v1, v2]);
+        let v = [v0, v1, v2];
+        let slack_holds = drop_slack_holds_of(&v, &normal);
         Self {
-            v: [v0, v1, v2],
+            v,
             normal,
             bbox,
+            slack_holds,
         }
+    }
+
+    /// True if the drop cutter skips may skip this triangle: each value
+    /// that it can write is at most `bbox.max.z + SLACK / 2` and each
+    /// contact point is at most `SLACK / 2` outside its XY box
+    /// (`DROP_CONTACT_SLACK_MM`, the rule on `drop_slack_holds_of`).
+    /// False for an `Ill` sliver, for a steep triangle at large
+    /// coordinates, and for a NaN or an infinite value. G3, `can_raise` and
+    /// `CellCut` read it. Do not write a `pub` field of a `Triangle` in
+    /// place; build a new one.
+    #[inline]
+    #[must_use]
+    pub fn drop_slack_holds(&self) -> bool {
+        self.slack_holds
     }
 
     /// THE level rule (G-DROPCUTTER3,
@@ -756,5 +964,75 @@ mod tests {
         );
         tilted.normal = V3::new(5e-5, 0.0, (1.0 - 25e-10_f64).sqrt());
         assert!(!tilted.is_level());
+    }
+
+    /// G-DROPSLACK: the triangles of the sentry
+    /// `the_drop_slack_covers_each_skipped_triangle_g_dropslack` give false;
+    /// a plain triangle, a level one and a vertical one give true; a NaN
+    /// or an infinite vertex gives false.
+    #[test]
+    fn drop_slack_holds_follows_the_rule() {
+        let plain = Triangle::new(
+            P3::new(0.0, 0.0, 0.0),
+            P3::new(10.0, 0.0, 2.0),
+            P3::new(0.0, 10.0, 5.0),
+        );
+        assert!(plain.drop_slack_holds());
+        let level = Triangle::new(
+            P3::new(100.0, 100.0, 7.0),
+            P3::new(110.0, 100.0, 7.0),
+            P3::new(100.0, 110.0, 7.0),
+        );
+        assert!(level.drop_slack_holds());
+        let vertical = Triangle::new(
+            P3::new(0.0, 0.0, 0.0),
+            P3::new(10.0, 0.0, 0.0),
+            P3::new(0.0, 0.0, 10.0),
+        );
+        assert_eq!(point_acceptance(&vertical), PointAcceptance::Never);
+        assert!(vertical.drop_slack_holds());
+        let x0 = 0.590_660_442_595_780_2;
+        let sliver_xy = [
+            (x0, 0.378_407_641_407_748_3),
+            (192.838_743_350_394_05, 25.898_516_419_502_183),
+            (61.407_613_879_456_15, 8.451_597_468_769_219),
+        ];
+        let [a, b, c] = sliver_xy.map(|(x, y)| P3::new(x, y, 1.0 + 0.001 * (x - x0)));
+        let sliver = Triangle::new(a, b, c);
+        assert_eq!(point_acceptance(&sliver), PointAcceptance::Ill);
+        assert!(!sliver.drop_slack_holds());
+        let steep = [
+            [
+                P3::new(999.279_809_370_911_8, 1_000.584_290_346_968_7, 0.0),
+                P3::new(1000.0, 1000.0, 100.0),
+                P3::new(999.222_950_550_551_4, 1_000.630_419_897_322_6, 100.0),
+            ],
+            [
+                P3::new(99_999.796_722_259_02, 100_000.182_570_564_18, 0.0),
+                P3::new(100_000.0, 100_000.0, 100.0),
+                P3::new(99_999.223_130_200_7, 100_000.697_781_127_92, 100.0),
+            ],
+            [
+                P3::new(999_999.279_809_371, 1_000_000.584_290_347, 0.0),
+                P3::new(1_000_000.0, 1_000_000.0, 100.0),
+                P3::new(999_999.222_950_550_5, 1_000_000.630_419_897_3, 100.0),
+            ],
+        ];
+        for [a, b, c] in steep {
+            let t = Triangle::new(a, b, c);
+            assert!(
+                matches!(point_acceptance(&t), PointAcceptance::Within { .. }),
+                "{a}"
+            );
+            assert!(!t.drop_slack_holds(), "{a}");
+        }
+        for bad in [f64::NAN, f64::INFINITY] {
+            let t = Triangle::new(
+                P3::new(0.0, 0.0, bad),
+                P3::new(10.0, 0.0, 0.0),
+                P3::new(0.0, 10.0, 0.0),
+            );
+            assert!(!t.drop_slack_holds(), "z = {bad}");
+        }
     }
 }

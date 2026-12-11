@@ -28,7 +28,7 @@ pub(crate) use vbit::{warn_bevel_inside_the_tip, warn_outline_inside_the_tip};
 // Re-export ToolDefinition (defined below the trait in this file)
 
 use crate::compute::tool_config::{BitCutDirection, ToolMaterial};
-use crate::geo::{P3, Triangle};
+use crate::geo::{DROP_CONTACT_SLACK_MM, P3, Triangle};
 use crate::mesh::CellTop;
 
 /// Contact point from a drop-cutter test.
@@ -66,29 +66,6 @@ impl CLPoint {
         P3::new(self.x, self.y, self.z)
     }
 }
-
-/// Slack that [`drop_cutter_can_contact`] adds to **both** of its rejects, in
-/// mm. Not cosmetic — without it the early-out is not exact.
-///
-/// Every `edge_drop` implementation accepts an edge parameter in
-/// `-1e-8..=1.0 + 1e-8` and then evaluates the edge at it, so a contact can
-/// land up to `1e-8 × edge_length` **outside** the triangle's own bounding
-/// box — laterally *and in Z*.
-///
-/// The Z half is the one that bites, and it bites systematically rather than
-/// rarely. On a shared-vertex mesh a flat-tipped cutter's `vertex_drop`
-/// returns `vertex.z - 0.0`, i.e. `cl.z` becomes *exactly* a vertex height;
-/// every triangle sharing that vertex then has `bbox.max.z == cl.z` and an
-/// unpadded `bbox.max.z <= cl.z` would skip it — while the old code ran
-/// `edge_drop` and let the `1 + 1e-8` overshoot nudge `cl.z` up by
-/// `1e-8 × dz`. Caught by `finish_resolution_policy_pr3::steep_shallow_fingerprint`,
-/// which moved with an identical move count (913) and a different hash: the
-/// exact signature of a last-ULP divergence.
-///
-/// At 1e-4 mm the pad covers edges up to 10 km long — four orders of
-/// magnitude past any mesh this code meets — while costing nothing
-/// measurable against a mm-scale cutter radius or Z step.
-const DROP_CONTACT_SLACK_MM: f64 = 1e-4;
 
 /// The exact drop of a cutter of revolution onto the edge `p1 -> p2`:
 /// the largest tip height at which the tool surface `height(rho)` touches a
@@ -162,16 +139,26 @@ pub(crate) fn edge_drop_by_profile(
 ///    `height_at_radius ≥ 0`, and edge contact yields a point on the edge
 ///    minus a non-negative profile height. So every candidate is
 ///    `≤ tri.bbox.max.z` **up to the edge-parameter overshoot**, which is why
-///    the comparison is padded by [`DROP_CONTACT_SLACK_MM`] rather than
-///    written as a bare `<=`. Read that constant's docs before tightening it.
+///    the comparison is padded by `DROP_CONTACT_SLACK_MM` (`crate::geo`)
+///    rather than written as a bare `<=`. Read that constant's docs before
+///    tightening it.
 /// 2. **XY reach.** Every contact this module can find lies within
 ///    `envelope_radius` of `cl` in XY: `height_at_radius` returns `None`
 ///    beyond `radius()` for all five cutter shapes, each `edge_drop` returns
 ///    early on `d² > radius²`, and each `facet_drop` displaces CC from CL by
 ///    at most `xy_normal_length + normal_length ≤ radius()`. If the
 ///    triangle's XY box is farther than that (plus
-///    [`DROP_CONTACT_SLACK_MM`]) from `cl`, nothing on the triangle is
+///    `DROP_CONTACT_SLACK_MM`) from `cl`, nothing on the triangle is
 ///    reachable.
+///
+/// The "up to" of both halves holds only for a triangle whose
+/// [`Triangle::drop_slack_holds`] is true (G-DROPSLACK,
+/// `planning/sim_perf_2026-12-09/DROP_SLACK_DERIVATION.md`). An `Ill`
+/// sliver can write a facet value millimetres above its top, at a contact
+/// point millimetres outside its box; a steep triangle at large
+/// coordinates can write a value above its top by more than the slack
+/// (the cancellation of `Triangle::z_at_xy`). For such a triangle this
+/// function returns `true`: the drop evaluates it.
 ///
 /// `envelope_radius` must be [`MillingCutter::radius`] — the same value
 /// [`MillingCutter::envelope_radius_mm`] documents. Callers dropping many
@@ -184,6 +171,10 @@ pub(crate) fn edge_drop_by_profile(
 /// degenerate input keeps reaching the contact math exactly as before.
 #[inline]
 pub fn drop_cutter_can_contact(cl: &CLPoint, tri: &Triangle, envelope_radius: f64) -> bool {
+    // (0) The slack does not cover this triangle: evaluate it.
+    if !tri.drop_slack_holds() {
+        return true;
+    }
     // (1) Monotone-Z: the triangle tops out below the CL point already found,
     //     so no contact on it can raise the max. Padded — see
     //     `DROP_CONTACT_SLACK_MM`; an exact `<=` here is NOT sound.
@@ -259,10 +250,12 @@ impl CellCut {
     /// `true` proves that no triangle of `cell` can change a bit of the
     /// drop, read per triangle through [`DropEnvelope::can_raise`]:
     ///
-    /// - `strict`: each item is `Within`, so each value is
+    /// - `strict`: for each item the slack holds (`CellTop::all_slack_holds`:
+    ///   `Within` and `Triangle::drop_slack_holds`), so each value is
     ///   `< bbox.max.z + DROP_CONTACT_SLACK_MM <= top + SLACK <= bar`
     ///   (items 1-4 of `can_raise`, with any floor `>= 0`).
-    /// - `level` (`Zero` only): each item is `Within` and level, with a
+    /// - `level` (`Zero` only): for each item the slack holds and it is
+    ///   level, with a
     ///   level `<= top` (P1 of `can_raise`). `top < bar`: each value is
     ///   strictly below `bar`. `top == bar != 0.0`: a value can equal the
     ///   final `z`, but equal nonzero values have equal bits, and the
@@ -274,9 +267,9 @@ impl CellCut {
     #[must_use]
     #[inline]
     pub fn skips(&self, cell: CellTop) -> bool {
-        let strict = cell.all_within && cell.top + DROP_CONTACT_SLACK_MM <= self.bar;
+        let strict = cell.all_slack_holds && cell.top + DROP_CONTACT_SLACK_MM <= self.bar;
         let level = self.level
-            && cell.all_within
+            && cell.all_slack_holds
             && cell.all_level
             && (cell.top < self.bar || (cell.top <= self.bar && self.bar != 0.0));
         strict || level
@@ -341,14 +334,15 @@ impl DropEnvelope {
     /// 2. A vertex or an edge point is in the XY box of `tri`. A facet point
     ///    is a point that `Triangle::contains_point_xy` accepts: for a
     ///    triangle with a safe condition it is at most `margin` outside the
-    ///    box on each axis (`mesh::point_acceptance`, the proof on
+    ///    box on each axis (`geo::point_acceptance`, the proof on
     ///    `mesh::PointReach`). So `rho_c >= delta`, the XY distance from the
     ///    axis to the box grown by `margin`.
-    /// 3. `z_c <= bbox.max.z` up to the overshoot that
-    ///    [`DROP_CONTACT_SLACK_MM`] covers for G3 (the same Z bound, the
-    ///    same constant). The rounding of `rho_c`, `delta`, `h` and `L` is
-    ///    about 1e-15 mm of radius, so about 1e-13 mm of Z after the factor
-    ///    `1 / tan_alpha`, inside that slack.
+    /// 3. `z_c <= bbox.max.z + SLACK / 2` when
+    ///    [`Triangle::drop_slack_holds`] is true (G-DROPSLACK, the rule on
+    ///    `DROP_CONTACT_SLACK_MM`; the same Z bound as G3). The rounding of
+    ///    `rho_c`, `delta`, `h` and `L` is about 1e-15 mm of radius, so about
+    ///    1e-13 mm of Z after the factor `1 / tan_alpha`, inside the other
+    ///    half of the slack.
     /// 4. So every value is `< bbox.max.z + SLACK − max(L(delta), 0)`. The
     ///    test skips only when that bound is `<= bar`, `bar = max(cl.z,
     ///    threshold)`. The slack is strictly positive, so every value of a
@@ -362,7 +356,8 @@ impl DropEnvelope {
     /// No floor (the triangle is evaluated, never skipped by the floor):
     /// the floor `Off`; a `bar` that is not finite (the initial
     /// `NEG_INFINITY` of a drop with no contact yet, or a NaN); a triangle
-    /// that `point_acceptance` calls `Never` (degenerate, `|D| < 1e-15`) or
+    /// whose `drop_slack_holds` is false (checked first, before P2 too); a
+    /// triangle that `point_acceptance` calls `Never` (degenerate, `|D| < 1e-15`) or
     /// `Ill` (a sliver or a NaN); a margin that is not finite (a vertex
     /// with an infinite XY value). A vertical facet keeps the floor: its
     /// `facet_drop` writes nothing (`|n.z| < 1e-12`), and its vertex and
@@ -372,7 +367,7 @@ impl DropEnvelope {
     /// `Zero` (the flat end mill, G-DROPCUTTER3,
     /// `planning/sim_perf_2026-12-09/GEN_DROPCUTTER3_DESIGN.md` §2.4) runs
     /// the same body with the floor 0 (items 1-4 hold with `max(L, 0) = 0`),
-    /// after the same `point_acceptance` guard. A level triangle
+    /// after the same slack and `point_acceptance` guards. A level triangle
     /// (`Triangle::is_level`, level `z0`) has two more exact skips:
     ///
     /// - P1. Every value of a flat drop of a level triangle compares equal
@@ -391,6 +386,11 @@ impl DropEnvelope {
         if !drop_cutter_can_contact(cl, tri, self.radius) {
             return false;
         }
+        // G-DROPSLACK: G3 returns `true` for such a triangle, but that only
+        // means "no reject"; the floor test below must not skip it either.
+        if !tri.drop_slack_holds() {
+            return true;
+        }
         let line = match self.floor {
             ProfileFloor::Off => return true,
             ProfileFloor::Zero => None,
@@ -400,11 +400,11 @@ impl DropEnvelope {
         if !bar.is_finite() {
             return true;
         }
-        let margin = match crate::mesh::point_acceptance(tri) {
-            crate::mesh::PointAcceptance::Within { margin } if margin.is_finite() => margin,
-            crate::mesh::PointAcceptance::Within { .. }
-            | crate::mesh::PointAcceptance::Never
-            | crate::mesh::PointAcceptance::Ill => return true,
+        let margin = match crate::geo::point_acceptance(tri) {
+            crate::geo::PointAcceptance::Within { margin } if margin.is_finite() => margin,
+            crate::geo::PointAcceptance::Within { .. }
+            | crate::geo::PointAcceptance::Never
+            | crate::geo::PointAcceptance::Ill => return true,
         };
         let floor = match line {
             None => {
@@ -1399,7 +1399,7 @@ mod tests {
         // shared-vertex case a bare `bbox.max.z <= cl.z` gets wrong: a
         // flat-tip `vertex_drop` sets `cl.z` to a vertex height exactly, and
         // `edge_drop`'s `1 + 1e-8` overshoot can still raise it from there.
-        // See `DROP_CONTACT_SLACK_MM`.
+        // See `geo::DROP_CONTACT_SLACK_MM`.
         let mut on_top = CLPoint::new(15.0, 15.0);
         on_top.update_z(7.0);
         assert!(

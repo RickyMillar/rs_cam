@@ -1,6 +1,6 @@
 //! Triangle mesh loading and spatial indexing.
 
-use crate::geo::{BoundingBox3, P3, Triangle, V3};
+use crate::geo::{BoundingBox3, P3, PointAcceptance, Triangle, V3, point_acceptance};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -408,12 +408,14 @@ pub struct CellTop {
     pub top: f64,
     /// The cell is not empty and each item is level (`Triangle::is_level`).
     pub all_level: bool,
-    /// The cell is not empty and `point_acceptance` gives each item
-    /// `Within { margin }` with a finite `margin`. A facet value of an
-    /// `Ill` sliver can be millimetres above its own `bbox.max.z`
-    /// (`contains_point_xy` accepts a point far outside it), so only a
-    /// `Within` cell can be skipped by its top.
-    pub all_within: bool,
+    /// The cell is not empty, and for each item `point_acceptance` gives
+    /// `Within { margin }` with a finite `margin` and
+    /// `Triangle::drop_slack_holds` is true. A facet value of an `Ill`
+    /// sliver can be millimetres above its own `bbox.max.z`
+    /// (`contains_point_xy` accepts a point far outside it), and that of a
+    /// steep triangle at large coordinates can be above it by more than
+    /// the slack (G-DROPSLACK). Only such a cell can be skipped by its top.
+    pub all_slack_holds: bool,
 }
 
 impl CellTop {
@@ -421,7 +423,7 @@ impl CellTop {
     const EMPTY: Self = Self {
         top: f64::NAN,
         all_level: false,
-        all_within: false,
+        all_slack_holds: false,
     };
 }
 
@@ -535,15 +537,16 @@ impl SpatialIndex {
         // that does fire is in `query_rect_into` (see its doc).
         let mut cell_starts = vec![0usize; total_cells + 1];
         let mut spans: Vec<[usize; 3]> = Vec::with_capacity(mesh.faces.len());
-        // One flag pair per face for `cell_tops`: (level, within).
+        // One flag pair per face for `cell_tops`: (level, slack holds).
         let mut face_flags: Vec<(bool, bool)> = Vec::with_capacity(mesh.faces.len());
         for face in &mesh.faces {
             face_flags.push((
                 face.is_level(),
-                matches!(
-                    point_acceptance(face),
-                    PointAcceptance::Within { margin } if margin.is_finite()
-                ),
+                face.drop_slack_holds()
+                    && matches!(
+                        point_acceptance(face),
+                        PointAcceptance::Within { margin } if margin.is_finite()
+                    ),
             ));
             let x0 = ((face.bbox.min.x - origin_x) / cell_size).floor() as isize;
             let x1 = ((face.bbox.max.x - origin_x) / cell_size).floor() as isize;
@@ -614,7 +617,7 @@ impl SpatialIndex {
                 let mut cell = CellTop {
                     top: f64::NEG_INFINITY,
                     all_level: true,
-                    all_within: true,
+                    all_slack_holds: true,
                 };
                 for &i in items {
                     let z = mesh.faces[i].bbox.max.z;
@@ -625,9 +628,9 @@ impl SpatialIndex {
                     } else {
                         cell.top
                     };
-                    let (level, within) = face_flags[i];
+                    let (level, slack_holds) = face_flags[i];
                     cell.all_level &= level;
-                    cell.all_within &= within;
+                    cell.all_slack_holds &= slack_holds;
                 }
                 cell
             })
@@ -878,7 +881,8 @@ impl SpatialIndex {
     ///   accepts a point outside the triangle: for a safe triangle by up to
     ///   `3.4e-6 W` (see `PointReach`), and for an ill-conditioned sliver
     ///   by millimetres, from any column. `drop_cutter_can_contact` accepts
-    ///   a triangle up to `DROP_CONTACT_SLACK_MM` past the cutter radius. A
+    ///   a triangle up to `DROP_CONTACT_SLACK_MM` past the cutter radius,
+    ///   and at any distance when `Triangle::drop_slack_holds` is false. A
     ///   narrower cell range must keep all of those, for every caller.
     /// - Radius-0 callers that filter by `contains_point_xy` use
     ///   [`SpatialIndex::with_point_candidates`]. It reads no band when it
@@ -1047,46 +1051,6 @@ struct PointReach {
     hi_x: f64,
     hi_y: f64,
     ill: Vec<usize>,
-}
-
-/// Where `Triangle::contains_point_xy` can accept a point for one triangle.
-/// [`point_acceptance`] gives it; the proof is the one of [`PointReach`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum PointAcceptance {
-    /// `|D| < 1e-15`: the predicate accepts no point.
-    Never,
-    /// The triangle fails the safe condition `1e-9 * W^2 <= |D|` (a sliver,
-    /// or a NaN or very large value). No bound holds: it can accept a point
-    /// millimetres outside its box.
-    Ill,
-    /// An accepted point is at most `margin` (mm) outside the triangle's XY
-    /// box, on each axis: `margin = 1e-5 * W + 1e-12 * size`.
-    Within { margin: f64 },
-}
-
-/// THE owner of the acceptance margin of `Triangle::contains_point_xy`
-/// (the proof is on [`PointReach`]). `PointReach::of` and the drop floor
-/// (`tool::DropEnvelope::can_raise`) read it.
-#[inline]
-pub(crate) fn point_acceptance(face: &Triangle) -> PointAcceptance {
-    let [p0, p1, p2] = face.v;
-    let (x0, y0, x1, y1, x2, y2) = (p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
-    // The same expression as `Triangle::contains_point_xy`, so the
-    // same value.
-    let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-    if denom.abs() < 1e-15 {
-        return PointAcceptance::Never;
-    }
-    let w = (y1 - y2).abs() + (x2 - x1).abs() + (y2 - y0).abs() + (x0 - x2).abs();
-    // A NaN fails this test, so a NaN triangle is `Ill`.
-    let safe = 1e-9 * w * w <= denom.abs();
-    if !safe {
-        return PointAcceptance::Ill;
-    }
-    let size = x0.abs() + x1.abs() + x2.abs() + y0.abs() + y1.abs() + y2.abs();
-    PointAcceptance::Within {
-        margin: 1e-5 * w + 1e-12 * size,
-    }
 }
 
 impl PointReach {
