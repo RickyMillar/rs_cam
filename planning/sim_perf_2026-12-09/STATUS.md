@@ -556,3 +556,15 @@ The job without the obstacle generates. Reproduced through the CLI on HEAD, on 4
   vertices, no new flag) but saves 0 s: `dressup/feed_modulation.rs` (Phase 3 plunge guard) and `dressup/feedopt.rs`
   (G-FEEDOPTPLUNGE) set every steep move to the plunge feed by its shape, not its intent. A saving needs an exception
   in a safety guard: OPERATOR RULING NEEDED. Patch kept: `~/.cache/rs_cam_simperf/land/landing_split.patch`.
+- Short fragments (`SHORT_FRAGMENTS_FINDINGS.md`): the short runs are real cuts (0.025 to 0.035 mm3 per mm, long runs
+  0.0345); a length rule leaves ridges. Links are not refused (1331 of 1348 junctions link). The cost is the landings:
+  818 `entry_plunge` moves take 161.8 s. No safe air-run drop exists today. The tier map (`tier_islands`) owns the
+  tier 1 territory; the clip is the wrong tool. Small design in the file: `InertClaimsDialFinding` reports a dead
+  `territory_clip` (not built yet).
+- The benchmark fixture is older than the planner defaults (G-PLANDEFAULTS, f15c18842): `treatment` is
+  `slope_compensated`, the default is `Formed`; no `fill_holes_below_mm2`, the default is 6400. Lead runs
+  (`terr/vformed`, `terr/vfill`; the variant files are in `terr/variants/`, not in the repo):
+  `formed`: tier 1 2345.9 s to 1920.0 s (-18 %), job 5979 s to 5553 s, 0 collisions, 0 findings; ONE NEW WARNING:
+  `project.sim_outside_envelope` on tier 1 (3 of 28086 cutting samples). `formed` + fill 6400: 1920.2 s, the same
+  warning (2 samples). The simulated surface is not compared yet. Not adopted: the new warning and the fixture
+  change need the operator.
