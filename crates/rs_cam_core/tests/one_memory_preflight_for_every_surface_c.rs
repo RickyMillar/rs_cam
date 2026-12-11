@@ -103,8 +103,15 @@ fn stock_bits(stock: &TriDexelStock) -> u64 {
     h.finish()
 }
 
+/// The trace bytes, the prior stock hashes by id and the checkpoint stock
+/// hashes (`None`: the run kept no stock there).
+type CutRecord = (Vec<u8>, Vec<(usize, u64)>, Vec<Option<u64>>);
+
 /// Every stock and the cut record of a result, as bits.
-fn cut_record(result: &SimulationResult) -> (Vec<u8>, Vec<(usize, u64)>, Vec<u64>) {
+///
+/// Kept grids (stage 2): the session door is a batch run, so a checkpoint
+/// can hold no stock (`None`). Both runs keep the same slots.
+fn cut_record(result: &SimulationResult) -> CutRecord {
     let trace = serde_json::to_vec(result.cut_trace.as_ref().expect("a trace").as_ref())
         .expect("the trace serialises");
     let mut prior: Vec<(usize, u64)> = result
@@ -116,7 +123,7 @@ fn cut_record(result: &SimulationResult) -> (Vec<u8>, Vec<(usize, u64)>, Vec<u64
     let checkpoints = result
         .checkpoints
         .iter()
-        .map(|checkpoint| stock_bits(&checkpoint.mesh_stock))
+        .map(|checkpoint| checkpoint.stock.held().map(|stock| stock_bits(stock)))
         .collect();
     (trace, prior, checkpoints)
 }

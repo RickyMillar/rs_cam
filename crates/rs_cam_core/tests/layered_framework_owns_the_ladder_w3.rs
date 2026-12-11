@@ -199,7 +199,11 @@ fn run(pattern: PocketPattern, ordering: RegionOrdering) -> Arm {
     let result = s.result_at(0).expect("a result");
     let final_stock = s
         .simulation_result()
-        .and_then(|sim| sim.checkpoints.last().map(|c| Arc::clone(&c.mesh_stock)))
+        .and_then(|sim| {
+            sim.checkpoints
+                .last()
+                .and_then(|c| c.stock.held().map(Arc::clone))
+        })
         .expect("the simulation carved the pocket");
     Arm {
         moves: result.toolpath().moves.clone(),

@@ -197,6 +197,7 @@ fn final_playback_stock(result: &SimulationResult) -> TriDexelStock {
         .last()
         .expect("at least one checkpoint")
         .scrub_stock(&stock_bbox())
+        .expect("a viewer run keeps every stock")
 }
 
 /// World XY -> the zero-rooted stock-relative frame the playback stock

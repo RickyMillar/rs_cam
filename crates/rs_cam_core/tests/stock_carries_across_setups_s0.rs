@@ -578,7 +578,10 @@ fn the_composite_mesh_does_not_stack_a_solid_per_setup() {
     let last = result.checkpoints.last().unwrap();
     assert_eq!(
         display_mesh(&result).vertices.len(),
-        last.build_mesh().vertices.len(),
+        last.build_mesh()
+            .expect("a viewer run keeps every stock")
+            .vertices
+            .len(),
         "the composite is the last Z-axis group's mesh"
     );
 }
@@ -763,7 +766,10 @@ fn the_carried_start_stock_maps_back_onto_the_final_stock_of_setup_one() {
         &Some(bottom),
         &zero_bbox(W, D, H),
     );
-    let setup_one_final = &result.checkpoints[0].mesh_stock;
+    let setup_one_final = result.checkpoints[0]
+        .stock
+        .held()
+        .expect("a viewer run keeps every stock");
     assert_eq!(
         rays(&carried_global),
         rays(setup_one_final),
@@ -775,7 +781,11 @@ fn the_carried_start_stock_maps_back_onto_the_final_stock_of_setup_one() {
     // that map is the identity, so the scrub stock, setup 1's local stock
     // and the carried start stock of setup 2 have the same material length
     // in every column, bit for bit.
-    let scrub = lengths(&result.checkpoints[0].scrub_stock(&zero_bbox(W, D, H)));
+    let scrub = lengths(
+        &result.checkpoints[0]
+            .scrub_stock(&zero_bbox(W, D, H))
+            .expect("a viewer run keeps every stock"),
+    );
     let local = lengths(setup_one_final);
     let carried = lengths(&carried_global);
     assert_eq!(scrub.len(), carried.len());

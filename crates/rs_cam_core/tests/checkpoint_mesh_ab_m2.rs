@@ -111,22 +111,24 @@ fn the_on_demand_checkpoint_mesh_equals_the_eager_mesh_m2() {
     let top: Vec<SimToolpathEntry> = (0..3)
         .map(|i| entry(i + 1, pass(i, -17.0, 17.0, -6.0)))
         .collect();
+    let groups = vec![SimGroupEntry {
+        toolpaths: top,
+        direction: StockCutDirection::FromTop,
+        local_stock_bbox: None,
+        local_to_global: None,
+        phantom_prior_stock: None,
+        stock_changes: Vec::new(),
+        obstacles: Ok(Default::default()),
+    }];
+    let readers = every_stock(&groups);
     let request = SimulationRequest {
-        groups: vec![SimGroupEntry {
-            toolpaths: top,
-            direction: StockCutDirection::FromTop,
-            local_stock_bbox: None,
-            local_to_global: None,
-            phantom_prior_stock: None,
-            stock_changes: Vec::new(),
-            obstacles: Ok(Default::default()),
-        }],
+        groups,
         stock_bbox: stock(),
         stock_top_z: 0.0,
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        reads: rs_cam_core::compute::simulate::SimReads::Batch,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch { readers },
         kinematics: None,
     };
     let result = run_simulation(
@@ -141,7 +143,7 @@ fn the_on_demand_checkpoint_mesh_equals_the_eager_mesh_m2() {
     for cp in &result.checkpoints {
         cp.boundary_index.hash(&mut h);
         // The one token the A/B swaps: `cp.mesh.clone()` on fd06f407.
-        let mesh = cp.build_mesh();
+        let mesh = cp.build_mesh().expect("the request reads every stock");
         assert!(
             !mesh.indices.is_empty(),
             "a checkpoint mesh must not be empty"
@@ -157,5 +159,18 @@ fn the_on_demand_checkpoint_mesh_equals_the_eager_mesh_m2() {
             "the on-demand checkpoint meshes differ from the eager build"
         ),
         Err(_) => panic!("{EXPECTED_ENV} is not set; checkpoint mesh fingerprint = {got}"),
+    }
+}
+
+/// Kept grids (stage 2): this test reads the stock of every entry, so its
+/// batch request names each entry as a reader of both kinds.
+fn every_stock(groups: &[SimGroupEntry]) -> rs_cam_core::compute::simulate::BatchReaders {
+    let ids: std::collections::BTreeSet<_> = groups
+        .iter()
+        .flat_map(|g| g.toolpaths.iter().map(|t| t.id))
+        .collect();
+    rs_cam_core::compute::simulate::BatchReaders {
+        prior: ids.clone(),
+        checkpoint: ids,
     }
 }

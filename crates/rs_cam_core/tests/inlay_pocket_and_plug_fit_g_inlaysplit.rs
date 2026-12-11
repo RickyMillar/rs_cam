@@ -131,7 +131,11 @@ fn simulate(session: &mut ProjectSession) -> Arc<TriDexelStock> {
         .expect("simulation");
     session
         .simulation_result()
-        .and_then(|sim| sim.checkpoints.last().map(|c| Arc::clone(&c.mesh_stock)))
+        .and_then(|sim| {
+            sim.checkpoints
+                .last()
+                .and_then(|c| c.stock.held().map(Arc::clone))
+        })
         .expect("the simulation carved the ops")
 }
 

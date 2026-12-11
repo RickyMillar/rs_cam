@@ -140,7 +140,9 @@ fn run_arm(label: &str, project: &Path) -> UnionCoverageReport {
         max_hotspots: 12,
     };
     // Item A: the global-frame stock of a checkpoint is its scrub stock.
-    let global_stock = last.scrub_stock(&session.stock_bbox());
+    let global_stock = last
+        .scrub_stock(&session.stock_bbox())
+        .expect("a batch run keeps the group tail");
     let report = audit_stock_vs_model(&global_stock, &shifted, &index, &params);
     eprintln!(
         "  UNION AUDIT ({label}): compared {:.0} mm2 ({} cells, {} off-model), cell {:.3} mm",

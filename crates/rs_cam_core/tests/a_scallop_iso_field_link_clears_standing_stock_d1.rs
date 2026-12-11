@@ -133,7 +133,11 @@ fn add_region_boundary(session: &mut ProjectSession, index: usize) {
 fn last_stock(session: &ProjectSession) -> Arc<TriDexelStock> {
     session
         .simulation_result()
-        .and_then(|sim| sim.checkpoints.last().map(|c| Arc::clone(&c.mesh_stock)))
+        .and_then(|sim| {
+            sim.checkpoints
+                .last()
+                .and_then(|c| c.stock.held().map(Arc::clone))
+        })
         .expect("the simulation holds a checkpoint")
 }
 

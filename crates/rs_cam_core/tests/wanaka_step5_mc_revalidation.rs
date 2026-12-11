@@ -112,7 +112,8 @@ fn wanaka_step5_final_mesh_is_well_formed() {
         .checkpoints
         .last()
         .expect("the run has a checkpoint")
-        .build_mesh();
+        .build_mesh()
+        .expect("a batch run keeps the group tail");
     assert_mesh_well_formed("final mesh", &final_mesh);
     eprintln!(
         "WANAKA Step 5 final mesh: {} verts, {} tris",
@@ -121,12 +122,21 @@ fn wanaka_step5_final_mesh_is_well_formed() {
     );
 
     // Each per-toolpath checkpoint mesh must also be well-formed.
+    // Kept grids (stage 2): the session door is a batch run. It keeps the
+    // stock of each reader, run-book segment end and group tail only, so
+    // the check reads each held checkpoint and skips a dropped one.
+    let mut held = 0_usize;
     for cp in &result.checkpoints {
+        let Ok(mesh) = cp.build_mesh() else {
+            continue;
+        };
+        held += 1;
         let label = format!("checkpoint @ boundary {}", cp.boundary_index);
-        assert_mesh_well_formed(&label, &cp.build_mesh());
+        assert_mesh_well_formed(&label, &mesh);
     }
+    assert!(held > 0, "the run holds at least one checkpoint stock");
     eprintln!(
-        "WANAKA Step 5: {} per-toolpath checkpoint meshes all well-formed",
+        "WANAKA Step 5: {held} of {} checkpoint meshes held, all well-formed",
         result.checkpoints.len()
     );
 }

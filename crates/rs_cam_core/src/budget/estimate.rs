@@ -9,9 +9,14 @@
 //!
 //! The model per grid column, for E toolpaths in G setup groups:
 //!
-//! `R = C x [E x dexel (prior stock) + G x dexel (group tail stock)
-//!      + G x mesh (composite) + (2 x mesh + 2 x dexel + top) (scrub)]
+//! `R = C x [H x dexel (held stock) + G x mesh (composite)
+//!      + (2 x mesh + 2 x dexel + top) (scrub)]
 //!      + moves x Move + samples x sample`
+//!
+//! H is the grid slots the run keeps (kept grids, stage 2):
+//! `SimReadsKind::kept_grids`, the one rule that the run reads too. A
+//! `Viewer` run keeps every slot, so H = E + G (a group of n toolpaths
+//! holds n + 1 grids). A `Batch` run keeps only the slots its readers read.
 //!
 //! Item A (`planning/sim_perf_2026-12-09/HANDOVER.md` 7.4) removed the
 //! term `E x dexel (checkpoint stock)`: a checkpoint holds no playback twin,
@@ -161,6 +166,15 @@ pub struct SimulationLoad {
     pub simulated_toolpaths: u64,
     /// G: setup groups.
     pub setup_groups: u64,
+    /// H: the grid slots the run keeps
+    /// ([`crate::compute::simulate::SimReadsKind::kept_grids`] with no
+    /// snapshot group). `Viewer`: E + G.
+    pub held_grids: u64,
+    /// The further slots that the run keeps when it stores a prefix
+    /// snapshot: a `Batch` run keeps every slot of the snapshot group, so a
+    /// resume finds its prior stock. Booked only with
+    /// [`Self::prefix_snapshot`]. `Viewer`: 0.
+    pub snapshot_grids: u64,
     /// Toolpath moves that the result keeps.
     pub moves: u64,
     /// Cut-trace samples. Every simulation keeps its trace
@@ -183,17 +197,14 @@ pub struct SimulationLoad {
 /// The lines cited are the state of the code on 2026-10-01 (wave 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SimulationEstimate {
-    /// E prior stocks: `record_pre_carve` inserts one `Arc` per toolpath
-    /// into `prior_stocks` (`compute/simulate.rs:1515-1522`). The first
-    /// toolpath of a group takes a fresh clone; every later one takes the
-    /// previous checkpoint's `mesh_stock` `Arc` (M3,
-    /// `compute/simulate.rs:1311`), so E prior stocks are E grids.
-    pub prior_stock: u64,
-    /// G group tail stocks: the `mesh_stock` of the LAST toolpath of each
-    /// group (`compute/simulate.rs:1311`). No prior stock shares it; a tail
-    /// phantom shares it when there is one (`compute/simulate.rs:1835`).
-    /// A group of n toolpaths holds n + 1 local grids.
-    pub group_tail_stock: u64,
+    /// H held grids ([`SimulationLoad::held_grids`], plus
+    /// [`SimulationLoad::snapshot_grids`] when the run stores a snapshot).
+    /// `record_pre_carve` inserts the prior stock of a kept slot into
+    /// `prior_stocks`, and `push_checkpoint` keeps the stock of a kept slot
+    /// (`compute/simulate.rs`). The prior stock of entry k + 1 is the `Arc`
+    /// of checkpoint k (M3), so one slot is one grid. Every group tail is
+    /// kept (the carry and the column deviations read it).
+    pub held_stock: u64,
     /// One composite mesh of G group meshes (`compute/simulate.rs:1218-1232`,
     /// `finish_group`), behind ONE `Arc` (`compute/simulate.rs:1900`). The
     /// view shares the `Arc` (M4); the session copy holds an empty mesh
@@ -247,8 +258,7 @@ impl SimulationEstimate {
     #[must_use]
     pub fn at_rest(&self) -> u64 {
         [
-            self.prior_stock,
-            self.group_tail_stock,
+            self.held_stock,
             self.composite_mesh,
             self.moves,
             self.trace,
@@ -261,8 +271,8 @@ impl SimulationEstimate {
 
 impl SimulationLoad {
     /// The cost of one grid column over the whole result:
-    /// `E x dexel + G x (dexel + mesh) + 2 x mesh + 2 x dexel + top`, plus
-    /// one `dexel` for a stored prefix snapshot.
+    /// `H x dexel + G x mesh + 2 x mesh + 2 x dexel + top`, plus one
+    /// `dexel` (and the snapshot slots) for a stored prefix snapshot.
     #[must_use]
     pub fn bytes_per_cell(&self) -> u64 {
         self.estimate(1).total().saturating_sub(self.fixed_bytes())
@@ -324,8 +334,12 @@ impl SimulationLoad {
         let mesh = mesh_cells.saturating_mul(mesh_cell_bytes());
         // The playback preview mesh does not read the stride.
         let full_mesh = dexel_cells.saturating_mul(mesh_cell_bytes());
-        let e = self.simulated_toolpaths;
         let g = self.setup_groups;
+        let held = if self.prefix_snapshot {
+            self.held_grids.saturating_add(self.snapshot_grids)
+        } else {
+            self.held_grids
+        };
         // The two scrub grids and the top list of a flipped map.
         let scrub_stocks = dexel
             .saturating_mul(2)
@@ -342,8 +356,7 @@ impl SimulationLoad {
             (0, 0)
         };
         SimulationEstimate {
-            prior_stock: e.saturating_mul(dexel),
-            group_tail_stock: g.saturating_mul(dexel),
+            held_stock: held.saturating_mul(dexel),
             composite_mesh,
             scrub,
             moves: self.moves.saturating_mul(move_bytes()),
@@ -373,7 +386,8 @@ pub fn display_mesh_blocks(rows: u64, cols: u64, stride: u32) -> u64 {
 /// The bytes one kept simulation result holds (the plan's R), total.
 ///
 /// `cells` is the columns of ONE grid ([`super::grid::grid_cells`]; the
-/// simulation grid has no cap, sim perf item A).
+/// simulation grid has no cap, sim perf item A). The run keeps every grid
+/// slot (E + G), as a `Viewer` run does.
 #[must_use]
 pub fn estimate_simulation_bytes(
     cells: u64,
@@ -386,6 +400,8 @@ pub fn estimate_simulation_bytes(
     SimulationLoad {
         simulated_toolpaths,
         setup_groups,
+        held_grids: simulated_toolpaths.saturating_add(setup_groups),
+        snapshot_grids: 0,
         moves,
         trace_samples,
         prefix_snapshot: false,
@@ -537,6 +553,10 @@ impl SimulationNeed {
     /// - trace: [`estimate_trace_samples`] at [`trace_sample_step_mm`].
     ///   Every simulation keeps its trace, so the trace is always counted.
     /// - display: the kind of `request.reads` (mesh on request).
+    /// - H: [`SimulationRequest::kept_grids`] with no snapshot group; the
+    ///   snapshot slots: the further slots of the snapshot group
+    ///   ([`SimulationRequest::snapshot_group`]), booked when the caller
+    ///   sets [`SimulationLoad::prefix_snapshot`].
     /// - footprint: the grid with the most columns among the request's
     ///   `stock_bbox` and each group's `local_stock_bbox`. The model R uses
     ///   ONE cell count for every grid; this takes the largest. The grid has
@@ -545,9 +565,16 @@ impl SimulationNeed {
     #[must_use]
     pub fn of_request(request: &SimulationRequest) -> Self {
         let step = trace_sample_step_mm(request.resolution);
+        let held_grids = request.kept_grids(None).held_grids();
+        let snapshot_grids = request
+            .kept_grids(request.snapshot_group())
+            .held_grids()
+            .saturating_sub(held_grids);
         let mut load = SimulationLoad {
             simulated_toolpaths: 0,
             setup_groups: bytes(request.groups.len()),
+            held_grids,
+            snapshot_grids,
             moves: 0,
             trace_samples: 0,
             prefix_snapshot: false,
@@ -1083,6 +1110,8 @@ mod wave3_tests {
         let load = SimulationLoad {
             simulated_toolpaths: 3,
             setup_groups: 1,
+            held_grids: 4,
+            snapshot_grids: 0,
             moves: 10,
             trace_samples: 0,
             prefix_snapshot: false,
@@ -1098,6 +1127,8 @@ mod wave3_tests {
         let load = SimulationLoad {
             simulated_toolpaths: 3,
             setup_groups: 2,
+            held_grids: 5,
+            snapshot_grids: 0,
             moves: 10,
             trace_samples: 1000,
             prefix_snapshot: false,

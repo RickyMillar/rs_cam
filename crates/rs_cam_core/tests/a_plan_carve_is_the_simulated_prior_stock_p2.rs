@@ -271,6 +271,7 @@ fn request_at(
     stock_bbox: BoundingBox3,
     cell: f64,
 ) -> SimulationRequest {
+    let readers = every_stock(&groups);
     SimulationRequest {
         groups,
         stock_bbox,
@@ -278,7 +279,7 @@ fn request_at(
         resolution: cell,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        reads: rs_cam_core::compute::simulate::SimReads::Batch,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch { readers },
         kinematics: None,
     }
 }
@@ -1217,4 +1218,17 @@ fn a_stale_plan_stock_is_refused() {
         "a stale record must refuse"
     );
     assert!(session.snapshot_is_current(rest_0).is_err());
+}
+
+/// Kept grids (stage 2): this test reads the stock of every entry, so its
+/// batch request names each entry as a reader of both kinds.
+fn every_stock(groups: &[SimGroupEntry]) -> rs_cam_core::compute::simulate::BatchReaders {
+    let ids: std::collections::BTreeSet<_> = groups
+        .iter()
+        .flat_map(|g| g.toolpaths.iter().map(|t| t.id))
+        .collect();
+    rs_cam_core::compute::simulate::BatchReaders {
+        prior: ids.clone(),
+        checkpoint: ids,
+    }
 }

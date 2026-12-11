@@ -57,6 +57,9 @@ fn load(e: u64, g: u64) -> SimulationLoad {
     SimulationLoad {
         simulated_toolpaths: e,
         setup_groups: g,
+        // Kept grids (stage 2): a viewer run holds E + G grids.
+        held_grids: e + g,
+        snapshot_grids: 0,
         moves: 1_000,
         trace_samples: 2_000,
         prefix_snapshot: false,
@@ -354,13 +357,29 @@ fn a_degraded_run_cuts_as_the_full_run_and_states_its_stride() {
     let bbox = request().stock_bbox;
     for (a, b) in full.checkpoints.iter().zip(&strided.checkpoints) {
         assert_eq!(
-            stock_bits(&a.scrub_stock(&bbox)),
-            stock_bits(&b.scrub_stock(&bbox))
+            stock_bits(
+                &a.scrub_stock(&bbox)
+                    .expect("a viewer run keeps every stock")
+            ),
+            stock_bits(
+                &b.scrub_stock(&bbox)
+                    .expect("a viewer run keeps every stock")
+            )
         );
-        assert_eq!(stock_bits(&a.mesh_stock), stock_bits(&b.mesh_stock));
+        assert_eq!(
+            stock_bits(a.stock.held().expect("a viewer run keeps every stock")),
+            stock_bits(b.stock.held().expect("a viewer run keeps every stock"))
+        );
     }
-    let last =
-        |r: &SimulationResult| stock_bits(&r.checkpoints.last().expect("a cp").scrub_stock(&bbox));
+    let last = |r: &SimulationResult| {
+        stock_bits(
+            &r.checkpoints
+                .last()
+                .expect("a cp")
+                .scrub_stock(&bbox)
+                .expect("a viewer run keeps every stock"),
+        )
+    };
     assert_eq!(
         last(&full),
         last(&strided),

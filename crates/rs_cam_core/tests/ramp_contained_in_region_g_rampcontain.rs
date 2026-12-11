@@ -398,7 +398,11 @@ fn checkpoint_zero_removes_nothing_outside_the_pocket_outline() {
     let sim = session.simulation_result().expect("simulation result");
     let checkpoint = sim.checkpoints.first().expect("checkpoint 0");
     // Item A: the stock the scrub resets to is built from the checkpoint.
-    let scrub = checkpoint.scrub_stock(&session.stock_bbox());
+    // Kept grids (stage 2): the session has one op, so checkpoint 0 is the
+    // group tail, which a batch run keeps.
+    let scrub = checkpoint
+        .scrub_stock(&session.stock_bbox())
+        .expect("a batch run keeps the group tail");
 
     // The checkpoint frame is DERIVED, never assumed. Its doc says the
     // stock is zero-rooted (world + 10 here, because the stock origin is

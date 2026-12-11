@@ -522,3 +522,17 @@ A run of 754 of the core test targets shows no other red target that the full ga
 - Wanaka 0.1 mm (`wanaka_f`): peak 12,358,232 KiB = 11.79 GiB (before 13.12 GiB), wall 7:08 (before 9:15; that run was
   before the generation work). The caught `cavalier_contours` panic of toolpath 22 is in the run before too.
 - Not proved by a test: the `screenshot_simulation` PNG path (it needs a GPU). Stage 2 (the kept grids) is not started.
+
+## The kept grids, stage 2 of the mesh on request (2026-12-11)
+
+`KEPT_GRIDS_REPORT.md`. Under `SimReads::Batch` a run keeps only the stock grids that an entry reads; a `Viewer` keeps all.
+
+- Owner: `SimReadsKind::kept_grids` (`compute/stock_retention.rs`); the run and the preflight both call it.
+- Wanaka 0.1 mm (`wanaka_g`): peak 9,822,284 KiB = 9.37 GiB (before 11.79 GiB; at the start of 2026-12-10 17.47 GiB);
+  `summary.json` equal to the run before; 18 grids kept, before 25.
+- Benchmark: `IDENTICAL`, `job.nc` byte-equal, RSS 947,536 KiB (one group: no saving expected).
+- Lead gates: core `--lib` 2974 passed, the same 8 red; viz 735; mcp 41; cli; f140; all core test targets compile; clippy clean
+  (the tree held the `ui_input` edits of the UI review session; they are not in this commit).
+- Break: after a batch run, an op changed from Fresh to FromRemainingStock holds no prior stock until the next
+  simulation; `snapshot_is_current` refuses a stale one. The GUI is not affected.
+- Timing not valid in this gate: the machine was loaded (load 8 to 9, a GUI job of the other session).

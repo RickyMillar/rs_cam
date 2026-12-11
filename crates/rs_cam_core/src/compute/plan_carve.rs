@@ -545,12 +545,7 @@ pub fn carve_prior_stock(
     };
 
     let stock = Arc::new(group_stock.clone());
-    let source = snapshot_sources(
-        request,
-        &std::collections::HashMap::from([(upto, Arc::clone(&stock))]),
-    )
-    .remove(&upto)
-    .unwrap_or_default();
+    let source = snapshot_sources(request).remove(&upto).unwrap_or_default();
 
     cache.state = Some(PlanCarveState {
         head,

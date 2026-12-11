@@ -61,7 +61,7 @@ fn lane_artifacts_at(
         checkpoint: Arc::new(SimCheckpointMesh {
             boundary_index: 0,
             group_ordinal: 0,
-            mesh_stock: Arc::new(stock),
+            stock: rs_cam_core::compute::simulate::CheckpointStock::Held(Arc::new(stock)),
             mesh_drill_ops: Vec::new(),
             mesh_frame: None,
             mesh_stock_min: stock_bbox().min,

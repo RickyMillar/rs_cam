@@ -833,12 +833,18 @@ fn write_deviations(session: &ProjectSession, setup_index: usize, dir: &Path) ->
             ));
         }
     };
-    let samples =
-        rs_cam_core::compute::simulate::collect_checkpoint_column_deviations(checkpoint, mesh);
+    // Kept grids (stage 2): the checkpoint of the last boundary of a setup
+    // is its group tail, and a batch run keeps every group tail.
+    let (samples, stock) = match (
+        rs_cam_core::compute::simulate::collect_checkpoint_column_deviations(checkpoint, mesh),
+        checkpoint.held_stock(),
+    ) {
+        (Ok(samples), Ok(stock)) => (samples, stock),
+        (Err(dropped), _) | (_, Err(dropped)) => return none(dropped.to_string()),
+    };
     if samples.is_empty() {
         return none("the checkpoint has no column-deviation samples".to_owned());
     }
-    let stock = &checkpoint.mesh_stock;
     let grid = &stock.z_grid;
     let group = checkpoint.group_ordinal;
 

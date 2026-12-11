@@ -12,6 +12,8 @@ use crate::compute::stock_carry::{
     CarrySource, SimGroupStart, StockCarry, carry_stock_into_group, group_is_lateral,
     map_stock_to_global,
 };
+pub use crate::compute::stock_retention::BatchReaders;
+use crate::compute::stock_retention::{GridSlot, KeptGrids, RetentionGroup, RetentionRow};
 use crate::compute::tool_config::ToolConfig;
 use crate::compute::transform::{FaceUp, Pt, SetupTransformInfo};
 use crate::dexel_stock::{StockCutDirection, TriDexelStock};
@@ -432,7 +434,11 @@ pub enum SimReads {
     /// A batch surface: the CLI, the session door, tests and instruments.
     /// The run builds no display mesh and no deviations. An image reads a
     /// kept checkpoint stock through `SimCheckpointMesh::build_mesh_at_stride`.
-    Batch,
+    ///
+    /// Kept grids (stage 2): the run keeps only the grid slots that
+    /// [`SimReadsKind::kept_grids`] names for `readers`. Every other
+    /// checkpoint record stays with [`CheckpointStock::Dropped`].
+    Batch { readers: BatchReaders },
 }
 
 /// The form of [`SimReads`] with no payload. The memo key and the memory
@@ -463,8 +469,34 @@ impl SimReads {
     pub const fn kind(&self) -> SimReadsKind {
         match self {
             Self::Viewer { .. } => SimReadsKind::Viewer,
-            Self::Batch => SimReadsKind::Batch,
+            Self::Batch { .. } => SimReadsKind::Batch,
         }
+    }
+
+    /// The retention rows of `groups`: the tool of each entry, and the
+    /// readers of a batch surface. A viewer run states no reader: it keeps
+    /// every slot ([`SimReadsKind::kept_grids`]).
+    #[must_use]
+    pub fn retention_groups(&self, groups: &[SimGroupEntry]) -> Vec<RetentionGroup> {
+        let readers = match self {
+            Self::Viewer { .. } => None,
+            Self::Batch { readers } => Some(readers),
+        };
+        groups
+            .iter()
+            .map(|group| RetentionGroup {
+                rows: group
+                    .toolpaths
+                    .iter()
+                    .map(|entry| RetentionRow {
+                        tool_id: Some(entry.tool_id),
+                        reads_prior: readers.is_some_and(|r| r.prior.contains(&entry.id)),
+                        reads_checkpoint: readers.is_some_and(|r| r.checkpoint.contains(&entry.id)),
+                    })
+                    .collect(),
+                phantom_at: group.phantom_prior_stock.map(|(k, _)| k),
+            })
+            .collect()
     }
 
     /// The model of the per-vertex deviations: `Some` only for a viewer
@@ -473,7 +505,7 @@ impl SimReads {
     pub const fn deviation_model(&self) -> Option<&Arc<TriangleMesh>> {
         match self {
             Self::Viewer { deviation_model } => deviation_model.as_ref(),
-            Self::Batch => None,
+            Self::Batch { .. } => None,
         }
     }
 }
@@ -519,6 +551,25 @@ pub struct SimulationRequest {
     /// `max_feed_mm_min` cap so the integrator can clamp commanded
     /// feeds inside the same envelope the controller would.
     pub kinematics: Option<KinematicsContext>,
+}
+
+impl SimulationRequest {
+    /// The kept grid slots of this request ([`SimReadsKind::kept_grids`]
+    /// on [`SimReads::retention_groups`]). `snapshot_group`: the group of
+    /// the R1 snapshot that the run stores, or `None`.
+    #[must_use]
+    pub fn kept_grids(&self, snapshot_group: Option<usize>) -> KeptGrids {
+        self.reads
+            .kind()
+            .kept_grids(&self.reads.retention_groups(&self.groups), snapshot_group)
+    }
+
+    /// The group of the R1 snapshot point (`snapshot_point`): the last
+    /// group with an entry. `None` when the request carves nothing.
+    #[must_use]
+    pub fn snapshot_group(&self) -> Option<usize> {
+        snapshot_point(self).map(|(group, _)| group)
+    }
 }
 
 /// F-034 cycle-time integrator inputs. Bundles the kinematics limits
@@ -641,12 +692,16 @@ impl SimBoundary {
 /// the same inputs as the eager build did, so its mesh is bit-identical to the
 /// mesh this type used to store.
 ///
-/// [`Self::mesh_stock`] is the per-setup LOCAL stock after this toolpath. It is
+/// [`Self::stock`] is the per-setup LOCAL stock after this toolpath. It is
 /// the same `Arc` as the `prior_stocks` entry of the next toolpath in the same
 /// group (M3), because nothing changes the group stock between the two. The
 /// last toolpath of a group has no next toolpath: its snapshot is shared only
 /// with the group's tail phantom, if there is one, and is otherwise the one
 /// unshared clone per group.
+///
+/// Kept grids (stage 2): every checkpoint record stays, so the indices,
+/// `checkpoints.first()` and the S5 marks stay valid. A batch run drops the
+/// stock of a slot that no reader reads ([`CheckpointStock::Dropped`]).
 #[derive(Clone)]
 pub struct SimCheckpointMesh {
     pub boundary_index: usize,
@@ -655,9 +710,9 @@ pub struct SimCheckpointMesh {
     /// The per-setup **local** stock after this toolpath carved: the source
     /// of the display mesh and of the scrub stock ([`Self::scrub_stock`]).
     /// Frame: setup-local (world for an identity group, F-024).
-    pub mesh_stock: Arc<TriDexelStock>,
+    pub stock: CheckpointStock,
     /// The group's analytic drill operations up to and including this
-    /// toolpath, in the frame of [`Self::mesh_stock`]. The mesh build appends
+    /// toolpath, in the frame of [`Self::stock`]. The mesh build appends
     /// them as cylinders.
     pub mesh_drill_ops: Vec<Arc<crate::ops::drill_op::DrillOp>>,
     /// The group's `local_to_global`, which [`transform_stock_mesh_to_global`]
@@ -695,16 +750,68 @@ pub struct SimCheckpointMesh {
     pub display_stride: u32,
 }
 
+/// The stock of one checkpoint (kept grids, stage 2).
+#[derive(Clone)]
+pub enum CheckpointStock {
+    /// The run kept the grid slot. The `Arc` is shared with the prior stock
+    /// of the next entry (M3).
+    Held(Arc<TriDexelStock>),
+    /// A batch run kept no reader of this slot
+    /// ([`SimReadsKind::kept_grids`]), so it holds no stock here.
+    Dropped,
+}
+
+impl CheckpointStock {
+    /// The stock, when the run kept it.
+    #[must_use]
+    pub const fn held(&self) -> Option<&Arc<TriDexelStock>> {
+        match self {
+            Self::Held(stock) => Some(stock),
+            Self::Dropped => None,
+        }
+    }
+}
+
+/// The refusal of a read of a [`CheckpointStock::Dropped`] stock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckpointStockDropped {
+    /// The boundary index of the checkpoint.
+    pub boundary_index: usize,
+}
+
+impl std::fmt::Display for CheckpointStockDropped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "The run did not keep the stock after toolpath {}: a batch run keeps only \
+             the stocks that its readers read. Simulate in the viewer to see this stock.",
+            self.boundary_index + 1
+        )
+    }
+}
+
+impl std::error::Error for CheckpointStockDropped {}
+
 impl SimCheckpointMesh {
+    /// The kept stock of this checkpoint.
+    ///
+    /// # Errors
+    /// [`CheckpointStockDropped`] when a batch run dropped the stock.
+    pub fn held_stock(&self) -> Result<&Arc<TriDexelStock>, CheckpointStockDropped> {
+        self.stock.held().ok_or(CheckpointStockDropped {
+            boundary_index: self.boundary_index,
+        })
+    }
+
     /// The stock the live-scrub viewport resets to and replays forward from,
     /// in the frame that [`Self::stock_local_to_global`] names.
     ///
     /// Item A (`planning/sim_perf_2026-12-09/HANDOVER.md` 7.4): the
     /// checkpoint holds no playback twin. The scrub stock comes from
-    /// [`Self::mesh_stock`]:
+    /// [`Self::stock`]:
     ///
-    /// * a lateral checkpoint gives a clone of `mesh_stock` (its own frame);
-    /// * a Z-axis checkpoint gives `mesh_stock` mapped to the zero-rooted
+    /// * a lateral checkpoint gives a clone of the stock (its own frame);
+    /// * a Z-axis checkpoint gives the stock mapped to the zero-rooted
     ///   global frame by [`map_stock_to_global`]. `stock_bbox` is
     ///   `SimulationRequest::stock_bbox` (world).
     ///
@@ -712,13 +819,20 @@ impl SimCheckpointMesh {
     /// each mirrored axis. Else it takes the nearest node
     /// (`CarryMap::max_node_offset_mm`). The cost is one new grid and one
     /// pass over its cells; a caller keeps the result.
-    #[must_use]
-    pub fn scrub_stock(&self, stock_bbox: &BoundingBox3) -> TriDexelStock {
-        if self.stock_local_to_global.is_some() {
-            (*self.mesh_stock).clone()
+    ///
+    /// # Errors
+    /// [`CheckpointStockDropped`] when a batch run dropped the stock. A
+    /// viewer run keeps every stock.
+    pub fn scrub_stock(
+        &self,
+        stock_bbox: &BoundingBox3,
+    ) -> Result<TriDexelStock, CheckpointStockDropped> {
+        let stock = self.held_stock()?;
+        Ok(if self.stock_local_to_global.is_some() {
+            (**stock).clone()
         } else {
-            map_stock_to_global(&self.mesh_stock, &self.mesh_frame, stock_bbox)
-        }
+            map_stock_to_global(stock, &self.mesh_frame, stock_bbox)
+        })
     }
 
     /// Build the display mesh of this checkpoint, in the ZERO-ROOTED
@@ -736,8 +850,10 @@ impl SimCheckpointMesh {
     /// Degrade 4b (memory programme 2026-10-01): the build samples the Z-grid
     /// on every [`Self::display_stride`]-th row and column. At stride 1 the
     /// mesh is the full-resolution mesh, bit for bit.
-    #[must_use]
-    pub fn build_mesh(&self) -> StockMesh {
+    ///
+    /// # Errors
+    /// [`CheckpointStockDropped`] when a batch run dropped the stock.
+    pub fn build_mesh(&self) -> Result<StockMesh, CheckpointStockDropped> {
         self.build_mesh_at_stride(self.display_stride)
     }
 
@@ -745,24 +861,28 @@ impl SimCheckpointMesh {
     /// Z-grid. The run book (`export::runbook`) picks the stride that fits
     /// its image width, so a mesh for a small image costs a small part of
     /// the full mesh. A stride of 0 reads as 1.
-    #[must_use]
-    pub fn build_mesh_at_stride(&self, stride: u32) -> StockMesh {
+    ///
+    /// # Errors
+    /// [`CheckpointStockDropped`] when a batch run dropped the stock. The
+    /// run keeps the stock of each run-book segment end and of each group
+    /// tail ([`SimReadsKind::kept_grids`]).
+    pub fn build_mesh_at_stride(&self, stride: u32) -> Result<StockMesh, CheckpointStockDropped> {
         let stride = stride.max(1);
-        let mut local_mesh = dexel_stock_to_mesh_strided(&self.mesh_stock, stride);
+        let stock = self.held_stock()?;
+        let mut local_mesh = dexel_stock_to_mesh_strided(stock, stride);
         // §6.E append analytic walls for the holes the display grid cannot
         // resolve, clipped to this stock. The walls are in local-frame
         // coordinates; the transform below re-frames them with the stock.
         if !self.mesh_drill_ops.is_empty() {
             let refs: Vec<&crate::ops::drill_op::DrillOp> =
                 self.mesh_drill_ops.iter().map(|d| d.as_ref()).collect();
-            crate::stock::dexel_mesh::append_drill_cylinders(
-                &mut local_mesh,
-                &self.mesh_stock,
-                stride,
-                &refs,
-            );
+            crate::stock::dexel_mesh::append_drill_cylinders(&mut local_mesh, stock, stride, &refs);
         }
-        transform_stock_mesh_to_global(&local_mesh, &self.mesh_frame, self.mesh_stock_min)
+        Ok(transform_stock_mesh_to_global(
+            &local_mesh,
+            &self.mesh_frame,
+            self.mesh_stock_min,
+        ))
     }
 }
 
@@ -860,7 +980,10 @@ pub struct SimulationResult {
     /// rest-machining-aware generators.
     ///
     /// The entry of toolpath k+1 is the SAME `Arc` as
-    /// `SimCheckpointMesh::mesh_stock` of toolpath k in the same group (M3).
+    /// `SimCheckpointMesh::stock` of toolpath k in the same group (M3).
+    ///
+    /// Kept grids (stage 2): a batch run holds an entry only for a kept slot
+    /// ([`SimReadsKind::kept_grids`]); every rest reader's slot is kept.
     ///
     /// Every generated toolpath keeps an entry, not only a rest consumer.
     /// B19: `ProjectSession`'s generation reads `prior_stocks[id]` only for
@@ -2232,7 +2355,7 @@ impl SimMemoryCensus {
             seen,
             run.checkpoints
                 .iter()
-                .map(|checkpoint| &checkpoint.mesh_stock)
+                .filter_map(|checkpoint| checkpoint.stock.held())
                 .chain(run.prior_stocks.values())
                 .chain(run.carry.as_ref().map(|carry| &carry.stock))
                 .chain(carried_stock),
@@ -2258,7 +2381,7 @@ impl SimMemoryCensus {
             result
                 .checkpoints
                 .iter()
-                .map(|checkpoint| &checkpoint.mesh_stock)
+                .filter_map(|checkpoint| checkpoint.stock.held())
                 .chain(result.prior_stocks.values()),
         );
         if let Some(display) = &result.display {
@@ -2354,6 +2477,11 @@ fn log_loop_memory(
 /// Returns the `Arc` of the local stock snapshot. The caller gives it to the
 /// next toolpath of the same group as that toolpath's prior stock (M3), so
 /// the one state is held once.
+///
+/// Kept grids (stage 2): `kept` is the slot of this checkpoint in
+/// [`SimulationRequest::kept_grids`]. When the slot is not kept, the record
+/// gets [`CheckpointStock::Dropped`], the run makes no clone, and the
+/// return is `None`.
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input that the callers supply"
@@ -2367,12 +2495,15 @@ fn push_checkpoint(
     checkpoint_frame: Option<SetupTransformInfo>,
     group_ordinal: usize,
     display_stride: u32,
-) -> Arc<TriDexelStock> {
-    let mesh_stock = Arc::new(group_stock.clone());
+    kept: bool,
+) -> Option<Arc<TriDexelStock>> {
+    let held = kept.then(|| Arc::new(group_stock.clone()));
     run.checkpoints.push(Arc::new(SimCheckpointMesh {
         boundary_index: run.boundary_index,
         group_ordinal,
-        mesh_stock: Arc::clone(&mesh_stock),
+        stock: held.as_ref().map_or(CheckpointStock::Dropped, |stock| {
+            CheckpointStock::Held(Arc::clone(stock))
+        }),
         mesh_drill_ops: group_drill_ops.to_vec(),
         mesh_frame: group.local_to_global.clone(),
         mesh_stock_min: request.stock_bbox.min,
@@ -2380,7 +2511,7 @@ fn push_checkpoint(
         display_stride,
     }));
     run.boundary_index += 1;
-    mesh_stock
+    held
 }
 
 /// The per-generation constants one entry's carve needs, so
@@ -2583,6 +2714,11 @@ fn append_samples(
 /// air-cut filter read, and the analytic-removal rapid pre-pass. Both must
 /// see the stock as it stands after every previous toolpath and before this
 /// one.
+///
+/// Kept grids (stage 2): `kept` is the slot before this entry in
+/// [`SimulationRequest::kept_grids`]. When the slot is not kept, no reader
+/// reads the prior stock of this entry or a phantom at this position, so
+/// the run inserts no `prior_stocks` entry and makes no clone.
 fn record_pre_carve(
     run: &mut PrefixState,
     group_stock: &TriDexelStock,
@@ -2590,6 +2726,7 @@ fn record_pre_carve(
     entry: &SimToolpathEntry,
     group: &SimGroupEntry,
     k: usize,
+    kept: bool,
 ) {
     // Snapshot the stock *before* this toolpath carves so the dressup
     // air-cut filter and rest-machining-aware generators can use it.
@@ -2607,14 +2744,16 @@ fn record_pre_carve(
     // this exact same sequence point — share the one stock clone via
     // `Arc::clone` rather than cloning the (potentially large) dexel
     // stock twice.
-    let pre_carve_stock = carried.unwrap_or_else(|| Arc::new(group_stock.clone()));
-    if let Some((phantom_k, phantom_id)) = group.phantom_prior_stock
-        && phantom_k == k
-    {
-        run.prior_stocks
-            .insert(phantom_id, Arc::clone(&pre_carve_stock));
+    if kept {
+        let pre_carve_stock = carried.unwrap_or_else(|| Arc::new(group_stock.clone()));
+        if let Some((phantom_k, phantom_id)) = group.phantom_prior_stock
+            && phantom_k == k
+        {
+            run.prior_stocks
+                .insert(phantom_id, Arc::clone(&pre_carve_stock));
+        }
+        run.prior_stocks.insert(entry.id, pre_carve_stock);
     }
-    run.prior_stocks.insert(entry.id, pre_carve_stock);
 
     // Rapid collisions, split by removal kernel (S2). An entry whose
     // material is removed ANALYTICALLY never enters a replay walk, so
@@ -2747,6 +2886,11 @@ where
     // The deepest point a snapshot can be taken at: immediately after this
     // request's LAST toolpath entry, before that group's end-of-group work.
     let snapshot_at = store_into.as_ref().and_then(|_| snapshot_point(request));
+    // Kept grids (stage 2): the slots this run keeps. A run that stores a
+    // snapshot keeps every slot of the snapshot group, so a resume at any
+    // entry of it finds its prior stock. The group loop takes that back when
+    // the snapshot is sure to be refused (see the start of the group).
+    let mut kept = request.kept_grids(snapshot_at.map(|(group, _)| group));
     let (resume_group, resume_entry) = resumed
         .as_ref()
         .map_or((0, 0), |r| (r.resume_group, r.resume_entry));
@@ -2852,6 +2996,19 @@ where
                 (stock, Vec::new())
             }
         };
+        // Kept grids: at the start of the snapshot group the held bytes are a
+        // lower bound of the snapshot estimate at its point. The shared set
+        // and the cut samples only grow in the group, and the carry changes
+        // only at the group end. Over the ceiling here, `admits` refuses
+        // there, so the group keeps only the slots of its readers. This check
+        // does not count a refusal: `admits` stays the one counter.
+        if snapshot_at.is_some_and(|(group, _)| group == group_ordinal)
+            && store_into
+                .as_deref()
+                .is_some_and(|cache| cache.refuses(run.estimated_held_bytes()))
+        {
+            kept = request.kept_grids(None);
+        }
         // Per-setup stocks are always simulated from the top (Z-axis).
         let direction = StockCutDirection::FromTop;
 
@@ -2898,6 +3055,7 @@ where
                 entry,
                 group,
                 k,
+                kept.holds(group_ordinal, GridSlot::after_entries(k)),
             );
 
             set_phase(&format!("Simulate {}", entry.name));
@@ -2935,7 +3093,7 @@ where
                 direction: playback_direction,
             });
 
-            carried_stock = Some(push_checkpoint(
+            carried_stock = push_checkpoint(
                 &mut run,
                 &group_stock,
                 &group_drill_ops,
@@ -2944,7 +3102,8 @@ where
                 checkpoint_frame.clone(),
                 group_ordinal,
                 display_stride,
-            ));
+                kept.holds(group_ordinal, GridSlot::After(k)),
+            );
 
             // S5: the snapshot point is this request's last entry, taken here
             // — after the entry has fully carved and BEFORE the group's
@@ -3020,7 +3179,7 @@ where
         }
 
         // S0: this group's final stock is the start of the next Z-axis
-        // group. The `Arc` is the last checkpoint's `mesh_stock` when this
+        // group. The `Arc` is the last checkpoint's stock when this
         // run carved an entry of the group, so the carry holds no grid of
         // its own. A lateral group is not a source (`group_is_lateral`).
         if !lateral {
@@ -3100,8 +3259,7 @@ where
     // made it. A memo resume restores `prior_stocks` verbatim, and the
     // request order is the carve order either way, so one derivation
     // covers both paths.
-    let prior_stock_sources =
-        crate::compute::source_stock::snapshot_sources(request, &prior_stocks);
+    let prior_stock_sources = crate::compute::source_stock::snapshot_sources(request);
 
     // K1: the obstacle check. It reads only the request and the
     // boundaries, so a memo resume gives the same list as a full replay.
@@ -3310,10 +3468,15 @@ fn apply_kinematics_cycle_time(
 /// `group_ordinal`), the result is the column deviation set of the group
 /// tail. A group with no entries has no checkpoint, so its columns are not
 /// available.
+///
+/// # Errors
+/// [`CheckpointStockDropped`] when a batch run dropped the stock. The run
+/// keeps each group tail ([`SimReadsKind::kept_grids`]).
 pub fn collect_checkpoint_column_deviations(
     checkpoint: &SimCheckpointMesh,
     world_model: &TriangleMesh,
-) -> Vec<ColumnDeviation> {
+) -> Result<Vec<ColumnDeviation>, CheckpointStockDropped> {
+    let stock = checkpoint.held_stock()?;
     let model = translate_mesh(
         world_model,
         -checkpoint.mesh_stock_min.x,
@@ -3323,7 +3486,7 @@ pub fn collect_checkpoint_column_deviations(
     let index = SpatialIndex::build_auto(&model);
     let mut out = Vec::new();
     collect_column_deviations(
-        &checkpoint.mesh_stock,
+        stock,
         &checkpoint.mesh_frame,
         &index,
         &model,
@@ -3331,7 +3494,7 @@ pub fn collect_checkpoint_column_deviations(
         checkpoint.mesh_stock_min,
         &mut out,
     );
-    out
+    Ok(out)
 }
 
 /// Translate a triangle mesh by (dx, dy, dz) and rebuild its derived bounds.
@@ -3735,7 +3898,7 @@ mod tests {
         );
         assert_eq!(strided.checkpoints[0].display_stride, 2);
         assert_eq!(full.checkpoints[0].display_stride, 1);
-        let strided_cp = strided.checkpoints[0].build_mesh();
+        let strided_cp = strided.checkpoints[0].build_mesh().unwrap();
         assert_eq!(strided_cp.vertices, display_mesh(&strided).vertices);
         assert_eq!(strided_cp.indices, display_mesh(&strided).indices);
 
@@ -3751,14 +3914,15 @@ mod tests {
         );
         assert_eq!(full.checkpoints.len(), strided.checkpoints.len());
         for (a, b) in full.checkpoints.iter().zip(&strided.checkpoints) {
-            assert!(
-                a.mesh_stock.z_grid.rays_eq(&b.mesh_stock.z_grid),
-                "mesh stock rays"
-            );
+            // A viewer run keeps every checkpoint stock.
+            let a_stock = a.stock.held().unwrap();
+            let b_stock = b.stock.held().unwrap();
+            assert!(a_stock.z_grid.rays_eq(&b_stock.z_grid), "mesh stock rays");
             assert!(
                 a.scrub_stock(&full_req.stock_bbox)
+                    .unwrap()
                     .z_grid
-                    .rays_eq(&b.scrub_stock(&strided_req.stock_bbox).z_grid),
+                    .rays_eq(&b.scrub_stock(&strided_req.stock_bbox).unwrap().z_grid),
                 "scrub stock rays"
             );
         }
@@ -3828,7 +3992,7 @@ mod tests {
             .checkpoints
             .last()
             .expect("the group has a checkpoint");
-        let cols = collect_checkpoint_column_deviations(tail, &world_model);
+        let cols = collect_checkpoint_column_deviations(tail, &world_model).unwrap();
         assert!(!cols.is_empty(), "trench floor columns must be sampled");
         for cd in &cols {
             // Relevance threshold is max(thickness/2, 2.0) = 2.0 mm for a
@@ -4056,7 +4220,9 @@ mod tests {
             resolution: 0.5,
             spindle_rpm: 18000,
             rapid_feed_mm_min: 5000.0,
-            reads: SimReads::Batch,
+            reads: SimReads::Batch {
+                readers: BatchReaders::none(),
+            },
             kinematics: None,
         };
 
@@ -4224,7 +4390,7 @@ mod tests {
         // After both cuts: material should remain in the middle
         // Top cut removes above Z≈15, bottom cut (in global frame) removes below Z≈5
         // Expected remaining: Z=5 to Z=15
-        let cp1 = &result.checkpoints[1].scrub_stock(&req.stock_bbox);
+        let cp1 = &result.checkpoints[1].scrub_stock(&req.stock_bbox).unwrap();
         let cell = cp1.z_grid.world_to_cell(25.0, 25.0);
         assert!(cell.is_some(), "center cell should exist in global stock");
         let (r, c) = cell.unwrap();

@@ -84,6 +84,13 @@ pub(super) fn prepare_scenes(
             else {
                 continue;
             };
+            // Kept grids (stage 2): a batch run keeps the stock at each
+            // segment end (`SimReadsKind::kept_grids`). A dropped stock gets
+            // no image, as a missing checkpoint gets none.
+            if let Err(dropped) = checkpoint.held_stock() {
+                tracing::warn!(target: "rs_cam_core::runbook", "{dropped}");
+                continue;
+            }
             // The ghost: the mesh models the ops of this segment cut.
             let mut ghost: Vec<Arc<TriangleMesh>> = Vec::new();
             for op in &seg.ops {
@@ -149,7 +156,7 @@ pub(super) fn render_scenes(
                 return;
             }
             if let Some(seg) = page.segments.get_mut(seg_scene.segment) {
-                seg.sim = Some(sim_figure(scene, seg_scene, width, height));
+                seg.sim = sim_figure(scene, seg_scene, width, height);
             }
         }
     }
@@ -564,10 +571,16 @@ const CELLS_PER_PIXEL: f64 = 1.0;
 /// The opacity of the part ghost in a simulation image.
 const GHOST_ALPHA: f64 = 0.35;
 
-fn sim_figure(prepared: &SetupScene, seg: &SegmentScene, width: u32, height: u32) -> super::Figure {
+fn sim_figure(
+    prepared: &SetupScene,
+    seg: &SegmentScene,
+    width: u32,
+    height: u32,
+) -> Option<super::Figure> {
     let (frame, base) = (&prepared.frame, &prepared.base);
     let checkpoint = &seg.checkpoint;
-    let grid = &checkpoint.mesh_stock.z_grid;
+    // `prepare_scenes` keeps only a segment whose stock is held.
+    let grid = &checkpoint.held_stock().ok()?.z_grid;
     let cells = grid.cols.max(grid.rows) as f64;
     let stride = (cells / (f64::from(width) * CELLS_PER_PIXEL))
         .ceil()
@@ -576,7 +589,7 @@ fn sim_figure(prepared: &SetupScene, seg: &SegmentScene, width: u32, height: u32
     // the eye. A stock surface nearer than this to the part cannot be told
     // from it on this mesh.
     let display_cell = grid.cell_size * f64::from(stride);
-    let mesh = checkpoint.build_mesh_at_stride(stride);
+    let mesh = checkpoint.build_mesh_at_stride(stride).ok()?;
     let mut scene = base_scene(base);
     let n = mesh.vertices.len() / 3;
     let mut sm = SceneMesh::new(1.0);
@@ -606,7 +619,7 @@ fn sim_figure(prepared: &SetupScene, seg: &SegmentScene, width: u32, height: u32
         scene.meshes.push(ghost);
     }
     triad(&mut scene, base.triad_len, base.zero);
-    render(&scene, &camera, seg.caption.clone())
+    Some(render(&scene, &camera, seg.caption.clone()))
 }
 
 #[cfg(test)]

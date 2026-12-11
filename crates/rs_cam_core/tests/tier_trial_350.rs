@@ -1414,7 +1414,9 @@ fn simulate_window(ctx: &WindowCtx<'_>, cx: f64, cy: f64, cell: f64) -> WindowRu
             // dev = top - model (identity frame), so model = top - dev.
             let model = f64::from(c.top_z) - f64::from(c.dev);
             result.checkpoints.iter().position(|cp| {
-                cp.mesh_stock
+                cp.stock
+                    .held()
+                    .expect("a viewer run keeps every stock")
                     .z_grid
                     .top_z_at(c.row, c.col)
                     .is_none_or(|t| f64::from(t) - model < -0.02)

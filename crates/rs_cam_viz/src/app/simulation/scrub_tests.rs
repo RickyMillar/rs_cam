@@ -278,7 +278,10 @@ fn assert_same_stock(got: &TriDexelStock, want: &TriDexelStock, what: &str) {
 /// checkpoint `cp` mapped on the session stock box, then entry `cp + 1`
 /// stamped from its first move to `k`.
 fn frame_stock_after(results: &SimulationResults, cp: usize, k: usize) -> TriDexelStock {
-    let mut stock = results.checkpoints[cp].core.scrub_stock(&stock_bbox());
+    let mut stock = results.checkpoints[cp]
+        .core
+        .scrub_stock(&stock_bbox())
+        .expect("a viewer run keeps every stock");
     let next = &results.playback_data[cp + 1];
     stock.simulate_toolpath_range(&next.toolpath, next.tool.as_ref(), next.direction, 0, k);
     stock
@@ -359,7 +362,10 @@ impl HeldScrubs {
         let request = &requests[index];
         let message = ComputeMessage::ScrubStock(Box::new(ScrubStockResult {
             generation: request.generation,
-            stock: Ok(request.source.build()),
+            stock: Ok(request
+                .source
+                .build()
+                .expect("a viewer run keeps every stock")),
         }));
         self.outbox.lock().unwrap().push(message);
     }

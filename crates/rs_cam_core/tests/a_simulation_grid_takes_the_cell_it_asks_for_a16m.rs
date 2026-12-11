@@ -152,6 +152,9 @@ fn load(groups: u64) -> SimulationLoad {
     SimulationLoad {
         simulated_toolpaths: 3,
         setup_groups: groups,
+        // Kept grids (stage 2): a viewer run holds E + G grids.
+        held_grids: 3 + groups,
+        snapshot_grids: 0,
         moves: 1_000,
         trace_samples: 0,
         prefix_snapshot: false,

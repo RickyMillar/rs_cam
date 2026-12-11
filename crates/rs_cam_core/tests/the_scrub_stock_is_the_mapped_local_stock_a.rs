@@ -25,6 +25,7 @@
 
 #![expect(
     clippy::unwrap_used,
+    clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing,
     reason = "test code: a panic is how a test reports a failure"
@@ -39,8 +40,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use rs_cam_core::compute::simulate::{
-    SimCheckpointMesh, SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult,
-    group_drill_op_to_global, group_toolpath_to_global, run_simulation,
+    CheckpointStock, SimCheckpointMesh, SimGroupEntry, SimToolpathEntry, SimulationRequest,
+    SimulationResult, group_drill_op_to_global, group_toolpath_to_global, run_simulation,
 };
 use rs_cam_core::compute::stock_carry::map_stock_to_global;
 use rs_cam_core::compute::stock_change::{
@@ -223,6 +224,7 @@ fn stock_box(min: P3, d: f64) -> BoundingBox3 {
 }
 
 fn request(groups: Vec<SimGroupEntry>, stock_bbox: BoundingBox3) -> SimulationRequest {
+    let readers = every_stock(&groups);
     SimulationRequest {
         groups,
         stock_bbox,
@@ -230,7 +232,7 @@ fn request(groups: Vec<SimGroupEntry>, stock_bbox: BoundingBox3) -> SimulationRe
         resolution: CELL,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        reads: rs_cam_core::compute::simulate::SimReads::Batch,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch { readers },
         kinematics: None,
     }
 }
@@ -774,12 +776,15 @@ fn the_scrub_stock_is_the_mapped_local_stock() {
         writeln!(table, "== {name}: {} checkpoints", result.checkpoints.len()).unwrap();
         for ((i, cp), want) in result.checkpoints.iter().enumerate().zip(expect) {
             let mut fail = |what: String| failures.push(format!("{name} cp {i}: {what}"));
-            let scrub = cp.scrub_stock(&req.stock_bbox);
+            let scrub = cp
+                .scrub_stock(&req.stock_bbox)
+                .expect("the request reads every stock");
+            let held = cp.stock.held().expect("the request reads every stock");
             let Some(want) = want else {
                 // A lateral checkpoint: the scrub stock is its local stock.
                 let same = cp.stock_local_to_global.is_some()
-                    && scrub.z_grid.rays_eq(&cp.mesh_stock.z_grid)
-                    && digest(&scrub) == digest(&cp.mesh_stock);
+                    && scrub.z_grid.rays_eq(&held.z_grid)
+                    && digest(&scrub) == digest(held);
                 writeln!(
                     table,
                     "  cp {i} (group {}) lateral: scrub stock is a clone of mesh_stock: {same}",
@@ -796,7 +801,7 @@ fn the_scrub_stock_is_the_mapped_local_stock() {
             }
             let got = digest(&scrub);
             // The scrub stock is the mapped stock, bit for bit.
-            let mapped = map_stock_to_global(&cp.mesh_stock, &cp.mesh_frame, &req.stock_bbox);
+            let mapped = map_stock_to_global(held, &cp.mesh_frame, &req.stock_bbox);
             let d = compare(&mapped, &scrub);
             writeln!(
                 table,
@@ -820,7 +825,7 @@ fn the_scrub_stock_is_the_mapped_local_stock() {
             }
             // At a zero origin on an identity group the map is the identity.
             if cp.mesh_frame.is_none() && req.stock_bbox.min == P3::origin() {
-                let identity = compare(&cp.mesh_stock, &scrub);
+                let identity = compare(held, &scrub);
                 if identity.cells_differ != 0 || identity.top_cells != 0 {
                     fail(format!(
                         "the identity map changed {} rays and {} bounds",
@@ -967,9 +972,13 @@ fn a_forward_scrub_from_a_scrub_stock_meets_the_next_checkpoint() {
                 (&result.checkpoints[from], &result.checkpoints[from + 1]);
             assert_eq!(a.group_ordinal, g, "{name}: the step stays in its group");
             assert_eq!(b.group_ordinal, g, "{name}: the step stays in its group");
-            let mut replayed = a.scrub_stock(&req.stock_bbox);
+            let mut replayed = a
+                .scrub_stock(&req.stock_bbox)
+                .expect("the request reads every stock");
             replay_one(&mut replayed, &req, g, k);
-            let next = b.scrub_stock(&req.stock_bbox);
+            let next = b
+                .scrub_stock(&req.stock_bbox)
+                .expect("the request reads every stock");
             let d = compare(&next, &replayed);
             // The envelope check reads its second stock against the
             // neighbours in its first. Step 1 put the playback route first
@@ -1075,7 +1084,7 @@ fn the_time_of_one_scrub_map_on_a_large_grid() {
         let cp = SimCheckpointMesh {
             boundary_index: 0,
             group_ordinal: 0,
-            mesh_stock: Arc::new(local),
+            stock: CheckpointStock::Held(Arc::new(local)),
             mesh_drill_ops: Vec::new(),
             mesh_frame: frame,
             mesh_stock_min: bbox.min,
@@ -1083,11 +1092,11 @@ fn the_time_of_one_scrub_map_on_a_large_grid() {
             display_stride: 1,
         };
         let t = Instant::now();
-        let copy = (*cp.mesh_stock).clone();
+        let copy = (**cp.stock.held().expect("the literal holds a stock")).clone();
         let clone_s = t.elapsed().as_secs_f64();
         drop(copy);
         let t = Instant::now();
-        let scrub = cp.scrub_stock(&bbox);
+        let scrub = cp.scrub_stock(&bbox).expect("the literal holds a stock");
         let map_s = t.elapsed().as_secs_f64();
         assert_eq!(
             scrub.z_grid.cell_count(),
@@ -1159,4 +1168,17 @@ fn the_two_stamp_routes_differ_on_a_ramp_on_a_bare_stock() {
         d.cells_differ == RAMP_ROUTE_CELLS && d.max_abs_mm > bound && d.max_abs_mm <= ROUTE_MAX_MM,
         "{summary}"
     );
+}
+
+/// Kept grids (stage 2): this test reads the stock of every entry, so its
+/// batch request names each entry as a reader of both kinds.
+fn every_stock(groups: &[SimGroupEntry]) -> rs_cam_core::compute::simulate::BatchReaders {
+    let ids: std::collections::BTreeSet<_> = groups
+        .iter()
+        .flat_map(|g| g.toolpaths.iter().map(|t| t.id))
+        .collect();
+    rs_cam_core::compute::simulate::BatchReaders {
+        prior: ids.clone(),
+        checkpoint: ids,
+    }
 }

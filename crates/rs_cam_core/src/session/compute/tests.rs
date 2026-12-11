@@ -1049,6 +1049,10 @@ fn phantom_prior_stock_ladder_unlocks_only_first_pending_op() {
 /// when the session holds a current snapshot under its id. A
 /// `FromRemainingStock` op in the same position holds the snapshot, so the
 /// test reads the predicate from both sides.
+///
+/// A batch run keeps the prior stock of an entry only when the entry reads
+/// it. So the run sees TP1 as a `FromRemainingStock` op, and the test then
+/// sets TP1 to `Fresh`.
 #[test]
 fn a_fresh_op_captures_no_prior_stock_b19() {
     let mut s = make_session_with_pocket_model();
@@ -1060,12 +1064,17 @@ fn a_fresh_op_captures_no_prior_stock_b19() {
         s.generate_toolpath(index, &cancel)
             .expect("a Fresh pocket generates");
     }
+    let fresh_tc = s.toolpath_configs()[1].clone();
+    let mut reader_tc = fresh_tc.clone();
+    reader_tc.stock_source = crate::session::StockSource::FromRemainingStock;
+    s.toolpath_configs[1] = reader_tc;
     s.run_simulation(
         &SimulationOptions::default(),
         &cancel,
         &crate::budget::MemoryRoom::UNLIMITED,
     )
     .expect("the simulation runs");
+    s.toolpath_configs[1] = fresh_tc;
     let id = s.toolpath_configs()[1].id;
     assert!(
         s.snapshot_is_current(id).is_ok(),

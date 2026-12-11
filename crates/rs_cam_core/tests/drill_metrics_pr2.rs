@@ -220,7 +220,8 @@ fn drill_session_produces_drill_summary_with_pecks() {
         .checkpoints
         .last()
         .expect("the run has a checkpoint")
-        .build_mesh();
+        .build_mesh()
+        .expect("a batch run keeps the group tail");
     assert!(
         mesh.vertices.len() > 198,
         "composite mesh should carry the drilled stock; got {} verts",

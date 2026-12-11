@@ -1137,8 +1137,12 @@ mod tests {
 
         let start = carried_group_start_stock(&results, 1, &bbox)
             .expect("a carried start")
-            .build();
-        let top_final = &core.checkpoints[0].mesh_stock;
+            .build()
+            .expect("a viewer run keeps every stock");
+        let top_final = core.checkpoints[0]
+            .stock
+            .held()
+            .expect("a viewer run keeps every stock");
         assert_eq!(start.z_grid.cell_count(), top_final.z_grid.cell_count());
         assert!(
             start

@@ -94,7 +94,9 @@ fn trace(capped: bool) -> Arc<SimulationCutTrace> {
         resolution: 0.25,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        reads: rs_cam_core::compute::simulate::SimReads::Batch,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch {
+            readers: rs_cam_core::compute::simulate::BatchReaders::none(),
+        },
         kinematics: None,
     };
     run_simulation(

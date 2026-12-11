@@ -113,23 +113,25 @@ fn entry(index: usize) -> SimToolpathEntry {
 }
 
 fn simulate() -> SimulationResult {
+    let groups = vec![SimGroupEntry {
+        toolpaths: (0..PASSES).map(entry).collect(),
+        direction: StockCutDirection::FromTop,
+        local_stock_bbox: None,
+        local_to_global: None,
+        // The first pending rest operation sits after every carved one.
+        phantom_prior_stock: Some((PASSES, PHANTOM_ID)),
+        stock_changes: Vec::new(),
+        obstacles: Ok(Default::default()),
+    }];
+    let readers = every_stock(&groups);
     let request = SimulationRequest {
-        groups: vec![SimGroupEntry {
-            toolpaths: (0..PASSES).map(entry).collect(),
-            direction: StockCutDirection::FromTop,
-            local_stock_bbox: None,
-            local_to_global: None,
-            // The first pending rest operation sits after every carved one.
-            phantom_prior_stock: Some((PASSES, PHANTOM_ID)),
-            stock_changes: Vec::new(),
-            obstacles: Ok(Default::default()),
-        }],
+        groups,
         stock_bbox: stock(),
         stock_top_z: 0.0,
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        reads: rs_cam_core::compute::simulate::SimReads::Batch,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch { readers },
         kinematics: None,
     };
     run_simulation(
@@ -167,7 +169,13 @@ fn a_checkpoint_shares_its_stock_with_the_next_prior_stock_m3() {
             .get(&ToolpathId::from_raw(k + 2))
             .expect("every carved toolpath keeps a prior stock");
         assert!(
-            Arc::ptr_eq(&result.checkpoints[k].mesh_stock, next_prior),
+            Arc::ptr_eq(
+                result.checkpoints[k]
+                    .stock
+                    .held()
+                    .expect("the request reads every stock"),
+                next_prior
+            ),
             "checkpoint {k} and the prior stock of toolpath {} must be one \
              allocation, not two clones of one grid",
             k + 2
@@ -190,7 +198,13 @@ fn the_tail_phantom_shares_the_last_checkpoint_stock_m3() {
         .get(&PHANTOM_ID)
         .expect("the tail phantom gets a prior stock");
     assert!(
-        Arc::ptr_eq(&result.checkpoints[PASSES - 1].mesh_stock, phantom),
+        Arc::ptr_eq(
+            result.checkpoints[PASSES - 1]
+                .stock
+                .held()
+                .expect("the request reads every stock"),
+            phantom
+        ),
         "the tail phantom must share the last checkpoint's stock"
     );
 }
@@ -202,7 +216,9 @@ fn a_checkpoint_mesh_is_built_from_the_local_stock_m2() {
     let result = simulate();
     let origin = stock().min;
     for k in 0..PASSES - 1 {
-        let built = result.checkpoints[k].build_mesh();
+        let built = result.checkpoints[k]
+            .build_mesh()
+            .expect("the request reads every stock");
         assert!(
             !built.indices.is_empty(),
             "checkpoint {k} must have a mesh, or the comparison is vacuous"
@@ -224,8 +240,24 @@ fn a_checkpoint_mesh_builds_the_same_twice_m2() {
     let result = simulate();
     for (k, cp) in result.checkpoints.iter().enumerate() {
         assert!(
-            same_bits(&cp.build_mesh(), &cp.build_mesh()),
+            same_bits(
+                &cp.build_mesh().expect("the request reads every stock"),
+                &cp.build_mesh().expect("the request reads every stock")
+            ),
             "checkpoint {k}: two builds must give the same bits"
         );
+    }
+}
+
+/// Kept grids (stage 2): this test reads the stock of every entry, so its
+/// batch request names each entry as a reader of both kinds.
+fn every_stock(groups: &[SimGroupEntry]) -> rs_cam_core::compute::simulate::BatchReaders {
+    let ids: std::collections::BTreeSet<_> = groups
+        .iter()
+        .flat_map(|g| g.toolpaths.iter().map(|t| t.id))
+        .collect();
+    rs_cam_core::compute::simulate::BatchReaders {
+        prior: ids.clone(),
+        checkpoint: ids,
     }
 }

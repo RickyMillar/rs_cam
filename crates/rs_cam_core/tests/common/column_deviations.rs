@@ -28,6 +28,10 @@ use rs_cam_core::session::ProjectSession;
 /// The checkpoints come in boundary order, so the checkpoints of one group
 /// are adjacent. A checkpoint is the tail of its group when the next
 /// checkpoint has another ordinal, or when no next checkpoint exists.
+#[expect(
+    clippy::expect_used,
+    reason = "test code: every run keeps its group tails, so a dropped tail is a failure"
+)]
 pub fn tail_column_deviations(
     result: &SimulationResult,
     world_model: &TriangleMesh,
@@ -39,10 +43,10 @@ pub fn tail_column_deviations(
             .get(i + 1)
             .is_none_or(|next| next.group_ordinal != checkpoint.group_ordinal);
         if is_tail {
-            out.extend(collect_checkpoint_column_deviations(
-                checkpoint,
-                world_model,
-            ));
+            out.extend(
+                collect_checkpoint_column_deviations(checkpoint, world_model)
+                    .expect("every run keeps its group tail"),
+            );
         }
     }
     out

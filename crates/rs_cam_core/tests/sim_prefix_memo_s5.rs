@@ -224,9 +224,15 @@ fn fingerprint(result: &SimulationResult) -> u64 {
     for cp in &result.checkpoints {
         cp.boundary_index.hash(&mut h);
         // M2: the checkpoint keeps its mesh inputs; the mesh is built here.
-        hash_mesh(&mut h, &cp.build_mesh());
-        hash_stock(&mut h, &cp.mesh_stock);
-        // Item A: the scrub stock comes from `mesh_stock` and the frames,
+        hash_mesh(
+            &mut h,
+            &cp.build_mesh().expect("a viewer run keeps every stock"),
+        );
+        hash_stock(
+            &mut h,
+            cp.stock.held().expect("a viewer run keeps every stock"),
+        );
+        // Item A: the scrub stock comes from the checkpoint stock and the frames,
         // which the request gives; hash which frames are set.
         cp.mesh_frame.is_some().hash(&mut h);
         cp.stock_local_to_global.is_some().hash(&mut h);
@@ -658,7 +664,8 @@ fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
             // local stock its mesh and its scrub stock are built from.
             // W2.2: the cell arrays plus the overflow pools of the grid.
             let per_cell = rs_cam_core::stock::dexel::DexelGrid::column_bytes();
-            cp.mesh_stock.z_grid.cell_count() * per_cell + cp.mesh_stock.z_grid.overflow_bytes()
+            let stock = cp.stock.held().expect("a viewer run keeps every stock");
+            stock.z_grid.cell_count() * per_cell + stock.z_grid.overflow_bytes()
         })
         .sum();
     let held = cache.stats().held_bytes;
@@ -669,7 +676,13 @@ fn the_snapshot_shares_checkpoints_rather_than_copying_them() {
     // `PrefixState::estimated_bytes_with` (`compute/sim_prefix.rs`).
     const SPAN_PATH_ALLOWANCE: usize = 16;
     let samples = result.cut_trace.as_ref().map_or(0, |t| t.samples.len());
-    let last = &result.checkpoints.last().expect("a checkpoint").mesh_stock;
+    let last = result
+        .checkpoints
+        .last()
+        .expect("a checkpoint")
+        .stock
+        .held()
+        .expect("a viewer run keeps every stock");
     let owned = samples
         * (std::mem::size_of::<rs_cam_core::stock::simulation_cut::SimulationCutSample>()
             + SPAN_PATH_ALLOWANCE)

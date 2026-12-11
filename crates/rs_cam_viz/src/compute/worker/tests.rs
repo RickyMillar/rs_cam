@@ -1835,7 +1835,9 @@ fn multi_setup_top_bottom_simulation() {
 
     // The scrub stock of a checkpoint is in the GLOBAL frame (for playback).
     // checkpoint[0] = after top-setup: global stock with top cut at Z=15
-    let after_top = &result.core.checkpoints[0].scrub_stock(&stock_bbox);
+    let after_top = &result.core.checkpoints[0]
+        .scrub_stock(&stock_bbox)
+        .expect("a viewer run keeps every stock");
     let (r, c) = after_top.z_grid.world_to_cell(25.0, 25.0).unwrap();
     let ray = after_top.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1, "after top cut: one segment");
@@ -1849,7 +1851,9 @@ fn multi_setup_top_bottom_simulation() {
     // checkpoint[1] = after both setups: global stock with top + bottom cuts
     // Top cut at Z=15 (from top), bottom cut at Z=5 (from bottom).
     // Remaining material: Z=5 to Z=15.
-    let after_both = &result.core.checkpoints[1].scrub_stock(&stock_bbox);
+    let after_both = &result.core.checkpoints[1]
+        .scrub_stock(&stock_bbox)
+        .expect("a viewer run keeps every stock");
     let (r, c) = after_both.z_grid.world_to_cell(25.0, 25.0).unwrap();
     let ray = after_both.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1, "after both cuts: one segment");
@@ -1994,7 +1998,9 @@ fn multi_setup_backward_scrub_uses_checkpoints() {
     assert_eq!(result.core.checkpoints.len(), 2);
 
     // Checkpoint 0: global stock after top-setup cut at Z=7
-    let cp0 = &result.core.checkpoints[0].scrub_stock(&stock_bbox);
+    let cp0 = &result.core.checkpoints[0]
+        .scrub_stock(&stock_bbox)
+        .expect("a viewer run keeps every stock");
     let (r, c) = cp0.z_grid.world_to_cell(15.0, 15.0).unwrap();
     let ray = cp0.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1);
@@ -2006,7 +2012,9 @@ fn multi_setup_backward_scrub_uses_checkpoints() {
     );
 
     // Checkpoint 1: global stock after both cuts (top at Z=7, bottom at Z=3)
-    let cp1 = &result.core.checkpoints[1].scrub_stock(&stock_bbox);
+    let cp1 = &result.core.checkpoints[1]
+        .scrub_stock(&stock_bbox)
+        .expect("a viewer run keeps every stock");
     let (r, c) = cp1.z_grid.world_to_cell(15.0, 15.0).unwrap();
     let ray = cp1.z_grid.ray(r, c);
     assert_eq!(ray.len(), 1);
@@ -2477,7 +2485,9 @@ fn a_lateral_setup_replays_in_its_own_frame_and_its_checkpoint_carries_the_cut()
          the only object that carries the cut"
     );
     // The cut must be IN it: rays under the groove have lost material.
-    let scrub = cp.scrub_stock(&stock_bbox);
+    let scrub = cp
+        .scrub_stock(&stock_bbox)
+        .expect("a viewer run keeps every stock");
     let grid = &scrub.z_grid;
     let (row, col) = grid
         .world_to_cell(10.0, 4.0)
@@ -3761,6 +3771,8 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
         SimulationLoad {
             simulated_toolpaths: 0,
             setup_groups: 0,
+            held_grids: 0,
+            snapshot_grids: 0,
             moves: 0,
             trace_samples: 0,
             prefix_snapshot: false,
@@ -3953,17 +3965,28 @@ fn the_gui_and_the_session_build_one_need() {
     };
     let mut core = session.simulation_need(&opts).expect("the session need");
     // Mesh on request: the session door is a batch surface and the GUI a
-    // viewer surface. The two needs differ only in that kind.
+    // viewer surface. The two needs differ only in that kind and in the
+    // grids that the kind keeps (`SimReadsKind::kept_grids`).
+    let gui_need = SimulationNeed::of_request(gui);
     assert_eq!(
         core.load.display,
         rs_cam_core::compute::simulate::SimReadsKind::Batch
     );
     assert_eq!(
-        SimulationNeed::of_request(gui).load.display,
+        gui_need.load.display,
         rs_cam_core::compute::simulate::SimReadsKind::Viewer
     );
+    // The viewer keeps every slot: E + G = 2 + 2 grids, no extra snapshot
+    // slot. The batch run keeps the tail of each one-entry group.
+    assert_eq!(
+        (gui_need.load.held_grids, gui_need.load.snapshot_grids),
+        (4, 0)
+    );
+    assert_eq!(core.load.held_grids, 2, "a batch run keeps the group tails");
     core.load.display = rs_cam_core::compute::simulate::SimReadsKind::Viewer;
-    assert_eq!(SimulationNeed::of_request(gui), core);
+    core.load.held_grids = gui_need.load.held_grids;
+    core.load.snapshot_grids = gui_need.load.snapshot_grids;
+    assert_eq!(gui_need, core);
 }
 
 /// R1: the S5 prefix snapshot stays between simulations, and a project

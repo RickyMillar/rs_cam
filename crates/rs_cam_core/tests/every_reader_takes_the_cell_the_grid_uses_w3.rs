@@ -169,8 +169,21 @@ fn every_grid_and_every_report_hold_one_cell() {
             .any(|c| c.stock_local_to_global.is_some()),
         "the Front group keeps a lateral (setup-local) stock"
     );
+    // Kept grids (stage 2): the session door is a batch run, so it keeps
+    // the stock of each group tail and of each reader only. Each group
+    // still holds one stock: its tail.
+    let held_groups: std::collections::BTreeSet<usize> = sim
+        .checkpoints
+        .iter()
+        .filter(|c| c.stock.held().is_some())
+        .map(|c| c.group_ordinal)
+        .collect();
+    assert_eq!(held_groups, groups, "each group holds its tail stock");
     for c in &sim.checkpoints {
-        for bits in grid_cells(&c.mesh_stock) {
+        let Some(stock) = c.stock.held() else {
+            continue;
+        };
+        for bits in grid_cells(stock) {
             assert_eq!(
                 bits,
                 want,

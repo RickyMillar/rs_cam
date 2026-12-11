@@ -140,6 +140,7 @@ fn bottom_group(
 }
 
 fn request(groups: Vec<SimGroupEntry>) -> SimulationRequest {
+    let readers = every_stock(&groups);
     SimulationRequest {
         groups,
         stock_bbox: BoundingBox3 {
@@ -150,7 +151,7 @@ fn request(groups: Vec<SimGroupEntry>) -> SimulationRequest {
         resolution: CELL,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        reads: rs_cam_core::compute::simulate::SimReads::Batch,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch { readers },
         kinematics: None,
     }
 }
@@ -675,7 +676,8 @@ fn the_playback_stock_receives_the_fill_through_the_group_map() {
         .checkpoints
         .last()
         .unwrap()
-        .scrub_stock(&req.stock_bbox);
+        .scrub_stock(&req.stock_bbox)
+        .expect("a batch run keeps the group tail");
     assert_eq!(
         ray_at(global, IN_X, IN_Y),
         vec![(-2.0, 0.0, 1), (0.0, 20.0, 0)],
@@ -817,4 +819,17 @@ fn a_remove_with_an_outline_fill_is_refused_by_name() {
             if reason.contains("cannot use an outline fill")),
         "{error}"
     );
+}
+
+/// Kept grids (stage 2): this test reads the stock of every entry, so its
+/// batch request names each entry as a reader of both kinds.
+fn every_stock(groups: &[SimGroupEntry]) -> rs_cam_core::compute::simulate::BatchReaders {
+    let ids: std::collections::BTreeSet<_> = groups
+        .iter()
+        .flat_map(|g| g.toolpaths.iter().map(|t| t.id))
+        .collect();
+    rs_cam_core::compute::simulate::BatchReaders {
+        prior: ids.clone(),
+        checkpoint: ids,
+    }
 }

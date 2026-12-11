@@ -2596,6 +2596,10 @@ struct SimRequestContext<'a> {
 /// display mesh and no per-vertex deviations. Only the GUI lane builder
 /// (`core_simulation_request` in `rs_cam_viz`) writes `Viewer`.
 ///
+/// - `readers`: the stocks a reader reads after the run (kept grids,
+///   stage 2). The session passes `ProjectSession::batch_readers`; the
+///   isolated path reads only the trace and passes `BatchReaders::none`.
+///
 /// - `use_predicted_feed_in_gates`: `run_simulation` mirrors
 ///   `SimulationOptions::use_predicted_feed_in_gates`; the isolated path
 ///   force-disables it, since it evaluates candidates *before* any
@@ -2606,6 +2610,7 @@ fn build_sim_request(
     stock_bbox: BoundingBox3,
     resolution: f64,
     use_predicted_feed_in_gates: bool,
+    readers: crate::compute::simulate::BatchReaders,
 ) -> SimulationRequest {
     let machine = context.machine;
     let post = context.post;
@@ -2616,7 +2621,7 @@ fn build_sim_request(
         resolution,
         spindle_rpm: post.spindle_speed,
         rapid_feed_mm_min: post.rapid_feed_mm_min(machine),
-        reads: crate::compute::simulate::SimReads::Batch,
+        reads: crate::compute::simulate::SimReads::Batch { readers },
         kinematics: machine
             .kinematics
             .map(|kin| crate::compute::simulate::KinematicsContext {
@@ -2698,6 +2703,7 @@ fn simulate_candidate_isolated(
         stock_bbox,
         resolution,
         false,
+        crate::compute::simulate::BatchReaders::none(),
     );
     // Sim perf item C: this run is not a session command and reads no
     // memory room. Its cell comes from the `Auto` rule, so a policy cap

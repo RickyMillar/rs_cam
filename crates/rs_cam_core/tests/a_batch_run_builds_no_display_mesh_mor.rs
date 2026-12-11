@@ -17,7 +17,12 @@
 //! 4. The memo keys the reads kind: a snapshot of one kind misses for a
 //!    request of the other kind; the same kind hits.
 //! 5. The session door is a batch surface: its run holds no display mesh,
-//!    and its need books no display terms.
+//!    and its need books no display terms. Its need books the grids that
+//!    the run holds.
+//! 6. Kept grids (stage 2): a batch run holds only the grids that
+//!    `SimReadsKind::kept_grids` names (a reader, a run-book segment end, a
+//!    group tail); a viewer run holds every grid. The preflight difference
+//!    is the dropped grids, from `dexel_cell_bytes`.
 
 #![expect(
     clippy::expect_used,
@@ -39,8 +44,8 @@ use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::PocketConfig;
 use rs_cam_core::compute::sim_prefix::{SimMemo, SimPrefixCache};
 use rs_cam_core::compute::simulate::{
-    SimGroupEntry, SimReads, SimReadsKind, SimToolpathEntry, SimulationRequest, SimulationResult,
-    run_simulation, run_simulation_memoized,
+    BatchReaders, SimGroupEntry, SimReads, SimReadsKind, SimToolpathEntry, SimulationRequest,
+    SimulationResult, run_simulation, run_simulation_memoized,
 };
 use rs_cam_core::compute::tool_config::ToolMaterial;
 use rs_cam_core::compute::transform::{FaceUp, SetupTransformInfo, ZRotation};
@@ -233,8 +238,33 @@ fn viewer_request(groups: Vec<SimGroupEntry>) -> SimulationRequest {
     )
 }
 
+/// A batch request with no reader: it keeps the group tails and the
+/// run-book segment ends only.
 fn batch_request(groups: Vec<SimGroupEntry>) -> SimulationRequest {
-    request(groups, SimReads::Batch)
+    request(
+        groups,
+        SimReads::Batch {
+            readers: BatchReaders::none(),
+        },
+    )
+}
+
+/// A batch request that names every entry as a reader of both kinds: it
+/// keeps every grid, as a viewer run does.
+fn batch_request_reading_every_stock(groups: Vec<SimGroupEntry>) -> SimulationRequest {
+    let ids: std::collections::BTreeSet<ToolpathId> = groups
+        .iter()
+        .flat_map(|g| g.toolpaths.iter().map(|t| t.id))
+        .collect();
+    request(
+        groups,
+        SimReads::Batch {
+            readers: BatchReaders {
+                prior: ids.clone(),
+                checkpoint: ids,
+            },
+        },
+    )
 }
 
 /// The display mesh of a viewer run.
@@ -333,7 +363,10 @@ fn a_viewer_run_builds_the_display_mesh_of_today() {
     let b = run(&viewer_request(vec![z_group()]));
     let last = b.checkpoints.last().expect("fixture B has checkpoints");
     assert!(
-        meshes_bit_equal(display_mesh(&b), &last.build_mesh()),
+        meshes_bit_equal(
+            display_mesh(&b),
+            &last.build_mesh().expect("a viewer run keeps every stock")
+        ),
         "the on-demand door gives the composite of one Z group"
     );
 
@@ -398,6 +431,10 @@ fn stock_hash(stock: &TriDexelStock) -> u64 {
     h.finish()
 }
 
+/// The hashed fields of one checkpoint (the stock hash is `None` when the
+/// run kept no stock there).
+type CheckpointHash = (usize, usize, Option<u64>, String, usize, bool, bool);
+
 /// One hash for each field of a result except `display`, by name. The
 /// destructure names every field, so a new field does not compile here
 /// until the check reads it.
@@ -421,13 +458,13 @@ fn fields_but_display(result: &SimulationResult) -> Vec<(&'static str, u64)> {
         flute_overreach,
         body_contacts,
     } = result;
-    let checkpoint_hashes: Vec<(usize, usize, u64, String, usize, bool, bool)> = checkpoints
+    let checkpoint_hashes: Vec<CheckpointHash> = checkpoints
         .iter()
         .map(|cp| {
             (
                 cp.boundary_index,
                 cp.group_ordinal,
-                stock_hash(&cp.mesh_stock),
+                cp.stock.held().map(|stock| stock_hash(stock)),
                 format!("{:?}", cp.mesh_stock_min),
                 cp.mesh_drill_ops.len(),
                 cp.mesh_frame.is_some(),
@@ -478,12 +515,14 @@ fn fields_but_display(result: &SimulationResult) -> Vec<(&'static str, u64)> {
 }
 
 /// Check 2: a batch run builds no display mesh and no deviations, and every
-/// other field is the field of the viewer run.
+/// other field is the field of the viewer run. Kept grids (stage 2): the
+/// batch run names every entry as a reader, so it keeps every grid; check 6
+/// proves the grids that a batch run with fewer readers drops.
 #[test]
 fn a_batch_run_builds_no_display_mesh_and_keeps_every_other_field() {
     let groups = || vec![z_group(), lateral_group()];
     let viewer = run(&viewer_request(groups()));
-    let batch = run(&batch_request(groups()));
+    let batch = run(&batch_request_reading_every_stock(groups()));
     assert!(
         viewer.display.is_some(),
         "the viewer run builds the display"
@@ -527,8 +566,13 @@ fn the_batch_preflight_is_lower_by_the_display_terms() {
     let (v, b) = (viewer.load.estimate(cells), batch.load.estimate(cells));
     assert_eq!(b.composite_mesh, 0, "a batch run builds no composite mesh");
     assert_eq!(b.scrub, 0, "a batch run builds no scrub stock");
-    assert_eq!(b.prior_stock, v.prior_stock);
-    assert_eq!(b.group_tail_stock, v.group_tail_stock);
+    // Kept grids (stage 2): the viewer holds E + G = (2 + 1) + (1 + 1) = 5
+    // grids; the batch run with no reader holds the 2 group tails (the
+    // fixture has one tool, so no run-book segment end is extra).
+    assert_eq!(viewer.load.held_grids, 5);
+    assert_eq!(batch.load.held_grids, 2);
+    let dropped_grids = cells * 3 * d_cell();
+    assert_eq!(b.held_stock + dropped_grids, v.held_stock);
     assert_eq!(b.moves, v.moves);
     assert_eq!(b.trace, v.trace);
     // The display terms, from the `size_of` functions of the estimate.
@@ -538,7 +582,7 @@ fn the_batch_preflight_is_lower_by_the_display_terms() {
     let display_terms = cells * groups_count * m + cells * (2 * m + 2 * d + scrub_top_list_bytes());
     assert!(display_terms > 0);
     assert_eq!(v.composite_mesh + v.scrub, display_terms);
-    assert_eq!(b.total() + display_terms, v.total());
+    assert_eq!(b.total() + display_terms + dropped_grids, v.total());
 
     // The stride: a room where the viewer degrades admits the batch run at
     // stride 1.
@@ -604,7 +648,9 @@ fn the_memo_keys_the_reads_kind() {
     let viewer = SimReads::Viewer {
         deviation_model: None,
     };
-    let batch = SimReads::Batch;
+    let batch = SimReads::Batch {
+        readers: BatchReaders::none(),
+    };
     assert_eq!(round_two_hits(&batch, &batch), 1, "batch then batch hits");
     assert_eq!(
         round_two_hits(&viewer, &viewer),
@@ -653,4 +699,173 @@ fn the_session_door_is_a_batch_surface() {
     // Non-vacuity: the run cuts.
     assert!(!result.checkpoints.is_empty(), "the run has a checkpoint");
     assert!(result.display.is_none(), "the session door builds no mesh");
+    // Kept grids (stage 2): one group of one op that no reader reads. The
+    // run holds the group tail only, and the need books that one grid,
+    // not E + G = 2.
+    assert_eq!(held_grids(result), 1, "the run holds the group tail only");
+    assert_eq!(need.load.held_grids, 1, "the need books the held grid");
+    // The plan need of the CLI books the same grid.
+    let plan_need = session.plan_simulation_need(0, SimReadsKind::Batch);
+    assert_eq!(
+        plan_need.load.held_grids, 1,
+        "the plan need books the held grid"
+    );
+    let viewer_plan = session.plan_simulation_need(0, SimReadsKind::Viewer);
+    assert_eq!(viewer_plan.load.held_grids, 2, "a viewer plan books E + G");
+}
+
+// ── Check 6 ─────────────────────────────────────────────────────────────
+
+fn d_cell() -> u64 {
+    dexel_cell_bytes()
+}
+
+/// The count of distinct grids that a result holds: each held checkpoint
+/// stock and each prior stock, one count for each allocation.
+fn held_grids(result: &SimulationResult) -> u64 {
+    let mut seen = std::collections::BTreeSet::new();
+    for stock in result.checkpoints.iter().filter_map(|cp| cp.stock.held()) {
+        seen.insert(Arc::as_ptr(stock) as usize);
+    }
+    for stock in result.prior_stocks.values() {
+        seen.insert(Arc::as_ptr(stock) as usize);
+    }
+    seen.len() as u64
+}
+
+/// Fixture R: one Z group of five grooves. Entry 1 uses tool 0, entries 2
+/// to 5 use tool 1. So the slot after entry 1 is a run-book segment end.
+fn reader_group() -> SimGroupEntry {
+    let toolpaths = (1..=5_usize)
+        .map(|id| {
+            let mut e = entry(id, "Groove", groove(10.0 * id as f64, STOCK_Z), None);
+            e.tool_id = rs_cam_core::compute::tool_config::ToolId::from_raw(usize::from(id > 1));
+            e
+        })
+        .collect();
+    SimGroupEntry {
+        toolpaths,
+        ..z_group()
+    }
+}
+
+/// The readers of fixture R: entry 5 reads its prior stock (slot 4) and
+/// entry 2 reads its checkpoint (slot 2).
+fn reader_request(reads_kind: SimReadsKind) -> SimulationRequest {
+    let reads = match reads_kind {
+        SimReadsKind::Viewer => SimReads::Viewer {
+            deviation_model: None,
+        },
+        SimReadsKind::Batch => SimReads::Batch {
+            readers: BatchReaders {
+                prior: [ToolpathId::from_raw(5)].into(),
+                checkpoint: [ToolpathId::from_raw(2)].into(),
+            },
+        },
+    };
+    request(vec![reader_group()], reads)
+}
+
+/// Check 6: a batch run holds only the grids that the owner names; a viewer
+/// run holds every grid; the preflight books what each run holds.
+///
+/// Fixture R has slots 0 to 5 (slot s = the stock after s entries). The
+/// batch run keeps:
+/// - slot 1: the run-book segment end (tool 0 to tool 1),
+/// - slot 2: the checkpoint reader (entry 2),
+/// - slot 4: the prior reader (entry 5),
+/// - slot 5: the group tail.
+///
+/// It drops slot 0 and slot 3. Checkpoint k is slot k + 1; the prior stock
+/// of entry k + 1 is slot k.
+#[test]
+fn a_batch_run_holds_only_the_grids_its_readers_read() {
+    let viewer = run(&reader_request(SimReadsKind::Viewer));
+    let batch = run(&reader_request(SimReadsKind::Batch));
+    assert_eq!(viewer.checkpoints.len(), 5, "one checkpoint per groove");
+    assert_eq!(batch.checkpoints.len(), 5, "one checkpoint per groove");
+
+    let held = |r: &SimulationResult| -> Vec<bool> {
+        r.checkpoints
+            .iter()
+            .map(|cp| cp.stock.held().is_some())
+            .collect()
+    };
+    assert_eq!(
+        held(&viewer),
+        vec![true; 5],
+        "a viewer run keeps every stock"
+    );
+    assert_eq!(
+        held(&batch),
+        vec![true, true, false, true, true],
+        "a batch run keeps slots 1, 2, 4 and 5"
+    );
+    let prior_ids = |r: &SimulationResult| -> Vec<usize> {
+        let mut ids: Vec<usize> = r.prior_stocks.keys().map(|id| id.raw()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(prior_ids(&viewer), vec![1, 2, 3, 4, 5]);
+    assert_eq!(
+        prior_ids(&batch),
+        vec![2, 3, 5],
+        "a prior stock stays where its slot stays"
+    );
+
+    // A kept stock is the viewer stock, bit for bit.
+    for (k, (v, b)) in viewer
+        .checkpoints
+        .iter()
+        .zip(&batch.checkpoints)
+        .enumerate()
+    {
+        if let Some(stock) = b.stock.held() {
+            let viewer_stock = v.stock.held().expect("a viewer run keeps every stock");
+            assert_eq!(
+                stock_hash(stock),
+                stock_hash(viewer_stock),
+                "checkpoint {k}"
+            );
+        }
+    }
+    for (id, stock) in &batch.prior_stocks {
+        let viewer_stock = viewer
+            .prior_stocks
+            .get(id)
+            .expect("a viewer run keeps every prior stock");
+        assert_eq!(stock_hash(stock), stock_hash(viewer_stock));
+    }
+    // The cut is the same cut.
+    let trace = |r: &SimulationResult| {
+        serde_json::to_vec(r.cut_trace.as_deref().expect("a trace")).expect("the trace serialises")
+    };
+    assert_eq!(trace(&viewer), trace(&batch), "the trace reads no reader");
+
+    // A dropped stock refuses with the plain sentence.
+    let dropped = batch
+        .checkpoints
+        .get(2)
+        .expect("the batch run has five checkpoints")
+        .build_mesh()
+        .map(|_| ())
+        .expect_err("a batch run drops slot 3");
+    assert!(
+        dropped.to_string().contains("did not keep the stock"),
+        "{dropped}"
+    );
+
+    // The held grids: the viewer holds 6 (slots 0 to 5), the batch run 4.
+    assert_eq!(held_grids(&viewer), 6);
+    assert_eq!(held_grids(&batch), 4);
+
+    // The preflight books what each run holds. The difference is the two
+    // dropped grids, from `dexel_cell_bytes`.
+    let v_need = SimulationNeed::of_request(&reader_request(SimReadsKind::Viewer));
+    let b_need = SimulationNeed::of_request(&reader_request(SimReadsKind::Batch));
+    assert_eq!(v_need.load.held_grids, held_grids(&viewer));
+    assert_eq!(b_need.load.held_grids, held_grids(&batch));
+    let cells = 10_000_u64;
+    let (v, b) = (v_need.load.estimate(cells), b_need.load.estimate(cells));
+    assert_eq!(b.held_stock + 2 * cells * d_cell(), v.held_stock);
 }

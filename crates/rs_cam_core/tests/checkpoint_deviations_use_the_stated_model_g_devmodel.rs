@@ -248,7 +248,8 @@ fn checkpoint_deviations_match_the_completed_group_under_nonzero_origin_and_flip
         .expect("the second group has checkpoints");
 
     assert_eq!(checkpoint.group_ordinal, 1, "target checkpoint is group 1");
-    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model);
+    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model)
+        .expect("a viewer run keeps every stock");
     assert!(
         !checkpoint_columns.is_empty(),
         "the flipped group samples the flat model"
@@ -302,7 +303,8 @@ fn checkpoint_deviations_match_the_completed_identity_group_under_nonzero_origin
         checkpoint.mesh_frame.is_none(),
         "group 0 is an identity setup"
     );
-    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model);
+    let checkpoint_columns = collect_checkpoint_column_deviations(checkpoint, &world_model)
+        .expect("a viewer run keeps every stock");
     assert!(
         !checkpoint_columns.is_empty(),
         "the identity group samples the flat model"

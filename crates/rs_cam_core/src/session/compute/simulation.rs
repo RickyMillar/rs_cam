@@ -42,7 +42,8 @@ impl ProjectSession {
     /// The session half is the two records the assembly reads. Everything
     /// else is the free `build_sim_request`, so the strategy
     /// advisor's candidate simulation builds its request holding no session.
-    /// The request is `SimReads::Batch` (mesh on request).
+    /// The request is `SimReads::Batch` (mesh on request) with the readers
+    /// of [`Self::batch_readers`] (kept grids, stage 2).
     pub(super) fn build_sim_request(
         &self,
         groups: Vec<SimGroupEntry>,
@@ -59,6 +60,7 @@ impl ProjectSession {
             stock_bbox,
             resolution,
             use_predicted_feed_in_gates,
+            self.batch_readers(),
         )
     }
 
@@ -595,6 +597,41 @@ impl ProjectSession {
     }
 
     /// An enabled 3D Rough: the ops the coverage reading covers.
+    /// Kept grids (stage 2): THE readers of the stocks of a batch run. One
+    /// fact per toolpath ([`Self::retention_reads`]) feeds both the run
+    /// ([`Self::build_sim_request`]) and the preflight
+    /// ([`Self::plan_simulation_need`]).
+    pub(crate) fn batch_readers(&self) -> crate::compute::simulate::BatchReaders {
+        let mut readers = crate::compute::simulate::BatchReaders::none();
+        for tc in &self.toolpath_configs {
+            let (prior, checkpoint) = Self::retention_reads(tc);
+            if prior {
+                let _ = readers.prior.insert(tc.id);
+            }
+            if checkpoint {
+                let _ = readers.checkpoint.insert(tc.id);
+            }
+        }
+        readers
+    }
+
+    /// The stocks a session reader reads of the toolpath `tc` after a batch
+    /// run: (the prior stock, the checkpoint stock).
+    ///
+    /// - The prior stock: a rest operation (`StockSource::reads_machined_stock`)
+    ///   reads it for its plan carve, its generation and its findings.
+    /// - The checkpoint stock: the rough coverage of a 3D Rough
+    ///   ([`Self::is_coverage_rough`]) reads the stock after it.
+    ///
+    /// The run book and the group tail need no fact here: the rule keeps
+    /// each segment end and each tail by the request alone.
+    pub(crate) fn retention_reads(tc: &crate::session::ToolpathConfig) -> (bool, bool) {
+        (
+            tc.stock_source.reads_machined_stock(),
+            Self::is_coverage_rough(tc),
+        )
+    }
+
     fn is_coverage_rough(tc: &crate::session::ToolpathConfig) -> bool {
         tc.enabled
             && matches!(
@@ -633,8 +670,16 @@ impl ProjectSession {
         };
 
         let not_measurable = RoughCoverageOutcome::NotMeasurable;
+        // Kept grids (stage 2): a batch run keeps the stock after each
+        // coverage rough (`ProjectSession::batch_readers`). A dropped stock
+        // reads as no checkpoint.
+        let checkpoint = checkpoint
+            .and_then(|checkpoint| checkpoint.stock.held().map(|stock| (checkpoint, stock)));
         let outcome = match (&tc.operation, checkpoint) {
-            (crate::compute::catalog::OperationConfig::Adaptive3d(cfg), Some(checkpoint)) => {
+            (
+                crate::compute::catalog::OperationConfig::Adaptive3d(cfg),
+                Some((checkpoint, stock)),
+            ) => {
                 if checkpoint.mesh_frame.is_some() {
                     not_measurable(RoughCoverageAbstention::SetupNotIdentity)
                 } else {
@@ -656,7 +701,7 @@ impl ProjectSession {
                                         .then_some(inputs.heights.bottom_z),
                                     centre: centre.as_deref(),
                                 };
-                                measure_rough_coverage(&checkpoint.mesh_stock, &target)
+                                measure_rough_coverage(stock, &target)
                             }
                             _ => not_measurable(RoughCoverageAbstention::NoModel),
                         },

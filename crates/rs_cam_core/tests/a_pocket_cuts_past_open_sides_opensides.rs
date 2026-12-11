@@ -258,7 +258,8 @@ fn pocket_then_rest_chamfer_leaves_no_fin_opensides() {
         .checkpoints
         .last()
         .expect("the run has a checkpoint")
-        .build_mesh();
+        .build_mesh()
+        .expect("a batch run keeps the group tail");
     let mut worst: Option<(f64, f64, f64, f64)> = None;
     let mut outside = 0;
     for &[vx, vy, vz] in mesh.vertices.as_chunks::<3>().0 {

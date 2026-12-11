@@ -282,8 +282,14 @@ impl RsCamApp {
                 .get(cp_idx)
                 .filter(|_| !local_framed_stock)
             {
+                // Kept grids (stage 2): a viewer run keeps every stock; a
+                // dropped stock refuses with its sentence.
+                let stock = match cp.scrub_stock(&stock_bbox) {
+                    Ok(stock) => stock,
+                    Err(dropped) => return text(dropped.to_string()),
+                };
                 rs_cam_core::export::fingerprint::render_stock_composite_in_frame_with_palette(
-                    &cp.scrub_stock(&stock_bbox),
+                    &stock,
                     &world_frame,
                     &palette,
                     w,

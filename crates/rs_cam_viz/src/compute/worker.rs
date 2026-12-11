@@ -295,13 +295,21 @@ impl ScrubStockSource {
     /// Build the stock. These are the calls that the frame made before the
     /// scrub moved off the UI thread, on the same inputs, so the stock is
     /// the same bit for bit.
-    #[must_use]
-    pub fn build(&self) -> rs_cam_core::dexel_stock::TriDexelStock {
-        match self {
+    ///
+    /// # Errors
+    /// `CheckpointStockDropped` when a batch run dropped the checkpoint
+    /// stock (kept grids, stage 2). A viewer run keeps every stock.
+    pub fn build(
+        &self,
+    ) -> Result<
+        rs_cam_core::dexel_stock::TriDexelStock,
+        rs_cam_core::compute::simulate::CheckpointStockDropped,
+    > {
+        Ok(match self {
             Self::Checkpoint {
                 checkpoint,
                 stock_bbox,
-            } => checkpoint.scrub_stock(stock_bbox),
+            } => checkpoint.scrub_stock(stock_bbox)?,
             Self::CarriedStart {
                 start,
                 frame,
@@ -311,12 +319,13 @@ impl ScrubStockSource {
                 stock_bbox,
                 cell_size,
             } => rs_cam_core::dexel_stock::TriDexelStock::from_bounds(stock_bbox, *cell_size),
-        }
+        })
     }
 }
 
 /// The answer of one scrub stock build. An `Err` reports a panic of the
-/// build; the drain then drops the open request.
+/// build or a dropped checkpoint stock; the drain then drops the open
+/// request.
 pub struct ScrubStockResult {
     /// The generation of the request.
     pub generation: u64,
@@ -1924,7 +1933,10 @@ fn spawn_analysis_lane(
                         // its answer. The drain drops an old generation.
                         ComputeMessage::ScrubStock(Box::new(ScrubStockResult {
                             generation: request.generation,
-                            stock: Ok(request.source.build()),
+                            stock: request
+                                .source
+                                .build()
+                                .map_err(|dropped| ComputeError::Message(dropped.to_string())),
                         }))
                     }
                 };

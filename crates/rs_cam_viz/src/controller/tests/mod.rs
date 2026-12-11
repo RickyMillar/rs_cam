@@ -790,7 +790,6 @@ impl ComputeBackend for RestChainBackend {
                     // the same request, so a snapshot of the fake is current.
                     prior_stock_sources: rs_cam_core::compute::source_stock::snapshot_sources(
                         &request.core,
-                        &prior_stocks,
                     ),
                     prior_stocks,
                     display_degrade: None,
@@ -830,12 +829,9 @@ impl ComputeBackend for RestChainBackend {
             let stock = Arc::new(rs_cam_core::dexel_stock::TriDexelStock::from_bounds(
                 &bbox, 2.0,
             ));
-            let source = rs_cam_core::compute::source_stock::snapshot_sources(
-                &request.core,
-                &std::collections::HashMap::from([(upto, Arc::clone(&stock))]),
-            )
-            .remove(&upto)
-            .unwrap_or_default();
+            let source = rs_cam_core::compute::source_stock::snapshot_sources(&request.core)
+                .remove(&upto)
+                .unwrap_or_default();
             rs_cam_core::compute::plan_carve::PlanCarve {
                 upto,
                 stock,

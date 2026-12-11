@@ -196,6 +196,7 @@ fn top_group() -> SimGroupEntry {
 }
 
 fn run(group: SimGroupEntry) -> SimulationResult {
+    let readers = every_stock(std::slice::from_ref(&group));
     let request = SimulationRequest {
         groups: vec![group],
         stock_bbox: stock_bbox(),
@@ -203,7 +204,7 @@ fn run(group: SimGroupEntry) -> SimulationResult {
         resolution: CELL_MM,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        reads: rs_cam_core::compute::simulate::SimReads::Batch,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch { readers },
         kinematics: None,
     };
     let cancel = AtomicBool::new(false);
@@ -259,7 +260,11 @@ fn local_route_removed(result: &SimulationResult) -> f64 {
 /// The playback route's reading of the same removal: the stock the live-scrub
 /// viewport resets to and replays forward from (`scrub_stock`, item A).
 fn playback_route_removed(result: &SimulationResult) -> f64 {
-    removed_mm3(&result.checkpoints[0].scrub_stock(&stock_bbox()))
+    removed_mm3(
+        &result.checkpoints[0]
+            .scrub_stock(&stock_bbox())
+            .expect("the request reads every stock"),
+    )
 }
 
 /// The fixture must actually cut, or every comparison below is vacuous.
@@ -331,4 +336,17 @@ fn an_identity_setups_playback_stock_still_carries_its_cut() {
         "an identity setup's playback stock stopped agreeing with its local stock: local \
          {local:.0} mm³ vs playback {playback:.0} mm³"
     );
+}
+
+/// Kept grids (stage 2): this test reads the stock of every entry, so its
+/// batch request names each entry as a reader of both kinds.
+fn every_stock(groups: &[SimGroupEntry]) -> rs_cam_core::compute::simulate::BatchReaders {
+    let ids: std::collections::BTreeSet<_> = groups
+        .iter()
+        .flat_map(|g| g.toolpaths.iter().map(|t| t.id))
+        .collect();
+    rs_cam_core::compute::simulate::BatchReaders {
+        prior: ids.clone(),
+        checkpoint: ids,
+    }
 }

@@ -1213,8 +1213,9 @@ impl PrefixState {
     ///
     /// R1 stage 2: an edit drops the result, and the memo then is the only
     /// owner of the grids behind its `Arc`s. So each grid behind a shared
-    /// `Arc` (a checkpoint `mesh_stock`, a prior stock, the carry) counts at
-    /// full cost, once per allocation (`Arc::as_ptr`).
+    /// `Arc` (a held checkpoint stock, a prior stock, the carry) counts at
+    /// full cost, once per allocation (`Arc::as_ptr`). A dropped checkpoint
+    /// stock (kept grids, stage 2) holds no grid.
     fn estimated_bytes(&self) -> SnapshotBytes {
         self.estimated_bytes_with(None)
     }
@@ -1226,6 +1227,57 @@ impl PrefixState {
     /// so this never under-estimates what [`SimPrefixCache::store`] would see.
     pub(crate) fn estimated_snapshot_bytes(&self, group_stock: &TriDexelStock) -> SnapshotBytes {
         self.estimated_bytes_with(Some(group_stock))
+    }
+
+    /// The estimate of this state with no loop group stock: a lower bound of
+    /// [`Self::estimated_snapshot_bytes`] at any later point of the same
+    /// group (kept grids, stage 2).
+    pub(crate) fn estimated_held_bytes(&self) -> SnapshotBytes {
+        self.estimated_bytes_with(None)
+    }
+
+    /// Does this state hold every grid slot before the resume point that
+    /// `kept` names (kept grids, stage 2)? A slot holds the prior stock of
+    /// the entry after it and the checkpoint of the entry before it. A
+    /// snapshot of a run whose readers differ can lack a slot that the new
+    /// request reads; the lookup is then a miss.
+    fn holds_needed_slots(
+        &self,
+        request: &SimulationRequest,
+        kept: &crate::compute::stock_retention::KeptGrids,
+        resume_group: usize,
+        resume_entry: usize,
+    ) -> bool {
+        let mut checkpoint_base = 0usize;
+        for (ordinal, group) in request.groups.iter().enumerate().take(resume_group + 1) {
+            let n = group.toolpaths.len();
+            // The resume group re-takes the slot at the resume point from its
+            // restored group stock.
+            let slots = if ordinal < resume_group {
+                n + 1
+            } else {
+                resume_entry
+            };
+            for (slot, &needed) in kept.group(ordinal).iter().enumerate().take(slots) {
+                if !needed {
+                    continue;
+                }
+                let prior = group
+                    .toolpaths
+                    .get(slot)
+                    .is_none_or(|entry| self.prior_stocks.contains_key(&entry.id));
+                let checkpoint = slot.checked_sub(1).is_none_or(|k| {
+                    self.checkpoints
+                        .get(checkpoint_base + k)
+                        .is_some_and(|checkpoint| checkpoint.stock.held().is_some())
+                });
+                if !(prior && checkpoint) {
+                    return false;
+                }
+            }
+            checkpoint_base += n;
+        }
+        true
     }
 
     fn estimated_bytes_with(&self, loop_group_stock: Option<&TriDexelStock>) -> SnapshotBytes {
@@ -1254,7 +1306,7 @@ impl PrefixState {
         let shared = self
             .checkpoints
             .iter()
-            .map(|checkpoint| &checkpoint.mesh_stock)
+            .filter_map(|checkpoint| checkpoint.stock.held())
             .chain(self.prior_stocks.values())
             .chain(self.carry.as_ref().map(|carry| &carry.stock))
             .filter(|stock| seen.insert(Arc::as_ptr(stock)))
@@ -1514,6 +1566,23 @@ impl SimPrefixCache {
             };
             state
         };
+        // Kept grids (stage 2): the new request can read a slot that the
+        // snapshot did not keep (its readers changed).
+        if !state.holds_needed_slots(
+            request,
+            &request.kept_grids(None),
+            resume_group,
+            resume_entry,
+        ) {
+            tracing::debug!(
+                target: "rs_cam_core::sim_prefix",
+                reason = "a kept slot is not held",
+                group = resume_group,
+                resume_entry,
+                "sim prefix cache miss"
+            );
+            return None;
+        }
 
         self.stats.hits += 1;
         let reused = exact_entries + resume_entry;
@@ -1561,6 +1630,14 @@ impl SimPrefixCache {
             return false;
         }
         true
+    }
+
+    /// Would a snapshot of `est` be refused? A pure check: it counts no
+    /// refusal. The group loop reads it with a lower bound of the snapshot
+    /// estimate (kept grids, stage 2); [`Self::admits`] stays the one
+    /// counter.
+    pub(crate) fn refuses(&self, est: SnapshotBytes) -> bool {
+        est.total() > self.max_bytes
     }
 
     /// Offer a freshly captured prefix. Rejected (and dropped) when it exceeds
@@ -1686,7 +1763,7 @@ mod tests {
         with_cp.checkpoints = vec![Arc::new(SimCheckpointMesh {
             boundary_index: 0,
             group_ordinal: 0,
-            mesh_stock: Arc::clone(&kept),
+            stock: crate::compute::simulate::CheckpointStock::Held(Arc::clone(&kept)),
             mesh_drill_ops: Vec::new(),
             mesh_frame: None,
             mesh_stock_min: bbox.min,
@@ -1859,7 +1936,9 @@ mod tests {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5000.0,
-            reads: crate::compute::simulate::SimReads::Batch,
+            reads: crate::compute::simulate::SimReads::Batch {
+                readers: crate::compute::simulate::BatchReaders::none(),
+            },
             kinematics: None,
         };
 

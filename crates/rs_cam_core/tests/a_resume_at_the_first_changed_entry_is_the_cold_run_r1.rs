@@ -222,8 +222,11 @@ fn fingerprint(result: &SimulationResult) -> u64 {
     for cp in checkpoints {
         cp.boundary_index.hash(&mut h);
         cp.group_ordinal.hash(&mut h);
-        hash_stock(&mut h, &cp.mesh_stock);
-        let cp_mesh = cp.build_mesh();
+        hash_stock(
+            &mut h,
+            cp.stock.held().expect("a viewer run keeps every stock"),
+        );
+        let cp_mesh = cp.build_mesh().expect("a viewer run keeps every stock");
         for v in &cp_mesh.vertices {
             v.to_bits().hash(&mut h);
         }
@@ -428,7 +431,7 @@ fn the_size_ceiling_counts_the_shared_grids_r1() {
     let shared: u64 = round1
         .checkpoints
         .iter()
-        .map(|checkpoint| &checkpoint.mesh_stock)
+        .filter_map(|checkpoint| checkpoint.stock.held())
         .filter(|stock| seen.insert(Arc::as_ptr(stock)))
         .map(|stock| held_stock_bytes(stock))
         .sum();

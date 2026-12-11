@@ -279,7 +279,11 @@ fn run_ops_with_tool(
     let result = session.result_at(1).expect("B holds a result");
     let final_stock = session
         .simulation_result()
-        .and_then(|sim| sim.checkpoints.last().map(|c| Arc::clone(&c.mesh_stock)))
+        .and_then(|sim| {
+            sim.checkpoints
+                .last()
+                .and_then(|c| c.stock.held().map(Arc::clone))
+        })
         .expect("the second simulation carved B");
     Arm {
         moves: result.toolpath().moves.clone(),
@@ -1776,7 +1780,11 @@ fn waterline_after_pocket(source: StockSource, feed_rate: f64) -> WaterlineArm {
     simulate(&mut session);
     let prior_stock = session
         .simulation_result()
-        .and_then(|sim| sim.checkpoints.last().map(|c| Arc::clone(&c.mesh_stock)))
+        .and_then(|sim| {
+            sim.checkpoints
+                .last()
+                .and_then(|c| c.stock.held().map(Arc::clone))
+        })
         .expect("the first simulation carved the pocket");
     generate(&mut session, 1);
     simulate(&mut session);
@@ -1786,7 +1794,7 @@ fn waterline_after_pocket(source: StockSource, feed_rate: f64) -> WaterlineArm {
     let final_stock = sim
         .checkpoints
         .last()
-        .map(|c| Arc::clone(&c.mesh_stock))
+        .and_then(|c| c.stock.held().map(Arc::clone))
         .expect("the second simulation carved the waterline");
     let id = session.toolpath_configs()[1].id;
     let runtime_s = sim

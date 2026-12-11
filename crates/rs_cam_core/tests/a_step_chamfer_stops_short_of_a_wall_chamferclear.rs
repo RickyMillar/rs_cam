@@ -412,7 +412,8 @@ fn a_rest_chamfer_after_pocket_and_waterline_chamferclear() {
         .checkpoints
         .last()
         .expect("the run has a checkpoint")
-        .build_mesh();
+        .build_mesh()
+        .expect("a batch run keeps the group tail");
     let top_near = |x: f64, y: f64, half: f64| {
         mesh.vertices
             .as_chunks::<3>()

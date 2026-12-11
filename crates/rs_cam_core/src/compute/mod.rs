@@ -36,6 +36,7 @@ pub mod stock_change;
 pub mod stock_change_apply;
 pub mod stock_config;
 pub mod stock_domain;
+pub mod stock_retention;
 pub mod tool_config;
 mod tool_fact;
 pub mod toolpath_stats;

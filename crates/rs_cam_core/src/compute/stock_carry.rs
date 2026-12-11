@@ -84,7 +84,7 @@ pub struct CarryMap {
 
 /// The final stock of the last Z-axis group, held for the next Z-axis group.
 ///
-/// The `Arc` is the same one as the last checkpoint's `mesh_stock` of that
+/// The `Arc` is the same one as the last checkpoint's `stock` of that
 /// group, so the carry costs no grid of its own.
 #[derive(Clone)]
 pub(crate) struct CarrySource {

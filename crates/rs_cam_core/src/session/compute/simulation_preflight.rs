@@ -13,6 +13,7 @@
 
 use crate::budget::estimate::{SimulationLoad, SimulationNeed};
 use crate::compute::simulate::SimReadsKind;
+use crate::compute::stock_retention::{RetentionGroup, RetentionRow};
 use crate::session::{ProjectSession, SessionError, SimulationOptions};
 
 impl ProjectSession {
@@ -54,28 +55,44 @@ impl ProjectSession {
     ///
     /// `reads` is the kind of the closing simulation of the surface: the
     /// GUI passes `Viewer`, the CLI passes `Batch` (mesh on request).
+    ///
+    /// Kept grids (stage 2): the held grids come from the one rule of the
+    /// run ([`SimReadsKind::kept_grids`]) over one group per setup with an
+    /// enabled operation, with the facts of
+    /// [`Self::retention_reads`]. The snapshot slots are the further slots
+    /// of the last such group, where the closing run stores its snapshot.
+    /// A phantom slot is not known before the plan runs; the rule keeps it
+    /// for a rest reader, which this booking already holds.
     #[must_use]
     pub fn plan_simulation_need(&self, last_setup: usize, reads: SimReadsKind) -> SimulationNeed {
         let mut load = SimulationLoad {
             simulated_toolpaths: 0,
             setup_groups: 0,
+            held_grids: 0,
+            snapshot_grids: 0,
             moves: 0,
             trace_samples: 0,
             prefix_snapshot: false,
             display: reads,
         };
         let mut boxes = vec![self.stock_bbox()];
+        let mut retention = Vec::new();
         for setup in self.setups.iter().take(last_setup.saturating_add(1)) {
-            let mut enabled_here = false;
+            let mut rows = Vec::new();
             for &index in &setup.toolpath_indices {
-                if !self
+                let Some(config) = self
                     .toolpath_configs
                     .get(index)
-                    .is_some_and(|config| config.enabled)
-                {
+                    .filter(|config| config.enabled)
+                else {
                     continue;
-                }
-                enabled_here = true;
+                };
+                let (reads_prior, reads_checkpoint) = Self::retention_reads(config);
+                rows.push(RetentionRow {
+                    tool_id: config.tool_id,
+                    reads_prior,
+                    reads_checkpoint,
+                });
                 load.simulated_toolpaths = load.simulated_toolpaths.saturating_add(1);
                 let moves = self
                     .result_at(index)
@@ -84,12 +101,21 @@ impl ProjectSession {
                     .moves
                     .saturating_add(u64::try_from(moves).unwrap_or(u64::MAX));
             }
-            if enabled_here {
+            if !rows.is_empty() {
                 load.setup_groups = load.setup_groups.saturating_add(1);
                 let context = super::SetupEvalContext::build_for_setup(self, Some(setup));
                 boxes.extend(context.sim_local_stock_bbox());
+                retention.push(RetentionGroup {
+                    rows,
+                    phantom_at: None,
+                });
             }
         }
+        load.held_grids = reads.kept_grids(&retention, None).held_grids();
+        load.snapshot_grids = reads
+            .kept_grids(&retention, retention.len().checked_sub(1))
+            .held_grids()
+            .saturating_sub(load.held_grids);
         SimulationNeed::over_largest(&boxes, self.simulation_resolution_mm(), load)
             .with_prefix_snapshot(true)
     }

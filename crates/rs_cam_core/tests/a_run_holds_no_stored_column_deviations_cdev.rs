@@ -265,10 +265,10 @@ fn the_tail_checkpoints_give_the_pinned_column_deviations() {
     let mut by_door = Vec::new();
     for tail in [1, 3] {
         let checkpoint = result.checkpoints.get(tail).expect("a tail checkpoint");
-        by_door.extend(collect_checkpoint_column_deviations(
-            checkpoint,
-            &world_model,
-        ));
+        by_door.extend(
+            collect_checkpoint_column_deviations(checkpoint, &world_model)
+                .expect("a viewer run keeps every stock"),
+        );
     }
     assert_eq!(
         columns_digest(&by_door),

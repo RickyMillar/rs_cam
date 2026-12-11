@@ -1064,9 +1064,19 @@ impl SimCheckpoint {
     /// The first read builds the mesh (one marching-cubes pass,
     /// `SimCheckpointMesh::build_mesh`) and caches it. Later reads return the
     /// cached mesh until [`Self::release_mesh`].
+    ///
+    /// Kept grids (stage 2): a viewer run keeps every checkpoint stock. A
+    /// dropped stock (a batch run) gives an empty mesh and a warning.
     #[must_use]
     pub fn mesh(&self) -> &StockMesh {
-        self.mesh_cache.get_or_init(|| self.core.build_mesh())
+        self.mesh_cache
+            .get_or_init(|| match self.core.build_mesh() {
+                Ok(mesh) => mesh,
+                Err(dropped) => {
+                    tracing::warn!("{dropped}");
+                    StockMesh::empty()
+                }
+            })
     }
 
     /// Drop the cached display mesh, if any. The next [`Self::mesh`] read
@@ -1082,8 +1092,14 @@ impl SimCheckpoint {
     /// Each call builds one grid; the caller keeps it. Read
     /// [`Self::stock_local_to_global`] alongside it — the frame is not the
     /// same for every setup.
-    #[must_use]
-    pub fn scrub_stock(&self, stock_bbox: &rs_cam_core::geo::BoundingBox3) -> TriDexelStock {
+    ///
+    /// # Errors
+    /// `CheckpointStockDropped` when a batch run dropped the stock. A
+    /// viewer run keeps every checkpoint stock.
+    pub fn scrub_stock(
+        &self,
+        stock_bbox: &rs_cam_core::geo::BoundingBox3,
+    ) -> Result<TriDexelStock, rs_cam_core::compute::simulate::CheckpointStockDropped> {
         self.core.scrub_stock(stock_bbox)
     }
 

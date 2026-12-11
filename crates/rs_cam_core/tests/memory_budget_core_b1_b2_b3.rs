@@ -93,6 +93,9 @@ fn the_simulation_estimate_is_the_held_result_formula() {
     let load = SimulationLoad {
         simulated_toolpaths: e,
         setup_groups: g,
+        // Kept grids (stage 2): a viewer run holds E + G grids.
+        held_grids: e + g,
+        snapshot_grids: 0,
         moves,
         trace_samples: samples,
         prefix_snapshot: false,
@@ -104,8 +107,9 @@ fn the_simulation_estimate_is_the_held_result_formula() {
         moves * move_bytes() + samples * trace_sample_bytes()
     );
     let terms = load.estimate(cells);
-    assert_eq!(terms.prior_stock, cells * e * d);
-    assert_eq!(terms.group_tail_stock, cells * g * d);
+    // Kept grids (stage 2): one held-stock term replaces the prior-stock
+    // term (E) and the group-tail term (G).
+    assert_eq!(terms.held_stock, cells * (e + g) * d);
     assert_eq!(terms.composite_mesh, cells * g * m);
     assert_eq!(terms.scrub, cells * scrub_per_cell);
     assert_eq!(terms.total(), with_trace);
@@ -135,6 +139,8 @@ fn the_held_result_estimate_sits_at_or_below_the_measured_anchors() {
     let gui_metrics_off = SimulationLoad {
         simulated_toolpaths: 7,
         setup_groups: 2,
+        held_grids: 7 + 2,
+        snapshot_grids: 0,
         moves: 0,
         trace_samples: 0,
         prefix_snapshot: false,
@@ -187,6 +193,8 @@ fn the_finest_cell_that_fits_is_on_the_budget_boundary() {
     let load = SimulationLoad {
         simulated_toolpaths: 7,
         setup_groups: 2,
+        held_grids: 7 + 2,
+        snapshot_grids: 0,
         moves: 800_000,
         trace_samples: 0,
         prefix_snapshot: false,
@@ -385,6 +393,8 @@ fn the_bytes_per_cell_come_from_the_estimate_functions_a() {
         let load = SimulationLoad {
             simulated_toolpaths: e,
             setup_groups: 1,
+            held_grids: e + 1,
+            snapshot_grids: 0,
             moves: 0,
             trace_samples: 0,
             prefix_snapshot: false,

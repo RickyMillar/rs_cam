@@ -34,7 +34,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use crate::compute::simulate::SimulationRequest;
-use crate::dexel_stock::TriDexelStock;
 use crate::ids::ToolpathId;
 use crate::trace::toolpath_spans::AnnotatedToolpath;
 
@@ -201,10 +200,7 @@ pub struct SourceStock {
 /// A lateral group starts from a fresh stock, so its records list only its
 /// own entries, and its entries are not in any later group's record.
 #[must_use]
-pub fn snapshot_sources(
-    request: &SimulationRequest,
-    prior_stocks: &HashMap<ToolpathId, Arc<TriDexelStock>>,
-) -> HashMap<ToolpathId, SourceStock> {
+pub fn snapshot_sources(request: &SimulationRequest) -> HashMap<ToolpathId, SourceStock> {
     let mut out: HashMap<ToolpathId, SourceStock> = HashMap::new();
     // The entries the last Z-axis group's final stock holds.
     let mut carried: Vec<SourceEntry> = Vec::new();
@@ -219,7 +215,6 @@ pub fn snapshot_sources(
         for (k, entry) in group.toolpaths.iter().enumerate() {
             if let Some((phantom_k, phantom_id)) = phantom
                 && phantom_k == k
-                && prior_stocks.contains_key(&phantom_id)
             {
                 let _ = out.insert(
                     phantom_id,
@@ -229,20 +224,17 @@ pub fn snapshot_sources(
                     },
                 );
             }
-            if prior_stocks.contains_key(&entry.id) {
-                let _ = out.insert(
-                    entry.id,
-                    SourceStock {
-                        cell_mm: request.resolution,
-                        after: carved.clone(),
-                    },
-                );
-            }
+            let _ = out.insert(
+                entry.id,
+                SourceStock {
+                    cell_mm: request.resolution,
+                    after: carved.clone(),
+                },
+            );
             carved.push(SourceEntry::of(entry.id, &entry.annotated));
         }
         if let Some((phantom_k, phantom_id)) = phantom
             && phantom_k == group.toolpaths.len()
-            && prior_stocks.contains_key(&phantom_id)
         {
             let _ = out.insert(
                 phantom_id,
@@ -405,17 +397,15 @@ mod tests {
             resolution: 1.0,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            reads: crate::compute::simulate::SimReads::Batch,
+            reads: crate::compute::simulate::SimReads::Batch {
+                readers: crate::compute::simulate::BatchReaders::none(),
+            },
             kinematics: None,
         };
-        let stock = Arc::new(TriDexelStock::from_bounds(&bbox, 1.0));
-        let prior: HashMap<ToolpathId, Arc<TriDexelStock>> = [
-            (ToolpathId::from_raw(10), Arc::clone(&stock)),
-            (ToolpathId::from_raw(11), stock),
-        ]
-        .into_iter()
-        .collect();
-        let sources = snapshot_sources(&request, &prior);
+        // Kept grids (stage 2): the record of a phantom does not need a held
+        // stock. The run keeps no `prior_stocks` entry for a slot that no
+        // reader reads, and the record stays.
+        let sources = snapshot_sources(&request);
         let entry =
             |setup_id: usize, id: usize| SourceEntry::of_stock_change(&resolved(setup_id, id));
         assert_eq!(sources[&ToolpathId::from_raw(10)].after, vec![entry(0, 1)]);

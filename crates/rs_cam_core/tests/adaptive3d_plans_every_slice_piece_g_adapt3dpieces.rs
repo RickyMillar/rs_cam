@@ -204,7 +204,7 @@ fn simulate(session: &mut ProjectSession) -> (Arc<TriDexelStock>, usize) {
     let stock = sim
         .checkpoints
         .last()
-        .map(|c| Arc::clone(&c.mesh_stock))
+        .and_then(|c| c.stock.held().map(Arc::clone))
         .expect("the simulation carved the op");
     (stock, sim.rapid_collisions.len())
 }
