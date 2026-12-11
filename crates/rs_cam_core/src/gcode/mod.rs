@@ -115,6 +115,11 @@ pub struct ExportWarning {
     pub id: &'static str,
     /// The name of the toolpath the finding is about.
     pub toolpath: String,
+    /// The id of the toolpath the finding is about; `None` when no
+    /// toolpath owns the finding. The verdict door
+    /// ([`crate::session::ProjectSession::verdict_report`]) groups the rows
+    /// by this id, not by the name.
+    pub toolpath_id: Option<crate::ids::ToolpathId>,
     /// What the finding can damage, from the id's row.
     pub danger: crate::diagnostics::Danger,
     /// The short face of the id (`diagnostics::presentation::face`).
@@ -125,17 +130,27 @@ pub struct ExportWarning {
 
 impl ExportWarning {
     /// The warning of `id` on `toolpath`, or `None` when the row of `id`
-    /// does not warn (an `Info` row, a missing input, no row).
+    /// does not warn (an `Info` row, a missing input, no row). The warning
+    /// names no toolpath id; [`Self::of_toolpath`] sets it.
     #[must_use]
     pub fn new(id: &'static str, toolpath: impl Into<String>, detail: String) -> Option<Self> {
         let danger = crate::diagnostics::ids::warn_danger(id)?;
         Some(Self {
             id,
             toolpath: toolpath.into(),
+            toolpath_id: None,
             danger,
             face: crate::diagnostics::presentation::face(id),
             detail,
         })
+    }
+
+    /// This warning with the toolpath id `id` (`None`: no toolpath owns
+    /// the finding).
+    #[must_use]
+    pub fn of_toolpath(mut self, id: Option<crate::ids::ToolpathId>) -> Self {
+        self.toolpath_id = id;
+        self
     }
 
     /// The comment text of the G-code header line:

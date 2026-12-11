@@ -177,10 +177,16 @@ impl ProjectSession {
                 .find(|tc| tc.id == id)
                 .map_or_else(|| format!("toolpath {id}"), |tc| tc.name.clone())
         };
+        let id_at = |idx: usize| self.toolpath_configs.get(idx).map(|tc| tc.id);
         let mut out: Vec<crate::gcode::ExportWarning> = Vec::new();
-        let mut push = |id: &'static str, toolpath: String, detail: String| {
+        // S1C: each row carries the id of its toolpath, so the verdict door
+        // groups the rows by id, not by name.
+        let mut push = |id: &'static str,
+                        toolpath_id: Option<crate::ids::ToolpathId>,
+                        toolpath: String,
+                        detail: String| {
             if let Some(warning) = crate::gcode::ExportWarning::new(id, toolpath, detail) {
-                out.push(warning);
+                out.push(warning.of_toolpath(toolpath_id));
             }
         };
         let load = self.export_load_findings(emitted, report);
@@ -190,7 +196,12 @@ impl ProjectSession {
                     for tc in emitted.iter().filter_map(|i| self.toolpath_configs.get(*i)) {
                         if let Some(found) = self.height_order_refusal(tc) {
                             for violation in &found.violations {
-                                push(violation.id(), tc.name.clone(), found.to_string());
+                                push(
+                                    violation.id(),
+                                    Some(tc.id),
+                                    tc.name.clone(),
+                                    found.to_string(),
+                                );
                             }
                         }
                     }
@@ -198,7 +209,7 @@ impl ProjectSession {
                 Gate::GougeWarns => {
                     for &idx in emitted {
                         if let Some(row) = self.model_gouge_export_warning(idx) {
-                            push(ids::SAFETY_CUTS_INTO_MODEL, name_at(idx), row);
+                            push(ids::SAFETY_CUTS_INTO_MODEL, id_at(idx), name_at(idx), row);
                         }
                     }
                 }
@@ -217,6 +228,7 @@ impl ProjectSession {
                         {
                             push(
                                 ids::SAFETY_NON_CENTRE_CUTTING_PLUNGE,
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {plunge}", name_at(idx)),
                             );
@@ -238,7 +250,12 @@ impl ProjectSession {
                                 |id| self.contact_frame_of(id),
                             );
                             for row in rows {
-                                push(ids::SAFETY_NON_CENTRE_CUTTING_DESCENT, tc.name.clone(), row);
+                                push(
+                                    ids::SAFETY_NON_CENTRE_CUTTING_DESCENT,
+                                    Some(tc.id),
+                                    tc.name.clone(),
+                                    row,
+                                );
                             }
                         }
                     }
@@ -250,12 +267,22 @@ impl ProjectSession {
                         .iter()
                         .filter(|r| r.id.ends_with(".unmodeled") == unmodeled)
                     {
-                        push(row.id, name_of(row.toolpath), row.detail.clone());
+                        push(
+                            row.id,
+                            Some(row.toolpath),
+                            name_of(row.toolpath),
+                            row.detail.clone(),
+                        );
                     }
                 }
                 Gate::NoCurrentResult => {
                     for (idx, reason) in left_out {
-                        push(ids::EXPORT_OP_LEFT_OUT, name_at(*idx), reason.clone());
+                        push(
+                            ids::EXPORT_OP_LEFT_OUT,
+                            id_at(*idx),
+                            name_at(*idx),
+                            reason.clone(),
+                        );
                     }
                 }
                 Gate::GuiConfirm => {
@@ -270,6 +297,7 @@ impl ProjectSession {
                             if count > 0 {
                                 push(
                                     ids::PROJECT_RAPID_COLLISION,
+                                    Some(tc.id),
                                     tc.name.clone(),
                                     format!(
                                         "Toolpath '{}': {count} rapid move(s) go through stock",
@@ -300,6 +328,7 @@ impl ProjectSession {
                             ) {
                                 push(
                                     ids::PROJECT_HOLDER_COLLISION,
+                                    Some(tc.id),
                                     tc.name.clone(),
                                     format!("Toolpath '{}': {row}", tc.name),
                                 );
@@ -316,6 +345,7 @@ impl ProjectSession {
                         {
                             push(
                                 ids::GEOM_ROUGH_LEFT_STOCK,
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {left}", name_at(idx)),
                             );
@@ -326,7 +356,12 @@ impl ProjectSession {
                     for &idx in emitted {
                         if let Some(buried) = self.result_at(idx).and_then(|r| r.stats.buried_face)
                         {
-                            push(ids::PRECOND_BURIED_FACE, name_at(idx), buried.to_string());
+                            push(
+                                ids::PRECOND_BURIED_FACE,
+                                id_at(idx),
+                                name_at(idx),
+                                buried.to_string(),
+                            );
                         }
                     }
                 }
@@ -340,7 +375,12 @@ impl ProjectSession {
                             .op_type()
                             .tool_refusal(tool.tool_type.cutter_kind())
                         {
-                            push(ids::COMPAT_TOOL_KIND_REFUSED, tc.name.clone(), text);
+                            push(
+                                ids::COMPAT_TOOL_KIND_REFUSED,
+                                Some(tc.id),
+                                tc.name.clone(),
+                                text,
+                            );
                         }
                     }
                 }
@@ -365,6 +405,7 @@ impl ProjectSession {
                         }) {
                             push(
                                 row.id(),
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {}", name_at(idx), row.text()),
                             );
@@ -379,6 +420,7 @@ impl ProjectSession {
                         {
                             push(
                                 ids::PROJECT_SIM_OUTSIDE_ENVELOPE,
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {text}", name_at(idx)),
                             );
@@ -406,6 +448,7 @@ impl ProjectSession {
                         if let Some(over) = self.stated_cut_over_a_limit(idx, cover) {
                             push(
                                 ids::EXPORT_STATED_CUT_OVER_LIMIT,
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {}", name_at(idx), over.words()),
                             );
@@ -423,6 +466,7 @@ impl ProjectSession {
                         {
                             push(
                                 ids::EXPORT_FEED_ABOVE_STATED,
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {text}", name_at(idx)),
                             );
@@ -440,6 +484,7 @@ impl ProjectSession {
                         {
                             push(
                                 ids::EXPORT_FEED_HELD_AT_FLOOR,
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {text}", name_at(idx)),
                             );
@@ -453,6 +498,7 @@ impl ProjectSession {
                         {
                             push(
                                 ids::TOOL_FLUTE_OVERREACH,
+                                id_at(idx),
                                 name_at(idx),
                                 format!("Toolpath '{}': {text}", name_at(idx)),
                             );

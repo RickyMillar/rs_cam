@@ -60,6 +60,10 @@ pub use shoe::ShoePlanRow;
 mod stock_change_report;
 mod tab_layout;
 pub use tab_layout::{TabEdit, TabLayoutAnswer, TabMark, apply_tab_edit};
+mod verdict;
+pub use verdict::{
+    OpReport, OpVerdict, VerdictCounts, VerdictFinding, VerdictFindings, VerdictReport, VerdictTone,
+};
 
 pub use auto_stock::auto_stock_bbox;
 pub(crate) use auto_stock::fit_auto_stock;

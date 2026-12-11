@@ -315,6 +315,10 @@ pub(crate) struct TriageView<'a> {
     /// not allocated, when the session holds none.
     rest_fresh:
         std::collections::BTreeMap<ToolpathId, crate::compute::toolpath_stats::FreshTwinTime>,
+    /// S1C: the post and the machine. The static diagnostics of the
+    /// verdict read them; the key holds them in [`TriageSessionKey::inputs`].
+    post: &'a crate::gcode::PostConfig,
+    machine: &'a crate::machine::MachineProfile,
 }
 
 /// One toolpath row as the triage reads it.
@@ -337,7 +341,40 @@ impl<'a> TriageView<'a> {
             stock: &session.stock,
             setups: &session.setups,
             rest_fresh: session.current_rest_fresh_comparisons(),
+            post: &session.post,
+            machine: &session.machine,
         }
+    }
+
+    /// S1C: the hash of the `Debug` text of each toolpath config, each
+    /// setup, the post and the machine. The static diagnostics of the
+    /// verdict ([`ProjectSession::verdict_findings`]) read the heights, the
+    /// `enabled` flag, the setups, the post and the machine. This is the
+    /// `Debug`-text idiom of `UnmodulatedRowMemo` (`session/limit_rows.rs`):
+    /// the text can only over-key, never under-key.
+    fn inputs_hash(&self) -> u64 {
+        use std::fmt::Write as _;
+        use std::hash::{Hash as _, Hasher as _};
+        let Self {
+            toolpaths,
+            tools: _,
+            stock: _,
+            setups,
+            rest_fresh: _,
+            post,
+            machine,
+        } = self;
+        let mut text = String::new();
+        for tc in *toolpaths {
+            let _ = write!(text, "{tc:?}");
+        }
+        for setup in *setups {
+            let _ = write!(text, "{setup:?}");
+        }
+        let _ = write!(text, "{post:?}{machine:?}");
+        let mut hasher = std::hash::DefaultHasher::new();
+        text.hash(&mut hasher);
+        hasher.finish()
     }
 
     /// Each toolpath row, in session order.
@@ -393,12 +430,16 @@ impl<'a> TriageView<'a> {
             stock,
             setups,
             rest_fresh,
+            // In `inputs`, with the toolpaths and the setups.
+            post: _,
+            machine: _,
         } = self;
         TriageSessionKey {
             rows: self.rows().map(|row| row.key()).collect(),
             rest_fresh: rest_fresh.clone(),
             stock: (*stock).clone(),
             faces: setups.iter().map(|setup| setup.face_up).collect(),
+            inputs: self.inputs_hash(),
         }
     }
 }
@@ -435,7 +476,8 @@ impl TriageRow<'_> {
 ///    and the trace;
 /// 2. this key: each row's name and stock source, the current
 ///    rest-against-fresh comparisons, the stock (its pins give the
-///    alignment-pin findings) and each setup's face;
+///    alignment-pin findings), each setup's face, and the `inputs` hash
+///    of the parts that the static verdict diagnostics read (S1C);
 /// 3. the evidence the caller gives (collisions, boundaries, resolution).
 ///
 /// The key derives from [`TriageView`], the one view the triage reads the
@@ -454,6 +496,11 @@ pub struct TriageSessionKey {
         std::collections::BTreeMap<ToolpathId, crate::compute::toolpath_stats::FreshTwinTime>,
     stock: crate::compute::stock_config::StockConfig,
     faces: Vec<crate::compute::transform::FaceUp>,
+    /// S1C: the hash of the `Debug` text of each toolpath config, each
+    /// setup, the post and the machine ([`TriageView::inputs_hash`]). The
+    /// static diagnostics of the verdict read these parts. The hash can
+    /// only over-key.
+    inputs: u64,
 }
 
 impl TriageSessionKey {
@@ -476,6 +523,7 @@ impl TriageSessionKey {
             rest_fresh,
             stock,
             faces,
+            inputs,
         } = self;
         rows.len() == view.toolpaths.len()
             && rows
@@ -489,6 +537,7 @@ impl TriageSessionKey {
                 .iter()
                 .zip(view.setups)
                 .all(|(face, setup)| *face == setup.face_up)
+            && *inputs == view.inputs_hash()
     }
 }
 
