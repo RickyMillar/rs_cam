@@ -203,7 +203,7 @@ fn run(group: SimGroupEntry) -> SimulationResult {
         resolution: CELL_MM,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch,
         kinematics: None,
     };
     let cancel = AtomicBool::new(false);

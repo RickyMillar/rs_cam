@@ -178,8 +178,8 @@ impl RequestKey {
             spindle_rpm: _,
             rapid_feed_mm_min: _,
             // The deviations, the cycle time and the display mesh are not
-            // made.
-            model_mesh: _,
+            // made: the plan carve takes a `Batch` request.
+            reads: _,
             kinematics: _,
         } = request;
         Self {

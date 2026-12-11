@@ -144,7 +144,10 @@ fn request(chain: &[Arc<AnnotatedToolpath>], layout: &[&[usize]]) -> SimulationR
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        // A viewer run: the fingerprint covers the composite mesh too.
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     }
 }
@@ -182,9 +185,8 @@ fn memo_run(
 /// that reads back to the same bits.
 fn fingerprint(result: &SimulationResult) -> u64 {
     let SimulationResult {
-        mesh,
+        display,
         total_moves,
-        deviations,
         boundaries,
         checkpoints,
         rapid_collisions,
@@ -201,6 +203,8 @@ fn fingerprint(result: &SimulationResult) -> u64 {
         flute_overreach,
         body_contacts,
     } = result;
+    let display = display.as_ref().expect("an R1 run is a viewer run");
+    let (mesh, deviations) = (&display.mesh, &display.deviations);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     total_moves.hash(&mut h);
     column_grid_cell_mm.to_bits().hash(&mut h);

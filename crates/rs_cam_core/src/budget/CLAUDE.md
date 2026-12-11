@@ -33,6 +33,7 @@ Plan: `planning/memory_budget_2026-10-01/PLAN.md` (B1, B2, B3, B5).
 - An `&AtomicBool` algorithm reads `guard.flag()`; `guard.watch()` polls the
   probe for it. `interrupt::FlagCancel` adapts a flag to `CancelCheck`.
 - R1: a surface that stores an S5 snapshot books it (`with_prefix_snapshot(true)`); one that does not store does not. `SimPrefixCache::admits` counts each kept grid at full cost (`held_stock_bytes`).
+- The same request gives the same number on every surface. `SimReads` is part of the request: only `Viewer` books the display terms (`SimReadsKind::builds_display`), so the CLI (`Batch`) shows a lower number than the GUI.
 - No `unsafe`, no libc: platform reads use `memory-stats` and `sysinfo`.
 
 ## Sentries

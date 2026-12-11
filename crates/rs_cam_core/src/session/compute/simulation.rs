@@ -12,12 +12,11 @@ use tracing::instrument;
 use crate::compute::sim_prefix::SimMemo;
 use crate::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationRequest, entry_metrics_not_applicable,
-    entry_tool_fields, group_stock_cut_direction, run_simulation_memoized, translate_mesh,
+    entry_tool_fields, group_stock_cut_direction, run_simulation_memoized,
 };
 use crate::compute::tool_config::ToolConfig;
 use crate::geo::BoundingBox3;
 use crate::ids::ToolpathId;
-use crate::mesh::TriangleMesh;
 use crate::session::{ProjectSession, SessionError, SimulationOptions};
 
 use super::{FeedContext, SimRequestContext, build_sim_request, modulate_annotated_against_trace};
@@ -43,12 +42,12 @@ impl ProjectSession {
     /// The session half is the two records the assembly reads. Everything
     /// else is the free `build_sim_request`, so the strategy
     /// advisor's candidate simulation builds its request holding no session.
+    /// The request is `SimReads::Batch` (mesh on request).
     pub(super) fn build_sim_request(
         &self,
         groups: Vec<SimGroupEntry>,
         stock_bbox: BoundingBox3,
         resolution: f64,
-        model_mesh: Option<Arc<TriangleMesh>>,
         use_predicted_feed_in_gates: bool,
     ) -> SimulationRequest {
         build_sim_request(
@@ -59,7 +58,6 @@ impl ProjectSession {
             groups,
             stock_bbox,
             resolution,
-            model_mesh,
             use_predicted_feed_in_gates,
         )
     }
@@ -291,25 +289,9 @@ impl ProjectSession {
         // the whole project, as the stored value does.
         let resolution = self.resolution_mm(opts.resolution);
 
-        // Deviation comparison happens in the simulation's stock-relative
-        // global frame (0..stock_size); `SimulationRequest::model_mesh`'s
-        // contract is that frame, so translate the world-space model by
-        // -stock_origin here. NON-identity groups' `local_to_global`
-        // outputs land in that frame directly (face/rotation transforms
-        // cancel and origin is never re-added). IDENTITY groups' grids
-        // are WORLD-framed (F-024) — the deviation passes frame-map their
-        // query points by -stock_bbox.min themselves (see
-        // `collect_column_deviations`; the first scaled-wanaka cascade
-        // A/B mis-read a uniform ~−4 mm "overcut" when this half of the
-        // contract was missing, 2026-07-13).
-        let model_mesh = self.models.iter().find_map(|m| m.mesh.clone()).map(|m| {
-            Arc::new(translate_mesh(
-                &m,
-                -self.stock.origin_x,
-                -self.stock.origin_y,
-                -self.stock.origin_z,
-            ))
-        });
+        // Mesh on request: the session door is a batch surface. The request
+        // is `SimReads::Batch` (`build_sim_request`), so the run builds no
+        // display mesh and no per-vertex deviations, and it needs no model.
         // F-034: opt-in kinematics-aware cycle time / F-035 predicted-feed
         // gates are threaded through as `opts.use_predicted_feed_in_gates`;
         // see `build_sim_request`'s doc comment for how this path's knobs
@@ -318,7 +300,6 @@ impl ProjectSession {
             groups,
             stock_bbox,
             resolution,
-            model_mesh,
             opts.use_predicted_feed_in_gates,
         );
 
@@ -401,7 +382,7 @@ impl ProjectSession {
     /// plan slot of the session (`Command::AdoptPlanStock`).
     ///
     /// The request is the simulation's (`simulation_groups`, the cell rule
-    /// `resolution_mm`) with no model mesh. The carve is
+    /// `resolution_mm`, `SimReads::Batch`). The carve is
     /// [`crate::compute::plan_carve::carve_prior_stock`]: the stock only,
     /// with no trace, checkpoint, mesh, deviation, playback stock or feed
     /// modulation. It does not release or store the simulation, so
@@ -440,7 +421,6 @@ impl ProjectSession {
             groups,
             stock_bbox,
             resolution,
-            None,
             opts.use_predicted_feed_in_gates,
         );
         let need = crate::budget::estimate::SimulationNeed::of_request(&request);

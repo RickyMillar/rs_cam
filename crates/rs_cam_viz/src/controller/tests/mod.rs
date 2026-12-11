@@ -439,9 +439,11 @@ fn inject_sim_results(controller: &mut AppController<ScriptedBackend>, num_setup
         .drained
         .push(ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
             core: rs_cam_core::compute::simulate::SimulationResult {
-                mesh,
+                display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                    mesh,
+                    deviations: None,
+                }),
                 total_moves,
-                deviations: None,
                 boundaries,
                 checkpoints: Vec::new(),
                 rapid_collisions: Vec::new(),
@@ -768,14 +770,16 @@ impl ComputeBackend for RestChainBackend {
                     // A real mesh: `adopt_simulation_result` pushes a Warning
                     // toast for an empty one, and the plan sentry asserts
                     // zero Warnings.
-                    mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
-                        vertices: vec![0.0; 9],
-                        indices: vec![0, 1, 2],
-                        colors: vec![0.5; 9],
-                        material_slots: Vec::new(),
+                    display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                        mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
+                            vertices: vec![0.0; 9],
+                            indices: vec![0, 1, 2],
+                            colors: vec![0.5; 9],
+                            material_slots: Vec::new(),
+                        }),
+                        deviations: None,
                     }),
                     total_moves: 0,
-                    deviations: None,
                     boundaries: Vec::new(),
                     checkpoints: Vec::new(),
                     rapid_collisions: Vec::new(),

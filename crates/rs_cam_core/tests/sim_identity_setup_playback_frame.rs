@@ -175,7 +175,10 @@ fn run_mixed_project() -> SimulationResult {
         resolution: CELL_MM,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        // A viewer run: the composite test reads the display mesh.
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     };
     let cancel = AtomicBool::new(false);
@@ -311,7 +314,12 @@ fn non_identity_group_cut_still_registers_in_playback_stock() {
 #[test]
 fn composite_mesh_frames_both_group_classes_alike() {
     let result = run_mixed_project();
-    let verts = &result.mesh.vertices;
+    let verts = &result
+        .display
+        .as_ref()
+        .expect("a viewer run builds the display mesh")
+        .mesh
+        .vertices;
     assert!(!verts.is_empty(), "composite mesh should not be empty");
 
     let mut min = [f32::MAX; 3];

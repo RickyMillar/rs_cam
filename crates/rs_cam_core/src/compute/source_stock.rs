@@ -405,7 +405,7 @@ mod tests {
             resolution: 1.0,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: crate::compute::simulate::SimReads::Batch,
             kinematics: None,
         };
         let stock = Arc::new(TriDexelStock::from_bounds(&bbox, 1.0));

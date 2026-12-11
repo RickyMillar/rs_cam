@@ -410,6 +410,96 @@ impl PhantomPriorStockScan {
     }
 }
 
+/// What the surface that asks for the run reads (mesh on request, stage 1).
+/// One owner for each statement: the GUI lane builder
+/// (`core_simulation_request` in `rs_cam_viz`) writes `Viewer`, and the
+/// session door (`build_sim_request`) writes `Batch`. The type has no
+/// `Default`: each caller states its choice.
+#[derive(Debug, Clone)]
+pub enum SimReads {
+    /// The GUI viewer. MCP screenshot, inspect and scrub read the GUI lane.
+    /// The run builds the composite display mesh. It builds the per-vertex
+    /// deviations when `deviation_model` is `Some`.
+    ///
+    /// FRAME CONTRACT (v3 fixture RCA, 2026-07-13): `deviation_model` is in
+    /// the STOCK-RELATIVE global frame of the run: the world-space model
+    /// moved by `-stock_bbox.min`. The composite mesh is in that frame
+    /// (`transform_stock_mesh_to_global`). A world-frame model moves every
+    /// comparison by the stock origin.
+    Viewer {
+        deviation_model: Option<Arc<TriangleMesh>>,
+    },
+    /// A batch surface: the CLI, the session door, tests and instruments.
+    /// The run builds no display mesh and no deviations. An image reads a
+    /// kept checkpoint stock through `SimCheckpointMesh::build_mesh_at_stride`.
+    Batch,
+}
+
+/// The form of [`SimReads`] with no payload. The memo key and the memory
+/// estimate read it. It has no `Default`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SimReadsKind {
+    Viewer,
+    Batch,
+}
+
+impl SimReadsKind {
+    /// THE rule: does a run of this kind build the display products (the
+    /// composite mesh, the per-vertex deviations, the scrub stocks of the
+    /// viewer)? The run (`finish_group` gate) and the estimate
+    /// (`SimulationLoad::estimate_cells`, `display_stride_cap`,
+    /// `index_stride_floor`) read this one function.
+    #[must_use]
+    pub const fn builds_display(self) -> bool {
+        match self {
+            Self::Viewer => true,
+            Self::Batch => false,
+        }
+    }
+}
+
+impl SimReads {
+    #[must_use]
+    pub const fn kind(&self) -> SimReadsKind {
+        match self {
+            Self::Viewer { .. } => SimReadsKind::Viewer,
+            Self::Batch => SimReadsKind::Batch,
+        }
+    }
+
+    /// The model of the per-vertex deviations: `Some` only for a viewer
+    /// run with a model. The memo keys the model by content (P1).
+    #[must_use]
+    pub const fn deviation_model(&self) -> Option<&Arc<TriangleMesh>> {
+        match self {
+            Self::Viewer { deviation_model } => deviation_model.as_ref(),
+            Self::Batch => None,
+        }
+    }
+}
+
+/// The display products of a [`SimReads::Viewer`] run.
+#[derive(Clone)]
+pub struct SimDisplay {
+    /// The display mesh of the final stock, in the zero-rooted
+    /// stock-relative global frame.
+    ///
+    /// S0: the stock carries across Z-axis groups, so the mesh of the LAST
+    /// Z-axis group holds every Z-axis cut, and it is the only Z-axis mesh
+    /// here. A lateral group's mesh is appended only when the run has no
+    /// Z-axis group (G-LATERALSCRUB: its fresh block would cover the carried
+    /// cuts).
+    ///
+    /// **`Arc`-shared** (M4, memory programme 2026-10-01). The GUI keeps the
+    /// same mesh in its view state and in the session it adopts the run
+    /// into. A plain `StockMesh` made that adopt a deep copy of about
+    /// 96 B per grid cell per group.
+    pub mesh: Arc<StockMesh>,
+    /// The per-vertex deviations of `mesh` against
+    /// `SimReads::Viewer::deviation_model`; `None` with no model.
+    pub deviations: Option<Vec<f32>>,
+}
+
 /// Request for a full stock simulation.
 pub struct SimulationRequest {
     /// Per-setup groups, processed sequentially on one stock.
@@ -419,21 +509,8 @@ pub struct SimulationRequest {
     pub resolution: f64,
     pub spindle_rpm: u32,
     pub rapid_feed_mm_min: f64,
-    /// Optional model mesh for deviation computation (sim_z vs model_z).
-    ///
-    /// FRAME CONTRACT (v3 fixture RCA, 2026-07-13): this mesh must be in
-    /// the sim's STOCK-RELATIVE global frame — the world-space model
-    /// translated by `-stock_bbox.min` (what `ProjectSession::run_simulation`
-    /// supplies). Non-identity setup groups' `local_to_global` outputs
-    /// already live in that frame (`SetupTransformInfo::stock_origin_*`
-    /// doc: origin is never re-added). Identity groups' dexel grids are
-    /// WORLD-framed (F-024), so the per-column deviation pass frame-maps
-    /// its query points by `-stock_bbox.min` before touching this mesh
-    /// (the per-vertex pass reads the composite mesh, which
-    /// `transform_stock_mesh_to_global` has already put in this frame) —
-    /// a world-frame model here silently mis-registers every comparison
-    /// by exactly the stock origin.
-    pub model_mesh: Option<Arc<TriangleMesh>>,
+    /// What the surface reads: the display products or not. Required.
+    pub reads: SimReads,
     /// F-034: when `Some`, the simulator post-processes the cut trace
     /// and replaces each toolpath's naive `distance / feed`
     /// `total_runtime_s` with a kinematics-aware integrator estimate
@@ -746,22 +823,10 @@ pub struct ColumnDeviation {
 /// meshes that carry none.
 #[derive(Clone)]
 pub struct SimulationResult {
-    /// The display mesh of the final stock, in the zero-rooted
-    /// stock-relative global frame.
-    ///
-    /// S0: the stock carries across Z-axis groups, so the mesh of the LAST
-    /// Z-axis group holds every Z-axis cut, and it is the only Z-axis mesh
-    /// here. A lateral group's mesh is appended only when the run has no
-    /// Z-axis group (G-LATERALSCRUB: its fresh block would cover the carried
-    /// cuts).
-    ///
-    /// **`Arc`-shared** (M4, memory programme 2026-10-01). The GUI keeps the
-    /// same mesh in its view state and in the session it adopts the run
-    /// into. A plain `StockMesh` made that adopt a deep copy of about
-    /// 96 B per grid cell per group.
-    pub mesh: Arc<StockMesh>,
+    /// The display products: `Some` for a [`SimReads::Viewer`] run. `None`
+    /// for a [`SimReads::Batch`] run and for a session copy of a GUI run.
+    pub display: Option<SimDisplay>,
     pub total_moves: usize,
-    pub deviations: Option<Vec<f32>>,
     pub boundaries: Vec<SimBoundary>,
     /// Per-toolpath checkpoints, in boundary order.
     ///
@@ -2196,10 +2261,12 @@ impl SimMemoryCensus {
                 .map(|checkpoint| &checkpoint.mesh_stock)
                 .chain(result.prior_stocks.values()),
         );
-        census.add_mesh(&result.mesh);
-        if let Some(d) = &result.deviations {
-            census.deviations_len = d.len();
-            census.deviations_bytes = vec_bytes(d);
+        if let Some(display) = &result.display {
+            census.add_mesh(&display.mesh);
+            if let Some(d) = &display.deviations {
+                census.deviations_len = d.len();
+                census.deviations_bytes = vec_bytes(d);
+            }
         }
         if let Some(trace) = &result.cut_trace {
             census.add_samples(&trace.samples);
@@ -2925,15 +2992,19 @@ where
             run.prior_stocks.insert(phantom_id, Arc::clone(tail));
         }
 
-        finish_group(
-            &mut run,
-            &group_stock,
-            &group_drill_ops,
-            request,
-            group,
-            lateral,
-            display_stride,
-        );
+        // Mesh on request: only a viewer run builds the composite. A batch
+        // run keeps `composite_mesh` empty and `composite_from_z` false.
+        if request.reads.kind().builds_display() {
+            finish_group(
+                &mut run,
+                &group_stock,
+                &group_drill_ops,
+                request,
+                group,
+                lateral,
+                display_stride,
+            );
+        }
 
         // RETENTION edit 0: the census after the end-of-group work and
         // before the carry takes the group stock.
@@ -3009,25 +3080,21 @@ where
         &stock_change_volumes,
     )));
 
-    set_phase("Build simulation mesh");
-    let mesh = Arc::new(composite_mesh);
-
-    // Compute per-vertex deviation (sim_z - model_z) if a reference model is available.
-    let deviations = if request.model_mesh.is_some() {
-        set_phase("Compute deviations");
-        // No frame-map needed: `transform_stock_mesh_to_global` now lands
-        // EVERY group — identity included — in the stock-relative frame
-        // the model mesh is supplied in (`SimulationRequest::model_mesh`
-        // contract). This used to branch on an `all_identity` test with
-        // mixed projects documented as unresolved; the per-group shift
-        // makes that case fall out uniformly.
-        request
-            .model_mesh
-            .as_ref()
-            .map(|model| compute_deviations(&mesh.vertices, model))
-    } else {
-        None
-    };
+    // Mesh on request: a `Batch` run built no composite (`finish_group` did
+    // not run), so it builds no display products.
+    let display = request.reads.kind().builds_display().then(|| {
+        set_phase("Build simulation mesh");
+        let mesh = Arc::new(composite_mesh);
+        // The per-vertex deviation (sim_z - model_z) against the viewer
+        // model. No frame map: `transform_stock_mesh_to_global` puts EVERY
+        // group, identity included, in the stock-relative frame of the
+        // model (`SimReads::Viewer` frame contract).
+        let deviations = request.reads.deviation_model().map(|model| {
+            set_phase("Compute deviations");
+            compute_deviations(&mesh.vertices, model)
+        });
+        SimDisplay { mesh, deviations }
+    });
 
     // G-RESTRES: record how each snapshot was made, from the request that
     // made it. A memo resume restores `prior_stocks` verbatim, and the
@@ -3041,9 +3108,8 @@ where
     let obstacle_collisions = obstacle_collisions(request, &obstacle_views, &boundaries);
 
     let result = SimulationResult {
-        mesh,
+        display,
         total_moves,
-        deviations,
         boundaries,
         checkpoints,
         rapid_collisions,
@@ -3235,7 +3301,7 @@ fn apply_kinematics_cycle_time(
 /// `world_model`, a mesh in the world frame.
 ///
 /// The simulation compares with a stock-relative model
-/// (`SimulationRequest::model_mesh`). This function moves `world_model` by
+/// (`SimReads::Viewer::deviation_model`). This function moves `world_model` by
 /// `-mesh_stock_min` (the request's `stock_bbox.min`) into that frame. Then
 /// it runs `collect_column_deviations` on the checkpoint stock.
 ///
@@ -3286,7 +3352,7 @@ pub(crate) fn translate_mesh(mesh: &TriangleMesh, dx: f64, dy: f64, dz: f64) -> 
 /// see [`ColumnDeviation`] for why the distinction matters.
 ///
 /// Frames (v3 fixture RCA, 2026-07-13): `model` arrives in the sim's
-/// stock-relative global frame (`SimulationRequest::model_mesh` doc).
+/// stock-relative global frame (`SimReads::Viewer` doc).
 /// Non-identity groups' `local_to_global` outputs already live there, so
 /// their query point IS the reported point, exactly as before. Identity
 /// groups (F-024: world-framed grid, no transform) must frame-map the
@@ -3385,7 +3451,7 @@ fn collect_column_deviations(
 /// stock-relative global frame, so the query needs no frame-map. Every
 /// setup group's mesh is put there by `transform_stock_mesh_to_global`
 /// (identity groups by the `-stock_bbox.min` shift), and the model mesh
-/// arrives there by `SimulationRequest::model_mesh`'s contract. The
+/// arrives there by the `SimReads::Viewer` frame contract. The
 /// per-column path still frame-maps because it reads the group's own
 /// (world-framed, for identity setups) dexel grid — see
 /// `collect_column_deviations`' frame doc.
@@ -3597,9 +3663,16 @@ mod tests {
             resolution: 1.0,
             spindle_rpm: 18000,
             rapid_feed_mm_min: 5000.0,
-            model_mesh: None,
+            reads: SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         }
+    }
+
+    /// The composite display mesh of a viewer run.
+    fn display_mesh(result: &SimulationResult) -> &StockMesh {
+        &result.display.as_ref().expect("a viewer run").mesh
     }
 
     #[test]
@@ -3612,7 +3685,7 @@ mod tests {
             &cancel,
         )
         .unwrap();
-        assert!(!result.mesh.vertices.is_empty());
+        assert!(!display_mesh(&result).vertices.is_empty());
         assert_eq!(result.boundaries.len(), 1);
         assert_eq!(result.checkpoints.len(), 1);
     }
@@ -3655,16 +3728,16 @@ mod tests {
         // The display mesh: smaller, and the checkpoint build follows the
         // stride the result names.
         assert!(
-            strided.mesh.vertex_count() < full.mesh.vertex_count(),
+            display_mesh(&strided).vertex_count() < display_mesh(&full).vertex_count(),
             "strided composite {} vs full {}",
-            strided.mesh.vertex_count(),
-            full.mesh.vertex_count()
+            display_mesh(&strided).vertex_count(),
+            display_mesh(&full).vertex_count()
         );
         assert_eq!(strided.checkpoints[0].display_stride, 2);
         assert_eq!(full.checkpoints[0].display_stride, 1);
         let strided_cp = strided.checkpoints[0].build_mesh();
-        assert_eq!(strided_cp.vertices, strided.mesh.vertices);
-        assert_eq!(strided_cp.indices, strided.mesh.indices);
+        assert_eq!(strided_cp.vertices, display_mesh(&strided).vertices);
+        assert_eq!(strided_cp.indices, display_mesh(&strided).indices);
 
         // The simulation: unchanged.
         assert_eq!(full.total_moves, strided.total_moves);
@@ -3711,7 +3784,7 @@ mod tests {
     /// stock top, beyond the relevance threshold) must be absent.
     ///
     /// The model is supplied in the STOCK-RELATIVE frame per
-    /// `SimulationRequest::model_mesh`'s contract — `simple_request`'s
+    /// `SimReads::Viewer` frame contract — `simple_request`'s
     /// stock origin is (−5,−5,−5), so the world-frame trench floor at
     /// z = −1 sits at z = 4 here and the plane spans 0..20 × 0..10.
     /// This doubles as the identity-frame regression sentry for the
@@ -3739,7 +3812,9 @@ mod tests {
         // and the door's move back are exact.
         let min = req.stock_bbox.min;
         let world_model = translate_mesh(&relative_model, min.x, min.y, min.z);
-        req.model_mesh = Some(Arc::new(relative_model));
+        req.reads = SimReads::Viewer {
+            deviation_model: Some(Arc::new(relative_model)),
+        };
 
         let cancel = AtomicBool::new(false);
         let result = run_simulation(
@@ -3981,7 +4056,7 @@ mod tests {
             resolution: 0.5,
             spindle_rpm: 18000,
             rapid_feed_mm_min: 5000.0,
-            model_mesh: None,
+            reads: SimReads::Batch,
             kinematics: None,
         };
 
@@ -4120,7 +4195,9 @@ mod tests {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         };
 
@@ -4140,7 +4217,7 @@ mod tests {
 
         // The composite mesh should be non-empty
         assert!(
-            !result.mesh.vertices.is_empty(),
+            !display_mesh(&result).vertices.is_empty(),
             "composited mesh should not be empty"
         );
 

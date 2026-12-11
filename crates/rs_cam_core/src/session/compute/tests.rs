@@ -1495,7 +1495,6 @@ fn diagnostics_emits_generated_empty_for_zero_cut_non_drill() {
 fn diagnostics_ranks_verdicts_by_severity() {
     use crate::compute::simulate::{SimBoundary, SimulationResult};
     use crate::dexel_stock::StockCutDirection;
-    use crate::stock::stock_mesh::StockMesh;
 
     let mut s = make_session_with_two_tps();
     // TP0 (pocket): zero cut → C7 GeneratedEmpty (Important).
@@ -1509,14 +1508,8 @@ fn diagnostics_ranks_verdicts_by_severity() {
     // collision on TP0 → triggers a Critical RapidCollision verdict.
     let pocket_tp_id = s.toolpath_configs[0].id;
     s.simulation = Some(SimulationResult {
-        mesh: std::sync::Arc::new(StockMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            colors: Vec::new(),
-            material_slots: Vec::new(),
-        }),
+        display: None,
         total_moves: 5,
-        deviations: None,
         boundaries: vec![SimBoundary {
             id: pocket_tp_id,
             name: "test".to_owned(),
@@ -1574,7 +1567,6 @@ fn diagnostics_ranks_verdicts_by_severity() {
 fn diagnostics_rapid_collision_verdict_carries_evidence() {
     use crate::compute::simulate::{SimBoundary, SimulationResult};
     use crate::dexel_stock::StockCutDirection;
-    use crate::stock::stock_mesh::StockMesh;
 
     let mut s = make_session();
     let _ = s.add_toolpath(0, make_tc(s.tools()[0].id.raw())).unwrap();
@@ -1584,14 +1576,8 @@ fn diagnostics_rapid_collision_verdict_carries_evidence() {
 
     let tp_id = s.toolpath_configs[0].id;
     s.simulation = Some(SimulationResult {
-        mesh: std::sync::Arc::new(StockMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            colors: Vec::new(),
-            material_slots: Vec::new(),
-        }),
+        display: None,
         total_moves: 10,
-        deviations: None,
         boundaries: vec![SimBoundary {
             id: tp_id,
             name: "test".to_owned(),

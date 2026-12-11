@@ -70,9 +70,11 @@ fn inject_a_run_with_a_trace(controller: &mut AppController<ScriptedBackend>) {
         .drained
         .push(ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
             core: rs_cam_core::compute::simulate::SimulationResult {
-                mesh,
+                display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                    mesh,
+                    deviations: None,
+                }),
                 total_moves: 10,
-                deviations: None,
                 boundaries: vec![crate::compute::worker::SimBoundary {
                     id: ToolpathId::from_raw(0),
                     name: "Op 1".to_owned(),

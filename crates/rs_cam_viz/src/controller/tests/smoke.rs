@@ -342,14 +342,16 @@ fn simulation_results_capture_setup_boundaries() {
         .push(ComputeMessage::Simulation(Ok(Box::new(
             crate::compute::SimulationResult {
                 core: rs_cam_core::compute::simulate::SimulationResult {
-                    mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
-                        vertices: Vec::new(),
-                        indices: Vec::new(),
-                        colors: Vec::new(),
-                        material_slots: Vec::new(),
+                    display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                        mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
+                            vertices: Vec::new(),
+                            indices: Vec::new(),
+                            colors: Vec::new(),
+                            material_slots: Vec::new(),
+                        }),
+                        deviations: None,
                     }),
                     total_moves: 20,
-                    deviations: None,
                     boundaries: vec![
                         crate::compute::worker::SimBoundary {
                             id: ToolpathId::from_raw(0),

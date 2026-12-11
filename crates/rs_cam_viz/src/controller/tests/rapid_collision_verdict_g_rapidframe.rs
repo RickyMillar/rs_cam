@@ -63,9 +63,11 @@ fn land_run_with_rapids_on_second(
         .drained
         .push(ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
             core: rs_cam_core::compute::simulate::SimulationResult {
-                mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
+                display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                    mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
+                    deviations: None,
+                }),
                 total_moves: SECOND_END,
-                deviations: None,
                 boundaries: vec![
                     boundary(first, "Scallop", 0, SECOND_START),
                     boundary(second, "Second", SECOND_START, SECOND_END),

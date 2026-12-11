@@ -278,7 +278,7 @@ fn request_at(
         resolution: cell,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        model_mesh: None,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch,
         kinematics: None,
     }
 }
@@ -1108,7 +1108,16 @@ fn a_carve_leaves_the_simulation_state_as_it_found_it() {
         .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .unwrap();
     session.generate_toolpath(1, &cancel).unwrap();
-    let mesh_before = Arc::clone(&session.simulation_result().unwrap().mesh);
+    // The session run is `SimReads::Batch` and holds no display mesh, so
+    // the identity of the simulation is the `Arc` of its last checkpoint.
+    let checkpoint_before = Arc::clone(
+        session
+            .simulation_result()
+            .unwrap()
+            .checkpoints
+            .last()
+            .expect("the run has a checkpoint"),
+    );
     let (epoch, run) = (session.simulation_epoch(), session.simulation_run());
     let rest_1 = session.toolpath_configs()[2].id;
     let report = session
@@ -1124,7 +1133,10 @@ fn a_carve_leaves_the_simulation_state_as_it_found_it() {
     assert!(report.entries_carved > 0);
     let after = session.simulation_result().expect("the simulation stays");
     assert!(
-        Arc::ptr_eq(&after.mesh, &mesh_before),
+        Arc::ptr_eq(
+            after.checkpoints.last().expect("the run has a checkpoint"),
+            &checkpoint_before
+        ),
         "the same simulation"
     );
     assert_eq!(session.simulation_epoch(), epoch);

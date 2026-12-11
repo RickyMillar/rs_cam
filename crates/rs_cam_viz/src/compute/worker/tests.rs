@@ -392,7 +392,9 @@ fn layered_simulation_request(layers: usize) -> SimulationRequest {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -445,7 +447,9 @@ fn small_simulation_request_with_metrics() -> SimulationRequest {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -1792,7 +1796,9 @@ fn multi_setup_top_bottom_simulation() {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -1860,7 +1866,14 @@ fn multi_setup_top_bottom_simulation() {
 
     // Final composited mesh should have non-zero vertex data
     assert!(
-        !result.core.mesh.vertices.is_empty(),
+        !result
+            .core
+            .display
+            .as_ref()
+            .expect("a GUI run builds the display")
+            .mesh
+            .vertices
+            .is_empty(),
         "composited mesh should not be empty"
     );
 }
@@ -1957,7 +1970,9 @@ fn multi_setup_backward_scrub_uses_checkpoints() {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -2191,7 +2206,9 @@ fn playback_data_carries_drill_op_for_drill_toolpaths() {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -2303,7 +2320,9 @@ fn playback_data_drill_op_transforms_to_global_frame_in_flipped_setup() {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -2412,7 +2431,9 @@ fn a_lateral_setup_replays_in_its_own_frame_and_its_checkpoint_carries_the_cut()
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -2597,7 +2618,9 @@ fn as001_viz_path_first_pass_axial_engagement_within_commanded_doc_f024() {
             resolution: 1.0,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -3735,7 +3758,16 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
     let plan_need = SimulationNeed::over_largest(
         [&bbox],
         session.simulation_resolution_mm(),
-        SimulationLoad::default().with_prefix_snapshot(true),
+        SimulationLoad {
+            simulated_toolpaths: 0,
+            setup_groups: 0,
+            moves: 0,
+            trace_samples: 0,
+            prefix_snapshot: false,
+            // The GUI plan check is a viewer need (mesh on request).
+            display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
+        }
+        .with_prefix_snapshot(true),
     );
     let plan = || GenerationPlan::new(vec![PlanStep::SimulateAll], GenerateAllSink::Gui);
     let plan_baseline = plan_need.bytes() / 4;
@@ -3919,7 +3951,18 @@ fn the_gui_and_the_session_build_one_need() {
         resolution: session.simulation_resolution(),
         ..SimulationOptions::default()
     };
-    let core = session.simulation_need(&opts).expect("the session need");
+    let mut core = session.simulation_need(&opts).expect("the session need");
+    // Mesh on request: the session door is a batch surface and the GUI a
+    // viewer surface. The two needs differ only in that kind.
+    assert_eq!(
+        core.load.display,
+        rs_cam_core::compute::simulate::SimReadsKind::Batch
+    );
+    assert_eq!(
+        SimulationNeed::of_request(gui).load.display,
+        rs_cam_core::compute::simulate::SimReadsKind::Viewer
+    );
+    core.load.display = rs_cam_core::compute::simulate::SimReadsKind::Viewer;
     assert_eq!(SimulationNeed::of_request(gui), core);
 }
 

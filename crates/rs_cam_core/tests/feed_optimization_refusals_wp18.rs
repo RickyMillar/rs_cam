@@ -90,7 +90,6 @@ use rs_cam_core::session::{
     AddToolpathArgs, AdoptSimulationArgs, Command, GenObserver, GenerateToolpathArgs,
     GenerateToolpathHandle, Job, JobHandle, ProjectSession, ToolpathComputeResult, execute_job,
 };
-use rs_cam_core::stock::stock_mesh::StockMesh;
 use rs_cam_core::toolpath::Toolpath;
 
 mod common;
@@ -162,14 +161,8 @@ fn full_material_simulation(
     let mut prior_stocks = HashMap::new();
     prior_stocks.insert(for_toolpath, Arc::clone(snapshot));
     SimulationResult {
-        mesh: std::sync::Arc::new(StockMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            colors: Vec::new(),
-            material_slots: Vec::new(),
-        }),
+        display: None,
         total_moves: 0,
-        deviations: None,
         boundaries: Vec::new(),
         checkpoints: Vec::new(),
         rapid_collisions: Vec::new(),

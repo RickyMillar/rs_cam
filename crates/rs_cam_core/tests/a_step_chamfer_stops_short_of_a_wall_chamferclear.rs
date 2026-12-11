@@ -404,7 +404,15 @@ fn a_rest_chamfer_after_pocket_and_waterline_chamferclear() {
 
     // The stock is clear next to the X 20 wall, where the trimmed run
     // starts (the display mesh of the simulation, stock-relative).
-    let mesh = &s.simulation_result().expect("the simulation").mesh;
+    // The session door is `SimReads::Batch` (mesh on request): the mesh is
+    // the on-demand mesh of the last checkpoint of the one Z group.
+    let mesh = s
+        .simulation_result()
+        .expect("the simulation")
+        .checkpoints
+        .last()
+        .expect("the run has a checkpoint")
+        .build_mesh();
     let top_near = |x: f64, y: f64, half: f64| {
         mesh.vertices
             .as_chunks::<3>()

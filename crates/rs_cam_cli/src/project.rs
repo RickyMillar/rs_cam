@@ -615,7 +615,12 @@ pub(crate) fn run_generation_plan_under(
     if (plans_a_simulation || opts.closing_simulation)
         && let Some(last_setup) = session.list_setups().len().checked_sub(1)
     {
-        let need = session.plan_simulation_need(last_setup);
+        // The CLI is a batch surface (mesh on request): no CLI run builds a
+        // display mesh, so its need books no display terms.
+        let need = session.plan_simulation_need(
+            last_setup,
+            rs_cam_core::compute::simulate::SimReadsKind::Batch,
+        );
         if let Err(refusal) = rs_cam_core::budget::estimate::admit(&room, &need) {
             anyhow::bail!(
                 "{}",

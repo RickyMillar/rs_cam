@@ -1385,7 +1385,9 @@ fn simulate_window(ctx: &WindowCtx<'_>, cx: f64, cy: f64, cell: f64) -> WindowRu
         resolution: cell,
         spindle_rpm: ctx.spindle_rpm,
         rapid_feed_mm_min: ctx.rapid_feed,
-        model_mesh: Some(Arc::new(translate(ctx.mesh, bbox.min))),
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: Some(Arc::new(translate(ctx.mesh, bbox.min))),
+        },
         kinematics: None,
     };
     let cancel = AtomicBool::new(false);

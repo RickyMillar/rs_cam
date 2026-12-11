@@ -37,7 +37,6 @@ use rs_cam_core::session::{
     AddToolpathArgs, AdoptResultArgs, AdoptSimulationArgs, Command, Effects,
     PlanMultitoolFinishingArgs, ProjectSession, ProjectSessionBuilder, ToolpathComputeResult,
 };
-use rs_cam_core::stock::stock_mesh::StockMesh;
 
 /// A shallow dome on a plate. Nothing here generates, so the terrain only
 /// has to pass the model check.
@@ -89,14 +88,8 @@ fn plan(session: &mut ProjectSession, spec: &MultitoolPlanSpec) -> Effects {
 /// one before the plan.
 fn adopt_an_empty_simulation(session: &mut ProjectSession) {
     let result = SimulationResult {
-        mesh: Arc::new(StockMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            colors: Vec::new(),
-            material_slots: Vec::new(),
-        }),
+        display: None,
         total_moves: 0,
-        deviations: None,
         boundaries: Vec::new(),
         checkpoints: Vec::new(),
         rapid_collisions: Vec::new(),

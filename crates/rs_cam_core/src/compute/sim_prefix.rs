@@ -45,7 +45,8 @@
 //! | stock bbox, `stock_top_z`, resolution | `f64::to_bits`, in the global scalar |
 //! | `spindle_rpm`, `rapid_feed_mm_min` | global scalar |
 //! | the admitted display stride (`Admission`; the snapshot holds meshes built at it) | global scalar |
-//! | reference model mesh | content: counts and an FNV-1a digest of the vertex bits, the triangle indices, the face count and the `bbox` bits, with a `Weak` identity fast path (P1, `MeshKey`; it drives both deviation passes) |
+//! | `reads` (mesh on request) | `SimReadsKind`, global scalar: a `Batch` snapshot holds no composite mesh |
+//! | the deviation model of `SimReads::Viewer` | content: counts and an FNV-1a digest of the vertex bits, the triangle indices, the face count and the `bbox` bits, with a `Weak` identity fast path (P1, `MeshKey`; it drives both deviation passes) |
 //! | group order + count | position in the key vector |
 //! | per-group `local_stock_bbox`, `local_to_global`, `direction` | group scalar, floats by bits |
 //! | per-group `stock_changes` (S2): setup id, change id, effect digest, source kinds | group scalar |
@@ -104,10 +105,12 @@
 //!
 //! ## The reference model mesh is keyed by content (P1)
 //!
-//! `ProjectSession::run_simulation_memoized` builds a new translated mesh
-//! `Arc` for each request, and the request drops at the end of the run. A
-//! `Weak` identity key therefore never hit on a project with a mesh model
-//! (`planning/sim_perf_2026-12-09/P0_REPORT.md`). `MeshKey` holds the
+//! Before mesh on request, `ProjectSession::run_simulation_memoized` built
+//! a new translated mesh `Arc` for each request, and the request dropped at
+//! the end of the run. A `Weak` identity key therefore never hit on a
+//! project with a mesh model (`planning/sim_perf_2026-12-09/P0_REPORT.md`).
+//! The session door is `SimReads::Batch` now and holds no model; the GUI
+//! lane (`SimReads::Viewer`) still keys its deviation model here. `MeshKey` holds the
 //! vertex count, the triangle count and an FNV-1a digest of the vertex
 //! bits, the triangle indices, the face count and the `bbox` bits. The
 //! simulation reads `faces` and `bbox`; both are functions of the vertices
@@ -204,7 +207,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 use crate::compute::simulate::{
-    SimBoundary, SimCheckpointMesh, SimGroupEntry, SimToolpathEntry, SimulationRequest,
+    SimBoundary, SimCheckpointMesh, SimGroupEntry, SimReadsKind, SimToolpathEntry,
+    SimulationRequest,
 };
 use crate::compute::stock_change::StockChangeSource;
 use crate::dexel_stock::TriDexelStock;
@@ -925,13 +929,16 @@ struct GlobalKey {
     spindle_rpm: u32,
     display_stride: u32,
     group_count: usize,
+    /// Mesh on request: a `Batch` snapshot holds no composite mesh, so it
+    /// never serves a `Viewer` request, and the reverse.
+    reads: SimReadsKind,
 }
 
 impl GlobalKey {
     fn of(request: &SimulationRequest, display_stride: u32) -> Self {
-        // CMP-22, as above. The two `_`-bound fields are the module doc's two
-        // recorded exclusions: `model_mesh` is keyed by content in
-        // `SimPrefixSnapshot::model_mesh` (P1, `MeshKey`), and `kinematics` is consumed only AFTER the
+        // CMP-22, as above. `reads` keys by kind here; its deviation model is
+        // keyed by content in `SimPrefixSnapshot::model_mesh` (P1,
+        // `MeshKey`). The `_`-bound `kinematics` is consumed only AFTER the
         // memoized loop, by `apply_kinematics_cycle_time`. `groups` keys by
         // count here and by position in the key vector. The display stride is in
         // the key: a snapshot holds `composite_mesh` and checkpoints built at
@@ -945,7 +952,7 @@ impl GlobalKey {
             resolution,
             spindle_rpm,
             rapid_feed_mm_min,
-            model_mesh: _,
+            reads,
             kinematics: _,
         } = request;
         Self {
@@ -963,6 +970,7 @@ impl GlobalKey {
             spindle_rpm: *spindle_rpm,
             display_stride,
             group_count: groups.len(),
+            reads: reads.kind(),
         }
     }
 
@@ -977,6 +985,7 @@ impl GlobalKey {
             spindle_rpm,
             display_stride,
             group_count,
+            reads,
         } = self;
         if *stock_bbox_bits != other.stock_bbox_bits {
             Some("stock_bbox")
@@ -992,6 +1001,8 @@ impl GlobalKey {
             Some("display_stride")
         } else if *group_count != other.group_count {
             Some("group_count")
+        } else if *reads != other.reads {
+            Some("reads")
         } else {
             None
         }
@@ -1383,8 +1394,10 @@ impl SimPrefixCache {
             );
             return None;
         }
-        let (mesh_match, request_mesh) =
-            match_mesh(snapshot.model_mesh.as_ref(), request.model_mesh.as_ref());
+        let (mesh_match, request_mesh) = match_mesh(
+            snapshot.model_mesh.as_ref(),
+            request.reads.deviation_model(),
+        );
         self.request_mesh = request_mesh;
         if let Err(miss) = mesh_match {
             tracing::debug!(
@@ -1396,7 +1409,7 @@ impl SimPrefixCache {
                     .model_mesh
                     .as_ref()
                     .is_some_and(|key| key.source.upgrade().is_some()),
-                request_has_mesh = request.model_mesh.is_some(),
+                request_has_mesh = request.reads.deviation_model().is_some(),
                 "sim prefix cache miss"
             );
             return None;
@@ -1590,7 +1603,7 @@ impl SimPrefixCache {
         // P1: reuse the key of the lookup when it is of the same `Arc`;
         // else digest the mesh here.
         let known = self.request_mesh.take();
-        let model_mesh = request.model_mesh.as_ref().map(|mesh| match known {
+        let model_mesh = request.reads.deviation_model().map(|mesh| match known {
             Some(key) if key.is_of(mesh) => key,
             Some(_) | None => MeshKey::new(mesh),
         });
@@ -1846,7 +1859,7 @@ mod tests {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5000.0,
-            model_mesh: None,
+            reads: crate::compute::simulate::SimReads::Batch,
             kinematics: None,
         };
 
@@ -1923,6 +1936,15 @@ mod tests {
         assert_eq!(
             stored.first_difference(&GlobalKey::of(&request(Vec::new()), 1)),
             Some("group_count")
+        );
+        // Mesh on request: the reads kind is part of the key.
+        let mut viewer = request(vec![group(Vec::new())]);
+        viewer.reads = crate::compute::simulate::SimReads::Viewer {
+            deviation_model: None,
+        };
+        assert_eq!(
+            stored.first_difference(&GlobalKey::of(&viewer, 1)),
+            Some("reads")
         );
     }
 

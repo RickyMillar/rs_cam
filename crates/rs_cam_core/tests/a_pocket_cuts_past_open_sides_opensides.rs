@@ -250,7 +250,15 @@ fn pocket_then_rest_chamfer_leaves_no_fin_opensides() {
         )
         .expect("the simulation completes");
     // The display mesh of the simulation is stock-relative.
-    let mesh = &s.simulation_result().expect("the simulation").mesh;
+    // The session door is `SimReads::Batch` (mesh on request): the mesh is
+    // the on-demand mesh of the last checkpoint of the one Z group.
+    let mesh = s
+        .simulation_result()
+        .expect("the simulation")
+        .checkpoints
+        .last()
+        .expect("the run has a checkpoint")
+        .build_mesh();
     let mut worst: Option<(f64, f64, f64, f64)> = None;
     let mut outside = 0;
     for &[vx, vy, vz] in mesh.vertices.as_chunks::<3>().0 {

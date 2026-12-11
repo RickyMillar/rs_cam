@@ -33,7 +33,7 @@ use rs_cam_core::budget::estimate::{Admission, SimulationNeed, admit};
 use rs_cam_core::budget::{MemoryBudget, MemoryRoom};
 use rs_cam_core::compute::sim_prefix::{SimMemo, SimPrefixCache};
 use rs_cam_core::compute::simulate::{
-    SimGroupEntry, SimToolpathEntry, SimulationRequest, SimulationResult, run_simulation,
+    SimGroupEntry, SimReads, SimToolpathEntry, SimulationRequest, SimulationResult, run_simulation,
     run_simulation_memoized,
 };
 use rs_cam_core::compute::tool_config::ToolMaterial;
@@ -124,7 +124,11 @@ fn request(chain: &[Arc<AnnotatedToolpath>], count: usize) -> SimulationRequest 
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        // A viewer run: the S5 stride keys and the fingerprint read the
+        // composite mesh.
+        reads: SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     }
 }
@@ -190,9 +194,13 @@ fn fingerprint(result: &SimulationResult) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     result.total_moves.hash(&mut h);
     result.column_grid_cell_mm.to_bits().hash(&mut h);
-    hash_mesh(&mut h, &result.mesh);
+    let display = result.display.as_ref();
+    display.is_some().hash(&mut h);
+    if let Some(display) = display {
+        hash_mesh(&mut h, &display.mesh);
+    }
 
-    match &result.deviations {
+    match display.and_then(|d| d.deviations.as_ref()) {
         Some(d) => {
             d.len().hash(&mut h);
             for v in d {
@@ -804,7 +812,9 @@ fn a_multi_group_prefix_resumes_inside_the_last_group() {
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        reads: SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     };
 
@@ -846,7 +856,9 @@ fn a_tail_phantom_on_an_earlier_group_refuses_the_hit() {
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        reads: SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     };
 
@@ -893,7 +905,9 @@ fn layout_request(chain: &[Arc<AnnotatedToolpath>], layout: &[&[usize]]) -> Simu
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        reads: SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     }
 }
@@ -1121,7 +1135,7 @@ fn a_session_ladder_hits_the_memo_on_its_second_round() {
 // ── P1: the model mesh is keyed by content ──────────────────────────────
 
 /// A wavy plate over the S5 stock, in the stock-relative frame of the
-/// request (`SimulationRequest::model_mesh`). The stock top is at `z = 6`
+/// request (`SimReads::Viewer::deviation_model`). The stock top is at `z = 6`
 /// in that frame and the passes cut 1 mm to 4.2 mm deep, so the plate at
 /// about `z = 4.5` is near each column and the deviation passes write rows.
 fn plate_mesh() -> rs_cam_core::mesh::TriangleMesh {
@@ -1202,7 +1216,9 @@ fn mesh_rounds(
     let mut cache = SimPrefixCache::new();
     {
         let mut round1 = request(&chain, 3);
-        round1.model_mesh = Some(Arc::new(first.clone()));
+        round1.reads = SimReads::Viewer {
+            deviation_model: Some(Arc::new(first.clone())),
+        };
         let _ = run_memo(&round1, &mut cache, true);
         // `round1` and the only strong `Arc` of its mesh drop here, as the
         // request of `ProjectSession::run_simulation_memoized` does.
@@ -1210,7 +1226,9 @@ fn mesh_rounds(
     assert!(cache.is_populated(), "round 1 must leave a snapshot");
 
     let mut round2 = request(&chain, 5);
-    round2.model_mesh = Some(Arc::new(second.clone()));
+    round2.reads = SimReads::Viewer {
+        deviation_model: Some(Arc::new(second.clone())),
+    };
     let resumed = run_memo(&round2, &mut cache, true);
     let fresh = run(&round2);
     let world = world_mesh(second);
@@ -1244,7 +1262,11 @@ fn an_equal_mesh_in_a_new_arc_hits_p1() {
     );
     // Non-vacuity: the simulation reads the mesh, so the equality above
     // covers both deviation passes.
-    let deviations = result.deviations.as_ref().expect("vertex deviations");
+    let deviations = result
+        .display
+        .as_ref()
+        .and_then(|d| d.deviations.as_ref())
+        .expect("vertex deviations");
     assert!(
         deviations.iter().any(|d| *d != 0.0),
         "the vertex deviation pass must read the mesh"
@@ -1292,8 +1314,10 @@ fn a_mesh_with_swapped_indices_misses_p1() {
 }
 
 /// P1 (d): a session with a mesh model hits on its second round through
-/// `ProjectSession::run_simulation_memoized`. The door builds a new
-/// translated mesh `Arc` for each request, so only a content key can hit.
+/// `ProjectSession::run_simulation_memoized`. Before mesh on request the
+/// door built a new translated mesh `Arc` for each request, so only a
+/// content key could hit. The door is `SimReads::Batch` now: it reads no
+/// model, and it still hits.
 #[test]
 fn a_session_with_a_mesh_model_hits_on_its_second_round_p1() {
     use rs_cam_core::compute::catalog::OperationConfig;
@@ -1368,8 +1392,8 @@ fn a_session_with_a_mesh_model_hits_on_its_second_round_p1() {
         )
         .expect("round two simulates");
     assert!(
-        result.deviations.is_some(),
-        "the session simulation must read the mesh model"
+        result.display.is_none(),
+        "the session door is a batch surface: no display mesh, no deviations"
     );
 
     let stats = cache.stats();

@@ -101,7 +101,9 @@ fn controller_built_stock_bbox_drives_axial_engagement_within_commanded_doc_f024
             resolution: 1.0,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,

@@ -176,9 +176,21 @@ fn request(groups: Vec<SimGroupEntry>, stock_bbox: BoundingBox3) -> SimulationRe
         resolution: CELL,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        model_mesh: None,
+        // A viewer run: the checks read the composite mesh.
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     }
+}
+
+/// The display mesh of a viewer run.
+fn display_mesh(result: &SimulationResult) -> &rs_cam_core::stock::stock_mesh::StockMesh {
+    &result
+        .display
+        .as_ref()
+        .expect("a viewer run builds the display mesh")
+        .mesh
 }
 
 fn run(req: &SimulationRequest) -> SimulationResult {
@@ -546,8 +558,7 @@ fn the_composite_mesh_does_not_stack_a_solid_per_setup() {
     // Before S0, setup 2's fresh block put a vertex at the global top
     // (z = 20) over the pocket of setup 1. Now the only surface over the
     // pocket centre is its floor.
-    let over_pocket_top = result
-        .mesh
+    let over_pocket_top = display_mesh(&result)
         .vertices
         .as_chunks::<3>()
         .0
@@ -566,7 +577,7 @@ fn the_composite_mesh_does_not_stack_a_solid_per_setup() {
     // solid, not two.
     let last = result.checkpoints.last().unwrap();
     assert_eq!(
-        result.mesh.vertices.len(),
+        display_mesh(&result).vertices.len(),
         last.build_mesh().vertices.len(),
         "the composite is the last Z-axis group's mesh"
     );
@@ -706,7 +717,10 @@ fn a_memo_resume_after_a_lateral_setup_carries_as_a_full_replay_does() {
         rays(&full.prior_stocks[&ToolpathId::from_raw(3)]),
         "the resumed carry must be bit-identical to a full replay"
     );
-    assert_eq!(resumed.mesh.vertices, full.mesh.vertices);
+    assert_eq!(
+        display_mesh(&resumed).vertices,
+        display_mesh(&full).vertices
+    );
 }
 
 // ── 8. The scrub ────────────────────────────────────────────────────────

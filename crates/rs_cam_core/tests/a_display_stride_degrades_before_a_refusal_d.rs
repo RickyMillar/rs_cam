@@ -60,6 +60,8 @@ fn load(e: u64, g: u64) -> SimulationLoad {
         moves: 1_000,
         trace_samples: 2_000,
         prefix_snapshot: false,
+        // The stride is a display decision: only a viewer need has one.
+        display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
     }
 }
 
@@ -241,7 +243,10 @@ fn request() -> SimulationRequest {
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        // A viewer run: the stride acts on the display mesh.
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: None,
+        },
         kinematics: None,
     }
 }
@@ -369,10 +374,18 @@ fn a_degraded_run_cuts_as_the_full_run_and_states_its_stride() {
         DisplayMeshDegrade::for_stride(stride)
     );
     assert!(strided.display_degrade.is_some());
+    let vertices = |r: &SimulationResult| {
+        r.display
+            .as_ref()
+            .expect("a viewer run builds the display mesh")
+            .mesh
+            .vertices
+            .len()
+    };
     assert!(
-        strided.mesh.vertices.len() < full.mesh.vertices.len(),
+        vertices(&strided) < vertices(&full),
         "strided {} vs full {}",
-        strided.mesh.vertices.len(),
-        full.mesh.vertices.len()
+        vertices(&strided),
+        vertices(&full)
     );
 }

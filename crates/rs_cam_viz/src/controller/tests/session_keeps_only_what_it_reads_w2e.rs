@@ -82,9 +82,11 @@ fn land_run(controller: &mut AppController<ScriptedBackend>, artifacts: &LaneArt
         .drained
         .push(ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
             core: rs_cam_core::compute::simulate::SimulationResult {
-                mesh: Arc::clone(&artifacts.mesh),
+                display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                    mesh: Arc::clone(&artifacts.mesh),
+                    deviations: Some(vec![0.1; 3]),
+                }),
                 total_moves: 10,
-                deviations: Some(vec![0.1; 3]),
                 boundaries: vec![crate::compute::worker::SimBoundary {
                     id: artifacts.toolpath,
                     name: "Op 1".to_owned(),
@@ -189,16 +191,12 @@ fn the_session_copy_holds_no_mesh_checkpoints_or_deviations_after_adopt_w2e() {
         .simulation_result()
         .expect("the session adopted the run");
     assert!(
-        session.mesh.vertices.is_empty() && session.mesh.indices.is_empty(),
-        "no session reader reads the display mesh; the view keeps its own"
+        session.display.is_none(),
+        "no session reader reads the display mesh or the deviations; the view keeps its own"
     );
     assert!(
         session.checkpoints.is_empty(),
         "no session reader reads a checkpoint; the view keeps its own"
-    );
-    assert!(
-        session.deviations.is_none(),
-        "the view keeps the per-vertex deviations"
     );
     // The memory claim: only the test and the view hold the mesh and the
     // checkpoint. A third holder would pin them across a release.

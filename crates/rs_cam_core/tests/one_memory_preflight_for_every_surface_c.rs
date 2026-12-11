@@ -1,8 +1,11 @@
 //! Sim perf item C (`planning/sim_perf_2026-12-09/CEILING_W3_W6_DESIGN.md`
 //! section 5): one core door for the memory preflight.
 //!
-//! 1. The session door degrades the display stride before it refuses, and
-//!    the stride does not reach the stock or the cut trace (PC4).
+//! 1. The session door is a batch surface (mesh on request): its need books
+//!    no display terms, so it has no display stride to degrade. A viewer
+//!    twin of the same need degrades the stride before it refuses. That the
+//!    stride does not reach the stock or the cut trace (PC4) is proved by
+//!    `a_display_stride_degrades_before_a_refusal_d` on a viewer run.
 //! 2. A refusal keeps the old simulation and allocates no grid (PC2).
 //! 3. The plan-start need reads every grid box of the run, not only the
 //!    world box (the lateral setup of the fixture).
@@ -33,7 +36,7 @@ use rs_cam_core::budget::estimate::{
 use rs_cam_core::budget::{MemoryBudget, MemoryRoom};
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::PocketConfig;
-use rs_cam_core::compute::simulate::SimulationResult;
+use rs_cam_core::compute::simulate::{SimReadsKind, SimulationResult};
 use rs_cam_core::compute::stock_config::StockConfig;
 use rs_cam_core::compute::transform::FaceUp;
 use rs_cam_core::dexel_stock::TriDexelStock;
@@ -41,7 +44,6 @@ use rs_cam_core::session::{
     AddSetupArgs, AddToolpathArgs, Command, ProjectSession, SessionError, SimulationOptions,
     SimulationResolution,
 };
-use rs_cam_core::stock::stock_mesh::DisplayMeshDegrade;
 
 /// The cell of the session fixture, in mm.
 const CELL_MM: f64 = 0.5;
@@ -124,16 +126,33 @@ fn the_session_door_degrades_before_it_refuses() {
     let mut session = pocket_session();
     let opts = options();
     let need = session.simulation_need(&opts).expect("the need builds");
+    // The session door is a batch surface: the need books no display terms.
+    assert_eq!(need.load.display, SimReadsKind::Batch);
+    assert_eq!(need.display_stride_cap(), 1, "a batch need has no stride");
+    assert_eq!(
+        need.bytes_at_stride(2),
+        need.bytes(),
+        "a batch need does not change with the display stride"
+    );
+
+    // The viewer twin of the same need: the display terms come back, and the
+    // one decision degrades the stride before it refuses.
+    let mut viewer = need;
+    viewer.load.display = SimReadsKind::Viewer;
     assert!(
-        need.bytes_at_stride(2) < need.bytes(),
+        viewer.bytes_at_stride(2) < viewer.bytes(),
         "the fixture must save bytes at stride 2"
     );
+    assert!(need.bytes() < viewer.bytes(), "the batch need is lower");
+    let tight = room_with_limit(viewer.bytes_at_stride(2));
+    assert_eq!(admit(&tight, &viewer).map(Admission::display_stride), Ok(2));
 
     let full = {
         let result = session
             .run_simulation(&opts, &AtomicBool::new(false), &MemoryRoom::UNLIMITED)
             .expect("the unlimited run simulates");
         assert_eq!(result.display_degrade, None, "no limit: stride 1");
+        assert!(result.display.is_none(), "the session door builds no mesh");
         cut_record(result)
     };
     // Non-vacuity: the fixture cuts.
@@ -146,22 +165,19 @@ fn the_session_door_degrades_before_it_refuses() {
         assert!(trace.summary.total_removed_volume_est_mm3 > 10.0);
     }
 
-    // A limit in [bytes_at_stride(2), bytes()) beside a zero baseline.
-    let room = room_with_limit(need.bytes_at_stride(2));
-    let degraded = {
+    // The room that makes the viewer degrade is more than the batch need: the
+    // session door runs at stride 1 there, and gives the same stocks.
+    assert!(need.bytes() <= viewer.bytes_at_stride(2));
+    let same = {
         let result = session
-            .run_simulation(&opts, &AtomicBool::new(false), &room)
-            .expect("stride 2 fits");
-        assert_eq!(
-            result.display_degrade,
-            DisplayMeshDegrade::for_stride(2),
-            "the session door degrades the display stride"
-        );
+            .run_simulation(&opts, &AtomicBool::new(false), &tight)
+            .expect("the batch need fits");
+        assert_eq!(result.display_degrade, None, "a batch run does not degrade");
         cut_record(result)
     };
-    assert!(full.0 == degraded.0, "the cut trace reads the stride");
-    assert_eq!(full.1, degraded.1, "a prior stock reads the stride");
-    assert_eq!(full.2, degraded.2, "a checkpoint stock reads the stride");
+    assert!(full.0 == same.0, "the cut trace reads the room");
+    assert_eq!(full.1, same.1, "a prior stock reads the room");
+    assert_eq!(full.2, same.2, "a checkpoint stock reads the room");
 }
 
 #[test]
@@ -256,7 +272,7 @@ fn lateral_session() -> ProjectSession {
 #[test]
 fn the_plan_need_reads_every_grid_box() {
     let session = lateral_session();
-    let need = session.plan_simulation_need(1);
+    let need = session.plan_simulation_need(1, SimReadsKind::Batch);
     // E, G and the moves of the old viz loop: two enabled operations in
     // two setups, and the moves of the one result that exists.
     let moves = session
@@ -276,7 +292,7 @@ fn the_plan_need_reads_every_grid_box() {
     assert_eq!(need.footprint_w.to_bits(), 100.0_f64.to_bits());
     assert_eq!(need.footprint_d.to_bits(), 60.0_f64.to_bits());
     // The plan need over setup 0 alone is the world box.
-    let top_only = session.plan_simulation_need(0);
+    let top_only = session.plan_simulation_need(0, SimReadsKind::Batch);
     assert_eq!(top_only.footprint_d.to_bits(), 40.0_f64.to_bits());
 }
 

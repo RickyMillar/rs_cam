@@ -385,7 +385,9 @@ impl<B: ComputeBackend> AppController<B> {
         // of this request, so a prefix and a full run agree.
         let request_resolution = self.state.session().simulation_resolution_mm();
 
-        let model_mesh = self
+        // The GUI is the one viewer surface (mesh on request): its run
+        // builds the display mesh and, with a mesh model, the deviations.
+        let deviation_model = self
             .state
             .session()
             .models()
@@ -416,7 +418,7 @@ impl<B: ComputeBackend> AppController<B> {
                 .session()
                 .post_config()
                 .rapid_feed_mm_min(machine),
-            model_mesh,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer { deviation_model },
             kinematics,
         }
     }
@@ -891,9 +893,11 @@ mod release_for_new_run_m1 {
         let mut prior_stocks = HashMap::new();
         let _ = prior_stocks.insert(REST_OP, Arc::clone(&prior));
         let core = rs_cam_core::compute::simulate::SimulationResult {
-            mesh: std::sync::Arc::new(mesh()),
+            display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                mesh: std::sync::Arc::new(mesh()),
+                deviations: None,
+            }),
             total_moves: 10,
-            deviations: None,
             boundaries: Vec::new(),
             checkpoints: Vec::new(),
             rapid_collisions: Vec::new(),

@@ -193,7 +193,9 @@ fn request() -> (SimulationRequest, TriangleMesh) {
         resolution: 1.0,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        model_mesh: Some(Arc::new(relative_model)),
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: Some(Arc::new(relative_model)),
+        },
         kinematics: None,
     };
     (request, world_model)

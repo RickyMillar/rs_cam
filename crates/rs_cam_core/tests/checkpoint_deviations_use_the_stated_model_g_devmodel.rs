@@ -123,7 +123,7 @@ const MODEL_NEAR_TOP: f64 = H - 0.5;
 struct Parts {
     top: Arc<AnnotatedToolpath>,
     bottom: [Arc<AnnotatedToolpath>; 2],
-    /// The stock-relative model of `SimulationRequest::model_mesh`.
+    /// The stock-relative model of `SimReads::Viewer::deviation_model`.
     relative_model: Arc<TriangleMesh>,
     /// The same model in the world frame, as a project holds it.
     world_model: TriangleMesh,
@@ -148,7 +148,7 @@ fn parts(model_z: f64) -> Parts {
         ],
         vec![[0, 1, 2], [0, 2, 3]],
     );
-    // `SimulationRequest::model_mesh` is stock-relative, while checkpoint
+    // `SimReads::Viewer::deviation_model` is stock-relative, while checkpoint
     // collection accepts this world-frame mesh.
     let relative_model = TriangleMesh::from_raw(
         world_model
@@ -203,7 +203,9 @@ fn build(parts: &Parts, bottom_entries: usize) -> SimulationRequest {
         resolution: 1.0,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        model_mesh: Some(Arc::clone(&parts.relative_model)),
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: Some(Arc::clone(&parts.relative_model)),
+        },
         kinematics: None,
     }
 }

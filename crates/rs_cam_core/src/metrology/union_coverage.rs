@@ -64,7 +64,7 @@
 //! the SAME frame. For a session simulation the final checkpoint stock is
 //! in the zero-rooted stock-relative global frame, so the caller
 //! translates the world model by `−stock_origin` — the same contract as
-//! `SimulationRequest::model_mesh`.
+//! `SimReads::Viewer::deviation_model`.
 
 use crate::dexel_stock::TriDexelStock;
 use crate::mesh::{SpatialIndex, TriangleMesh};

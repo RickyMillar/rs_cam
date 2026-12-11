@@ -129,7 +129,9 @@ fn two_setup_request(second: FaceUp) -> SimulationRequest {
             resolution: 0.5,
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
-            model_mesh: None,
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+                deviation_model: None,
+            },
             kinematics: None,
         },
         memoize_prefix: false,
@@ -161,7 +163,13 @@ fn view_results(result: SimulationResult) -> SimulationResults {
         ..
     } = result;
     SimulationResults {
-        mesh: Arc::clone(&core.mesh),
+        mesh: Arc::clone(
+            &core
+                .display
+                .as_ref()
+                .expect("a GUI run builds the display")
+                .mesh,
+        ),
         total_moves: core.total_moves,
         boundaries: core.boundaries.clone(),
         setup_boundaries: Vec::new(),

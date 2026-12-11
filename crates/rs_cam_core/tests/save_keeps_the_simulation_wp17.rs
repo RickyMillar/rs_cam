@@ -78,7 +78,6 @@ use rs_cam_core::session::{
     AddToolpathArgs, AdoptSimulationArgs, Command, GenerateToolpathArgs, Job, ProjectSession,
     SaveProjectArgs, SetPostConfigArgs,
 };
-use rs_cam_core::stock::stock_mesh::StockMesh;
 
 mod common;
 use common::session::{
@@ -157,14 +156,8 @@ fn simulation_with_prior_stock(for_toolpath: ToolpathId) -> SimulationResult {
         Arc::new(TriDexelStock::from_bounds(&bbox, CELL_MM)),
     );
     SimulationResult {
-        mesh: std::sync::Arc::new(StockMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            colors: Vec::new(),
-            material_slots: Vec::new(),
-        }),
+        display: None,
         total_moves: 0,
-        deviations: None,
         boundaries: Vec::new(),
         checkpoints: Vec::new(),
         rapid_collisions: Vec::new(),

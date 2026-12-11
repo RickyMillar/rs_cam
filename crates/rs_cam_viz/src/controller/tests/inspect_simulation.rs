@@ -101,14 +101,16 @@ fn simulation_results_land_on_pending_inspect_toolpath_start() {
         .drained
         .push(ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
             core: rs_cam_core::compute::simulate::SimulationResult {
-                mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
-                    vertices: Vec::new(),
-                    indices: Vec::new(),
-                    colors: Vec::new(),
-                    material_slots: Vec::new(),
+                display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                    mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
+                        vertices: Vec::new(),
+                        indices: Vec::new(),
+                        colors: Vec::new(),
+                        material_slots: Vec::new(),
+                    }),
+                    deviations: None,
                 }),
                 total_moves: 8,
-                deviations: None,
                 boundaries: vec![crate::compute::worker::SimBoundary {
                     id: ToolpathId::from_raw(0),
                     name: "Adaptive 3D".to_owned(),

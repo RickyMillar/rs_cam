@@ -79,7 +79,14 @@ fn the_simulation_estimate_is_the_held_result_formula() {
     // Every simulation keeps its cut trace, so the trace is always counted.
     let with_trace = cells * per_cell + moves * move_bytes() + samples * trace_sample_bytes();
     assert_eq!(
-        estimate_simulation_bytes(cells, e, g, moves, samples),
+        estimate_simulation_bytes(
+            cells,
+            e,
+            g,
+            moves,
+            samples,
+            rs_cam_core::compute::simulate::SimReadsKind::Viewer
+        ),
         with_trace
     );
 
@@ -89,6 +96,7 @@ fn the_simulation_estimate_is_the_held_result_formula() {
         moves,
         trace_samples: samples,
         prefix_snapshot: false,
+        display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
     };
     assert_eq!(load.bytes_per_cell(), per_cell);
     assert_eq!(
@@ -130,6 +138,7 @@ fn the_held_result_estimate_sits_at_or_below_the_measured_anchors() {
         moves: 0,
         trace_samples: 0,
         prefix_snapshot: false,
+        display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
     };
     let w1_held = (428 - 65) * GIB / 100;
     let gui = gui_metrics_off.estimate(cells);
@@ -181,6 +190,7 @@ fn the_finest_cell_that_fits_is_on_the_budget_boundary() {
         moves: 800_000,
         trace_samples: 0,
         prefix_snapshot: false,
+        display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
     };
     let (w, d) = (380.0, 510.0);
     let limit = 8_u64 << 30;
@@ -378,6 +388,7 @@ fn the_bytes_per_cell_come_from_the_estimate_functions_a() {
             moves: 0,
             trace_samples: 0,
             prefix_snapshot: false,
+            display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
         };
         for stride in [1_u32, 2, 4] {
             let total = load.estimate_at_stride(SIDE, SIDE, stride).total();

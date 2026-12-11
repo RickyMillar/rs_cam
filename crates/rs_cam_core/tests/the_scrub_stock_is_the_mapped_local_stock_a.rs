@@ -230,7 +230,7 @@ fn request(groups: Vec<SimGroupEntry>, stock_bbox: BoundingBox3) -> SimulationRe
         resolution: CELL,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
-        model_mesh: None,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch,
         kinematics: None,
     }
 }

@@ -208,7 +208,7 @@ fn run(with_kinematics: bool) -> SimulationResult {
         resolution: 1.0,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch,
         kinematics: with_kinematics.then(|| KinematicsContext {
             kinematics: MachineKinematics::generic_wood_router(),
             max_feed_mm_min: 5000.0,

@@ -508,3 +508,17 @@ implementation.
 Lead error found here: the gate of 8d037258a (waterline climb) did not run `ramp_reach_clamp_pr8b`; the ramp finish
 reads the waterline rings and its pin moved 4.914 to 4.977 mm. Proved by a run on 39ed90291 and 8d037258a; re-pinned.
 A run of 754 of the core test targets shows no other red target that the full gate of 927153ddf does not hold.
+
+## The display mesh on request, stage 1 (2026-12-11)
+
+`MESH_ON_REQUEST_DESIGN.md`, `MESH_ON_REQUEST_REPORT.md`. Operator ruling: the CLI shows its own, lower preflight number.
+
+- `SimulationRequest.reads: SimReads` (`Viewer { deviation_model }` | `Batch`), required; `model_mesh` is gone.
+  `SimulationResult.display: Option<SimDisplay>`. Only the GUI lane passes `Viewer`. A batch reader that needs a mesh
+  builds it from a kept stock (`build_mesh`). Sentry `a_batch_run_builds_no_display_mesh_mor`, 7 injections red.
+- The preflight books the display terms only for `Viewer` (`SimReadsKind::builds_display`).
+- Lead gates: core `--lib` 2972 passed, the same 8 red; viz 726; mcp 40; cli; f140; all core test targets compile; clippy clean.
+- Benchmark: `IDENTICAL`, `job.nc` byte-equal; RSS 955,868 KiB (before 1,193,080 / 1,174,800: -19 %); `generate_s` 30.99.
+- Wanaka 0.1 mm (`wanaka_f`): peak 12,358,232 KiB = 11.79 GiB (before 13.12 GiB), wall 7:08 (before 9:15; that run was
+  before the generation work). The caught `cavalier_contours` panic of toolpath 22 is in the run before too.
+- Not proved by a test: the `screenshot_simulation` PNG path (it needs a GPU). Stage 2 (the kept grids) is not started.

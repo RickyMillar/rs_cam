@@ -24,11 +24,15 @@
 //! (`SmallVec` spill), and the `span_path` vector of a cut sample. So it is a
 //! lower bound on a part with many multi-segment rays.
 //!
+//! Mesh on request: the composite and scrub terms are costs of the GUI
+//! viewer only. A load of kind `SimReadsKind::Batch` books them at zero
+//! (`SimReadsKind::builds_display`, the one rule that the run reads too).
+//!
 //! The estimate does not count, and says so here:
 //!
 //! - the per-vertex `deviations` (one `f32` per composite vertex, about
-//!   2 x G x 4 B per column). They exist only when the request carries a
-//!   model mesh (`compute/simulate.rs`, `compute_deviations`). The run
+//!   2 x G x 4 B per column). They exist only for a `SimReads::Viewer`
+//!   request with a model (`compute/simulate.rs`, `compute_deviations`). The run
 //!   stores no column deviations; a reader collects them from one
 //!   checkpoint (`collect_checkpoint_column_deviations`).
 //! - the live grid of a run in progress (the group stock), and the
@@ -38,7 +42,7 @@ use std::mem::size_of;
 
 use super::MemoryBudget;
 use super::grid::{floor_cell, grid_cells};
-use crate::compute::simulate::SimulationRequest;
+use crate::compute::simulate::{SimReadsKind, SimulationRequest};
 use crate::geo::BoundingBox3;
 use crate::stock::dexel::DexelGrid;
 use crate::stock::simulation_cut::SimulationCutSample;
@@ -149,7 +153,9 @@ pub fn trace_sample_bytes() -> u64 {
 }
 
 /// Everything in a simulation that does not depend on the cell size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// No `Default`: each literal states [`Self::display`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SimulationLoad {
     /// E: toolpaths that the simulation carves.
     pub simulated_toolpaths: u64,
@@ -166,6 +172,10 @@ pub struct SimulationLoad {
     /// copy of the trace and one grid; see
     /// [`SimulationEstimate::prefix_snapshot`].
     pub prefix_snapshot: bool,
+    /// Mesh on request: what the surface reads. Only a `Viewer` load books
+    /// [`SimulationEstimate::composite_mesh`] and
+    /// [`SimulationEstimate::scrub`] ([`SimReadsKind::builds_display`]).
+    pub display: SimReadsKind,
 }
 
 /// The estimate of one kept simulation result, term by term, in bytes.
@@ -321,11 +331,21 @@ impl SimulationLoad {
             .saturating_mul(2)
             .saturating_add(dexel_cells.saturating_mul(scrub_top_list_bytes()));
         let trace = self.trace_samples.saturating_mul(trace_sample_bytes());
+        // Mesh on request: a batch run builds no composite and has no
+        // viewer to scrub.
+        let (composite_mesh, scrub) = if self.display.builds_display() {
+            (
+                g.saturating_mul(mesh),
+                mesh.saturating_add(full_mesh).saturating_add(scrub_stocks),
+            )
+        } else {
+            (0, 0)
+        };
         SimulationEstimate {
             prior_stock: e.saturating_mul(dexel),
             group_tail_stock: g.saturating_mul(dexel),
-            composite_mesh: g.saturating_mul(mesh),
-            scrub: mesh.saturating_add(full_mesh).saturating_add(scrub_stocks),
+            composite_mesh,
+            scrub,
             moves: self.moves.saturating_mul(move_bytes()),
             trace,
             prefix_snapshot: if self.prefix_snapshot {
@@ -361,6 +381,7 @@ pub fn estimate_simulation_bytes(
     setup_groups: u64,
     moves: u64,
     trace_samples: u64,
+    display: SimReadsKind,
 ) -> u64 {
     SimulationLoad {
         simulated_toolpaths,
@@ -368,6 +389,7 @@ pub fn estimate_simulation_bytes(
         moves,
         trace_samples,
         prefix_snapshot: false,
+        display,
     }
     .estimate(cells)
     .total()
@@ -514,6 +536,7 @@ impl SimulationNeed {
     /// - moves: every entry's moves.
     /// - trace: [`estimate_trace_samples`] at [`trace_sample_step_mm`].
     ///   Every simulation keeps its trace, so the trace is always counted.
+    /// - display: the kind of `request.reads` (mesh on request).
     /// - footprint: the grid with the most columns among the request's
     ///   `stock_bbox` and each group's `local_stock_bbox`. The model R uses
     ///   ONE cell count for every grid; this takes the largest. The grid has
@@ -523,8 +546,12 @@ impl SimulationNeed {
     pub fn of_request(request: &SimulationRequest) -> Self {
         let step = trace_sample_step_mm(request.resolution);
         let mut load = SimulationLoad {
+            simulated_toolpaths: 0,
             setup_groups: bytes(request.groups.len()),
-            ..SimulationLoad::default()
+            moves: 0,
+            trace_samples: 0,
+            prefix_snapshot: false,
+            display: request.reads.kind(),
         };
         for entry in request
             .groups
@@ -618,9 +645,14 @@ impl SimulationNeed {
     /// The largest display stride that changes the estimate: at
     /// `max(rows, cols)` each display mesh is one block, and a larger stride
     /// gives the same block count (`stock/dexel_mesh_mc.rs`,
-    /// `marching_cubes_on_blocks`).
+    /// `marching_cubes_on_blocks`). Mesh on request: a load that builds no
+    /// display ([`SimReadsKind::builds_display`]) has cap 1, so the
+    /// preflight never degrades a batch run.
     #[must_use]
     pub fn display_stride_cap(&self) -> u32 {
+        if !self.load.display.builds_display() {
+            return 1;
+        }
         let (rows, cols) = self.grid_dims();
         u32::try_from(rows.max(cols).max(1)).unwrap_or(u32::MAX)
     }
@@ -889,8 +921,12 @@ fn system_memory_refusal(system_bytes: u64, need: &SimulationNeed) -> PreflightR
 /// unlimited budget, because the memory refuses first on any real limit.
 /// When no stride up to [`SimulationNeed::display_stride_cap`] meets the
 /// bound, the answer is the cap, and the mesh build refuses at run time.
+/// Mesh on request: a load that builds no display has floor 1.
 #[must_use]
 pub fn index_stride_floor(need: &SimulationNeed) -> u32 {
+    if !need.load.display.builds_display() {
+        return 1;
+    }
     let (rows, cols) = need.grid_dims();
     let groups = u128::from(need.load.setup_groups.max(1));
     let per_corner = u128::from(bytes(VERTICES_PER_CORNER)).saturating_mul(groups);
@@ -1050,6 +1086,7 @@ mod wave3_tests {
             moves: 10,
             trace_samples: 0,
             prefix_snapshot: false,
+            display: crate::compute::simulate::SimReadsKind::Viewer,
         };
         SimulationNeed::over_largest([&bbox], 0.5, load)
     }
@@ -1064,6 +1101,7 @@ mod wave3_tests {
             moves: 10,
             trace_samples: 1000,
             prefix_snapshot: false,
+            display: crate::compute::simulate::SimReadsKind::Viewer,
         };
         let stored = load.with_prefix_snapshot(true);
         let trace = 1000 * super::trace_sample_bytes();

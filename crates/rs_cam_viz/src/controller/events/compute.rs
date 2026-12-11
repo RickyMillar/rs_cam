@@ -829,7 +829,17 @@ impl<B: ComputeBackend> AppController<B> {
                 // the cut trace is attached below, after the
                 // modulation post-pass rewrites it.
                 let mut adopted = core_simulation_from_lane(&simulation);
-                if simulation.core.mesh.indices.is_empty() {
+                // The GUI run is a viewer run (`SimReads::Viewer`), so it
+                // builds the display. A run with no display gives an empty
+                // mesh and the empty-mesh notice.
+                let (display_mesh, display_deviations) = match simulation.core.display {
+                    Some(display) => (display.mesh, display.deviations),
+                    None => (
+                        Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
+                        None,
+                    ),
+                };
+                if display_mesh.indices.is_empty() {
                     self.push_notification(
                         "Simulation produced an empty mesh — \
                      try increasing resolution or check stock dimensions"
@@ -909,7 +919,7 @@ impl<B: ComputeBackend> AppController<B> {
                 // P22-0c-4: the shank, holder and shoe contacts.
                 self.state.simulation.checks.body_contacts = simulation.core.body_contacts.clone();
 
-                self.state.simulation.playback.display_deviations = simulation.core.deviations;
+                self.state.simulation.playback.display_deviations = display_deviations;
                 self.state.simulation.playback.display_mesh = None;
                 self.state.simulation.playback.display_mesh_is_final = false;
                 self.state.simulation.playback.display_mesh_move = None;
@@ -925,7 +935,7 @@ impl<B: ComputeBackend> AppController<B> {
                 };
 
                 self.state.simulation.results = Some(SimulationResults {
-                    mesh: simulation.core.mesh,
+                    mesh: display_mesh,
                     total_moves: simulation.core.total_moves,
                     boundaries,
                     setup_boundaries,
@@ -1219,7 +1229,11 @@ impl<B: ComputeBackend> AppController<B> {
         // Sim perf item C: THE plan-start need is core's
         // (`plan_simulation_need`, the boxes of every grid), and the
         // decision is the one preflight, `admit`.
-        let need = session.plan_simulation_need(last_setup);
+        // The GUI is a viewer surface: its plan need books the display.
+        let need = session.plan_simulation_need(
+            last_setup,
+            rs_cam_core::compute::simulate::SimReadsKind::Viewer,
+        );
         rs_cam_core::budget::estimate::admit(&self.compute.memory_room(), &need)
             .err()
             .map(|refusal| {
@@ -2891,9 +2905,9 @@ fn core_simulation_from_lane(
 ) -> rs_cam_core::compute::simulate::SimulationResult {
     let core = &simulation.core;
     rs_cam_core::compute::simulate::SimulationResult {
-        mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
+        // The session copy holds no display: the view state holds it.
+        display: None,
         total_moves: core.total_moves,
-        deviations: None,
         boundaries: core.boundaries.clone(),
         checkpoints: Vec::new(),
         rapid_collisions: core.rapid_collisions.clone(),
@@ -2903,7 +2917,7 @@ fn core_simulation_from_lane(
         prior_stocks: core.prior_stocks.clone(),
         prior_stock_sources: core.prior_stock_sources.clone(),
         // The display stride of the run (sim perf item D). The session copy
-        // holds an empty mesh, but the record states how the run built its
+        // holds no display, but the record states how the run built its
         // display meshes, so a session reader and the MCP reply read it.
         display_degrade: core.display_degrade,
         group_starts: core.group_starts.clone(),

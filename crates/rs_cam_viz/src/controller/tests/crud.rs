@@ -282,14 +282,16 @@ fn queued_simulation_naming(ids: &[ToolpathId]) -> ComputeMessage {
         .collect();
     ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
         core: rs_cam_core::compute::simulate::SimulationResult {
-            mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
-                vertices: vec![0.0; 9],
-                indices: vec![0, 1, 2],
-                colors: vec![0.5; 9],
-                material_slots: Vec::new(),
+            display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
+                    vertices: vec![0.0; 9],
+                    indices: vec![0, 1, 2],
+                    colors: vec![0.5; 9],
+                    material_slots: Vec::new(),
+                }),
+                deviations: None,
             }),
             total_moves: 10 * ids.len(),
-            deviations: None,
             boundaries,
             checkpoints: Vec::new(),
             rapid_collisions: Vec::new(),

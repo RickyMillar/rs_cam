@@ -214,10 +214,17 @@ fn drill_session_produces_drill_summary_with_pecks() {
     // PR2 assertion 4: the composite simulation mesh is not empty. Since
     // 2026-10-09 `append_drill_cylinders` adds a wall only for a hole the
     // display grid cannot resolve; a resolved hole is in the dexel mesh.
+    // The session door is `SimReads::Batch` (mesh on request), so the mesh
+    // is the on-demand mesh of the last checkpoint: the door of the scrub.
+    let mesh = sim
+        .checkpoints
+        .last()
+        .expect("the run has a checkpoint")
+        .build_mesh();
     assert!(
-        sim.mesh.vertices.len() > 198,
+        mesh.vertices.len() > 198,
         "composite mesh should carry the drilled stock; got {} verts",
-        sim.mesh.vertices.len() / 3
+        mesh.vertices.len() / 3
     );
 }
 

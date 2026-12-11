@@ -2591,10 +2591,11 @@ struct SimRequestContext<'a> {
 /// cut trace and the arc engagement (operator ruling 2026-10-02, "always
 /// capture").
 ///
-/// - `model_mesh`: `run_simulation` supplies the translated model mesh so
-///   the simulator can compute sim-vs-model deviation;
-///   `simulate_candidate_isolated` passes `None` — a throwaway candidate
-///   path is scored on engagement and feed, not surface deviation.
+/// Mesh on request: THE batch statement. Every session request is
+/// [`SimReads::Batch`](crate::compute::simulate::SimReads::Batch): no
+/// display mesh and no per-vertex deviations. Only the GUI lane builder
+/// (`core_simulation_request` in `rs_cam_viz`) writes `Viewer`.
+///
 /// - `use_predicted_feed_in_gates`: `run_simulation` mirrors
 ///   `SimulationOptions::use_predicted_feed_in_gates`; the isolated path
 ///   force-disables it, since it evaluates candidates *before* any
@@ -2604,7 +2605,6 @@ fn build_sim_request(
     groups: Vec<SimGroupEntry>,
     stock_bbox: BoundingBox3,
     resolution: f64,
-    model_mesh: Option<Arc<TriangleMesh>>,
     use_predicted_feed_in_gates: bool,
 ) -> SimulationRequest {
     let machine = context.machine;
@@ -2616,7 +2616,7 @@ fn build_sim_request(
         resolution,
         spindle_rpm: post.spindle_speed,
         rapid_feed_mm_min: post.rapid_feed_mm_min(machine),
-        model_mesh,
+        reads: crate::compute::simulate::SimReads::Batch,
         kinematics: machine
             .kinematics
             .map(|kin| crate::compute::simulate::KinematicsContext {
@@ -2685,8 +2685,8 @@ fn simulate_candidate_isolated(
         obstacles: Ok(Arc::default()),
     }];
     let resolution = auto_resolution_for_groups(&groups, &stock_bbox);
-    // Deviation (model_mesh) is not needed for engagement capture;
-    // predicted-feed gates force-off (no modulation pass has run yet to
+    // The request is `Batch` (`build_sim_request`): engagement capture
+    // needs no display mesh. Predicted-feed gates force-off (no modulation pass has run yet to
     // populate a predicted-feed map). See `build_sim_request`'s doc comment
     // for the full rationale.
     let request = build_sim_request(
@@ -2697,7 +2697,6 @@ fn simulate_candidate_isolated(
         groups,
         stock_bbox,
         resolution,
-        None,
         false,
     );
     // Sim perf item C: this run is not a session command and reads no

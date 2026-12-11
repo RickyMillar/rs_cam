@@ -60,7 +60,7 @@ fn repo_root() -> PathBuf {
 }
 
 /// Translate a mesh — the same `-stock_origin` map `run_simulation`
-/// applies to `SimulationRequest::model_mesh`, restated here because the
+/// applies to `SimReads::Viewer::deviation_model`, restated here because the
 /// session helper is private.
 fn translated(mesh: &TriangleMesh, dx: f64, dy: f64, dz: f64) -> TriangleMesh {
     let vertices: Vec<P3> = mesh

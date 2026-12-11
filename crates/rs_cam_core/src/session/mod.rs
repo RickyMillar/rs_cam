@@ -3549,20 +3549,13 @@ mod tests {
     #[test]
     fn set_stock_invalidates_simulation() {
         use crate::compute::simulate::SimulationResult;
-        use crate::stock::stock_mesh::StockMesh;
 
         let mut session = session_with_toolpath();
 
         // Manually set a fake simulation result
         session.simulation = Some(SimulationResult {
-            mesh: std::sync::Arc::new(StockMesh {
-                vertices: Vec::new(),
-                indices: Vec::new(),
-                colors: Vec::new(),
-                material_slots: Vec::new(),
-            }),
+            display: None,
             total_moves: 0,
-            deviations: None,
             boundaries: Vec::new(),
             checkpoints: Vec::new(),
             rapid_collisions: Vec::new(),

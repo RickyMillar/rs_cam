@@ -106,11 +106,18 @@ fn wanaka_step5_final_mesh_is_well_formed() {
         .run_simulation(&opts, &cancel, &rs_cam_core::budget::MemoryRoom::UNLIMITED)
         .expect("sim");
 
-    assert_mesh_well_formed("final mesh", &result.mesh);
+    // The session door is `SimReads::Batch`: it builds no display mesh.
+    // The final mesh is the on-demand mesh of the last checkpoint.
+    let final_mesh = result
+        .checkpoints
+        .last()
+        .expect("the run has a checkpoint")
+        .build_mesh();
+    assert_mesh_well_formed("final mesh", &final_mesh);
     eprintln!(
         "WANAKA Step 5 final mesh: {} verts, {} tris",
-        result.mesh.vertices.len() / 3,
-        result.mesh.indices.len() / 3
+        final_mesh.vertices.len() / 3,
+        final_mesh.indices.len() / 3
     );
 
     // Each per-toolpath checkpoint mesh must also be well-formed.

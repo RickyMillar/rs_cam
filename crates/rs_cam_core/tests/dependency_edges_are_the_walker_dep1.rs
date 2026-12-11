@@ -63,7 +63,6 @@ use rs_cam_core::session::{
     ProjectSessionBuilder, SetBoundaryConfigArgs, SetToolpathEnabledArgs, SetToolpathParamArgs,
     ToolpathConfig,
 };
-use rs_cam_core::stock::stock_mesh::StockMesh;
 use rs_cam_core::trace::debug_trace::ToolpathDebugOptions;
 use rs_cam_core::trace::toolpath_spans::AnnotatedToolpath;
 
@@ -202,14 +201,8 @@ fn adopt_simulation(session: &mut ProjectSession) {
     let _ = session
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(SimulationResult {
-                mesh: std::sync::Arc::new(StockMesh {
-                    vertices: Vec::new(),
-                    indices: Vec::new(),
-                    colors: Vec::new(),
-                    material_slots: Vec::new(),
-                }),
+                display: None,
                 total_moves: 0,
-                deviations: None,
                 boundaries: Vec::new(),
                 checkpoints: Vec::new(),
                 rapid_collisions: Vec::new(),

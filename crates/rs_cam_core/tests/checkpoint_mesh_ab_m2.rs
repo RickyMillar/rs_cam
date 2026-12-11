@@ -126,7 +126,7 @@ fn the_on_demand_checkpoint_mesh_equals_the_eager_mesh_m2() {
         resolution: 0.5,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: None,
+        reads: rs_cam_core::compute::simulate::SimReads::Batch,
         kinematics: None,
     };
     let result = run_simulation(

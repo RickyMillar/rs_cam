@@ -4,14 +4,21 @@
 //! Every surface reads the need here, so the GUI, MCP and the CLI build one
 //! `SimulationNeed` for one project state. The decision itself is
 //! [`crate::budget::estimate::admit`].
+//!
+//! Mesh on request: what the surface reads is part of the request. The GUI
+//! and MCP read the display (`SimReadsKind::Viewer`); the CLI and the
+//! session door do not (`SimReadsKind::Batch`). So one job gives a lower
+//! number on the CLI, and the same request gives the same number on every
+//! surface.
 
 use crate::budget::estimate::{SimulationLoad, SimulationNeed};
+use crate::compute::simulate::SimReadsKind;
 use crate::session::{ProjectSession, SessionError, SimulationOptions};
 
 impl ProjectSession {
     /// The need of the run that [`Self::run_simulation`] makes with `opts`:
-    /// [`SimulationNeed::of_request`] of the session request. The request
-    /// is built with no model mesh; the need does not read it.
+    /// [`SimulationNeed::of_request`] of the session request, which is
+    /// `SimReads::Batch` (`build_sim_request`).
     ///
     /// # Errors
     /// A tool outside its domain (the request builder).
@@ -24,7 +31,6 @@ impl ProjectSession {
             groups,
             self.stock_bbox(),
             self.resolution_mm(opts.resolution),
-            None,
             opts.use_predicted_feed_in_gates,
         );
         Ok(SimulationNeed::of_request(&request))
@@ -45,9 +51,19 @@ impl ProjectSession {
     /// operation (`SetupEvalContext::sim_local_stock_bbox`). Before item C
     /// the GUI read the world box only, so a lateral or flipped setup whose
     /// grid has more cells was not counted.
+    ///
+    /// `reads` is the kind of the closing simulation of the surface: the
+    /// GUI passes `Viewer`, the CLI passes `Batch` (mesh on request).
     #[must_use]
-    pub fn plan_simulation_need(&self, last_setup: usize) -> SimulationNeed {
-        let mut load = SimulationLoad::default();
+    pub fn plan_simulation_need(&self, last_setup: usize, reads: SimReadsKind) -> SimulationNeed {
+        let mut load = SimulationLoad {
+            simulated_toolpaths: 0,
+            setup_groups: 0,
+            moves: 0,
+            trace_samples: 0,
+            prefix_snapshot: false,
+            display: reads,
+        };
         let mut boxes = vec![self.stock_bbox()];
         for setup in self.setups.iter().take(last_setup.saturating_add(1)) {
             let mut enabled_here = false;

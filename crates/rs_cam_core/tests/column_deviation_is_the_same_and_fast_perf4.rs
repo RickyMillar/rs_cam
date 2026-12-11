@@ -190,7 +190,9 @@ fn request() -> SimulationRequest {
         resolution: 0.2,
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
-        model_mesh: Some(Arc::new(model())),
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_model: Some(Arc::new(model())),
+        },
         kinematics: None,
     }
 }
@@ -228,7 +230,11 @@ fn column_digest(cols: &[ColumnDeviation]) -> (usize, u64) {
 }
 
 fn vertex_digest(result: &SimulationResult) -> (usize, u64) {
-    let devs = result.deviations.as_ref().expect("vertex deviations");
+    let devs = result
+        .display
+        .as_ref()
+        .and_then(|d| d.deviations.as_ref())
+        .expect("vertex deviations");
     let mut h = Fnv::new();
     for d in devs {
         h.u64(u64::from(d.to_bits()));
@@ -252,7 +258,11 @@ fn the_deviation_output_is_pinned_perf4() {
     let cols = columns(&result);
     let (n_cols, col_digest) = column_digest(&cols);
     let (n_verts, vert_digest) = vertex_digest(&result);
-    let devs = result.deviations.as_ref().expect("vertex deviations");
+    let devs = result
+        .display
+        .as_ref()
+        .and_then(|d| d.deviations.as_ref())
+        .expect("vertex deviations");
 
     // Non-vacuity: the fixture reaches every class of query point. The
     // column grid is 200 x 140 and the model covers about 40 % of it, so

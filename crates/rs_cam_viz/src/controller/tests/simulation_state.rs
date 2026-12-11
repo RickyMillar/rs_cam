@@ -666,9 +666,11 @@ mod stock_material_legend_s5 {
             .drained
             .push(ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
                 core: rs_cam_core::compute::simulate::SimulationResult {
-                    mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
+                    display: Some(rs_cam_core::compute::simulate::SimDisplay {
+                        mesh: Arc::new(rs_cam_core::stock::stock_mesh::StockMesh::empty()),
+                        deviations: None,
+                    }),
                     total_moves: 0,
-                    deviations: None,
                     boundaries: Vec::new(),
                     checkpoints: Vec::new(),
                     rapid_collisions: Vec::new(),
