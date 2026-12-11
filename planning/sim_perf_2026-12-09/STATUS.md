@@ -544,3 +544,15 @@ boundary, Center containment, offset 6 mm, 6 mm tools) makes 3D Adaptive and Sca
 boundary is left" (`session/compute/generation.rs`, `boundary_collapse_of`). The sentence does not name the obstacle.
 The job without the obstacle generates. Reproduced through the CLI on HEAD, on 4c9c8413d and on e2089b491
 (2026-12-09, before the campaign): it is older behaviour. Files: `~/.cache/rs_cam_simperf/obst/`. Cause not read.
+
+## Finish path work (machine time), 2026-12-11 night
+
+`FINISH_PATH_FINDINGS.md`. Operator ruling: a finish toolpath may move if no new flag appears and it gets more efficient.
+
+- Territory switch: the benchmark with `territory_clip = true` gives a byte-equal `job.nc` (`terr/tclip`). The clip
+  acts only inside a crease claim with `CreaseReference::MachinedStock` and a `territory_stock`; the fixture has
+  neither, and no warning prints. Candidate 1 of the findings is a design question, not a dial.
+- Landing split (`LANDING_SPLIT_REPORT.md`): STOPPED, not committed. The split is correct (922 legs, only split
+  vertices, no new flag) but saves 0 s: `dressup/feed_modulation.rs` (Phase 3 plunge guard) and `dressup/feedopt.rs`
+  (G-FEEDOPTPLUNGE) set every steep move to the plunge feed by its shape, not its intent. A saving needs an exception
+  in a safety guard: OPERATOR RULING NEEDED. Patch kept: `~/.cache/rs_cam_simperf/land/landing_split.patch`.
