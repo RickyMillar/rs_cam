@@ -56,7 +56,7 @@ fn tools() -> Vec<(&'static str, Box<dyn MillingCutter>)> {
         ),
         (
             "vbit_60",
-            Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
+            Box::new(VBitEndmill::new(12.7, 60.0, 0.0, 20.0).unwrap()),
         ),
         ("flat_6", Box::new(FlatEndmill::new(6.0, 25.0))),
     ]

@@ -102,7 +102,7 @@ fn the_four_numbers_have_f201_rows_p13a() {
         ),
         (
             "vbit",
-            VBitEndmill::new(6.0, 60.0, 20.0)
+            VBitEndmill::new(6.0, 60.0, 0.0, 20.0)
                 .unwrap_or_else(|e| panic!("a valid V-bit: {e:?}"))
                 .helix_deg,
         ),

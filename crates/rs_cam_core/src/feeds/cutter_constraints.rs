@@ -640,7 +640,7 @@ mod tests {
 
     fn carbide_vbit() -> ToolDefinition {
         ToolDefinition::new(
-            Box::new(VBitEndmill::new(6.0, 60.0, 25.0).unwrap()),
+            Box::new(VBitEndmill::new(6.0, 60.0, 0.0, 25.0).unwrap()),
             6.0,
             45.0,
             2,

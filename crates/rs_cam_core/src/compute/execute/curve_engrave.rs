@@ -64,8 +64,7 @@ pub(crate) fn generate_inlay(
                 pocket_depth,
                 floor_overlap: cfg.floor_overlap_for(ctx.tool_def.diameter()),
                 floor_ridge: cfg.floor_ridge,
-                // `ToolConfig` holds no tip flat for a V-bit: a sharp tip.
-                tip_flat: 0.0,
+                tip_flat: 2.0 * crate::ops::chamfer::vbit_tip_radius(ctx.tool_cfg),
                 stepover: crate::compute::not_set::required_geometry(
                     cfg.stepover,
                     op.op_type().label(),
@@ -117,6 +116,7 @@ pub(crate) fn generate_inlay_plug(
         polys,
         &crate::ops::inlay::InlayPlugParams {
             half_angle: ha,
+            tip_flat: 2.0 * crate::ops::chamfer::vbit_tip_radius(ctx.tool_cfg),
             pocket_depth,
             glue_gap: cfg.glue_gap,
             proud_height: cfg.proud_height,
@@ -161,6 +161,7 @@ pub(crate) fn generate_vcarve(
         },
         params: crate::ops::vcarve::VCarveParams {
             half_angle: vbit_half_angle(ctx.tool_cfg),
+            tip_radius: crate::ops::chamfer::vbit_tip_radius(ctx.tool_cfg),
             max_depth: crate::compute::not_set::required_depth(
                 cfg.max_depth,
                 op.op_type().label(),
@@ -182,9 +183,9 @@ pub(crate) fn generate_vcarve(
 }
 
 /// The domain of the V-depth field: the checked outlines. The depth at a
-/// point is `top_z - min(dist / tan(a), max_depth)`, with `dist` the
-/// distance to the outline edge; the kernel (`ops::vcarve`) holds that
-/// formula.
+/// point is the height of the V-bit shape at the cone radius `dist`, the
+/// distance to the outline edge, clamped to `max_depth`; the kernel
+/// (`ops::vcarve`) holds that formula.
 struct VCarveField<'a> {
     outlines: &'a [Polygon2],
 }
@@ -267,6 +268,7 @@ pub(crate) fn generate_chamfer(
             chamfer_width: cfg.chamfer_width,
             tip_offset: cfg.tip_offset,
             tool_half_angle: vbit_half_angle(ctx.tool_cfg),
+            tool_tip_radius: crate::ops::chamfer::vbit_tip_radius(ctx.tool_cfg),
             side: cfg.side,
             feed_rate: op.cut_feeds()?.feed_rate,
             plunge_rate: op.cut_feeds()?.plunge_rate,
@@ -274,6 +276,18 @@ pub(crate) fn generate_chamfer(
             top_z: ctx.heights.top_z,
         },
     };
+    // Lead ruling 3: a bevel narrower than the tip face is a finding,
+    // never a refusal. The op has no finding type for it (open point in
+    // `VBIT_FLAT_TIP_REPORT.md`), so the adapter warns.
+    if pass.params.tool_tip_radius > 0.0 && crate::ops::chamfer::chamfer_depth(&pass.params) <= 0.0
+    {
+        crate::tool::warn_bevel_inside_the_tip(
+            "Chamfer",
+            pass.params.tool_tip_radius,
+            pass.params.chamfer_width,
+            pass.params.tip_offset,
+        );
+    }
     run_layered(&pass, ctx, prepared)
 }
 

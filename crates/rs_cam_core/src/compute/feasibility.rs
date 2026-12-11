@@ -721,7 +721,8 @@ impl FeasibilityInputs<'_> {
         // missing input (commit A2).
         let (tip, kind) = self.tool.v_tip_diameter_fact().planning()?;
         let half_angle = (self.tool.included_angle / 2.0).to_radians();
-        let cone = (self.tool.diameter / 2.0 - tip / 2.0) / half_angle.tan();
+        let cone =
+            crate::tool::vbit_flank_height(half_angle.tan(), tip / 2.0, self.tool.diameter / 2.0);
         let flute = self.tool.cutting_length_planning_mm();
         ((flute - cone).abs() > CONE_HEIGHT_PRINT_TOLERANCE_MM).then(|| RuleResult {
             rule: PhysicalRule::VTipFlat,

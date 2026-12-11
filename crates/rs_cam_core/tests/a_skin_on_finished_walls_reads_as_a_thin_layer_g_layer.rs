@@ -243,9 +243,7 @@ fn s2_a_ball_through_a_skin_on_finished_walls_reads_the_skin() {
 /// The wanaka V-bit of G-VDEPTH: Ø3.175, 20 degrees included, a 0.3 mm
 /// flat tip.
 fn wanaka_vbit() -> VBitEndmill {
-    let mut vbit = VBitEndmill::new(3.175, 20.0, 12.0).expect("a valid V-bit");
-    vbit.tip_diameter = 0.3;
-    vbit
+    VBitEndmill::new(3.175, 20.0, 0.3, 12.0).expect("a valid V-bit")
 }
 
 #[test]

@@ -895,7 +895,10 @@ impl JobPhases<'_, '_> {
             bevel_depth_mm: self
                 .inputs
                 .operation
-                .bevel_depth_mm(half_angle)
+                .bevel_depth_mm(
+                    half_angle,
+                    crate::ops::chamfer::vbit_tip_radius(&self.inputs.tool),
+                )
                 .unwrap_or(0.0),
             allowance,
             // F30 (after F19): a Drill measures its depth from the rim of

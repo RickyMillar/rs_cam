@@ -1,13 +1,20 @@
 //! V-bit / cone cutter implementation.
 //!
-//! Profile: height(r) = r / tan(alpha)  for r <= R
-//! where alpha = half_angle (radians), R = diameter/2.
+//! The tool has a flat tip face of radius `r_tip` (0.0 for a sharp bit)
+//! and a cone flank of half angle `alpha` up to the radius `R` =
+//! diameter / 2. The programmed Z is the flat tip face (operator ruling
+//! 2026-12-11).
 //!
-//! The cone tip is at the tool tip (Z=0). The center height is at R/tan(alpha).
+//! Profile: height(r) = max(r - r_tip, 0) / tan(alpha) for r <= R.
 //!
-//! Parameters: center_height = R/tan(alpha), normal_length = 0, xy_normal_length = R
+//! The three functions `vbit_cone_radius_at_height`,
+//! `vbit_height_at_cone_radius` and `vbit_flank_height` are the only
+//! formulas of the V-bit shape. The cutter, the stock table, the feeds,
+//! the generators and the GUI read them (scan sentry
+//! `one_vbit_shape_owner_g_vflattip`).
 //!
-//! Edge contact uses the hyperbola intersection approach from OpenCAMLib.
+//! Edge contact uses the hyperbola intersection approach from OpenCAMLib,
+//! with the contact clamped to the tip disc.
 
 use super::{
     CLPoint, ChipGeometry, EngagementError, EngagementMode, MillingCutter, ToolDimension,
@@ -15,14 +22,73 @@ use super::{
 };
 use crate::geo::P3;
 
-/// The radius of a V-bit cone at height `h` above the tip, before the clamp
-/// at the cutter radius. `tan_half_angle` is the tangent of the half-angle.
+/// The radius of a V-bit cone at height `h` above the tip face, before the
+/// clamp at the cutter radius: `r_tip + h tan(a)`. `tan_half_angle` is the
+/// tangent of the half-angle; `tip_radius` is the radius of the flat tip
+/// face (0.0 for a sharp bit).
 ///
-/// F075: the ONE copy of the cone width. [`VBitEndmill`] (its
-/// `width_at_height`) and `feeds::ToolGeometryHint::engaged_diameter_at_doc`
-/// (which holds only a hint, no cutter) both call it.
-pub fn vbit_cone_radius_at_height(tan_half_angle: f64, h: f64) -> f64 {
-    h * tan_half_angle
+/// F075 and the operator ruling of 2026-12-11: this function, with
+/// [`vbit_height_at_cone_radius`] and [`vbit_flank_height`], is the ONE
+/// model of the V-bit shape. The cutter, the stock table, the feeds hint,
+/// the generators and the GUI read the shape through these three doors
+/// only (scan sentry `one_vbit_shape_owner_g_vflattip`).
+#[must_use]
+pub fn vbit_cone_radius_at_height(tan_half_angle: f64, tip_radius: f64, h: f64) -> f64 {
+    h * tan_half_angle + tip_radius
+}
+
+/// The height above the tip face at which the V-bit cone has the radius
+/// `r`: `max(r - r_tip, 0) / tan(a)`. The tip face (radius `r_tip` or
+/// less) is at height 0.
+///
+/// The same function gives the depth of a V groove of half width `r` (the
+/// flank meets the groove edge at that depth): V-carve, chamfer, inlay and
+/// edge clear call it for that.
+///
+/// The clamp keeps a NaN (`f64::max` drops it). With `tip_radius = 0.0`
+/// the result has the bits of the sharp `r / tan(a)` for every `r >= 0`.
+#[must_use]
+pub fn vbit_height_at_cone_radius(tan_half_angle: f64, tip_radius: f64, r: f64) -> f64 {
+    let excess = r - tip_radius;
+    let excess = if excess < 0.0 { 0.0 } else { excess };
+    excess / tan_half_angle
+}
+
+/// The height of the cone flank from the tip face to the cutter radius
+/// `big_r`: `(R - r_tip) / tan(a)`. Where the flank meets the shaft.
+#[must_use]
+pub fn vbit_flank_height(tan_half_angle: f64, tip_radius: f64, big_r: f64) -> f64 {
+    vbit_height_at_cone_radius(tan_half_angle, tip_radius, big_r)
+}
+
+/// Lead ruling 3 (VBIT_FLAT_TIP): an outline narrower than the flat tip
+/// face is a finding, never a refusal. The ops have no finding type for it
+/// yet (open point in `VBIT_FLAT_TIP_REPORT.md`), so they warn here. `op`
+/// names the operation (`"V-carve"`, `"Inlay pocket"`).
+pub(crate) fn warn_outline_inside_the_tip(op: &'static str, tip_radius: f64) {
+    tracing::warn!(
+        tip_radius_mm = tip_radius,
+        "{op}: the outline is narrower than the flat tip face of the V-bit \
+         everywhere, so the V-bit cuts nothing in it"
+    );
+}
+
+/// Lead ruling 3 for a bevel: the bevel width plus the tip offset is not
+/// more than the tip radius, so the tip cuts at the top and makes no
+/// bevel. `op` names the operation (`"Chamfer"`, `"Edge clear"`).
+pub(crate) fn warn_bevel_inside_the_tip(
+    op: &'static str,
+    tip_radius: f64,
+    chamfer_width: f64,
+    tip_offset: f64,
+) {
+    tracing::warn!(
+        tip_radius_mm = tip_radius,
+        chamfer_width_mm = chamfer_width,
+        tip_offset_mm = tip_offset,
+        "{op}: the chamfer width plus the tip offset is not more than the radius \
+         of the flat tip face of the V-bit, so the tip cuts at the top and makes no bevel"
+    );
 }
 
 #[derive(Debug, Clone)]
@@ -32,26 +98,29 @@ pub struct VBitEndmill {
     pub included_angle_deg: f64,
     pub cutting_length: f64,
     pub helix_deg: f64,
-    /// Flat-tip diameter (mm). 0.0 = true pointed V-bit; positive models a
-    /// truncated-tip engraving / chamfer bit. Set after construction
-    /// (mirrors `helix_deg`); defaults to 0.0 in [`VBitEndmill::new`].
-    pub tip_diameter: f64,
+    /// The radius of the flat tip face (mm): half the stated tip diameter.
+    /// 0.0 is a sharp V-bit. The programmed Z is the tip face (operator
+    /// ruling 2026-12-11). Only [`VBitEndmill::new`] writes it.
+    tip_radius: f64,
     // Precomputed trig values
     half_angle_rad: f64,
     tan_half_angle: f64,
 }
 
 impl VBitEndmill {
-    /// Build a V-bit. Refuses a diameter or an included angle outside
-    /// its [`ToolDimension`] domain (F029: the angle used to be an
-    /// `assert!` that panicked the GUI thread).
+    /// Build a V-bit. Refuses a diameter, an included angle or a tip
+    /// diameter outside its [`ToolDimension`] domain (F029: the angle used
+    /// to be an `assert!` that panicked the GUI thread). The tip has no
+    /// default: a sharp bit states `0.0`.
     pub fn new(
         diameter: f64,
         included_angle_deg: f64,
+        tip_diameter: f64,
         cutting_length: f64,
     ) -> Result<Self, ToolGeometryError> {
         ToolDimension::Diameter.check(diameter, diameter)?;
         ToolDimension::IncludedAngle.check(included_angle_deg, diameter)?;
+        ToolDimension::VTipDiameter.check(tip_diameter, diameter)?;
         let half_angle_rad = (included_angle_deg / 2.0).to_radians();
         let tan_half_angle = half_angle_rad.tan();
         Ok(Self {
@@ -59,10 +128,16 @@ impl VBitEndmill {
             included_angle_deg,
             cutting_length,
             helix_deg: super::DEFAULT_HELIX_DEG,
-            tip_diameter: 0.0,
+            tip_radius: tip_diameter / 2.0,
             half_angle_rad,
             tan_half_angle,
         })
+    }
+
+    /// The radius of the flat tip face (mm). 0.0 for a sharp bit.
+    #[must_use]
+    pub fn tip_radius(&self) -> f64 {
+        self.tip_radius
     }
 
     /// Half-angle in radians.
@@ -70,9 +145,10 @@ impl VBitEndmill {
         self.half_angle_rad
     }
 
-    /// Height of the cone at the full radius (where cone meets shaft).
+    /// The height of the flank from the tip face to the full radius (where
+    /// the cone meets the shaft): `(R - r_tip) / tan(a)`.
     fn cone_height(&self) -> f64 {
-        self.radius() / self.tan_half_angle
+        vbit_flank_height(self.tan_half_angle, self.tip_radius, self.radius())
     }
 }
 
@@ -94,10 +170,10 @@ impl MillingCutter for VBitEndmill {
         flute_count: u32,
         _mode: EngagementMode,
     ) -> Result<ChipGeometry, EngagementError> {
-        // Only a literal zero-depth contact (the geometric tip point) has
-        // no chip. Any positive depth engages a finite cone band of radius
-        // `axial_doc · tan(half_angle)`, so V-carve cusps near boundaries
-        // now produce a small-but-real chip metric instead of an error.
+        // Only a literal zero-depth contact (the tip face) has no chip.
+        // Any positive depth engages a finite cone band of radius
+        // `r_tip + axial_doc · tan(half_angle)`, so V-carve cusps near
+        // boundaries produce a small-but-real chip metric, not an error.
         if axial_doc_mm <= 0.0 {
             return Err(EngagementError::Unsupported {
                 reason: "tip-only engagement — chip area undefined at single-point contact"
@@ -105,7 +181,7 @@ impl MillingCutter for VBitEndmill {
             });
         }
         flat_chip_geometry_for_radius(
-            axial_doc_mm * self.tan_half_angle,
+            vbit_cone_radius_at_height(self.tan_half_angle, self.tip_radius, axial_doc_mm),
             self.helix_deg,
             axial_doc_mm,
             arc_engagement_radians,
@@ -116,12 +192,12 @@ impl MillingCutter for VBitEndmill {
     fn geometry_hint(&self) -> crate::feeds::ToolGeometryHint {
         crate::feeds::ToolGeometryHint::VBit {
             included_angle: self.included_angle_deg,
-            tip_diameter: self.tip_diameter,
+            tip_diameter: self.flat_tip_diameter(),
         }
     }
 
     fn flat_tip_diameter(&self) -> f64 {
-        self.tip_diameter
+        2.0 * self.tip_radius
     }
 
     fn height_at_radius(&self, r: f64) -> Option<f64> {
@@ -129,16 +205,21 @@ impl MillingCutter for VBitEndmill {
         if r > big_r + 1e-10 {
             None
         } else {
-            Some(r.min(big_r) / self.tan_half_angle)
+            Some(vbit_height_at_cone_radius(
+                self.tan_half_angle,
+                self.tip_radius,
+                r.min(big_r),
+            ))
         }
     }
 
-    /// VBIT_TABLE: the stock table reads this cone exactly, with the bits of
-    /// `self.tan_half_angle`. `tip_diameter` is not part of the form: the
-    /// table reads the sharp cone, as `height_at_radius` does.
+    /// VBIT_TABLE: the stock table reads this truncated cone exactly, with
+    /// the bits of `self.tan_half_angle` and `self.tip_radius`, through
+    /// the owner [`vbit_height_at_cone_radius`], as `height_at_radius` does.
     fn radial_form(&self) -> super::RadialForm {
         super::RadialForm::Cone {
             tan_half_angle: self.tan_half_angle,
+            tip_radius: self.tip_radius,
         }
     }
 
@@ -157,7 +238,7 @@ impl MillingCutter for VBitEndmill {
 
     fn width_at_height(&self, h: f64) -> f64 {
         let big_r = self.radius();
-        let w = vbit_cone_radius_at_height(self.tan_half_angle, h);
+        let w = vbit_cone_radius_at_height(self.tan_half_angle, self.tip_radius, h);
         w.min(big_r)
     }
 
@@ -171,6 +252,23 @@ impl MillingCutter for VBitEndmill {
         self.radius()
     }
 
+    /// The rim at `R`, `(R - r_tip) / t` over the tip face, and the rim of
+    /// the flat tip face at height 0 (design 2.6). A sharp bit has the rim
+    /// only.
+    fn facet_radius_vectors(&self) -> (super::RadiusVector, Option<super::RadiusVector>) {
+        let rim = super::RadiusVector {
+            xy: self.xy_normal_length(),
+            normal: self.normal_length(),
+            center_height: self.center_height(),
+        };
+        let tip = (self.tip_radius > 0.0).then_some(super::RadiusVector {
+            xy: self.tip_radius,
+            normal: 0.0,
+            center_height: 0.0,
+        });
+        (rim, tip)
+    }
+
     fn facet_drop(&self, cl: &mut CLPoint, tri: &crate::geo::Triangle) -> bool {
         let n = &tri.normal;
         if n.z.abs() < 1e-12 {
@@ -181,16 +279,28 @@ impl MillingCutter for VBitEndmill {
         let big_r = self.radius();
         let nxy_len = (n.x * n.x + n.y * n.y).sqrt();
 
-        // Two contact modes for cone:
-        // Mode 1: Tip contact (the point touches the facet)
-        // Mode 2: Conical surface contact (side of cone touches facet)
+        // Two contact modes for a truncated cone:
+        // Mode 1: Tip contact (the rim of the flat tip face, or the point of
+        //         a sharp bit, touches the facet)
+        // Mode 2: Conical surface contact (the rim at R touches the facet)
 
         let mut best_z = f64::NEG_INFINITY;
         let mut found = false;
 
-        // Mode 1: Tip contact — CC at (cl.x, cl.y) projected onto triangle
-        if tri.contains_point_xy(cl.x, cl.y)
-            && let Some(cc_z) = tri.z_at_xy(cl.x, cl.y)
+        // Mode 1: Tip contact. The lowest point of the tip disc over a
+        // sloped facet is on its rim, at `r_tip` down the slope (design
+        // 2.5). A sharp bit or a level facet keeps CC = (cl.x, cl.y).
+        let r_tip = self.tip_radius;
+        let (tip_cc_x, tip_cc_y) = if r_tip > 0.0 && nxy_len > 1e-15 {
+            (
+                cl.x - r_tip * (n.x / nxy_len),
+                cl.y - r_tip * (n.y / nxy_len),
+            )
+        } else {
+            (cl.x, cl.y)
+        };
+        if tri.contains_point_xy(tip_cc_x, tip_cc_y)
+            && let Some(cc_z) = tri.z_at_xy(tip_cc_x, tip_cc_y)
             && cc_z > best_z
         {
             best_z = cc_z;
@@ -204,7 +314,7 @@ impl MillingCutter for VBitEndmill {
         // Contact occurs when the slope angle complement matches alpha.
         //
         // Using the standard radiusvector formula with normal_length=0, xy_normal_length=R:
-        // CC = CL - R * xyNormal
+        // CC = CL - R * xyNormal, tip_z = cc_z - (R - r_tip) / tan(alpha)
         if nxy_len > 1e-15 {
             let xy_nx = n.x / nxy_len;
             let xy_ny = n.y / nxy_len;
@@ -234,7 +344,13 @@ impl MillingCutter for VBitEndmill {
         let alpha = self.half_angle();
         let tan_a = alpha.tan();
         let big_r = self.radius();
-        let ch = self.cone_height(); // R / tan(alpha)
+        // The sharp `L = R / tan(alpha)` of the hyperbola (design 2.5): the
+        // slope of the flank does not depend on the tip.
+        let ch = big_r / self.tan_half_angle;
+        // The rim at R sits `(R - r_tip) / tan(alpha)` over the tip face.
+        let flank = self.cone_height();
+        let r_tip = self.tip_radius;
+        let r_tip_sq = r_tip * r_tip;
 
         // Edge vector
         let dx = p2.x - p1.x;
@@ -316,6 +432,14 @@ impl MillingCutter for VBitEndmill {
             } else if denom > 0.0 {
                 let ccu_sq = big_r * big_r * slope * slope * d_sq / denom;
                 let ccu = ccu_sq.max(0.0).sqrt();
+                // The disc clamp (design 2.5): with `d < r_tip` the edge
+                // crosses the tip face, where the objective is `m u`, so its
+                // maximum is at the disc boundary or past it.
+                let ccu = if d_sq < r_tip_sq {
+                    ccu.max((r_tip_sq - d_sq).sqrt())
+                } else {
+                    ccu
+                };
                 let ccu_signed = if slope >= 0.0 { ccu } else { -ccu };
 
                 // Parameter along edge
@@ -327,7 +451,7 @@ impl MillingCutter for VBitEndmill {
                     // Distance from axis at contact
                     let r_contact = (ccu_signed * ccu_signed + d_sq).sqrt();
                     // Cone height at contact
-                    let h_contact = r_contact / tan_a;
+                    let h_contact = vbit_height_at_cone_radius(tan_a, r_tip, r_contact);
                     let tip_z = cc_z - h_contact;
                     cl.update_z(tip_z);
                 }
@@ -340,7 +464,7 @@ impl MillingCutter for VBitEndmill {
                     if (-1e-8..=1.0 + 1e-8).contains(&t) {
                         let cc_z = p1.z + t * dz;
                         let r_contact = (ccu_neg * ccu_neg + d_sq).sqrt();
-                        let h_contact = r_contact / tan_a;
+                        let h_contact = vbit_height_at_cone_radius(tan_a, r_tip, r_contact);
                         let tip_z = cc_z - h_contact;
                         cl.update_z(tip_z);
                     }
@@ -356,7 +480,7 @@ impl MillingCutter for VBitEndmill {
             let t = t_closest + dt;
             if (-1e-8..=1.0 + 1e-8).contains(&t) {
                 let cc_z = p1.z + t * dz;
-                let tip_z = cc_z - ch;
+                let tip_z = cc_z - flank;
                 cl.update_z(tip_z);
             }
         }
@@ -376,7 +500,7 @@ mod tests {
 
     #[test]
     fn test_vbit_construction() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         assert_eq!(tool.diameter, 10.0);
         assert_eq!(tool.included_angle_deg, 90.0);
         assert!((tool.half_angle() - std::f64::consts::FRAC_PI_4).abs() < 1e-10);
@@ -386,7 +510,7 @@ mod tests {
     /// F029: the constructor refuses; it does not assert.
     #[test]
     fn test_vbit_invalid_angle() {
-        let err = VBitEndmill::new(10.0, 0.0, 25.0).unwrap_err();
+        let err = VBitEndmill::new(10.0, 0.0, 0.0, 25.0).unwrap_err();
         assert_eq!(err.dimension, crate::tool::ToolDimension::IncludedAngle);
     }
 
@@ -396,7 +520,7 @@ mod tests {
         // and must produce a real, positive chip metric rather than an
         // error — otherwise the cusp samples are silently dropped from the
         // chipload gate.
-        let tool = VBitEndmill::new(12.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(12.0, 90.0, 0.0, 25.0).unwrap();
         let geom = tool
             .chip_geometry(
                 0.01,
@@ -412,7 +536,7 @@ mod tests {
     #[test]
     fn chip_geometry_rejects_zero_depth_tip_point() {
         // Only the geometric tip point (zero depth) has no chip area.
-        let tool = VBitEndmill::new(12.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(12.0, 90.0, 0.0, 25.0).unwrap();
         assert!(matches!(
             tool.chip_geometry(
                 0.0,
@@ -430,12 +554,16 @@ mod tests {
         clippy::wildcard_enum_match_arm,
         reason = "test: an unexpected variant panics"
     )]
-    fn flat_tip_diameter_defaults_zero_and_is_settable() {
+    fn flat_tip_diameter_comes_from_the_constructor() {
         use crate::tool::MillingCutter;
-        let mut tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
-        assert_eq!(tool.flat_tip_diameter(), 0.0);
-        tool.tip_diameter = 1.5;
+        let sharp = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
+        assert_eq!(sharp.flat_tip_diameter(), 0.0);
+        assert_eq!(sharp.tip_radius(), 0.0);
+        let tool = VBitEndmill::new(10.0, 90.0, 1.5, 25.0).unwrap();
         assert_eq!(tool.flat_tip_diameter(), 1.5);
+        assert_eq!(tool.tip_radius(), 0.75);
+        let err = VBitEndmill::new(10.0, 90.0, 10.0, 25.0).unwrap_err();
+        assert_eq!(err.dimension, crate::tool::ToolDimension::VTipDiameter);
         match tool.geometry_hint() {
             crate::feeds::ToolGeometryHint::VBit { tip_diameter, .. } => {
                 assert!((tip_diameter - 1.5).abs() < 1e-12);
@@ -446,7 +574,7 @@ mod tests {
 
     #[test]
     fn chip_geometry_accepts_conical_surface() {
-        let tool = VBitEndmill::new(12.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(12.0, 90.0, 0.0, 25.0).unwrap();
         let geom = tool
             .chip_geometry(
                 2.0,
@@ -464,7 +592,7 @@ mod tests {
     fn test_vbit_profile_90deg() {
         // 90° V-bit: half_angle = 45°, tan(45°) = 1
         // height(r) = r / tan(45°) = r
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         assert!((tool.height_at_radius(0.0).unwrap()).abs() < 1e-10);
         assert!((tool.height_at_radius(1.0).unwrap() - 1.0).abs() < 1e-10);
         assert!((tool.height_at_radius(5.0).unwrap() - 5.0).abs() < 1e-10);
@@ -475,7 +603,7 @@ mod tests {
     fn test_vbit_profile_60deg() {
         // 60° V-bit: half_angle = 30°, tan(30°) = 1/sqrt(3)
         // height(r) = r * sqrt(3)
-        let tool = VBitEndmill::new(10.0, 60.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 60.0, 0.0, 25.0).unwrap();
         let expected = 3.0 * 3.0_f64.sqrt(); // r=3, h = 3*sqrt(3) ≈ 5.196
         let h = tool.height_at_radius(3.0).unwrap();
         assert!(
@@ -489,7 +617,7 @@ mod tests {
     #[test]
     fn test_vbit_width_at_height() {
         // 90° V-bit: width(h) = h * tan(45°) = h
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         assert!((tool.width_at_height(0.0)).abs() < 1e-10);
         assert!((tool.width_at_height(3.0) - 3.0).abs() < 1e-10);
         // Above cone height: clamped to R
@@ -498,7 +626,7 @@ mod tests {
 
     #[test]
     fn test_vbit_parameters_90deg() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         // center_height = R / tan(45°) = 5
         assert!((tool.center_height() - 5.0).abs() < 1e-10);
         assert_eq!(tool.normal_length(), 0.0);
@@ -507,7 +635,7 @@ mod tests {
 
     #[test]
     fn test_vbit_vertex_drop_center() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         let mut cl = CLPoint::new(0.0, 0.0);
         tool.vertex_drop(&mut cl, &P3::new(0.0, 0.0, 10.0));
         // height(0) = 0, CL.z = 10
@@ -516,7 +644,7 @@ mod tests {
 
     #[test]
     fn test_vbit_vertex_drop_edge() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         let mut cl = CLPoint::new(0.0, 0.0);
         // Vertex at r=5 (edge), z=0
         tool.vertex_drop(&mut cl, &P3::new(5.0, 0.0, 0.0));
@@ -526,7 +654,7 @@ mod tests {
 
     #[test]
     fn test_vbit_facet_drop_horizontal() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         let tri = Triangle::new(
             P3::new(-50.0, -50.0, 5.0),
             P3::new(50.0, -50.0, 5.0),
@@ -541,7 +669,7 @@ mod tests {
 
     #[test]
     fn test_vbit_facet_drop_sloped() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         // 45-degree slope
         let tri = Triangle::new(
             P3::new(-20.0, -50.0, -20.0),
@@ -557,7 +685,7 @@ mod tests {
 
     #[test]
     fn test_vbit_edge_drop_horizontal() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         // Horizontal edge along Y at x=3, z=0
         let p1 = P3::new(3.0, -10.0, 0.0);
         let p2 = P3::new(3.0, 10.0, 0.0);
@@ -576,7 +704,7 @@ mod tests {
 
     #[test]
     fn test_vbit_edge_out_of_range() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         let p1 = P3::new(10.0, -5.0, 0.0);
         let p2 = P3::new(10.0, 5.0, 0.0);
         let mut cl = CLPoint::new(0.0, 0.0);
@@ -586,7 +714,7 @@ mod tests {
 
     #[test]
     fn test_vbit_edge_drop_sloped() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         // Sloped edge from (0,-5,0) to (0,5,10)
         let p1 = P3::new(0.0, -5.0, 0.0);
         let p2 = P3::new(0.0, 5.0, 10.0);
@@ -600,7 +728,7 @@ mod tests {
 
     #[test]
     fn test_vbit_full_drop_cutter() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         let tri = Triangle::new(
             P3::new(-50.0, -50.0, 3.0),
             P3::new(50.0, -50.0, 3.0),
@@ -617,7 +745,7 @@ mod tests {
         use crate::mesh::make_test_hemisphere;
         let hemisphere_r = 20.0;
         let mesh = make_test_hemisphere(hemisphere_r, 32);
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
 
         let mut cl = CLPoint::new(0.0, 0.0);
         for face in &mesh.faces {
@@ -638,7 +766,7 @@ mod tests {
         // When the edge is nearly parallel to the cone slope, ccu_sq can be
         // very small or slightly negative due to floating-point rounding.
         // The .max(0.0) guard should prevent NaN from sqrt.
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
 
         // Horizontal edge at exactly d=0 (on the tool axis) — slope=0 produces ccu_sq=0
         let p1 = P3::new(0.0, -5.0, 0.0);
@@ -666,8 +794,8 @@ mod tests {
     #[test]
     fn test_vbit_steeper_profile() {
         // 60° V-bit has steeper sides than 90°
-        let tool_90 = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
-        let tool_60 = VBitEndmill::new(10.0, 60.0, 25.0).unwrap();
+        let tool_90 = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
+        let tool_60 = VBitEndmill::new(10.0, 60.0, 0.0, 25.0).unwrap();
 
         // At same radius, 60° V-bit is taller
         let h_90 = tool_90.height_at_radius(3.0).unwrap();

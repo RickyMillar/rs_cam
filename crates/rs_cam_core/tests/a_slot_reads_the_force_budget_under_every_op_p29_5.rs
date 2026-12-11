@@ -312,6 +312,7 @@ fn claim_4_a_groove_reads_the_slot_width_before_the_simulation_p29_5c() {
         c.chamfer_width,
         c.tip_offset,
         rs_cam_core::ops::chamfer::vbit_half_angle(&tool),
+        rs_cam_core::ops::chamfer::vbit_tip_radius(&tool),
     );
     assert!(
         (depth - c.chamfer_width).abs() > 0.1,

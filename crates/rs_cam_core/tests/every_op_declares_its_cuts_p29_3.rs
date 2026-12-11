@@ -694,6 +694,7 @@ fn claim_5_one_depth_door_p29_9() {
                     c.chamfer_width,
                     c.tip_offset,
                     rs_cam_core::ops::chamfer::vbit_half_angle(&tool),
+                    rs_cam_core::ops::chamfer::vbit_tip_radius(&tool),
                 );
                 assert_eq!(cuts.body_depth(), BodyDepth::Plane(want), "{}", case.name);
                 // A chamfer on a tool that is not a V-bit has no depth.

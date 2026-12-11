@@ -561,19 +561,37 @@ impl super::catalog::OperationConfig {
         }
     }
 
-    /// R-C: the depth (mm) of a bevel below its edge, `w / tan(a)` for the
-    /// half angle `half_angle_rad` of the V-bit: the depth the cone cuts
-    /// below the corner of a sharp edge. The model gouge guard of a
-    /// Chamfer allows a cut this deep below the model (`ModelGougeRule::
-    /// Bevel`). `None` for every op that bevels no edge.
+    /// R-C: the depth (mm) of a bevel below its edge, for the half angle
+    /// `half_angle_rad` and the tip radius `tip_radius` of the V-bit: the
+    /// depth of the tip below the CL Z where the tool touches the corner of
+    /// a sharp edge. The tip runs `o` (the tip offset) into the air at the
+    /// height `H(w + o)` under the edge, with `H` the owner
+    /// `tool::vbit_height_at_cone_radius`:
+    ///
+    /// - `o >= r_tip`: the flank touches the corner, so the bevel is the
+    ///   flank run `w`, `H(r_tip + w)` (`w / tan(a)` for a sharp bit).
+    /// - `o < r_tip`: the tip face touches the corner, so the CL Z is the
+    ///   edge Z and the bevel is `H(w + o)`.
+    ///
+    /// The model gouge guard of a Chamfer allows a cut this deep below the
+    /// model (`ModelGougeRule::Bevel`). `None` for every op that bevels no
+    /// edge.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "projection: only the named variant(s) carry this (named: OperationConfig::Chamfer)"
     )]
-    pub fn bevel_depth_mm(&self, half_angle_rad: f64) -> Option<f64> {
+    pub fn bevel_depth_mm(&self, half_angle_rad: f64, tip_radius: f64) -> Option<f64> {
         match self {
             super::catalog::OperationConfig::Chamfer(cfg) => {
-                Some(cfg.chamfer_width / half_angle_rad.tan())
+                let tan_half = half_angle_rad.tan();
+                let radius = if cfg.tip_offset >= tip_radius {
+                    tip_radius + cfg.chamfer_width
+                } else {
+                    cfg.chamfer_width + cfg.tip_offset
+                };
+                Some(crate::tool::vbit_height_at_cone_radius(
+                    tan_half, tip_radius, radius,
+                ))
             }
             _ => None,
         }

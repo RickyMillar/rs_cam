@@ -331,11 +331,11 @@ fn the_engaged_radius_never_exceeds_the_envelope_on_any_shipped_shape() {
         ),
         (
             "vbit_60",
-            Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
+            Box::new(VBitEndmill::new(12.7, 60.0, 0.0, 20.0).unwrap()),
         ),
         (
             "vbit_20",
-            Box::new(VBitEndmill::new(5.5, 20.0, 20.0).unwrap()),
+            Box::new(VBitEndmill::new(5.5, 20.0, 0.0, 20.0).unwrap()),
         ),
         ("taper_r1_5p7", Box::new(shipped_taper())),
         (

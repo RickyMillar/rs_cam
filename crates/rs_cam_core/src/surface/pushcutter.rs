@@ -425,20 +425,32 @@ fn vertex_push(fiber: &mut Fiber, tri: &Triangle, cutter: &dyn MillingCutter) {
 }
 
 /// Facet push: find the interval where the cutter contacts the triangle face.
+///
+/// The cutter states one or two support circles
+/// ([`MillingCutter::facet_radius_vectors`]); each one marks the CL where a
+/// point of the tool touches the facet plane, so a second one only adds a
+/// correct block (a truncated V-bit: the rim at `R` and the tip rim).
 fn facet_push(fiber: &mut Fiber, tri: &Triangle, cutter: &dyn MillingCutter) {
-    let n = &tri.normal;
-
     // A vertical facet has its own arm: the contact formula below divides
     // by `n.z`, and the side of the cutter meets the facet's interior, not
     // its tip (R9).
-    if n.z.abs() < 1e-12 {
+    if tri.normal.z.abs() < 1e-12 {
         vertical_facet_push(fiber, tri, cutter);
         return;
     }
+    let (first, second) = cutter.facet_radius_vectors();
+    facet_push_with(fiber, tri, first);
+    if let Some(rv) = second {
+        facet_push_with(fiber, tri, rv);
+    }
+}
 
-    let r1 = cutter.xy_normal_length();
-    let r2 = cutter.normal_length();
-    let ch = cutter.center_height();
+/// The facet contact of one support circle `rv` (see [`facet_push`]).
+fn facet_push_with(fiber: &mut Fiber, tri: &Triangle, rv: crate::tool::RadiusVector) {
+    let n = &tri.normal;
+    let r1 = rv.xy;
+    let r2 = rv.normal;
+    let ch = rv.center_height;
 
     let nxy_len = (n.x * n.x + n.y * n.y).sqrt();
     let (xy_nx, xy_ny) = if nxy_len > 1e-15 {

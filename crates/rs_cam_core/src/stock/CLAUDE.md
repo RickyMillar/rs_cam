@@ -26,7 +26,7 @@ Operator answer entry: `stock::sim_triage::SimulationTriage`.
 - `SimulationCutArtifact.trace` is an `Arc` shared with the result: `Arc::clone`, never a deep copy.
 - `crosses_standing_material`: a stepped op is read against its realised step + one cell (`commanded_step_mm`), never its median bite.
 - `rough_leaves_islands`: target = `adaptive3d::intended_floor_grid` (never a copy) eroded by the tool disc; no centre in reach = not compared; `cell > stock to leave` abstains.
-- A cone table reads `sqrt(q)/t` exactly; only the shape's `radial_form` decides it.
+- A cone table reads `max(sqrt(q)-r_tip,0)/t` exactly; only `radial_form` decides it.
 - Rapids test the zones above the flutes; a zone above the flutes no wider than the envelope is shadowed.
 
 ## Sentries (`cargo test -p rs_cam_core -q <args>`)

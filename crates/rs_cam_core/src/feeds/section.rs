@@ -255,8 +255,12 @@ impl EngagedSection {
                 width_mm,
                 diameter_mm,
             } => {
-                let r = (tip_diameter_mm.max(0.0) / 2.0 + depth_mm.max(0.0) * half_angle_rad.tan())
-                    .min(diameter_mm / 2.0);
+                let r = crate::tool::vbit_cone_radius_at_height(
+                    half_angle_rad.tan(),
+                    tip_diameter_mm.max(0.0) / 2.0,
+                    depth_mm.max(0.0),
+                )
+                .min(diameter_mm / 2.0);
                 width_mm.min(2.0 * r)
             }
             Self::AxialCircle { diameter_mm, .. } => diameter_mm,
@@ -377,9 +381,9 @@ impl EngagedSection {
         }
         // The cone runs from the tip (r_tip) to the cutter radius over
         // `cone_h`; above it the cutter is the cylinder of D.
-        let cone_h = (r_max - r_tip) / tan_a;
+        let cone_h = crate::tool::vbit_flank_height(tan_a, r_tip, r_max);
         let h_cone = depth_mm.min(cone_h);
-        let r_hi = r_tip + h_cone * tan_a;
+        let r_hi = crate::tool::vbit_cone_radius_at_height(tan_a, r_tip, h_cone);
         // On the cone dz = dr / tan a and ds = dr / sin a.
         let mut area = (width_integral(r_hi, width_mm) - width_integral(r_tip, width_mm)) / tan_a;
         let mut j = (arc_integral(r_hi, width_mm) - arc_integral(r_tip, width_mm)) / sin_a;

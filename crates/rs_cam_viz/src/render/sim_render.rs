@@ -499,6 +499,9 @@ pub struct ToolGeometry {
     pub corner_radius: f32,
     /// Full included angle in degrees for VBit tools.
     pub included_angle: f32,
+    /// The radius of the flat tip face of a VBit tool (`0.0` for a sharp
+    /// point), from `ToolConfig::v_tip_planning_mm`.
+    pub tip_radius: f32,
     /// Half-angle in degrees for TaperedBallNose tools.
     pub taper_half_angle: f32,
 }
@@ -697,6 +700,7 @@ impl ToolGeometry {
             shape,
             corner_radius: tool.corner_radius as f32,
             included_angle: tool.included_angle as f32,
+            tip_radius: (tool.v_tip_planning_mm() / 2.0) as f32,
             taper_half_angle: tool.taper_half_angle_planning_deg() as f32,
         }
     }
@@ -748,6 +752,7 @@ impl ToolModelGpuData {
                     tip_z,
                     r,
                     geom.included_angle,
+                    geom.tip_radius,
                     geom.cutting_length,
                 );
             }
@@ -1002,18 +1007,22 @@ impl ToolWireCtx {
         }
     }
 
-    /// V-bit: cone from tip point to cutting diameter.
+    /// V-bit: the flat tip face (a point for a sharp bit), then the cone
+    /// from the tip rim to the cutting diameter. The cone height is the
+    /// flank height of the core owner (`rs_cam_core::tool::vbit_flank_height`).
     fn draw_vbit(
         &self,
         verts: &mut Vec<LineVertex>,
         tip_z: f32,
         r: f32,
         included_angle_deg: f32,
+        tip_radius: f32,
         cutting_length: f32,
     ) {
-        let half_angle = (included_angle_deg * 0.5).to_radians();
-        let cone_height = if half_angle.tan().abs() > 1e-6 {
-            r / half_angle.tan()
+        let tan_half = (f64::from(included_angle_deg) * 0.5).to_radians().tan();
+        let cone_height = if tan_half.abs() > 1e-6 {
+            rs_cam_core::tool::vbit_flank_height(tan_half, f64::from(tip_radius), f64::from(r))
+                as f32
         } else {
             cutting_length
         };
@@ -1028,10 +1037,17 @@ impl ToolWireCtx {
             self.push_verticals(verts, r, cone_top_z, r, top_z);
         }
 
+        if tip_radius > 0.0 {
+            self.push_circle(verts, tip_z, tip_radius);
+        }
         for i in 0..4 {
             let a = std::f32::consts::TAU * (i as f32) / 4.0;
             verts.push(LineVertex {
-                position: [self.cx, self.cy, tip_z],
+                position: [
+                    self.cx + tip_radius * a.cos(),
+                    self.cy + tip_radius * a.sin(),
+                    tip_z,
+                ],
                 color: self.color,
             });
             verts.push(LineVertex {

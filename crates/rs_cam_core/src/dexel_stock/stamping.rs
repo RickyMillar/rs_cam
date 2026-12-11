@@ -871,8 +871,13 @@ impl SurfaceSkipFloor {
     ///    `h_low >= h_center - D(62 u P² + 4 u R²) - 6 u M`: the drop bound
     ///    over the distance error and the rounding of `dist_sq * inv_step`,
     ///    and three roundings of the interpolation in each read (also at a
-    ///    bin edge). A cone read has two roundings (`sqrt`, `/`), so the
-    ///    `6 u M` term also holds for it.
+    ///    bin edge). A cone read has three roundings (`sqrt`, `- r_tip`,
+    ///    `/`), with `M` raised by `r_tip / t`
+    ///    ([`RadialProfileLUT::cone_tip_lift`]: the rounding of
+    ///    `sqrt(q) - r_tip` is relative to `sqrt(q) <= R`, and
+    ///    `R / t = H(R²) + r_tip / t`), so the `6 u M`
+    ///    term also holds for it. The lift is 0.0 for a sharp cone and for
+    ///    a sampled table.
     /// 4. `z = sd + (x * inv_len) * seg_dd`: `x * inv_len` can be about
     ///    `2 u` over 1, so `z >= tip_lo - 5 u M` on a descent; on a climb
     ///    `z >= sd = tip_lo` exactly.
@@ -915,7 +920,7 @@ impl SurfaceSkipFloor {
         let u = 0.5 * f64::EPSILON;
         let r_sq = lut.radius_sq();
         let h_max = lut_h_with_edge_fallback(lut, r_sq)?;
-        let m = rule.sd.abs() + rule.seg_dd.abs() + h_max;
+        let m = rule.sd.abs() + rule.seg_dd.abs() + h_max + lut.cone_tip_lift();
         let p = rule.len + scan_radius + cell_size;
         let total = skip_total(lut, u, m, p, r_sq);
         let margin = SURFACE_SKIP_SAFETY * total;
@@ -3183,7 +3188,7 @@ mod tests {
             ("ball6", Box::new(BallEndmill::new(6.0, 25.0))),
             (
                 "vbit60",
-                Box::new(VBitEndmill::new(6.0, 60.0, 20.0).unwrap()),
+                Box::new(VBitEndmill::new(6.0, 60.0, 0.0, 20.0).unwrap()),
             ),
         ];
         let mut out = Vec::new();
@@ -3345,9 +3350,9 @@ mod tests {
         reason = "test: prints the measured shift for the report"
     )]
     fn the_exact_cone_cuts_no_deeper_than_the_old_table_vbitcone() {
-        let exact = VBitEndmill::new(6.0, 60.0, 20.0).unwrap();
-        let sampled = SampledVBit(VBitEndmill::new(6.0, 60.0, 20.0).unwrap());
-        let crate::tool::RadialForm::Cone { tan_half_angle } = exact.radial_form() else {
+        let exact = VBitEndmill::new(6.0, 60.0, 0.0, 20.0).unwrap();
+        let sampled = SampledVBit(VBitEndmill::new(6.0, 60.0, 0.0, 20.0).unwrap());
+        let crate::tool::RadialForm::Cone { tan_half_angle, .. } = exact.radial_form() else {
             unreachable!("a V-bit is a cone")
         };
         let bound = exact.radius()
@@ -3438,7 +3443,7 @@ mod tests {
             ("ball6", Box::new(BallEndmill::new(6.0, 25.0))),
             (
                 "vbit60",
-                Box::new(VBitEndmill::new(6.0, 60.0, 20.0).unwrap()),
+                Box::new(VBitEndmill::new(6.0, 60.0, 0.0, 20.0).unwrap()),
             ),
             (
                 "tapered_ball1",

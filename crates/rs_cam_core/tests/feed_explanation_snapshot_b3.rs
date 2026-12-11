@@ -257,12 +257,12 @@
 //! 6. [`the_commanded_feed_per_tooth_is_never_compared_to_the_band`] —
 //!    census P-10. The only same-unit comparison available is not made by
 //!    any verdict, and here it is far above the band.
-//! 7. [`the_two_doc_ratio_diameters_only_diverge_for_v_bit_geometry`] —
+//! 7. [`the_two_doc_ratio_diameters_agree_on_every_shape`] —
 //!    census §9 item 5 / P-5. The census asserted, statically, that
 //!    Suggest's post-mutation band re-derivation and the gate's derating
 //!    can diverge "on ball tools at shallow DOC". Measured here through
-//!    `feeds::calculate`, that is **false**; the reachable case is
-//!    narrower and is a different geometry.
+//!    `feeds::calculate`, that is **false**. The one divergence it found
+//!    (a V-bit with a flat tip) closed on 2026-12-11 (VBIT_FLAT_TIP V2).
 //! 8. [`the_old_scallop_premise_ships_the_printed_tip_row`] — the
 //!    premise this file left on 2026-10-01, under the operator ruling of
 //!    the same day: the Ø1 Scallop cell reads the printed v8 row, `Exact`,
@@ -1319,13 +1319,15 @@ fn the_commanded_feed_per_tooth_is_never_compared_to_the_band() {
 /// published `effective_diameter_mm` against `lookup_diameter_at` at the
 /// same resolved DOC — over a DOC sweep on every cutter shape.
 ///
-/// **Result: ball, bull, flat and tapered-ball never diverge.** Only V-bit
-/// geometry can, because `engaged_diameter_at_doc` omits the tip flat that
-/// `vbit_width_at_depth` includes. The non-vacuity assertion at the end
-/// requires the V-bit case to actually appear, so this test cannot pass by
-/// finding nothing anywhere.
+/// **Result: no shape diverges.** Until 2026-12-11 a V-bit with a flat tip
+/// diverged: `engaged_diameter_at_doc` read `2 ap t` and the cutter read
+/// `2 (r_tip + ap t)`. VBIT_FLAT_TIP (V2) gives both sides the one owner
+/// `tool::vbit_cone_radius_at_height`, so both read
+/// `min(D, 2 (r_tip + ap t))`. The non-vacuity check requires the V-bit
+/// case to read its tip: at some depth its published diameter is more than
+/// the sharp width `2 ap t` by the tip diameter.
 #[test]
-fn the_two_doc_ratio_diameters_only_diverge_for_v_bit_geometry() {
+fn the_two_doc_ratio_diameters_agree_on_every_shape() {
     use rs_cam_core::compute::catalog::OperationConfig;
     use rs_cam_core::compute::tool_config::ToolFact;
     use rs_cam_core::compute::{ToolConfig, ToolId};
@@ -1416,19 +1418,15 @@ fn the_two_doc_ratio_diameters_only_diverge_for_v_bit_geometry() {
                 included_angle: 20.0,
                 tip_diameter: 1.0,
             },
-            {
-                // `VBitEndmill::new` defaults the flat to 0.0; the field is
-                // public and set after construction (its own doc says so),
-                // so cutter and hint describe the *same* truncated bit.
-                let mut v = VBitEndmill::new(6.0, 20.0, 40.0).unwrap();
-                v.tip_diameter = 1.0;
-                Box::new(v)
-            },
+            // The constructor takes the flat tip, so cutter and hint
+            // describe the *same* truncated bit.
+            Box::new(VBitEndmill::new(6.0, 20.0, 1.0, 40.0).unwrap()),
             6.0,
         ),
     ];
 
     let mut divergent_shapes: Vec<&str> = Vec::new();
+    let mut vbit_reads_its_tip = false;
     for (label, hint, cutter, nominal_d) in &cases {
         let mut worst = 0.0_f64;
         let mut worst_at = 0.0_f64;
@@ -1457,6 +1455,16 @@ fn the_two_doc_ratio_diameters_only_diverge_for_v_bit_geometry() {
             let scale_suggest = doc_derating_scale(ap / result.effective_diameter_mm.max(1e-9));
             // Denominator B: what the post-sim chipload gate uses.
             let scale_gate = doc_derating_scale(ap / cutter.lookup_diameter_at(ap).max(1e-9));
+            if let ToolGeometryHint::VBit {
+                included_angle,
+                tip_diameter,
+            } = *hint
+            {
+                let sharp = 2.0 * ap * (included_angle * 0.5).to_radians().tan();
+                if (result.effective_diameter_mm - (sharp + tip_diameter)).abs() < 1e-9 {
+                    vbit_reads_its_tip = true;
+                }
+            }
             let delta = (scale_suggest - scale_gate).abs();
             if delta > worst {
                 worst = delta;
@@ -1471,18 +1479,18 @@ fn the_two_doc_ratio_diameters_only_diverge_for_v_bit_geometry() {
         }
     }
 
-    assert_eq!(
-        divergent_shapes,
-        vec!["v-bit 20° Ø6, 1.0 mm tip flat"],
-        "the census predicted a ball-nose divergence and did not predict a V-bit one; measured \
-         divergent shapes are {divergent_shapes:?}"
+    assert!(
+        vbit_reads_its_tip,
+        "the V-bit case never read `2 (r_tip + ap t)`: the census does not see the tip"
+    );
+    assert!(
+        divergent_shapes.is_empty(),
+        "the two DOC-ratio diameters diverge on {divergent_shapes:?}"
     );
     eprintln!(
-        "MEASURED: P-5's numeric divergence is NOT reachable on ball / bull / flat / tapered-ball \
-         geometry. Only V-bit diverges, because engaged_diameter_at_doc omits the tip flat that \
-         vbit_width_at_depth includes. Combined with pick_axial_envelope setting dpp_mutated on \
-         Adaptive3d ONLY (suggest.rs:1348-1356; VCarve declines it, the finish-3D family is \
-         warning-only), the reachable case is Adaptive3d + V-bit."
+        "MEASURED: P-5's numeric divergence is NOT reachable on any shape. The V-bit case \
+         closed on 2026-12-11: engaged_diameter_at_doc and lookup_diameter_at both read the \
+         one cone width owner, tip included."
     );
 }
 

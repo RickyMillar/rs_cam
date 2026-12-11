@@ -664,6 +664,7 @@ fn bench_gen_vcarve_field(c: &mut Criterion) {
     let poly = lettering_polygon(60.0, 96);
     let params = VCarveParams {
         half_angle: std::f64::consts::FRAC_PI_4,
+        tip_radius: 0.0,
         max_depth: 4.0,
         stepover: 1.0,
         feed_rate: 1200.0,

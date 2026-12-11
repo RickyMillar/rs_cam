@@ -56,9 +56,9 @@ fn assert_refused_angle(result: Result<rs_cam_core::session::Effects, SessionErr
 
 #[test]
 fn the_cutter_constructors_refuse_instead_of_panic() {
-    assert!(VBitEndmill::new(6.0, 0.0, 10.0).is_err());
-    assert!(VBitEndmill::new(6.0, 180.0, 10.0).is_err());
-    assert!(VBitEndmill::new(6.0, 60.0, 10.0).is_ok());
+    assert!(VBitEndmill::new(6.0, 0.0, 0.0, 10.0).is_err());
+    assert!(VBitEndmill::new(6.0, 180.0, 0.0, 10.0).is_err());
+    assert!(VBitEndmill::new(6.0, 60.0, 0.0, 10.0).is_ok());
     assert!(TaperedBallEndmill::new(1.0, 0.0, 6.0, 10.0).is_err());
     // A shaft below the tip is not a tapered ball.
     assert!(TaperedBallEndmill::new(2.0, 5.0, 1.0, 10.0).is_err());

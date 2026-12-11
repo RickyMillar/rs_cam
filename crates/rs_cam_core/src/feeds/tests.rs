@@ -1509,7 +1509,9 @@ fn engaged_diameter_at_doc_matches_lookup_diameter_at_across_shapes() {
 
     let flat = FlatEndmill::new(6.0, 20.0);
     let ball = BallEndmill::new(6.0, 20.0);
-    let vbit = VBitEndmill::new(6.0, 90.0, 20.0).unwrap();
+    let vbit = VBitEndmill::new(6.0, 90.0, 0.0, 20.0).unwrap();
+    // A flat tip: the hint and the cutter both start the width at the tip.
+    let vbit_flat = VBitEndmill::new(6.0, 60.0, 1.0, 20.0).unwrap();
     // ball_diameter=6mm tip, taper_half_angle=20deg, shaft=10mm.
     let tapered = TaperedBallEndmill::new(6.0, 20.0, 10.0, 30.0).unwrap();
 
@@ -1537,6 +1539,16 @@ fn engaged_diameter_at_doc_matches_lookup_diameter_at_across_shapes() {
                 tip_diameter: 0.0,
             },
             lookup: Box::new(move |doc| vbit.lookup_diameter_at(doc)),
+        },
+        Case {
+            name: "vbit 60deg, tip 1.0mm",
+            diameter_mm: 6.0,
+            shank_mm: 6.0,
+            hint: ToolGeometryHint::VBit {
+                included_angle: 60.0,
+                tip_diameter: 1.0,
+            },
+            lookup: Box::new(move |doc| vbit_flat.lookup_diameter_at(doc)),
         },
         Case {
             name: "tapered ball, tip r=3mm, taper=20deg, shaft=10mm",

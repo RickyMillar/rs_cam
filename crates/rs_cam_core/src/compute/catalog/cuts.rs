@@ -200,13 +200,15 @@ impl ToolDepth {
                 width_mm,
                 tip_offset_mm,
             } => match hint {
-                ToolGeometryHint::VBit { included_angle, .. } => {
-                    Ok(crate::ops::chamfer::chamfer_depth_mm(
-                        width_mm,
-                        tip_offset_mm,
-                        crate::ops::chamfer::half_angle_of_included_deg(included_angle),
-                    ))
-                }
+                ToolGeometryHint::VBit {
+                    included_angle,
+                    tip_diameter,
+                } => Ok(crate::ops::chamfer::chamfer_depth_mm(
+                    width_mm,
+                    tip_offset_mm,
+                    crate::ops::chamfer::half_angle_of_included_deg(included_angle),
+                    tip_diameter / 2.0,
+                )),
                 ToolGeometryHint::Flat
                 | ToolGeometryHint::Ball
                 | ToolGeometryHint::Bull { .. }

@@ -42,6 +42,15 @@
 //! `S = D − glue_gap` ([`plug_start_depth`]). The glue gap is a vertical
 //! length and never meets `tan α`.
 //!
+//! **A flat tip.** A V-bit with a flat tip face of radius `r_tip` has the
+//! cone radius `r_tip + h · tan α` at the height `h` over its tip
+//! (`crate::tool::vbit_cone_radius_at_height`). The pocket wall and the
+//! floor inset read the same owner functions, so the tip at `d` cuts at the
+//! depth `max(d − r_tip, 0) / tan α` and the floor is the design inset by
+//! `r_tip + D · tan α`. The plug cuts `u(e) = S + (e − r_tip) / tan α`: its
+//! wall is the same surface `S + x / tan α` in the position `x` of the
+//! flank, so the fit above holds for each tip.
+//!
 //! Before ruling R2 the male pass shifted its depth by
 //! `glue_gap / tan² α`. That is `glue_gap` only for a 90° bit (`tan 45° = 1`)
 //! and three times `glue_gap` for a 60° bit.
@@ -91,6 +100,8 @@ pub struct InlayPocketParams {
 pub struct InlayPlugParams {
     /// V-bit half-angle `α` in radians. Use the bit of the pocket.
     pub half_angle: f64,
+    /// Width (mm) of the flat on the V-bit tip; 0 for a sharp bit.
+    pub tip_flat: f64,
     /// Depth `D` of the female pocket that the plug fits (mm).
     pub pocket_depth: f64,
     /// Vertical gap (mm) between the plug face and the pocket floor.
@@ -123,11 +134,13 @@ pub fn plug_start_depth(pocket_depth: f64, glue_gap: f64) -> f64 {
 }
 
 /// The horizontal inset (mm) of the pocket floor from the design outline:
-/// `pocket_depth · tan(half_angle)`. The floor Pocket uses this number as a
-/// negative boundary offset.
+/// the cone radius of the V-bit at the height `pocket_depth`,
+/// `tip_flat / 2 + pocket_depth · tan(half_angle)`
+/// ([`crate::tool::vbit_cone_radius_at_height`]). The floor Pocket uses
+/// this number as a negative boundary offset.
 #[must_use]
-pub fn floor_inset(pocket_depth: f64, half_angle: f64) -> f64 {
-    pocket_depth * half_angle.tan()
+pub fn floor_inset(pocket_depth: f64, half_angle: f64, tip_flat: f64) -> f64 {
+    crate::tool::vbit_cone_radius_at_height(half_angle.tan(), tip_flat / 2.0, pocket_depth)
 }
 
 /// The pitch (mm) of the floor rings for a ridge of at most `ridge` mm.
@@ -137,10 +150,17 @@ pub fn floor_inset(pocket_depth: f64, half_angle: f64) -> f64 {
 /// the two flanks meet halfway, so `s = 2 h tan α`, that is
 /// `h = s / (2 tan α)`. A bit with a tip flat of width `w` cuts the flat
 /// first: `h = (s − w) / (2 tan α)` for `s > w`, and no ridge for `s <= w`.
-/// So `s = 2 h tan α + w`. The pitch is never below 0.01 mm.
+/// So `s = 2 h tan α + w`: twice the cone radius at the height `h`
+/// ([`crate::tool::vbit_cone_radius_at_height`]). The pitch is never below
+/// 0.01 mm.
 #[must_use]
 pub fn floor_ring_pitch(ridge: f64, half_angle: f64, tip_flat: f64) -> f64 {
-    (2.0 * ridge.max(0.0) * half_angle.tan() + tip_flat.max(0.0)).max(0.01)
+    let cone_radius = crate::tool::vbit_cone_radius_at_height(
+        half_angle.tan(),
+        tip_flat.max(0.0) / 2.0,
+        ridge.max(0.0),
+    );
+    (2.0 * cone_radius).max(0.01)
 }
 
 /// Mirror a design about the vertical centre line of its whole bounding box
@@ -298,11 +318,11 @@ fn emit_scan(
 ///
 /// 1. The wall band: scan lines at `stepover` over the design. The bit
 ///    cuts each point whose distance `d` from the outline is at most
-///    `D · tan α`, at the depth `d / tan α`. This part also carves a
-///    feature too narrow to reach the pocket depth.
+///    [`floor_inset`] `f`, at the depth `max(d − r_tip, 0) / tan α`. This
+///    part also carves a feature too narrow to reach the pocket depth.
 /// 2. The floor band: closed rings at the pocket depth, on the outline
-///    inset by `D · tan α + k · p` for `k = 0, 1, …` up to
-///    `D · tan α + floor_overlap`, where `p` is [`floor_ring_pitch`]. The
+///    inset by `f + k · p` for `k = 0, 1, …` up to
+///    `f + floor_overlap`, where `p` is [`floor_ring_pitch`]. The
 ///    first ring runs along the wall foot, so its flank cuts the whole wall
 ///    in one continuous pass. The rings leave floor ridges of at most
 ///    `floor_ridge`.
@@ -322,13 +342,14 @@ pub fn inlay_pocket_toolpath_with_cancel(
     if tan_half < 1e-10 || params.pocket_depth <= 0.0 {
         return Ok(tp);
     }
-    let foot = floor_inset(params.pocket_depth, params.half_angle);
+    let foot = floor_inset(params.pocket_depth, params.half_angle, params.tip_flat);
+    let tip_radius = params.tip_flat / 2.0;
     let scan_inset = params.tolerance.min(0.05);
     let lines = zigzag_lines(polygon, scan_inset, params.stepover, 0.0);
     let field = EdgeDistanceField::from_polygon(polygon);
     let depth_at = move |p: P2| -> Option<f64> {
         let d = field.distance(&p);
-        (d <= foot).then_some(d / tan_half)
+        (d <= foot).then(|| crate::tool::vbit_height_at_cone_radius(tan_half, tip_radius, d))
     };
     emit_scan(
         &mut tp,
@@ -345,6 +366,12 @@ pub fn inlay_pocket_toolpath_with_cancel(
     let overlap = params.floor_overlap.max(0.0);
     let pitch = floor_ring_pitch(params.floor_ridge, params.half_angle, params.tip_flat);
     let rings = crate::util::steps::steps(overlap, pitch).unwrap_or(0);
+    // Lead ruling 3: an outline narrower than the tip face warns. Before
+    // the floor rings, a point below the top is a flank cut.
+    if tip_radius > 0.0 && !lines.is_empty() && !tp.moves.iter().any(|m| m.target.z < params.top_z)
+    {
+        crate::tool::warn_outline_inside_the_tip("Inlay pocket", tip_radius);
+    }
     let z = params.top_z - params.pocket_depth;
     // The arc-carrying offset, flattened once to the op tolerance: a plain
     // `offset_polygon` turns the join arc at a reflex corner into its
@@ -379,8 +406,9 @@ pub fn inlay_pocket_toolpath_with_cancel(
 /// The male plug of a whole design (all its polygons at once).
 ///
 /// The op mirrors the design ([`mirror_design`]) and cuts the surface
-/// `u(e) = clamp(S + e / tan α, 0, S + F)` (see the module doc) over the
-/// design bounding box grown by `F · tan α + outer_margin`. The V-bit cuts
+/// `u(e) = clamp(S + (e − r_tip) / tan α, 0, S + F)` (see the module doc)
+/// over the design bounding box grown by `r_tip + F · tan α +
+/// outer_margin`. The V-bit cuts
 /// the background too, in passes of at most `depth_per_pass`. The board
 /// outside that rectangle stays at the plug face height; the operator saws
 /// the plug free inside the flat background ring.
@@ -423,7 +451,10 @@ pub fn inlay_plug_toolpath_with_cancel(
     };
     let field = EdgeDistanceField::from_rings(first, rest);
 
-    let margin = params.proud_height.max(0.0) * tan_half + params.outer_margin.max(0.0);
+    let tip_radius = params.tip_flat.max(0.0) / 2.0;
+    let margin =
+        crate::tool::vbit_cone_radius_at_height(tan_half, tip_radius, params.proud_height.max(0.0))
+            + params.outer_margin.max(0.0);
     let region = Polygon2::rectangle(
         x_min - margin,
         y_min - margin,
@@ -432,15 +463,22 @@ pub fn inlay_plug_toolpath_with_cancel(
     );
     let lines = zigzag_lines(&region, 0.0, params.stepover, 0.0);
 
+    // The plug surface is SIGNED in `e` (negative inside the design), so
+    // it cannot read the clamped owner `vbit_height_at_cone_radius`. It
+    // reads the flank position `x = e - r_tip` of the module doc: the exact
+    // shift of the sharp surface, and the sharp surface itself at
+    // `r_tip = 0` (`e - 0.0 == e`). The scan sentry
+    // `one_vbit_shape_owner_g_vflattip` names this door.
     let plateau_inset = start * tan_half;
     let surface = |p: P2| -> Option<f64> {
         let dist = field.distance(&p);
         let inside = mirrored.iter().any(|poly| poly.contains_point(&p));
         let e = if inside { -dist } else { dist };
-        if e <= -plateau_inset {
+        let x = e - tip_radius;
+        if x <= -plateau_inset {
             return None; // the plug face: never cut
         }
-        Some((start + e / tan_half).clamp(0.0, total))
+        Some((start + x / tan_half).clamp(0.0, total))
     };
 
     let step = if params.depth_per_pass > 0.0 {
@@ -524,6 +562,7 @@ mod tests {
     fn plug_params() -> InlayPlugParams {
         InlayPlugParams {
             half_angle: FRAC_PI_4,
+            tip_flat: 0.0,
             pocket_depth: 3.0,
             glue_gap: 0.2,
             proud_height: 2.0,
@@ -553,7 +592,7 @@ mod tests {
         let tp = pocket_cut(&sq, &p);
         let pts = cuts(&tp);
         assert!(!pts.is_empty());
-        let band = floor_inset(p.pocket_depth, p.half_angle) + p.floor_overlap;
+        let band = floor_inset(p.pocket_depth, p.half_angle, p.tip_flat) + p.floor_overlap;
         for q in &pts {
             let d = sq.distance_to_boundary(&P2::new(q.x, q.y));
             assert!(

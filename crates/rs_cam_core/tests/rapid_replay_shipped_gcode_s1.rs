@@ -210,7 +210,7 @@ fn wanaka_tools() -> Vec<ToolEntry> {
         tool_entry(
             "T20",
             "20 deg V-bit 5.5mm 2F",
-            Box::new(VBitEndmill::new(5.5, 20.0, 15.0).unwrap()),
+            Box::new(VBitEndmill::new(5.5, 20.0, 0.0, 15.0).unwrap()),
         ),
         // toml id 2 (`:122-143`): tapered_ball_nose, Ø2.0 ball, taper 5.7°,
         // shaft Ø6.0, cutting_length 20.0.

@@ -1,9 +1,12 @@
 //! V-carving toolpath generation.
 //!
 //! Produces variable-depth toolpaths for V-bit engraving. The tool depth
-//! at each point equals the distance to the nearest polygon boundary
-//! divided by tan(half_angle), creating a V-groove that exactly meets
-//! the design outline.
+//! at each point is the height of the V-bit shape at the cone radius equal
+//! to the distance to the nearest polygon boundary
+//! ([`crate::tool::vbit_height_at_cone_radius`]): `max(dist - r_tip, 0) /
+//! tan(half_angle)`. The V-groove meets the design outline. A point nearer
+//! to the outline than the tip radius cuts at the top; an outline that is
+//! narrower than the tip everywhere cuts nothing, and the kernel warns.
 //!
 //! Uses scan-line sampling: zigzag lines are generated across the polygon,
 //! and for each sample point the exact Euclidean distance to the nearest
@@ -24,6 +27,9 @@ use rayon::prelude::*;
 pub struct VCarveParams {
     /// V-bit half-angle in radians (e.g. π/4 for a 90° V-bit).
     pub half_angle: f64,
+    /// The radius of the flat tip face of the V-bit (mm), from
+    /// `ops::chamfer::vbit_tip_radius`. `0.0` for a sharp bit.
+    pub tip_radius: f64,
     /// Maximum cut depth in mm (positive). Clamps depth for wide areas.
     /// If 0.0 or negative, depth is unlimited (no clamping).
     pub max_depth: f64,
@@ -56,6 +62,18 @@ pub struct VCarveParams {
 /// responsive, large enough that the per-chunk join is noise.
 pub(crate) const SCAN_CHUNK: usize = 32;
 
+/// THE V-carve depth (mm) at the distance `dist` from the outline: the
+/// height of the V-bit shape at the cone radius `dist`, clamped to
+/// `max_depth` when `max_depth > 0`.
+fn depth_at(dist: f64, tan_half: f64, params: &VCarveParams) -> f64 {
+    let depth = crate::tool::vbit_height_at_cone_radius(tan_half, params.tip_radius, dist);
+    if params.max_depth > 0.0 {
+        depth.min(params.max_depth)
+    } else {
+        depth
+    }
+}
+
 /// Sample one scan line into the 3D points the V-groove cuts along it.
 ///
 /// Returns an empty vec for a degenerate (zero-length) line, which the caller
@@ -81,12 +99,11 @@ fn sample_scan_line(
         let (x, y) = (line[0].x + t * dx, line[0].y + t * dy);
 
         let dist = field.distance(&P2::new(x, y));
-        let depth = if params.max_depth > 0.0 {
-            (dist / tan_half).min(params.max_depth)
-        } else {
-            dist / tan_half
-        };
-        points.push(P3::new(x, y, params.top_z - depth));
+        points.push(P3::new(
+            x,
+            y,
+            params.top_z - depth_at(dist, tan_half, params),
+        ));
     }
 
     points
@@ -167,6 +184,7 @@ pub fn vcarve_toolpath_with_cancel(
     let field = EdgeDistanceField::from_polygon(polygon);
 
     let mut tp = Toolpath::new();
+    let mut cuts_below_top = false;
 
     for batch in scan_lines.chunks(SCAN_CHUNK) {
         check_cancel(cancel)?;
@@ -174,6 +192,7 @@ pub fn vcarve_toolpath_with_cancel(
             if points.is_empty() {
                 continue;
             }
+            cuts_below_top |= points.iter().any(|p| p.z < params.top_z);
             tp.emit_path_segment_with_intent(
                 &points,
                 params.safe_z,
@@ -182,6 +201,11 @@ pub fn vcarve_toolpath_with_cancel(
                 crate::toolpath::MoveIntent::FinishingCut,
             );
         }
+    }
+
+    // Lead ruling 3: an outline narrower than the tip face warns.
+    if params.tip_radius > 0.0 && !scan_lines.is_empty() && !cuts_below_top {
+        crate::tool::warn_outline_inside_the_tip("V-carve", params.tip_radius);
     }
 
     Ok(tp)
@@ -228,12 +252,11 @@ mod tests {
                 let x = line[0].x + t * dx;
                 let y = line[0].y + t * dy;
                 let dist = field.distance_linear(&P2::new(x, y));
-                let depth = if params.max_depth > 0.0 {
-                    (dist / tan_half).min(params.max_depth)
-                } else {
-                    dist / tan_half
-                };
-                points.push(P3::new(x, y, params.top_z - depth));
+                points.push(P3::new(
+                    x,
+                    y,
+                    params.top_z - depth_at(dist, tan_half, params),
+                ));
             }
             if points.is_empty() {
                 continue;
@@ -296,6 +319,7 @@ mod tests {
         ] {
             let params = VCarveParams {
                 half_angle,
+                tip_radius: 0.0,
                 max_depth,
                 stepover: 1.0,
                 feed_rate: 1200.0,
@@ -324,6 +348,7 @@ mod tests {
     fn default_params() -> VCarveParams {
         VCarveParams {
             half_angle: FRAC_PI_4, // 90° V-bit
+            tip_radius: 0.0,
             max_depth: 10.0,
             stepover: 1.0,
             feed_rate: 1000.0,

@@ -1427,6 +1427,7 @@ fn default_chamfer_params() -> ChamferParams {
         chamfer_width: 1.0,
         tip_offset: 0.1,
         tool_half_angle: std::f64::consts::FRAC_PI_4, // 45 degrees
+        tool_tip_radius: 0.0,
         side: ChamferSide::Outside,
         feed_rate: 800.0,
         plunge_rate: 400.0,
@@ -1467,6 +1468,7 @@ fn sweep_chamfer_width() {
 fn default_vcarve_params() -> VCarveParams {
     VCarveParams {
         half_angle: std::f64::consts::FRAC_PI_4,
+        tip_radius: 0.0,
         max_depth: 5.0,
         stepover: 0.5,
         feed_rate: 800.0,
@@ -2195,6 +2197,7 @@ fn default_inlay_params() -> InlayPocketParams {
 fn default_inlay_plug_params() -> InlayPlugParams {
     InlayPlugParams {
         half_angle: std::f64::consts::FRAC_PI_4,
+        tip_flat: 0.0,
         pocket_depth: 3.0,
         glue_gap: 0.1,
         proud_height: 3.0,

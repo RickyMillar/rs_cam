@@ -1014,7 +1014,7 @@ mod tests {
         let ball = BallEndmill::new(3.0, 12.0);
         let bull = BullNoseEndmill::new(10.0, 1.0, 25.0).unwrap();
         // 90 deg, D 12: the cone height is 6 mm, below the flute.
-        let vbit = VBitEndmill::new(12.0, 90.0, 15.0).unwrap();
+        let vbit = VBitEndmill::new(12.0, 90.0, 0.0, 15.0).unwrap();
         let shapes: [(&dyn MillingCutter, f64); 4] =
             [(&flat, 6.0), (&ball, 3.0), (&bull, 10.0), (&vbit, 12.0)];
         for (cutter, d) in shapes {

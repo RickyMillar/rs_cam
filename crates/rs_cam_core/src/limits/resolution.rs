@@ -401,7 +401,7 @@ mod tests {
         // A ball: resolved at a normal cell.
         assert!(depth_note(&BallEndmill::new(6.0, 20.0), Some(0.2)).is_none());
         // A pointed 20 degree V: no cell (tan 10 deg < 1 / sqrt 2).
-        let v20 = VBitEndmill::new(3.175, 20.0, 12.0).unwrap();
+        let v20 = VBitEndmill::new(3.175, 20.0, 0.0, 12.0).unwrap();
         assert!(depth_max_cell_mm(&v20).is_none());
         let note = depth_note(&v20, Some(0.2)).unwrap();
         assert!(
@@ -412,7 +412,7 @@ mod tests {
             note.text()
         );
         // A pointed 90 degree V: every cell (tan 45 deg >= 1 / sqrt 2).
-        let v90 = VBitEndmill::new(6.0, 90.0, 12.0).unwrap();
+        let v90 = VBitEndmill::new(6.0, 90.0, 0.0, 12.0).unwrap();
         assert!(depth_note(&v90, Some(0.2)).is_none());
     }
 }

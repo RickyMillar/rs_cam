@@ -487,3 +487,24 @@ Open: the serial route stage of that phase (6.5 s, own design); the display mesh
 Benchmark over the campaign: wall 1:45.9 to 0:54, generation 45.1 s to 31.3 s, simulation work 55.7 s to 15.1 s.
 Open in that phase: the air-cut filter (1.25 s); 81 of 91 tier 1 routes take the boundary path (cause not read).
 Operator rulings 2026-12-11: the CLI shows its own (lower) preflight number; the programmed Z of a V-bit is the flat tip face.
+
+## The flat-tip V-bit (2026-12-11)
+
+`VBIT_FLAT_TIP_DESIGN.md`, `VBIT_FLAT_TIP_REPORT.md`. Operator rulings: the programmed Z is the flat tip face; one
+implementation.
+
+- `VBitEndmill` owns the tip (constructor argument, private field). The functions of `tool/vbit.rs` are the only
+  V-bit shape formulas; scan sentry `one_vbit_shape_owner_g_vflattip` (limits: core only; a formula split over two lines).
+- The stock table (`RadialForm::Cone { tan_half_angle, tip_radius }`), the drop and push cutter, V-carve, chamfer,
+  inlay, edge clear, the feeds and the GUI tool drawing read that shape. Sentry `a_flat_tip_vbit_cuts_a_flat_floor_g_vflattip`.
+- A tip of 0 does not move: benchmark `IDENTICAL`, `job.nc` byte-equal, opgolden the same 36 lines.
+- Moved, each with a derivation: the b3 hint for a V-bit with a tip, `g_vdepth` for the 20 degree V with a 0.3 mm tip.
+- By ruling, not yet run: the `project_curve` output of `nz_south.toml` and `nz_wanaka_21.toml` moves (walls 0.8507 mm, computed).
+- Lead gates: core `--lib` 2972 passed, the same 8 red; viz 726; mcp 40; cli; f140; clippy clean.
+- Open: no finding type for an outline narrower than the tip (V-carve, chamfer, inlay pocket, edge clear give a
+  `tracing::warn!` only); V7 (the `found` error of `facet_drop`, moves sharp bits); an unknown tip stops generation,
+  and the simulation reads it as 0.
+
+Lead error found here: the gate of 8d037258a (waterline climb) did not run `ramp_reach_clamp_pr8b`; the ramp finish
+reads the waterline rings and its pin moved 4.914 to 4.977 mm. Proved by a run on 39ed90291 and 8d037258a; re-pinned.
+A run of 754 of the core test targets shows no other red target that the full gate of 927153ddf does not hold.

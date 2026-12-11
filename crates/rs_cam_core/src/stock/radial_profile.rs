@@ -48,8 +48,12 @@ pub struct RadialProfileLUT {
 enum Form {
     /// The sampled table of `height_at_radius`.
     Sampled(Sampled),
-    /// `h(q) = sqrt(q) / tan_half_angle` exactly.
-    Cone { tan_half_angle: f64 },
+    /// `h(q) = max(sqrt(q) - tip_radius, 0) / tan_half_angle` exactly
+    /// (`tool::vbit_height_at_cone_radius`).
+    Cone {
+        tan_half_angle: f64,
+        tip_radius: f64,
+    },
 }
 
 /// The bins of a sampled table.
@@ -88,20 +92,31 @@ impl RadialProfileLUT {
     pub fn from_cutter(cutter: &dyn MillingCutter, num_samples: usize) -> Self {
         let r = cutter.radius();
         let r_sq = r * r;
-        let tan_half_angle = match cutter.radial_form() {
+        let (tan_half_angle, tip_radius) = match cutter.radial_form() {
             RadialForm::Sampled => return Self::sampled(cutter, num_samples, r_sq),
-            RadialForm::Cone { tan_half_angle } => tan_half_angle,
+            RadialForm::Cone {
+                tan_half_angle,
+                tip_radius,
+            } => (tan_half_angle, tip_radius),
         };
-        // VBIT_TABLE: `sqrt` and division by `t > 0` are monotone in f64
-        // and give a value `>= 0`, so a finite positive `t` and a finite
-        // reach make the cone total, non-negative and non-decreasing at
-        // every query.
-        let nonneg_total = tan_half_angle.is_finite() && tan_half_angle > 0.0 && r_sq.is_finite();
+        // VBIT_TABLE: `sqrt`, the subtraction of `r_tip`, the clamp at 0
+        // and division by `t > 0` are monotone in f64 and give a value
+        // `>= 0`, so a finite positive `t`, a tip inside the reach and a
+        // finite reach make the cone total, non-negative and
+        // non-decreasing at every query.
+        let nonneg_total = tan_half_angle.is_finite()
+            && tan_half_angle > 0.0
+            && r_sq.is_finite()
+            && tip_radius >= 0.0
+            && tip_radius * tip_radius < r_sq;
         Self {
             radius_sq: r_sq,
             nonneg_total,
             core_radius_sq: None,
-            form: Form::Cone { tan_half_angle },
+            form: Form::Cone {
+                tan_half_angle,
+                tip_radius,
+            },
         }
     }
 
@@ -194,7 +209,23 @@ impl RadialProfileLUT {
     pub fn drop_model(&self) -> DropModel {
         match &self.form {
             Form::Sampled(s) => DropModel::Linear(s.max_bin_slope),
-            Form::Cone { tan_half_angle } => DropModel::Sqrt(1.0 / tan_half_angle),
+            Form::Cone { tan_half_angle, .. } => DropModel::Sqrt(1.0 / tan_half_angle),
+        }
+    }
+
+    /// K1: the height `r_tip / t` that the flat tip of a cone table lifts
+    /// the flank (`h(q) = sqrt(q)/t - r_tip/t` above the tip face). The
+    /// skip floor adds it to its margin (`SurfaceSkipFloor::new`). 0.0 for
+    /// a sampled table and for a sharp cone. The lift is the height of the
+    /// sharp cone at `r_tip`: the owner with the tip 0.
+    #[inline]
+    pub fn cone_tip_lift(&self) -> f64 {
+        match &self.form {
+            Form::Sampled(_) => 0.0,
+            Form::Cone {
+                tan_half_angle,
+                tip_radius,
+            } => crate::tool::vbit_height_at_cone_radius(*tan_half_angle, 0.0, *tip_radius),
         }
     }
 
@@ -272,8 +303,17 @@ impl RadialProfileLUT {
             Form::Sampled(s) => s,
             // VBIT_TABLE: for `dist_sq <= radius_sq` the root is at most
             // `R`, so this value has the bits of the shape's
-            // `height_at_radius(dist_sq.sqrt())`.
-            Form::Cone { tan_half_angle } => return Some(dist_sq.sqrt() / tan_half_angle),
+            // `height_at_radius(dist_sq.sqrt())`: both call the owner.
+            Form::Cone {
+                tan_half_angle,
+                tip_radius,
+            } => {
+                return Some(crate::tool::vbit_height_at_cone_radius(
+                    *tan_half_angle,
+                    *tip_radius,
+                    dist_sq.sqrt(),
+                ));
+            }
         };
         let idx_f = dist_sq * s.inv_step;
         let idx = idx_f as usize;
@@ -344,16 +384,26 @@ impl RadialProfileLUT {
         }
         let s = match &self.form {
             Form::Sampled(s) => s,
-            Form::Cone { tan_half_angle } => {
+            Form::Cone {
+                tan_half_angle,
+                tip_radius,
+            } => {
                 let t = *tan_half_angle;
+                let r_tip_sq = tip_radius * tip_radius;
                 // The order gives the special values: a NaN `k_sq` gives NaN
                 // `a` and `radius_sq`; `+inf` gives `radius_sq`; a level or
                 // negative `k_sq` gives `q_lo` (no lead). A move steeper
                 // than the flank (`a >= 1`) is lowest at the edge of reach.
+                // Over the tip face (`q < r_tip_sq`) the surface is level,
+                // so `F` falls with `u` there and the lowest point is at
+                // `r_tip_sq` or past it. A sharp cone (`r_tip_sq = 0`) keeps
+                // the bits of `q*` (a NaN `q*` also stays).
                 let a = k_sq * (t * t);
                 let q = if a < 1.0 {
                     if k_sq > 0.0 {
-                        (p_sq / (1.0 - a)).clamp(q_lo, self.radius_sq)
+                        let q_star = p_sq / (1.0 - a);
+                        let q_star = if q_star < r_tip_sq { r_tip_sq } else { q_star };
+                        q_star.clamp(q_lo, self.radius_sq)
                     } else {
                         q_lo
                     }
@@ -469,11 +519,11 @@ mod tests {
             ),
             (
                 "vbit_60",
-                Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
+                Box::new(VBitEndmill::new(12.7, 60.0, 0.0, 20.0).unwrap()),
             ),
             (
                 "vbit_90",
-                Box::new(VBitEndmill::new(25.4, 90.0, 20.0).unwrap()),
+                Box::new(VBitEndmill::new(25.4, 90.0, 0.0, 20.0).unwrap()),
             ),
             (
                 "tapered_ball_1_7deg",
@@ -985,15 +1035,15 @@ mod tests {
             ),
             (
                 "vbit_20",
-                Box::new(VBitEndmill::new(5.5, 20.0, 20.0).unwrap()),
+                Box::new(VBitEndmill::new(5.5, 20.0, 0.0, 20.0).unwrap()),
             ),
             (
                 "vbit_60",
-                Box::new(VBitEndmill::new(12.7, 60.0, 20.0).unwrap()),
+                Box::new(VBitEndmill::new(12.7, 60.0, 0.0, 20.0).unwrap()),
             ),
             (
                 "vbit_90",
-                Box::new(VBitEndmill::new(25.4, 90.0, 20.0).unwrap()),
+                Box::new(VBitEndmill::new(25.4, 90.0, 0.0, 20.0).unwrap()),
             ),
             (
                 "tapered_ball_1_7deg",
@@ -1053,7 +1103,10 @@ mod tests {
         let mut inner = 0_usize;
         for (name, cutter) in &cones {
             let lut = RadialProfileLUT::from_cutter(*cutter, LUT_SAMPLES);
-            let RadialForm::Cone { tan_half_angle: t } = cutter.radial_form() else {
+            let RadialForm::Cone {
+                tan_half_angle: t, ..
+            } = cutter.radial_form()
+            else {
                 unreachable!("{name}: a V-bit row must be a cone")
             };
             let r_sq = lut.radius_sq();

@@ -91,7 +91,7 @@ fn ext_diag() -> f64 {
 
 /// The two builds of the tool: the bare shape and the shipped wrapper.
 fn builds() -> (VBitEndmill, ToolDefinition) {
-    let bare = VBitEndmill::new(DIAMETER, INCLUDED_ANGLE, 20.0).expect("a valid V-bit");
+    let bare = VBitEndmill::new(DIAMETER, INCLUDED_ANGLE, 0.0, 20.0).expect("a valid V-bit");
     let mut cfg = ToolConfig::test_default(ToolId::from_raw(0), ToolType::VBit);
     cfg.diameter = DIAMETER;
     cfg.included_angle = INCLUDED_ANGLE;

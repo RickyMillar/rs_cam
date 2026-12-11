@@ -80,7 +80,7 @@ fn bull6() -> BullNoseEndmill {
     BullNoseEndmill::new(6.0, 1.0, 25.0).expect("a valid bull nose")
 }
 fn vbit90() -> VBitEndmill {
-    VBitEndmill::new(6.0, 90.0, 25.0).expect("a valid V-bit")
+    VBitEndmill::new(6.0, 90.0, 0.0, 25.0).expect("a valid V-bit")
 }
 /// The R1 tapered ball of the wanaka job.
 fn taper_r1() -> TaperedBallEndmill {

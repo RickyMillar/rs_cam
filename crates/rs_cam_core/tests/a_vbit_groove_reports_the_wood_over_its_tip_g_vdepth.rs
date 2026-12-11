@@ -102,9 +102,7 @@ fn simulate(
 
 /// The wanaka V-bit: Ø3.175, 20 degrees included, a 0.3 mm flat tip.
 fn wanaka_vbit() -> VBitEndmill {
-    let mut vbit = VBitEndmill::new(3.175, 20.0, 12.0).expect("a valid V-bit");
-    vbit.tip_diameter = 0.3;
-    vbit
+    VBitEndmill::new(3.175, 20.0, 0.3, 12.0).expect("a valid V-bit")
 }
 
 /// The median, over the moves of the pass in the steady part of the stock
@@ -211,9 +209,22 @@ fn off_a_row_of_cells_the_depth_reads_low_by_at_most_the_resolution_bound() {
         "off a row the median engaged depth is {median:.3} mm; the wood is {wood_mm} mm \
          and the resolution bound is {bound_mm:.3} mm"
     );
-    // The rule says so: a 20 degree V with a pointed profile has no cell
-    // that resolves its depth to one cell.
-    let note = rs_cam_core::limits::resolution::depth_note(&vbit, Some(CELL_MM))
+    // The rule says so. The 0.3 mm flat tip (VBIT_FLAT_TIP, 2026-12-11)
+    // resolves the depth up to the cell `c` where `h(c / sqrt 2) = c`:
+    // `c = r_tip / (1 / sqrt 2 - t)` = 0.2826 mm, above this cell.
+    let t = (10.0_f64).to_radians().tan();
+    let needs = rs_cam_core::limits::resolution::depth_max_cell_mm(&vbit)
+        .expect("a flat tip resolves a small cell");
+    let want = 0.15 / (std::f64::consts::FRAC_1_SQRT_2 - t);
+    assert!(
+        (needs - want).abs() < 1e-9,
+        "the largest resolved cell is {needs:.9} mm, not {want:.9} mm"
+    );
+    assert!(rs_cam_core::limits::resolution::depth_note(&vbit, Some(CELL_MM)).is_none());
+    // A 20 degree V with a pointed profile has no cell that resolves its
+    // depth to one cell.
+    let pointed = VBitEndmill::new(3.175, 20.0, 0.0, 12.0).expect("a valid V-bit");
+    let note = rs_cam_core::limits::resolution::depth_note(&pointed, Some(CELL_MM))
         .expect("the depth of a pointed 20 degree V is not resolved");
     assert!(note.text().starts_with("Engaged depth: not resolved"));
 }

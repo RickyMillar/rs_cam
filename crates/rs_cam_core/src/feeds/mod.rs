@@ -172,11 +172,19 @@ impl ToolGeometryHint {
                 );
                 (2.0 * radius).clamp(0.0, max_cut_diameter_mm)
             }
-            ToolGeometryHint::VBit { included_angle, .. } => {
+            ToolGeometryHint::VBit {
+                included_angle,
+                tip_diameter,
+            } => {
                 let half = (included_angle * 0.5).to_radians();
-                // F075: the one cone width, shared with the cutter.
-                (2.0 * crate::tool::vbit_cone_radius_at_height(half.tan(), axial_doc))
-                    .clamp(0.0, tool_diameter_mm)
+                // F075: the one cone width, shared with the cutter. The
+                // width starts at the flat tip face.
+                (2.0 * crate::tool::vbit_cone_radius_at_height(
+                    half.tan(),
+                    tip_diameter / 2.0,
+                    axial_doc,
+                ))
+                .clamp(0.0, tool_diameter_mm)
             }
             ToolGeometryHint::Flat | ToolGeometryHint::Ball | ToolGeometryHint::Bull { .. } => {
                 tool_diameter_mm
@@ -642,11 +650,11 @@ pub struct FeedsResult {
     /// The one consumer that *does* re-derate against this field is
     /// `suggest::recompute_chipload_bounds_for_dpp`, which therefore
     /// uses a different denominator from `calculate`. Measured
-    /// (`feed_explanation_snapshot_b3::the_two_doc_ratio_diameters_only_diverge_for_v_bit_geometry`):
-    /// flat, ball, bull and tapered-ball never diverge — only a
-    /// truncated-tip V-bit does, and only on Adaptive3d, the sole
-    /// operation that mutates DPP. Unifying them is census T2.4 /
-    /// T3.6, not this report-only wave.
+    /// (`feed_explanation_snapshot_b3::the_two_doc_ratio_diameters_agree_on_every_shape`):
+    /// no shape diverges. The truncated-tip V-bit diverged until
+    /// 2026-12-11; both sides now read the one cone width owner
+    /// (`tool::vbit_cone_radius_at_height`). Unifying the two bindings
+    /// is census T2.4 / T3.6.
     ///
     /// Carried on the result so the axial-DOC envelope pass can
     /// re-derive bounds after mutating DPP without re-walking the

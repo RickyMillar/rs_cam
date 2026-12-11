@@ -80,7 +80,7 @@ fn group_of(row: &CheckRow) -> Option<CutGroup> {
 
 #[test]
 fn a_measure_below_the_cell_says_so_on_its_row_and_moves_no_state() {
-    let vbit = VBitEndmill::new(3.175, 20.0, 12.0).expect("a valid V-bit");
+    let vbit = VBitEndmill::new(3.175, 20.0, 0.0, 12.0).expect("a valid V-bit");
     let width = width_note(Measure::EngagementWidth, [0.5, 3.0], Some(CELL_MM))
         .expect("a 0.5 mm width is below the 0.2 mm cell's resolving power");
     let depth = depth_note(&vbit, Some(CELL_MM)).expect("a pointed 20 degree V");

@@ -17,8 +17,10 @@
 //! model mesh at that tip position is no higher than `z - t / tan(a)`, plus
 //! [`MODEL_GOUGE_Z_TOL_MM`]. That is the test of the gouge guard
 //! (`ModelGougeRule::Bevel`: the tip may go `w / tan(a)` below the CL Z),
-//! with the full tool in place of the reduced probe. The trim keeps the
-//! clear stretches of each edge:
+//! with the full tool in place of the reduced probe. Each `x / tan(a)`
+//! here is the sharp form of the height of the V-bit shape at the cone
+//! radius `x` (`tool::vbit_height_at_cone_radius`), which the code reads
+//! for a flat tip too. The trim keeps the clear stretches of each edge:
 //!
 //! - An open edge keeps each clear stretch as a run.
 //! - A closed edge that is clear along all of its length stays closed. A
@@ -85,9 +87,15 @@ pub struct EdgeClearProbe<'a> {
 
 impl EdgeClearProbe<'_> {
     /// The highest CL Z of the tool that leaves it clear at an edge of Z
-    /// `z`: `z - t / tan(a)`.
+    /// `z`: `z` less the height of the V-bit shape at the cone radius `t`
+    /// (`tool::vbit_height_at_cone_radius`; `z - t / tan(a)` for a sharp
+    /// bit). The tip radius comes from the cutter itself.
     fn clear_cl_z(&self, z: f64) -> f64 {
-        z - self.tip_offset / self.half_angle_rad.tan()
+        z - crate::tool::vbit_height_at_cone_radius(
+            self.half_angle_rad.tan(),
+            self.cutter.flat_tip_diameter() / 2.0,
+            self.tip_offset,
+        )
     }
 
     /// The sample spacing along an edge (see the module doc).
@@ -135,6 +143,16 @@ pub fn clear_edge_walls<F: SelectionFrame>(
     };
     if edges.lines().is_empty() {
         return Ok(Vec::new());
+    }
+    // Lead ruling 3: a bevel inside the tip face warns.
+    let tip_radius = probe.cutter.flat_tip_diameter() / 2.0;
+    if tip_radius > 0.0 && probe.chamfer_width + probe.tip_offset <= tip_radius {
+        crate::tool::warn_bevel_inside_the_tip(
+            "Edge clear",
+            tip_radius,
+            probe.chamfer_width,
+            probe.tip_offset,
+        );
     }
     let areas_left = !edges.regions().as_slice().is_empty();
     let mut kept: Vec<EdgeLine> = Vec::new();
@@ -588,7 +606,7 @@ mod tests {
         );
         let mesh = TriangleMesh::from_raw(vertices, triangles);
         let index = SpatialIndex::build_auto(&mesh);
-        let cutter = VBitEndmill::new(12.0, 90.0, 10.0).unwrap();
+        let cutter = VBitEndmill::new(12.0, 90.0, 0.0, 10.0).unwrap();
         let (r, t) = (6.0_f64, 0.1_f64);
         let probe = EdgeClearProbe {
             mesh: &mesh,

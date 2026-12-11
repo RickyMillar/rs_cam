@@ -89,6 +89,9 @@ pub struct ChamferParams {
     pub tip_offset: f64,
     /// Half angle of the V-bit in radians (e.g., 45-degree V-bit = pi/4).
     pub tool_half_angle: f64,
+    /// The radius of the flat tip face of the V-bit (mm), from
+    /// [`vbit_tip_radius`]. `0.0` for a sharp bit.
+    pub tool_tip_radius: f64,
     /// Where the material is: `Outside` chamfers a part, `Inside` chamfers a
     /// cavity. The module doc states the rule for the hole rings.
     pub side: ChamferSide,
@@ -111,7 +114,7 @@ pub struct ChamferParams {
 /// The cone radius at the stock top must reach `chamfer_width` into the
 /// material from a tip that sits `tip_offset` into the air.
 ///
-/// `depth = (chamfer_width + tip_offset) / tan(half_angle)`
+/// `depth = max(chamfer_width + tip_offset - r_tip, 0) / tan(half_angle)`
 ///
 /// The Layered Chamfer (`compute/execute/curve_engrave.rs`) reads it as its
 /// one ladder level, `top_z - depth`.
@@ -120,16 +123,40 @@ pub(crate) fn chamfer_depth(params: &ChamferParams) -> f64 {
         params.chamfer_width,
         params.tip_offset,
         params.tool_half_angle,
+        params.tool_tip_radius,
     )
 }
 
-/// THE chamfer depth (mm): `(chamfer_width + tip_offset) / tan(half_angle)`,
-/// the half angle in radians. The generator ([`chamfer_depth`]) and the
-/// declared depth of the Chamfer cut (P29-9 9a,
-/// `compute::catalog::ToolDepth::Chamfer`) read this one formula.
+/// THE chamfer depth (mm): the height of the V-bit shape at the cone radius
+/// `chamfer_width + tip_offset` ([`crate::tool::vbit_height_at_cone_radius`]),
+/// the half angle in radians and `tip_radius` the radius of the flat tip
+/// face. A sharp bit gives `(chamfer_width + tip_offset) / tan(half_angle)`.
+/// A radius at or under `tip_radius` gives 0: the tip face is wider than
+/// the bevel, and the adapter warns (`compute::execute::curve_engrave`). The
+/// generator ([`chamfer_depth`]) and the declared depth of the Chamfer cut
+/// (P29-9 9a, `compute::catalog::ToolDepth::Chamfer`) read this one formula.
 #[must_use]
-pub fn chamfer_depth_mm(chamfer_width: f64, tip_offset: f64, half_angle_rad: f64) -> f64 {
-    (chamfer_width + tip_offset) / half_angle_rad.tan()
+pub fn chamfer_depth_mm(
+    chamfer_width: f64,
+    tip_offset: f64,
+    half_angle_rad: f64,
+    tip_radius: f64,
+) -> f64 {
+    crate::tool::vbit_height_at_cone_radius(
+        half_angle_rad.tan(),
+        tip_radius,
+        chamfer_width + tip_offset,
+    )
+}
+
+/// The radius (mm) of the flat tip face of a V-bit: half its planning tip
+/// diameter (`ToolConfig::v_tip_planning_mm`). THE tip door of every V-bit
+/// generator (V-carve, Chamfer, Inlay, Inlay Plug) and of the Chamfer
+/// bevel depth. An Unknown tip stops generation before this door
+/// (`compute::not_set::tool_facts_not_set`).
+#[must_use]
+pub fn vbit_tip_radius(tool_cfg: &crate::compute::tool_config::ToolConfig) -> f64 {
+    tool_cfg.v_tip_planning_mm() / 2.0
 }
 
 /// The half angle (radians) of a V-bit: half its included angle. The
@@ -375,6 +402,7 @@ mod tests {
             chamfer_width: 2.0,
             tip_offset: 0.1,
             tool_half_angle: FRAC_PI_4, // 45 degrees
+            tool_tip_radius: 0.0,
             side: ChamferSide::Outside,
             feed_rate: 800.0,
             plunge_rate: 400.0,
@@ -403,6 +431,7 @@ mod tests {
             chamfer_width: 2.0,
             tip_offset: 0.0,
             tool_half_angle: std::f64::consts::FRAC_PI_6,
+            tool_tip_radius: 0.0,
             side: ChamferSide::Outside,
             feed_rate: 800.0,
             plunge_rate: 400.0,

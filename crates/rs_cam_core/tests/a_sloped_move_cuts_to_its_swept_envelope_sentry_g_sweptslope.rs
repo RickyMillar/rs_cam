@@ -510,7 +510,7 @@ fn error_to_reference(
 fn every_route_meets_fine_point_stamps_at_the_interior_cells() {
     let ball = BallEndmill::new(3.0, 20.0);
     let bull = BullNoseEndmill::new(6.0, 1.0, 25.0).expect("a valid bull nose");
-    let vbit = VBitEndmill::new(6.0, 90.0, 25.0).expect("a valid V-bit");
+    let vbit = VBitEndmill::new(6.0, 90.0, 0.0, 25.0).expect("a valid V-bit");
     let slope = Line {
         dir: (1.0, 0.0),
         dz: -1.0 / 3.0_f64.sqrt(),

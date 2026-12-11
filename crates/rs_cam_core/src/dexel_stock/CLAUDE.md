@@ -25,7 +25,7 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry: `TriDexelStock::si
 
 ## Sentries (`cargo test -p rs_cam_core -q <args>`)
 
-- `--test` dexel_stock_z_frame_f024, playback_band_dispatch_s6, swept_stamping_s1, band_stamping_determinism_s3, sub_cell_stamping_fa, a_sloped_move_cuts_to_its_swept_envelope_sentry_g_sweptslope, a_partly_covered_cell_is_cut_once_per_toolpath_g_simscan, sim_trace_sample_rate_g_simmem, stock_changes_apply_to_the_stock_s3, a_helix_inside_the_core_leaves_a_post_g_simcore, a_split_descent_strikes_like_one_move_g_simcore, a_vbit_groove_reports_the_wood_over_its_tip_g_vdepth, a_skin_on_finished_walls_reads_as_a_thin_layer_g_layer, a_vbit_cut_meets_the_exact_cone_g_vbitcone (a V-bit cuts the exact cone; `--lib -- vbitcone` holds the table).
+- `--test` dexel_stock_z_frame_f024, playback_band_dispatch_s6, swept_stamping_s1, band_stamping_determinism_s3, sub_cell_stamping_fa, a_sloped_move_cuts_to_its_swept_envelope_sentry_g_sweptslope, a_partly_covered_cell_is_cut_once_per_toolpath_g_simscan, sim_trace_sample_rate_g_simmem, stock_changes_apply_to_the_stock_s3, a_helix_inside_the_core_leaves_a_post_g_simcore, a_split_descent_strikes_like_one_move_g_simcore, a_vbit_groove_reports_the_wood_over_its_tip_g_vdepth, a_skin_on_finished_walls_reads_as_a_thin_layer_g_layer, a_vbit_cut_meets_the_exact_cone_g_vbitcone (a V-bit cuts the exact cone; `--lib -- vbitcone` holds the table), a_flat_tip_vbit_cuts_a_flat_floor_g_vflattip.
 - `--lib -- the_six_cell_loops`: the STK-01 bit net. It runs ONLY under `--lib`. `--lib -- surface_skip`: K1.
 
 History and reasons: `planning/folder_notes/rs_cam_core__dexel_stock.md`.

@@ -69,7 +69,7 @@ fn shape(name: &str) -> Box<dyn MillingCutter> {
         "ball" => Box::new(BallEndmill::new(6.0, 25.0)),
         "bull" => Box::new(BullNoseEndmill::new(6.0, 1.0, 25.0).unwrap()),
         "tapered_ball" => Box::new(taper()),
-        "vbit" => Box::new(VBitEndmill::new(6.0, 90.0, 25.0).unwrap()),
+        "vbit" => Box::new(VBitEndmill::new(6.0, 90.0, 0.0, 25.0).unwrap()),
         other => panic!("unknown shape {other}"),
     }
 }
@@ -411,7 +411,7 @@ fn height_at_radius_inverts_width_at_height() {
     }
     // Strictly-widening shapes: the round trip is exact.
     let ball = BallEndmill::new(6.0, 25.0);
-    let vbit = VBitEndmill::new(6.0, 90.0, 25.0).unwrap();
+    let vbit = VBitEndmill::new(6.0, 90.0, 0.0, 25.0).unwrap();
     let tap = taper();
     for (name, cutter) in [
         ("ball", &ball as &dyn MillingCutter),

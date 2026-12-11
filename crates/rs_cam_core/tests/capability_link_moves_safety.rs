@@ -796,6 +796,7 @@ fn chamfer_link_moves_preserves_material_state() {
             chamfer_width: 1.0,
             tip_offset: 0.1,
             tool_half_angle: std::f64::consts::FRAC_PI_4,
+            tool_tip_radius: 0.0,
             side: rs_cam_core::ops::chamfer::ChamferSide::Outside,
             feed_rate: 800.0,
             plunge_rate: 400.0,

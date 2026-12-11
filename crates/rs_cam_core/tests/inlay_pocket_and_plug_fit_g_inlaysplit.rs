@@ -220,7 +220,11 @@ fn a_the_inlay_cuts_only_the_pocket_walls() {
     );
 
     // The wall makes the bit angle with the vertical.
-    let d_n = floor_inset(cfg.pocket_depth.expect("S11: the fixture sets it"), half);
+    let d_n = floor_inset(
+        cfg.pocket_depth.expect("S11: the fixture sets it"),
+        half,
+        vbit(90.0).v_tip_planning_mm(),
+    );
     let profile = bottom_edge_profile(&all);
     let wall: Vec<(f64, f64)> = profile
         .iter()
@@ -402,6 +406,7 @@ fn fit_case(included_angle_deg: f64) {
     });
     let plug_params = InlayPlugParams {
         half_angle: half,
+        tip_flat: 0.0,
         pocket_depth,
         glue_gap,
         proud_height: 2.0,
@@ -514,7 +519,11 @@ fn e_inlay_plus_the_clipped_floor_pocket_make_the_whole_pocket() {
         ..InlayConfig::default()
     };
     let half = 45.0_f64.to_radians();
-    let d_n = floor_inset(inlay.pocket_depth.expect("S11: the fixture sets it"), half);
+    let d_n = floor_inset(
+        inlay.pocket_depth.expect("S11: the fixture sets it"),
+        half,
+        vbit(90.0).v_tip_planning_mm(),
+    );
 
     let mut builder = ProjectSessionBuilder::new().stock(board());
     let vbit_idx = builder.add_tool(vbit(90.0));

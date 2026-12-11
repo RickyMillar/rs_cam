@@ -33,14 +33,14 @@ pub fn build_cutter(tool: &ToolConfig) -> Result<ToolDefinition, ToolGeometryErr
             Box::new(cutter)
         }
         ToolType::VBit => {
+            // K5 VTipFlat (Model stage): the flat tip of the tool record.
             let mut cutter = VBitEndmill::new(
                 tool.diameter,
                 tool.included_angle,
+                tool.v_tip_planning_mm(),
                 tool.cutting_length_planning_mm(),
             )?;
             cutter.helix_deg = tool.helix_deg;
-            // K5 VTipFlat (Model stage): the flat tip of the tool record.
-            cutter.tip_diameter = tool.v_tip_planning_mm();
             Box::new(cutter)
         }
         ToolType::TaperedBallNose => {

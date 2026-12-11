@@ -56,7 +56,7 @@ fn parse_tool_spec(spec: &str) -> Result<Box<dyn MillingCutter>, String> {
                 .parse()
                 .map_err(|_| "Invalid included angle".to_owned())?;
             Ok(Box::new(
-                VBitEndmill::new(diameter, angle, cutting_length).unwrap(),
+                VBitEndmill::new(diameter, angle, 0.0, cutting_length).unwrap(),
             ))
         }
         "tapered_ball" => {

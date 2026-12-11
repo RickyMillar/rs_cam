@@ -21,7 +21,10 @@ pub use bullnose::{BullNoseEndmill, bull_nose_radius_at_height};
 pub use domain::{ToolDimension, ToolGeometryError};
 pub use flat::FlatEndmill;
 pub use tapered_ball::{TaperedBallEndmill, ball_cone_radius_at_height};
-pub use vbit::{VBitEndmill, vbit_cone_radius_at_height};
+pub use vbit::{
+    VBitEndmill, vbit_cone_radius_at_height, vbit_flank_height, vbit_height_at_cone_radius,
+};
+pub(crate) use vbit::{warn_bevel_inside_the_tip, warn_outline_inside_the_tip};
 // Re-export ToolDefinition (defined below the trait in this file)
 
 use crate::compute::tool_config::{BitCutDirection, ToolMaterial};
@@ -281,6 +284,16 @@ pub(crate) fn flat_chip_geometry_for_radius(
     })
 }
 
+/// One support circle of the facet contact (`surface::pushcutter`):
+/// `radiusvector = xy * xyNormal + normal * surfaceNormal`, with its centre
+/// `center_height` over the tip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RadiusVector {
+    pub xy: f64,
+    pub normal: f64,
+    pub center_height: f64,
+}
+
 /// The form of the radial profile that the stock table reads (VBIT_TABLE,
 /// `planning/sim_perf_2026-12-09/VBIT_TABLE_DESIGN.md`). Only the shape
 /// states it ([`MillingCutter::radial_form`]).
@@ -288,8 +301,13 @@ pub(crate) fn flat_chip_geometry_for_radius(
 pub enum RadialForm {
     /// The table samples `height_at_radius` (every shape but the cone).
     Sampled,
-    /// `h(r) = r / tan_half_angle` exactly, for `r <= radius()`.
-    Cone { tan_half_angle: f64 },
+    /// `h(r) = max(r - tip_radius, 0) / tan_half_angle` exactly
+    /// (`tool::vbit_height_at_cone_radius`), for `r <= radius()`. The tip
+    /// face (radius `tip_radius`, 0.0 for a sharp bit) is at height 0.
+    Cone {
+        tan_half_angle: f64,
+        tip_radius: f64,
+    },
 }
 
 /// Tool-scale accessors answer SIX different geometric questions, and a
@@ -555,6 +573,21 @@ pub trait MillingCutter: Send + Sync {
     fn center_height(&self) -> f64;
     fn normal_length(&self) -> f64;
     fn xy_normal_length(&self) -> f64;
+
+    /// The support circles of the facet contact. Default: one, from
+    /// [`Self::xy_normal_length`], [`Self::normal_length`] and
+    /// [`Self::center_height`]. A truncated V-bit has two: the rim at `R`
+    /// and the rim of its flat tip face.
+    fn facet_radius_vectors(&self) -> (RadiusVector, Option<RadiusVector>) {
+        (
+            RadiusVector {
+                xy: self.xy_normal_length(),
+                normal: self.normal_length(),
+                center_height: self.center_height(),
+            },
+            None,
+        )
+    }
 
     /// Test contact with a triangle vertex. Updates cl.z if this gives a higher position.
     fn vertex_drop(&self, cl: &mut CLPoint, vertex: &P3) {
@@ -973,6 +1006,9 @@ impl MillingCutter for ToolDefinition {
     fn xy_normal_length(&self) -> f64 {
         self.cutter.xy_normal_length()
     }
+    fn facet_radius_vectors(&self) -> (RadiusVector, Option<RadiusVector>) {
+        self.cutter.facet_radius_vectors()
+    }
     fn profile_points(&self, n: usize) -> Vec<(f64, f64)> {
         self.cutter.profile_points(n)
     }
@@ -1054,7 +1090,7 @@ mod tests {
             Box::new(FlatEndmill::new(6.0, 25.0)),
             Box::new(BallEndmill::new(6.0, 25.0)),
             Box::new(BullNoseEndmill::new(6.0, 1.5, 25.0).unwrap()),
-            Box::new(VBitEndmill::new(12.0, 90.0, 25.0).unwrap()),
+            Box::new(VBitEndmill::new(12.0, 90.0, 0.0, 25.0).unwrap()),
             Box::new(TaperedBallEndmill::new(2.0, 5.0, 6.0, 25.0).unwrap()),
         ];
         let tris = bumpy_surface();
@@ -1188,7 +1224,7 @@ mod tests {
         let tapered_lookup = tapered.lookup_diameter_at(1.5);
         assert!((tapered_lookup - 2.0 * tapered.engagement_radius(1.5)).abs() < 1e-10);
 
-        let vbit = crate::tool::VBitEndmill::new(6.0, 90.0, 10.0).unwrap();
+        let vbit = crate::tool::VBitEndmill::new(6.0, 90.0, 0.0, 10.0).unwrap();
         assert!((vbit.lookup_diameter_at(1.0) - 2.0).abs() < 1e-10);
     }
 
@@ -1292,7 +1328,7 @@ mod tests {
         reason = "test: an unexpected variant panics"
     )]
     fn test_geometry_hint_vbit() {
-        let tool = VBitEndmill::new(10.0, 90.0, 25.0).unwrap();
+        let tool = VBitEndmill::new(10.0, 90.0, 0.0, 25.0).unwrap();
         let hint = tool.geometry_hint();
         match hint {
             crate::feeds::ToolGeometryHint::VBit {
