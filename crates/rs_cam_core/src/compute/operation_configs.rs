@@ -2079,6 +2079,19 @@ fn default_waterline_helical() -> bool {
     true
 }
 
+/// The help of `WaterlineConfig::climb` and
+/// `UnifiedFinishConfig::waterline_climb`.
+const HELP_WATERLINE_CLIMB: &str = "True: each waterline ring runs with the material on its right \
+     (a climb cut with a clockwise spindle). False: the ring runs the other way (a conventional \
+     cut) and keeps its start point.";
+
+/// A waterline ring cuts climb by default (operator ruling 2026-12-11),
+/// also for a file with no `climb` or `waterline_climb` key. The one owner
+/// of the default of both fields.
+fn default_waterline_climb() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, OpParams)]
 pub struct WaterlineConfig {
     /// P10 (ruling D8): `None` until a tool gives the rule value
@@ -2117,6 +2130,14 @@ pub struct WaterlineConfig {
     #[serde(default = "default_waterline_helical")]
     #[param(help = HELP_WATERLINE_HELICAL)]
     pub helical: bool,
+    /// The cut direction of each ring (`ops::waterline::in_cut_order`).
+    /// True: the material is on the right of the travel (a climb cut with a
+    /// clockwise spindle). False: the ring runs the other way (a
+    /// conventional cut) and keeps its first point. A file with no `climb`
+    /// key loads `true`.
+    #[serde(default = "default_waterline_climb")]
+    #[param(help = HELP_WATERLINE_CLIMB)]
+    pub climb: bool,
     /// W1b: the old key `continuous`, as a file before W1b stored it. The
     /// loader reads it ONLY to name the migration: it sets `helical` and
     /// pushes `ProjectLoadWarning::WaterlineHelical`, then clears this
@@ -2152,6 +2173,7 @@ impl Default for WaterlineConfig {
             ramp_feed_rate: None,
             // D69: on by default (operator ruling 2026-10-28).
             helical: default_waterline_helical(),
+            climb: default_waterline_climb(),
             legacy_continuous: None,
             spindle_rpm: None,
             // OFF. See the field doc.
@@ -2609,6 +2631,11 @@ impl ScallopConfig {
 /// standalone three-op stack and this orchestrator at the same tool
 /// doesn't silently change feeds/quality (see
 /// `unified_finish::UnifiedFinishParams::default`'s doc comment).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent operator dial of the config file; \
+              `waterline_climb` is the fourth (operator ruling 2026-12-11)"
+)]
 #[derive(Debug, Clone, Serialize, Deserialize, OpParams)]
 pub struct UnifiedFinishConfig {
     /// Slope entering the mid-steep scallop band (deg from horizontal).
@@ -2916,6 +2943,13 @@ pub struct UnifiedFinishConfig {
                 the production sampler."
     )]
     pub classification_sampler: Option<crate::finish::classify_probe::ClassificationSampler>,
+    /// The cut direction of each ring of the waterline (VerySteep) band,
+    /// the same dial as [`WaterlineConfig::climb`]. The scallop and raster
+    /// bands do not read it. A file with no `waterline_climb` key loads
+    /// `true`.
+    #[serde(default = "default_waterline_climb")]
+    #[param(help = HELP_WATERLINE_CLIMB)]
+    pub waterline_climb: bool,
 }
 
 impl Default for UnifiedFinishConfig {
@@ -2952,6 +2986,7 @@ impl Default for UnifiedFinishConfig {
             close_radius_mm: None,
             hysteresis_deg: None,
             classification_sampler: None,
+            waterline_climb: default_waterline_climb(),
         }
     }
 }
@@ -3004,7 +3039,7 @@ impl UnifiedFinishConfig {
     /// three band arms cut with — the ONE translation site (FIN-02), and the
     /// sibling of [`Self::planner_params`].
     ///
-    /// The config carries 23 fields and this takes 12. The rest are not
+    /// The config carries 25 fields and this takes 13. The rest are not
     /// forgotten: [`Self::planner_params`] takes the decomposition dials,
     /// and the claims dials are read by the operation adapter, which is the
     /// only layer that can see the stock in scope.
@@ -3053,6 +3088,7 @@ impl UnifiedFinishConfig {
                 .classification_sampler
                 .unwrap_or(crate::finish::classify_probe::ClassificationSampler::PRODUCTION),
             monotone_cell_decomposition: self.monotone_cell_decomposition,
+            waterline_climb: self.waterline_climb,
         }
     }
 }

@@ -266,6 +266,7 @@ fn an_unmatched_ring_keeps_the_stacked_form() {
         plunge_rate: 300.0,
         safe_z: 20.0,
         stock_to_leave: 0.0,
+        climb: true,
     };
     let mesh = make_test_hemisphere(5.0, 8);
     let index = SpatialIndex::build(&mesh, 5.0);

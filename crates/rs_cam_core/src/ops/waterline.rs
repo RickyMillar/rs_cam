@@ -17,7 +17,7 @@ use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
 use crate::machine::kinematics::{LinkKinematics, RetractDescent, retract_saves_time};
 use crate::mesh::{SpatialIndex, TriangleMesh};
 use crate::polygon::Polygon2;
-use crate::surface::pushcutter::batch_push_cutter_with_cancel;
+use crate::surface::pushcutter::{ReadRect, batch_push_cutter_with_cancel};
 use crate::tool::MillingCutter;
 use crate::tool::body::CoreZone;
 use crate::toolpath::{MoveIntent, RingMaterial, Toolpath};
@@ -57,6 +57,24 @@ pub struct WaterlineParams {
     /// normal-direction is a separate repo-wide question and is NOT coupled
     /// to this field.
     pub stock_to_leave: f64,
+    /// The cut direction of each ring ([`in_cut_order`]). True: climb with
+    /// a clockwise (M3) spindle. False: conventional.
+    pub climb: bool,
+}
+
+/// THE waterline cut-order rule. The weave gives each ring with the
+/// material on its right, which is a climb cut with a clockwise (M3)
+/// spindle. `climb == true` keeps the ring as it is. `climb == false`
+/// reverses the ring and rotates it by one, so the ring keeps its first
+/// point: `[p0, pn-1, .., p1]`. A closed ring of the weave does not repeat
+/// its first point at its end.
+pub(crate) fn in_cut_order(mut contour: Vec<P3>, climb: bool) -> Vec<P3> {
+    // `rotate_right(1)` panics on an empty ring: an empty ring stays.
+    if !climb && !contour.is_empty() {
+        contour.reverse();
+        contour.rotate_right(1);
+    }
+    contour
 }
 
 /// Generate a single waterline contour at a given Z height.
@@ -70,7 +88,7 @@ pub fn waterline_contours(
     sampling: f64,
 ) -> Vec<Vec<P3>> {
     crate::interrupt::run_uncancellable(|cancel| {
-        waterline_contours_with_cancel(mesh, index, cutter, z, sampling, cancel)
+        waterline_contours_with_cancel(mesh, index, cutter, z, sampling, None, cancel)
     })
 }
 
@@ -287,18 +305,124 @@ fn waterline_toolpath_at_levels(
     cancel: &dyn CancelCheck,
 ) -> Result<Toolpath, Cancelled> {
     let mut toolpath = Toolpath::new();
+    let grid = if boundary_regions.is_some() {
+        GridScope::AroundBoundary
+    } else {
+        GridScope::Whole
+    };
     let filter = RunFilter {
         boundary_regions,
         keep: None,
         split_timing: None,
         outer_floor_z: None,
+        grid,
     };
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        log_push_work(mesh, cutter, levels.len(), params.sampling, &filter);
+    }
     for &z in levels {
         check_cancel(cancel)?;
         let level = waterline_level(mesh, index, cutter, z, params, &filter, cancel)?;
         toolpath.moves.extend(level.toolpath.moves);
     }
     Ok(toolpath)
+}
+
+/// The push work of one waterline ladder, as one debug line: the level
+/// count, the fibers of the whole grid, the fibers of the window, the
+/// fibers pushed per level and the region bbox. `work_share` is the window
+/// work over the whole-grid work, with the work of one fiber taken as its
+/// queried length (the span of its query rect along the fiber).
+fn log_push_work(
+    mesh: &TriangleMesh,
+    cutter: &dyn MillingCutter,
+    levels: usize,
+    sampling: f64,
+    filter: &RunFilter<'_>,
+) {
+    let grid = FiberGrid::over(&mesh.bbox, cutter.radius(), sampling);
+    let reach = crate::surface::pushcutter::fiber_lateral_reach_mm(cutter);
+    let (span_x, span_y) = (grid.x_max - grid.x_min, grid.y_max - grid.y_min);
+    let whole_work =
+        grid.ny as f64 * (span_x + 2.0 * reach) + grid.nx as f64 * (span_y + 2.0 * reach);
+    let window = filter
+        .boundary_regions
+        .and_then(|regions| NodeWindow::around(&grid, regions));
+    let (window_fibers, window_work) = window.as_ref().map_or((0, 0.0), |w| {
+        let rect = w.read_rect(&grid);
+        let along_x = (rect.x_hi - rect.x_lo + 2.0 * reach).min(span_x + 2.0 * reach);
+        let along_y = (rect.y_hi - rect.y_lo + 2.0 * reach).min(span_y + 2.0 * reach);
+        let (rows, cols) = (w.pushed_rows(&grid).count(), w.pushed_cols(&grid).count());
+        (rows + cols, rows as f64 * along_x + cols as f64 * along_y)
+    });
+    let pushed = match (filter.grid, window.as_ref()) {
+        (GridScope::AroundBoundary, Some(w)) => w.pushed_fiber_count(&grid),
+        (GridScope::AroundBoundary | GridScope::Whole, _) => grid.ny + grid.nx,
+    };
+    let bbox = filter.boundary_regions.map(|regions| {
+        regions
+            .as_slice()
+            .iter()
+            .map(Polygon2::bbox)
+            .collect::<Vec<_>>()
+    });
+    tracing::debug!(
+        levels,
+        grid_ny = grid.ny,
+        grid_nx = grid.nx,
+        grid_fibers = grid.ny + grid.nx,
+        window_rows = ?window.as_ref().map(|w| w.rows.clone()),
+        window_cols = ?window.as_ref().map(|w| w.cols.clone()),
+        window_fibers,
+        pushed_per_level = pushed,
+        work_share = window_work / whole_work,
+        region_bbox = ?bbox,
+        "waterline push work"
+    );
+}
+/// Where a waterline level pushes its fibers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GridScope {
+    /// The whole mesh grid; the runs keep the weave order. The standalone
+    /// Waterline, `steep_shallow`, `ramp_finish` and `adaptive3d` use it.
+    #[default]
+    Whole,
+    /// Only the nodes near [`RunFilter::boundary_regions`] ([`NodeWindow`]);
+    /// the runs are sorted by [`run_order_key`]. With no boundary regions
+    /// this is a contract error: a debug build panics, a release build
+    /// reads the whole grid.
+    AroundBoundary,
+}
+
+/// The run order of a [`GridScope::AroundBoundary`] level: the first
+/// point (Y, then X, by `f64::total_cmp`), then the second point, then the
+/// point count. A tie then compares every point and the `whole` flag, so
+/// the order is a function of the runs only, not of the weave order.
+fn run_order_key(a: &LevelRun, b: &LevelRun) -> std::cmp::Ordering {
+    let point = |p: &P3, q: &P3| {
+        p.y.total_cmp(&q.y)
+            .then_with(|| p.x.total_cmp(&q.x))
+            .then_with(|| p.z.total_cmp(&q.z))
+    };
+    let at = |run: &LevelRun, i: usize| run.path.get(i).copied();
+    let nth = |i: usize| match (at(a, i), at(b, i)) {
+        (Some(p), Some(q)) => point(&p, &q),
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    };
+    nth(0)
+        .then_with(|| nth(1))
+        .then_with(|| a.path.len().cmp(&b.path.len()))
+        .then_with(|| {
+            a.path
+                .iter()
+                .zip(&b.path)
+                .map(|(p, q)| point(p, q))
+                .find(|o| o.is_ne())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .then_with(|| a.whole.cmp(&b.whole))
 }
 
 /// Which points of a contour one waterline level keeps.
@@ -330,6 +454,8 @@ pub struct RunFilter<'f> {
     /// the stock. A hole ring or an inner wall ring keeps its level.
     /// `None`: every ring is cut.
     pub outer_floor_z: Option<f64>,
+    /// Where the level pushes its fibers.
+    pub grid: GridScope,
 }
 
 impl RunFilter<'_> {
@@ -539,8 +665,35 @@ pub fn waterline_level_rings(
 ) -> Result<LevelRings, Cancelled> {
     let mut runs = Vec::new();
     let (mut rest_kept, mut rest_dropped) = (false, false);
-    let mut contours =
-        waterline_contours_with_cancel(mesh, index, cutter, z, params.sampling, cancel)?;
+    debug_assert!(
+        filter.grid == GridScope::Whole || filter.boundary_regions.is_some(),
+        "GridScope::AroundBoundary needs boundary regions"
+    );
+    let around = filter.grid == GridScope::AroundBoundary && filter.boundary_regions.is_some();
+    // GEN_PUSHCUTTER: a boundary level pushes only the fibers near its
+    // regions. The runs inside the regions keep their bits; the sort below
+    // gives them the order of the whole grid.
+    let window = filter
+        .boundary_regions
+        .filter(|_| around)
+        .and_then(|regions| {
+            let grid = FiberGrid::over(&mesh.bbox, cutter.radius(), params.sampling);
+            NodeWindow::around(&grid, regions)
+        });
+    // The cut direction acts before the split, the floor and the chain:
+    // a whole ring, a split run and a helical chain get one direction.
+    let mut contours: Vec<Vec<P3>> = waterline_contours_with_cancel(
+        mesh,
+        index,
+        cutter,
+        z,
+        params.sampling,
+        window.as_ref(),
+        cancel,
+    )?
+    .into_iter()
+    .map(|contour| in_cut_order(contour, params.climb))
+    .collect();
 
     // D-16.2: the whole contour rides up by `stock_to_leave`. Applied to
     // the CL points BEFORE the boundary run-splitter and the
@@ -632,6 +785,9 @@ pub fn waterline_level_rings(
                 contour: c,
             });
         }
+    }
+    if around {
+        runs.sort_by(run_order_key);
     }
     Ok(LevelRings {
         contours,
@@ -1169,34 +1325,230 @@ pub fn helical_waterline(
     Ok(toolpath)
 }
 
+/// The waterline fiber lattice. This is THE one rule for the grid extent
+/// and for the node coordinates.
+///
+/// The grid covers `bbox ± r`, padded by one sampling cell on every side
+/// (R9, Corne case 2026-09-18). The cutter-location offset of a vertical
+/// wall on a bbox face sits exactly at `bbox ± r`. The weave needs one free
+/// node outside a blocked node to place a contour crossing, so without the
+/// pad the outer loop of such a wall has no crossing on its straight sides
+/// and comes back as open corner arcs. The old edge sampler hid this: its
+/// bisection left the blocked interval a hair short of the fiber end, so
+/// the end node read free. With exact interval ends the pad is the
+/// mechanism. One cell exactly: the span grows by `2 · sampling`, so every
+/// interior node keeps its coordinate.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FiberGrid {
+    x_min: f64,
+    x_max: f64,
+    y_min: f64,
+    y_max: f64,
+    sampling: f64,
+    /// The count of X fibers (rows).
+    ny: usize,
+    /// The count of Y fibers (columns).
+    nx: usize,
+}
+
+impl FiberGrid {
+    /// The lattice of a mesh with bbox `bbox`, for a cutter of radius `r`.
+    pub(crate) fn over(bbox: &crate::geo::BoundingBox3, r: f64, sampling: f64) -> Self {
+        let x_min = bbox.min.x - r - sampling;
+        let x_max = bbox.max.x + r + sampling;
+        let y_min = bbox.min.y - r - sampling;
+        let y_max = bbox.max.y + r + sampling;
+        let ny = crate::util::steps::steps(y_max - y_min, sampling).unwrap_or(0) + 1;
+        let nx = crate::util::steps::steps(x_max - x_min, sampling).unwrap_or(0) + 1;
+        Self {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            sampling,
+            ny,
+            nx,
+        }
+    }
+
+    /// The Y of row `i`.
+    fn row_y(&self, i: usize) -> f64 {
+        self.y_min + i as f64 * self.sampling
+    }
+
+    /// The X of column `j`.
+    fn col_x(&self, j: usize) -> f64 {
+        self.x_min + j as f64 * self.sampling
+    }
+
+    /// The X fiber of row `i` at `z`, over the whole grid span.
+    fn x_fiber(&self, i: usize, z: f64) -> Fiber {
+        Fiber::new_x(self.row_y(i), z, self.x_min, self.x_max)
+    }
+
+    /// The Y fiber of column `j` at `z`, over the whole grid span.
+    fn y_fiber(&self, j: usize, z: f64) -> Fiber {
+        Fiber::new_y(self.col_x(j), z, self.y_min, self.y_max)
+    }
+}
+
+/// The count of lattice cells between the region bbox and the free ring of
+/// a [`NodeWindow`], on each side. The proof, on the X axis (the Y axis is
+/// the same with rows):
+///
+/// 1. The X fibers (rows, at `row_y`) and the Y fibers (columns, at
+///    `col_x`) come from one [`FiberGrid`]: one lattice, no offset.
+/// 2. A node reads its X fiber and its Y fiber at that node. A cell reads
+///    its 4 nodes and its 4 edges. An edge holds a point only when its two
+///    nodes differ. The point of a horizontal edge `(k, k + 1)` is an
+///    interval end of its X fiber in `[col_x(k) - 1e-10, col_x(k + 1) +
+///    1e-10]` (`find_interval_boundary_x`), else the edge midpoint.
+/// 3. A pushed fiber keeps its global ends and, inside the read rect, its
+///    whole-grid intervals. So a pushed node and an edge between two
+///    pushed nodes give the whole-grid value and point.
+/// 4. The chainer links segments by lattice edge and drops a point
+///    bit-equal to the point before it. The split keeps a point by a
+///    test of that point only (the regions; a windowed level has no rest
+///    mask and no web). `floor_contour` reads only its run, and the whole
+///    flag reads only the contour length. No stage reads a cell, an edge
+///    or a segment across the clip edge.
+/// 5. Thus the runs keep their bits when every edge that can hold a point
+///    with `x >= lo` has two pushed nodes. With `f = floor((lo - x_min) /
+///    s)`, such an edge `(k, k + 1)` has `col_x(k + 1) + 1e-10 >= lo`, so
+///    `k + 1 >= f`: the 1e-10 slack (and a `col_x(f)` that rounds above
+///    `lo`) admits `k + 1 = f`. Node `f - 1` must be pushed, so the ring
+///    sits at `f - 2`. With the ring at `f - 2`, a ring edge holds `x <=
+///    col_x(f - 1) + 1e-10 < lo`. The `hi` side is the mirror, with `ceil`.
+///
+/// Pad 1 fails: a wall offset ON the node `col_x(f) = lo` (the pedestal at
+/// X 8.0) puts the same interval end on the ring edge `(f - 1, f)`, inside
+/// the region, where the whole grid has no crossing
+/// (`a_windowed_level_keeps_the_whole_grid_runs_g_pcwindow`).
+const WINDOW_PAD: usize = 2;
+
+/// The lattice nodes that one region level reads: global row and column
+/// indices of a [`FiberGrid`], inclusive.
+///
+/// The window is the union bbox of the regions, plus [`WINDOW_PAD`] cells
+/// on each side, clamped to the grid. An edge row or column of the window that is
+/// not an edge of the grid is the free ring: its fiber is not pushed, so
+/// its nodes read free and every loop in the window closes. The pushed
+/// nodes then hold every cell that can give a point inside the regions.
+#[derive(Debug, Clone)]
+pub struct NodeWindow {
+    rows: std::ops::RangeInclusive<usize>,
+    cols: std::ops::RangeInclusive<usize>,
+}
+
+impl NodeWindow {
+    /// The window of `regions` on `grid`. `None` when the regions are
+    /// empty, or when their bbox does not meet the grid: the caller then
+    /// reads the whole grid.
+    pub(crate) fn around(grid: &FiberGrid, regions: &RegionSet<'_>) -> Option<Self> {
+        let (x_lo, y_lo, x_hi, y_hi) = regions.as_slice().iter().map(Polygon2::bbox).fold(
+            None,
+            |acc: Option<(f64, f64, f64, f64)>, [x0, y0, x1, y1]| {
+                Some(match acc {
+                    Some((a, b, c, d)) => (a.min(x0), b.min(y0), c.max(x1), d.max(y1)),
+                    None => (x0, y0, x1, y1),
+                })
+            },
+        )?;
+        if x_hi < grid.x_min || x_lo > grid.x_max || y_hi < grid.y_min || y_lo > grid.y_max {
+            return None;
+        }
+        let rows = Self::span(y_lo, y_hi, grid.y_min, grid.sampling, grid.ny)?;
+        let cols = Self::span(x_lo, x_hi, grid.x_min, grid.sampling, grid.nx)?;
+        Some(Self { rows, cols })
+    }
+
+    /// The node range of the bbox span `lo..hi` on one axis of the grid:
+    /// `[floor - WINDOW_PAD, ceil + WINDOW_PAD]`, clamped to `[0, n - 1]`.
+    fn span(
+        lo: f64,
+        hi: f64,
+        min: f64,
+        sampling: f64,
+        n: usize,
+    ) -> Option<std::ops::RangeInclusive<usize>> {
+        let last = n.checked_sub(1)?;
+        let first = crate::util::steps::whole_steps(lo - min, sampling)?.saturating_sub(WINDOW_PAD);
+        let end = crate::util::steps::steps(hi - min, sampling)?
+            .saturating_add(WINDOW_PAD)
+            .min(last);
+        (first <= end).then_some(first..=end)
+    }
+
+    /// True when row `i` is a free-ring row: an edge row of the window that
+    /// is not an edge row of the grid.
+    fn is_free_ring_row(&self, i: usize, grid: &FiberGrid) -> bool {
+        Self::is_ring(&self.rows, i, grid.ny)
+    }
+
+    /// True when column `j` is a free-ring column.
+    fn is_free_ring_col(&self, j: usize, grid: &FiberGrid) -> bool {
+        Self::is_ring(&self.cols, j, grid.nx)
+    }
+
+    fn is_ring(range: &std::ops::RangeInclusive<usize>, k: usize, n: usize) -> bool {
+        (k == *range.start() && k != 0) || (k == *range.end() && k + 1 != n)
+    }
+
+    /// The rows whose X fibers the window pushes (the ring excluded).
+    fn pushed_rows(&self, grid: &FiberGrid) -> std::ops::RangeInclusive<usize> {
+        Self::pushed(&self.rows, grid.ny)
+    }
+
+    /// The columns whose Y fibers the window pushes (the ring excluded).
+    fn pushed_cols(&self, grid: &FiberGrid) -> std::ops::RangeInclusive<usize> {
+        Self::pushed(&self.cols, grid.nx)
+    }
+
+    fn pushed(
+        range: &std::ops::RangeInclusive<usize>,
+        n: usize,
+    ) -> std::ops::RangeInclusive<usize> {
+        let (s, e) = (*range.start(), *range.end());
+        let s = if s != 0 { s + 1 } else { s };
+        let e = if e + 1 != n { e.saturating_sub(1) } else { e };
+        s..=e
+    }
+
+    /// The count of fibers that the window pushes at one level.
+    fn pushed_fiber_count(&self, grid: &FiberGrid) -> usize {
+        self.pushed_rows(grid).count() + self.pushed_cols(grid).count()
+    }
+
+    /// The XY rect of the pushed nodes (the ring excluded).
+    fn read_rect(&self, grid: &FiberGrid) -> ReadRect {
+        let (rows, cols) = (self.pushed_rows(grid), self.pushed_cols(grid));
+        ReadRect {
+            x_lo: grid.col_x(*cols.start()),
+            x_hi: grid.col_x(*cols.end()),
+            y_lo: grid.row_y(*rows.start()),
+            y_hi: grid.row_y(*rows.end()),
+        }
+    }
+}
+
+/// The contours at `z` from the push cutter and the weave.
+///
+/// `window`: `None` pushes the whole [`FiberGrid`]. `Some` pushes only the
+/// fibers of the window ([`NodeWindow`]), on the same lattice and with the
+/// same global fiber ends. Every contour point inside the regions of the
+/// window is then the same `f64` as in the whole grid. The contour order
+/// and the loop starts can differ, so a windowed caller sorts its runs
+/// ([`run_order_key`]).
 pub fn waterline_contours_with_cancel(
     mesh: &TriangleMesh,
     index: &SpatialIndex,
     cutter: &dyn MillingCutter,
     z: f64,
     sampling: f64,
+    window: Option<&NodeWindow>,
     cancel: &dyn CancelCheck,
 ) -> Result<Vec<Vec<P3>>, Cancelled> {
-    let bbox = &mesh.bbox;
-    let r = cutter.radius();
-
-    // The grid covers `bbox ± r`, padded by one sampling cell on every side
-    // (R9, Corne case 2026-09-18). The cutter-location offset of a vertical
-    // wall on a bbox face sits exactly at `bbox ± r`. The weave needs one
-    // free node outside a blocked node to place a contour crossing, so
-    // without the pad the outer loop of such a wall has no crossing on its
-    // straight sides and comes back as open corner arcs. The old edge
-    // sampler hid this: its bisection left the blocked interval a hair
-    // short of the fiber end, so the end node read free. With exact
-    // interval ends the pad is the mechanism. One cell exactly: the span
-    // grows by `2 · sampling`, so every interior node keeps its coordinate.
-    let x_min = bbox.min.x - r - sampling;
-    let x_max = bbox.max.x + r + sampling;
-    let y_min = bbox.min.y - r - sampling;
-    let y_max = bbox.max.y + r + sampling;
-
-    let ny = crate::util::steps::steps(y_max - y_min, sampling).unwrap_or(0) + 1;
-    let nx = crate::util::steps::steps(x_max - x_min, sampling).unwrap_or(0) + 1;
+    let grid = FiberGrid::over(&mesh.bbox, cutter.radius(), sampling);
     // The X fibers first, then the Y fibers, in one batch. A fiber is
     // pushed on its own, so one batch gives each fiber the interval two
     // batches give it. W6.1: the batch polls `cancel` between its chunks,
@@ -1204,20 +1556,53 @@ pub fn waterline_contours_with_cancel(
     // the uncancellable `rayon::join` could not: `&dyn CancelCheck` is not
     // `Sync`, so that join polled only after both batches ended. One batch
     // keeps the parallelism; it runs each chunk of fibers on the pool.
-    let mut fibers: Vec<Fiber> = Vec::with_capacity(ny + nx);
-    fibers.extend((0..ny).map(|i| {
-        let y = y_min + i as f64 * sampling;
-        Fiber::new_x(y, z, x_min, x_max)
-    }));
-    fibers.extend((0..nx).map(|i| {
-        let x = x_min + i as f64 * sampling;
-        Fiber::new_y(x, z, y_min, y_max)
-    }));
-    batch_push_cutter_with_cancel(&mut fibers, mesh, index, cutter, cancel)?;
-    // The batch polls before each chunk; this poll covers the last one.
+    let Some(window) = window else {
+        let mut fibers: Vec<Fiber> = Vec::with_capacity(grid.ny + grid.nx);
+        fibers.extend((0..grid.ny).map(|i| grid.x_fiber(i, z)));
+        fibers.extend((0..grid.nx).map(|j| grid.y_fiber(j, z)));
+        batch_push_cutter_with_cancel(&mut fibers, mesh, index, cutter, None, cancel)?;
+        // The batch polls before each chunk; this poll covers the last one.
+        check_cancel(cancel)?;
+        let (x_fibers, y_fibers) = fibers.split_at(grid.ny);
+        return Ok(weave_contours(x_fibers, y_fibers, z));
+    };
+    // The windowed sub-grid. Each fiber keeps the GLOBAL ends, so `tval`
+    // and `point` give the same bits as in the whole grid. The pushed
+    // fibers go in one batch; the free-ring fibers stay empty.
+    let (rows, cols) = (window.pushed_rows(&grid), window.pushed_cols(&grid));
+    let n_rows = rows.clone().count();
+    let mut pushed: Vec<Fiber> = Vec::with_capacity(window.pushed_fiber_count(&grid));
+    pushed.extend(rows.map(|i| grid.x_fiber(i, z)));
+    pushed.extend(cols.map(|j| grid.y_fiber(j, z)));
+    let read = window.read_rect(&grid);
+    batch_push_cutter_with_cancel(&mut pushed, mesh, index, cutter, Some(read), cancel)?;
     check_cancel(cancel)?;
-    let (x_fibers, y_fibers) = fibers.split_at(ny);
-    Ok(weave_contours(x_fibers, y_fibers, z))
+    let pushed_y = pushed.split_off(n_rows);
+    let mut pushed_x = pushed.into_iter();
+    let mut pushed_y = pushed_y.into_iter();
+    let x_fibers: Vec<Fiber> = window
+        .rows
+        .clone()
+        .filter_map(|i| {
+            if window.is_free_ring_row(i, &grid) {
+                Some(grid.x_fiber(i, z))
+            } else {
+                pushed_x.next()
+            }
+        })
+        .collect();
+    let y_fibers: Vec<Fiber> = window
+        .cols
+        .clone()
+        .filter_map(|j| {
+            if window.is_free_ring_col(j, &grid) {
+                Some(grid.y_fiber(j, z))
+            } else {
+                pushed_y.next()
+            }
+        })
+        .collect();
+    Ok(weave_contours(&x_fibers, &y_fibers, z))
 }
 
 #[cfg(test)]
@@ -1229,7 +1614,7 @@ pub fn waterline_contours_with_cancel(
 mod tests {
     use super::*;
     use crate::mesh::{SpatialIndex, make_test_hemisphere};
-    use crate::tool::BallEndmill;
+    use crate::tool::{BallEndmill, TaperedBallEndmill};
     use crate::toolpath::MoveType;
 
     #[test]
@@ -1304,6 +1689,7 @@ mod tests {
             plunge_rate: 500.0,
             safe_z: 25.0,
             stock_to_leave: 0.0,
+            climb: true,
         };
 
         let tp = crate::interrupt::run_uncancellable(|cancel| {
@@ -1437,6 +1823,123 @@ mod tests {
         }
     }
 
+    /// The count of the segments of `path` (closed when `closed`) whose
+    /// point a quarter `sampling` to the side `side` (+1 right, -1 left)
+    /// of the midpoint is NOT in the blocked set of the pedestal (closer
+    /// than the 3 mm tool radius to the box). Zero: the material is on that
+    /// side of every segment.
+    fn segments_without_material(path: &[P3], closed: bool, side: f64, sampling: f64) -> usize {
+        let box_distance = |x: f64, y: f64| {
+            let dx = (x.abs() - 5.0).max(0.0);
+            let dy = (y.abs() - 5.0).max(0.0);
+            (dx * dx + dy * dy).sqrt()
+        };
+        let n = path.len();
+        let count = if closed { n } else { n.saturating_sub(1) };
+        (0..count)
+            .filter(|&i| {
+                let (a, b) = (path[i], path[(i + 1) % n]);
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let len = (dx * dx + dy * dy).sqrt();
+                // A segment of a few ulps runs across the wall: no side.
+                if len < 1e-9 {
+                    return false;
+                }
+                let probe_x = 0.5 * (a.x + b.x) + side * 0.25 * sampling * dy / len;
+                let probe_y = 0.5 * (a.y + b.y) - side * 0.25 * sampling * dx / len;
+                box_distance(probe_x, probe_y) >= 3.0
+            })
+            .count()
+    }
+
+    /// WATERLINE_DIRECTION_DESIGN S4 (`in_cut_order`): `climb == false`
+    /// gives the exact reverse of each ring of the level, with the same
+    /// first point (`[p0, pn-1, .., p1]`). The emitted runs, whole and
+    /// split by a boundary region, then have the material on their LEFT
+    /// (a conventional cut); `climb == true` keeps it on their right.
+    #[test]
+    fn a_conventional_ring_is_the_exact_reverse_g_wlclimb() {
+        let mesh = pedestal_mesh();
+        let index = SpatialIndex::build(&mesh, 2.0);
+        let tool = BallEndmill::new(6.0, 25.0);
+        let sampling = 0.5;
+        let params = |climb| WaterlineParams {
+            sampling,
+            feed_rate: 1000.0,
+            plunge_rate: 500.0,
+            safe_z: 25.0,
+            stock_to_leave: 0.0,
+            climb,
+        };
+        // The left half of the floor: it splits the boss ring into one
+        // open run.
+        let left_half = crate::polygon::Polygon2::new(vec![
+            crate::geo::P2::new(-20.0, -20.0),
+            crate::geo::P2::new(0.0, -20.0),
+            crate::geo::P2::new(0.0, 20.0),
+            crate::geo::P2::new(-20.0, 20.0),
+        ]);
+        let regions = std::slice::from_ref(&left_half);
+        let region_set = RegionSet::from_slice(regions);
+        let never_cancel = || false;
+        for boundary in [None, Some(&region_set)] {
+            let filter = RunFilter {
+                boundary_regions: boundary,
+                ..RunFilter::default()
+            };
+            let level = |climb| {
+                waterline_level_rings(
+                    &mesh,
+                    &index,
+                    &tool,
+                    5.0,
+                    &params(climb),
+                    &filter,
+                    &never_cancel,
+                )
+                .unwrap()
+            };
+            let (climb, conventional) = (level(true), level(false));
+            assert_eq!(climb.contours.len(), 1, "the pedestal gives one ring");
+            assert_eq!(climb.contours.len(), conventional.contours.len());
+            for (c, (r_true, r_false)) in climb
+                .contours
+                .iter()
+                .zip(&conventional.contours)
+                .enumerate()
+            {
+                let n = r_true.len();
+                assert!(n >= 3, "ring {c} has {n} points");
+                assert_eq!(r_false.len(), n, "ring {c}: the reverse changes the count");
+                assert_eq!(r_false[0], r_true[0], "ring {c}: the first point moves");
+                for i in 1..n {
+                    assert_eq!(
+                        r_false[i],
+                        r_true[n - i],
+                        "ring {c}: point {i} is not the reverse"
+                    );
+                }
+            }
+            assert!(!climb.runs.is_empty(), "the level gives no run");
+            assert_eq!(climb.runs.len(), conventional.runs.len());
+            for (run_true, run_false) in climb.runs.iter().zip(&conventional.runs) {
+                assert_eq!(run_true.whole, boundary.is_none());
+                assert_eq!(run_false.whole, run_true.whole);
+                let closed = run_true.whole;
+                assert_eq!(
+                    segments_without_material(&run_true.path, closed, 1.0, sampling),
+                    0,
+                    "climb: a segment has the material on its left"
+                );
+                assert_eq!(
+                    segments_without_material(&run_false.path, closed, -1.0, sampling),
+                    0,
+                    "conventional: a segment has the material on its right"
+                );
+            }
+        }
+    }
+
     // ── P2.3: boundary_regions pre-clip ──────────────────────────────
 
     #[test]
@@ -1450,6 +1953,7 @@ mod tests {
             plunge_rate: 500.0,
             safe_z: 25.0,
             stock_to_leave: 0.0,
+            climb: true,
         };
         let never_cancel = || false;
 
@@ -1490,5 +1994,241 @@ mod tests {
             }
         }
         assert!(saw_cut, "expected at least one feed move");
+    }
+    // ── GEN_PUSHCUTTER: the windowed level ───────────────────────────
+
+    fn window_params() -> WaterlineParams {
+        WaterlineParams {
+            sampling: 0.5,
+            feed_rate: 1000.0,
+            plunge_rate: 500.0,
+            safe_z: 30.0,
+            stock_to_leave: 0.0,
+            climb: true,
+        }
+    }
+
+    /// The runs of one level of `regions`, pushed on `grid`.
+    fn level_runs(
+        mesh: &TriangleMesh,
+        index: &SpatialIndex,
+        cutter: &dyn MillingCutter,
+        z: f64,
+        regions: &RegionSet<'_>,
+        grid: GridScope,
+    ) -> Vec<LevelRun> {
+        let filter = RunFilter {
+            boundary_regions: Some(regions),
+            grid,
+            ..RunFilter::default()
+        };
+        crate::interrupt::run_uncancellable(|cancel| {
+            waterline_level_rings(mesh, index, cutter, z, &window_params(), &filter, cancel)
+        })
+        .runs
+    }
+
+    /// One case of the window sentry.
+    struct WindowCase {
+        name: &'static str,
+        mesh: TriangleMesh,
+        cutter: Box<dyn MillingCutter>,
+        regions: Vec<Polygon2>,
+        levels: Vec<f64>,
+    }
+
+    /// What one case shows, for the non-vacuity checks.
+    #[derive(Default)]
+    struct WindowSeen {
+        runs: usize,
+        partial: usize,
+        /// The most runs that one contour of one level gives.
+        runs_per_contour: usize,
+        /// The window starts at grid row 0 and grid column 0.
+        at_grid_edge: bool,
+        /// The oracle runs, for a case that checks a lattice line.
+        oracle: Vec<LevelRun>,
+        /// The whole-grid weave gives its runs out of the run order at one
+        /// level at least, so a level without the sort shows a change.
+        weave_out_of_order: bool,
+    }
+
+    #[expect(
+        clippy::panic,
+        reason = "test code: a case with no window is a broken fixture"
+    )]
+    fn check_window_case(case: &WindowCase) -> WindowSeen {
+        let index = SpatialIndex::build(&case.mesh, 2.0);
+        let cutter = case.cutter.as_ref();
+        let regions = RegionSet::from_slice(&case.regions);
+        let grid = FiberGrid::over(&case.mesh.bbox, cutter.radius(), window_params().sampling);
+        let window = NodeWindow::around(&grid, &regions)
+            .unwrap_or_else(|| panic!("{}: the regions give no window", case.name));
+        assert!(
+            window.pushed_fiber_count(&grid) < grid.ny + grid.nx,
+            "{}: the window is not a strict sub-grid",
+            case.name
+        );
+        let mut seen = WindowSeen {
+            at_grid_edge: *window.rows.start() == 0 && *window.cols.start() == 0,
+            ..WindowSeen::default()
+        };
+        for &z in &case.levels {
+            let got = level_runs(
+                &case.mesh,
+                &index,
+                cutter,
+                z,
+                &regions,
+                GridScope::AroundBoundary,
+            );
+            let whole = level_runs(&case.mesh, &index, cutter, z, &regions, GridScope::Whole);
+            let mut counts = std::collections::HashMap::new();
+            for run in &whole {
+                *counts.entry(run.contour).or_insert(0_usize) += 1;
+            }
+            seen.runs_per_contour = seen
+                .runs_per_contour
+                .max(counts.values().copied().max().unwrap_or(0));
+            seen.weave_out_of_order |= !whole.is_sorted_by(|a, b| run_order_key(a, b).is_le());
+            let mut want = whole;
+            want.sort_by(run_order_key);
+            assert_eq!(
+                got.len(),
+                want.len(),
+                "{} z {z}: the window gives {} runs, the whole grid {}",
+                case.name,
+                got.len(),
+                want.len()
+            );
+            for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(g.whole, w.whole, "{} z {z} run {k}: whole flag", case.name);
+                assert_eq!(
+                    g.path.len(),
+                    w.path.len(),
+                    "{} z {z} run {k}: point count",
+                    case.name
+                );
+                for (i, (p, q)) in g.path.iter().zip(&w.path).enumerate() {
+                    assert!(
+                        p.x.to_bits() == q.x.to_bits()
+                            && p.y.to_bits() == q.y.to_bits()
+                            && p.z.to_bits() == q.z.to_bits(),
+                        "{} z {z} run {k} point {i}: window {p:?}, whole grid {q:?}",
+                        case.name
+                    );
+                }
+            }
+            seen.runs += want.len();
+            seen.partial += want.iter().filter(|r| !r.whole).count();
+            seen.oracle.extend(want);
+        }
+        assert!(seen.runs > 0, "{}: no run in the regions", case.name);
+        assert!(seen.partial > 0, "{}: no partial run", case.name);
+        seen
+    }
+
+    /// GEN_PUSHCUTTER_DESIGN section 4: a level that pushes only the
+    /// fibers near its regions gives the runs of the whole grid, in the
+    /// run order, bit for bit.
+    #[test]
+    fn a_windowed_level_keeps_the_whole_grid_runs_g_pcwindow() {
+        let ball = || -> Box<dyn MillingCutter> { Box::new(BallEndmill::new(6.0, 25.0)) };
+        let pedestal = pedestal_mesh();
+        let lattice = FiberGrid::over(&pedestal.bbox, 3.0, 0.5);
+        let (x0, y0) = (lattice.col_x(59), lattice.row_y(43));
+        // The wall offset of the pedestal: the wall at X 5.0 plus the ball
+        // radius 3.0. It sits on lattice column 63: x_min = -20.0 - 3.0 -
+        // 0.5 = -23.5, and -23.5 + 63 · 0.5 = 8.0.
+        let wall_x = lattice.col_x(63);
+        assert_eq!(wall_x.to_bits(), (5.0_f64 + 3.0).to_bits());
+        let cases = [
+            WindowCase {
+                name: "a wall ring crosses the region edge",
+                mesh: pedestal_mesh(),
+                cutter: ball(),
+                regions: vec![
+                    Polygon2::rectangle(6.3, -3.1, 10.2, 4.6),
+                    Polygon2::rectangle(-10.4, -2.7, -6.2, 3.3),
+                ],
+                levels: vec![2.5, 5.0, 7.5],
+            },
+            WindowCase {
+                name: "the region touches the grid edge",
+                mesh: pedestal_mesh(),
+                cutter: ball(),
+                regions: vec![Polygon2::rectangle(-30.0, -30.0, -6.6, 2.2)],
+                levels: vec![2.5, 5.0, 7.5],
+            },
+            WindowCase {
+                name: "the region bbox edge lies on a lattice line",
+                mesh: pedestal_mesh(),
+                cutter: ball(),
+                regions: vec![Polygon2::rectangle(x0, y0, 12.0, 9.0)],
+                levels: vec![2.5, 5.0, 7.5],
+            },
+            WindowCase {
+                name: "a tapered shaft wider than the tip",
+                mesh: pedestal_mesh(),
+                cutter: Box::new(TaperedBallEndmill::new(2.0, 30.0, 6.0, 4.0).unwrap()),
+                regions: vec![Polygon2::rectangle(7.0, -3.3, 12.0, 3.6)],
+                levels: vec![1.0, 2.5, 4.0],
+            },
+            WindowCase {
+                name: "a curved surface",
+                mesh: make_test_hemisphere(20.0, 32),
+                cutter: ball(),
+                regions: vec![Polygon2::rectangle(-6.2, 12.3, 6.4, 20.9)],
+                levels: vec![4.0, 8.0, 12.0],
+            },
+            WindowCase {
+                name: "the ring order is not the run order",
+                mesh: pedestal_mesh(),
+                cutter: ball(),
+                regions: vec![
+                    Polygon2::rectangle(6.3, -3.1, 10.2, 4.6),
+                    Polygon2::rectangle(-3.3, 6.4, 3.7, 10.1),
+                    Polygon2::rectangle(-10.4, -1.2, -6.2, 3.3),
+                ],
+                levels: vec![2.5, 5.0, 7.5],
+            },
+            // WINDOW_PAD: the region bbox starts ON the wall offset node.
+            // The interval end 8.0 is then also the crossing of the edge
+            // (7.5, 8.0). With pad 1 that edge touches the free ring, and
+            // the window gives a crossing that the whole grid does not.
+            WindowCase {
+                name: "the region edge lies on a wall offset node",
+                mesh: pedestal_mesh(),
+                cutter: ball(),
+                regions: vec![Polygon2::rectangle(wall_x, -3.0, 12.0, 3.0)],
+                levels: vec![2.5, 5.0, 7.5],
+            },
+        ];
+        let seen: Vec<WindowSeen> = cases.iter().map(check_window_case).collect();
+        assert!(
+            seen[6]
+                .oracle
+                .iter()
+                .any(|run| run.path.iter().any(|p| p.x.to_bits() == wall_x.to_bits())),
+            "the wall node case has no run point on the wall offset"
+        );
+        assert!(
+            seen[0].runs_per_contour >= 2,
+            "the wall ring case gives no contour with two runs"
+        );
+        assert!(seen[1].at_grid_edge, "the grid edge case does not clamp");
+        let on_line = |run: &LevelRun| {
+            run.path
+                .iter()
+                .any(|p| p.x.to_bits() == x0.to_bits() || p.y.to_bits() == y0.to_bits())
+        };
+        assert!(
+            seen[2].oracle.iter().any(on_line),
+            "the lattice line case has no run point on the bbox edge"
+        );
+        assert!(
+            seen[5].weave_out_of_order,
+            "the ring order case gives its runs in the run order"
+        );
     }
 }

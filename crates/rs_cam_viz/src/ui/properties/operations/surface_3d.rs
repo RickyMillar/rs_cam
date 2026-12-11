@@ -374,6 +374,13 @@ pub(in crate::ui::properties) fn draw_waterline_params(
         &mut cfg.helical,
         fields,
     );
+    // The cut direction of each ring; the hover is its registry help.
+    check_param(
+        ui,
+        p(OperationType::Waterline, "climb", "Climb"),
+        &mut cfg.climb,
+        fields,
+    );
     // Z range now comes from the Heights tab (top_z / bottom_z)
     advanced(ui, "wl_adv", |ui| {
         dv(
@@ -1023,6 +1030,18 @@ pub(in crate::ui::properties) fn draw_unified_finish_params(
             ui,
             plain_row("Monotone cells", Some(MONOTONE_CELLS_HOVER)),
             &mut cfg.monotone_cell_decomposition,
+        );
+        // The cut direction of each ring of the waterline band; the hover
+        // is its registry help.
+        check_param(
+            ui,
+            p(
+                OperationType::UnifiedFinish,
+                "waterline_climb",
+                "Waterline climb",
+            ),
+            &mut cfg.waterline_climb,
+            fields,
         );
     });
     draw_unified_finish_claims(ui, cfg, resolved_claims_reference, stock_source, fields);

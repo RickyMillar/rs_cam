@@ -2227,7 +2227,8 @@ pub(super) fn waterline_cleanup(
         )
     });
     let sampling = tool_radius.max(cell_size * 4.0);
-    let contours = waterline_contours_with_cancel(mesh, index, cutter, z_level, sampling, cancel)?;
+    let contours =
+        waterline_contours_with_cancel(mesh, index, cutter, z_level, sampling, None, cancel)?;
 
     // Threshold for steep-only waterline: only trace contours where slope > 30°.
     // This eliminates redundant shallow-area waterline passes.

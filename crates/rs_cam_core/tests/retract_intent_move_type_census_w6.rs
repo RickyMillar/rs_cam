@@ -782,6 +782,7 @@ fn hemi_cases() -> Vec<HemiCase> {
                     legacy_continuous: None,
                     spindle_rpm: Some(18_000),
                     hookup_mm: 0.0,
+                    climb: true,
                 })
             },
             ToolType::BallNose,

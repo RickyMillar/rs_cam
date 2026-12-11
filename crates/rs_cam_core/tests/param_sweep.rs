@@ -411,6 +411,7 @@ fn default_waterline_params() -> WaterlineParams {
         plunge_rate: 500.0,
         safe_z: 30.0,
         stock_to_leave: 0.0,
+        climb: true,
     }
 }
 

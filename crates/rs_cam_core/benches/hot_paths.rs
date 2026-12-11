@@ -486,6 +486,7 @@ fn bench_gen_waterline(c: &mut Criterion) {
         plunge_rate: 400.0,
         safe_z: 20.0,
         stock_to_leave: 0.0,
+        climb: true,
     };
     let never_cancel = || false;
 

@@ -597,6 +597,7 @@ fn fixture_session_3d() -> ProjectSession {
         legacy_continuous: None,
         spindle_rpm: Some(18_000),
         hookup_mm: 0.0,
+        climb: true,
     });
 
     let mut dc = toolpath_config("DropCutter", drop_cutter, tool_id, model_id.raw());

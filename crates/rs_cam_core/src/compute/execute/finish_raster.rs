@@ -324,6 +324,7 @@ pub(crate) fn generate_waterline(
         // disposition as standalone DropCutter
         // (`FINISHING_OPEN_DEFECTS_EVIDENCE.md` §3.C).
         stock_to_leave: 0.0,
+        climb: cfg.climb,
     };
     // R3 / R4 (Corne case, 2026-09-18): the ladder is built ONCE, here, and
     // the same `Vec` is the runner's ladder: it cuts the levels and spans
@@ -581,6 +582,7 @@ impl<'a> LayeredOp for WaterlinePass<'a> {
             keep: standing.is_some().then_some(&keep as &dyn Fn(P2) -> bool),
             split_timing: rest.split_timing,
             outer_floor_z: self.outer_floor_z,
+            grid: crate::ops::waterline::GridScope::Whole,
         };
         let mut tp = Toolpath::new();
         let (mut kept, mut dropped) = (false, false);
@@ -635,6 +637,7 @@ impl<'a> LayeredOp for WaterlinePass<'a> {
                     keep: standing.is_some().then_some(&keep as &dyn Fn(P2) -> bool),
                     split_timing: rest.split_timing,
                     outer_floor_z: self.outer_floor_z,
+                    grid: crate::ops::waterline::GridScope::Whole,
                 };
                 let mut level = crate::ops::waterline::LevelRings {
                     contours: Vec::new(),

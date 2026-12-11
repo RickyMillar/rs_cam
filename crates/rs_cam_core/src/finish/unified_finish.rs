@@ -205,6 +205,10 @@ pub struct UnifiedFinishParams {
     /// bound adoption because cell seams change the cusp pattern; the
     /// operator passed it 2026-09-01.
     pub monotone_cell_decomposition: bool,
+    /// The cut direction of each waterline band ring
+    /// (`ops::waterline::WaterlineParams::climb`). From
+    /// `UnifiedFinishConfig::waterline_climb`.
+    pub waterline_climb: bool,
 }
 
 /// The raster and waterline bands' gouge check (G-TIERBURIAL,

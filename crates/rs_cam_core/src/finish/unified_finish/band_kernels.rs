@@ -125,6 +125,7 @@ pub(super) fn cut_very_steep(
         // `WaterlineParams` at all, so this arm could not pass
         // one — the twin defect of the Shallow band's.
         stock_to_leave: params.stock_to_leave,
+        climb: params.waterline_climb,
     };
     // `waterline_toolpath_with_cancel` ladders start_z..final_z
     // by `z_step` internally — no need to precompute levels.

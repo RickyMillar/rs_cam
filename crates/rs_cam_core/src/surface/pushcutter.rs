@@ -144,8 +144,37 @@ pub fn fiber_query_candidates(
     scratch: &mut QueryScratch,
     candidates: &mut Vec<usize>,
 ) {
-    let w = FiberWindow::of(fiber, cutter);
+    fiber_query_candidates_in(fiber, index, cutter, None, scratch, candidates);
+}
+
+/// [`fiber_query_candidates`] for a caller that reads only the grid nodes
+/// inside `read` (see [`ReadRect`]).
+fn fiber_query_candidates_in(
+    fiber: &Fiber,
+    index: &SpatialIndex,
+    cutter: &dyn MillingCutter,
+    read: Option<ReadRect>,
+    scratch: &mut QueryScratch,
+    candidates: &mut Vec<usize>,
+) {
+    let w = FiberWindow::of(fiber, cutter, read);
     index.query_rect_into(w.x_min, w.x_max, w.y_min, w.y_max, scratch, candidates);
+}
+
+/// The XY rect of the grid nodes that a caller reads from a fiber batch.
+///
+/// A triangle whose XY bbox is farther than [`fiber_lateral_reach_mm`]
+/// from this rect cannot touch the cutter at a fiber position inside the
+/// rect. The hull interval of one triangle spans its first contact to its
+/// last contact, so that interval does not meet the rect either. The
+/// query skips such a triangle: the intervals inside the rect, and so the
+/// state of every node and every crossing inside it, do not change.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadRect {
+    pub x_lo: f64,
+    pub x_hi: f64,
+    pub y_lo: f64,
+    pub y_hi: f64,
 }
 
 /// The fiber's XY reach window: its own segment bbox inflated by
@@ -160,13 +189,36 @@ struct FiberWindow {
 }
 
 impl FiberWindow {
-    fn of(fiber: &Fiber, cutter: &dyn MillingCutter) -> Self {
+    /// The fiber bbox ± reach, intersected with `read` ± reach when the
+    /// caller reads only the nodes inside `read`.
+    ///
+    /// The `read` clip admits every triangle that a contact test can accept
+    /// at a fiber position inside `read`. `reach` is
+    /// [`fiber_lateral_reach_mm`]: the envelope radius plus
+    /// [`PUSH_QUERY_SLACK_MM`], the one named slack of the band. A contact
+    /// lies within the envelope radius of its triangle, plus the comparison
+    /// slack of its test: 1e-10 in [`vertex_push`] and [`edge_push_single`]
+    /// (`perp_dist > w + 1e-10`), and `1e-8 · triangle_scale` in
+    /// `Triangle::contains_point_xy` for [`facet_push`]. The fiber-parameter
+    /// slack of [`facet_push`] acts only at the fiber ends, and a windowed
+    /// fiber keeps its global ends. `PUSH_QUERY_SLACK_MM` (1e-3 mm) is larger
+    /// than each of these slacks, so the clip drops no accepted contact.
+    fn of(fiber: &Fiber, cutter: &dyn MillingCutter, read: Option<ReadRect>) -> Self {
         let reach = fiber_lateral_reach_mm(cutter);
-        Self {
+        let whole = Self {
             x_min: fiber.p1.x.min(fiber.p2.x) - reach,
             x_max: fiber.p1.x.max(fiber.p2.x) + reach,
             y_min: fiber.p1.y.min(fiber.p2.y) - reach,
             y_max: fiber.p1.y.max(fiber.p2.y) + reach,
+        };
+        match read {
+            None => whole,
+            Some(r) => Self {
+                x_min: whole.x_min.max(r.x_lo - reach),
+                x_max: whole.x_max.min(r.x_hi + reach),
+                y_min: whole.y_min.max(r.y_lo - reach),
+                y_max: whole.y_max.min(r.y_hi + reach),
+            },
         }
     }
 
@@ -198,8 +250,22 @@ pub fn push_cutter_fiber_into(
     scratch: &mut QueryScratch,
     candidates: &mut Vec<usize>,
 ) {
-    fiber_query_candidates(fiber, index, cutter, scratch, candidates);
-    push_cutter_fiber_over(fiber, mesh, cutter, candidates);
+    push_cutter_fiber_in(fiber, mesh, index, cutter, None, scratch, candidates);
+}
+
+/// [`push_cutter_fiber_into`] for a caller that reads only the grid nodes
+/// inside `read`.
+fn push_cutter_fiber_in(
+    fiber: &mut Fiber,
+    mesh: &TriangleMesh,
+    index: &SpatialIndex,
+    cutter: &dyn MillingCutter,
+    read: Option<ReadRect>,
+    scratch: &mut QueryScratch,
+    candidates: &mut Vec<usize>,
+) {
+    fiber_query_candidates_in(fiber, index, cutter, read, scratch, candidates);
+    push_cutter_fiber_over(fiber, mesh, cutter, read, candidates);
 }
 
 /// Run the contact tests for `fiber` over an already-collected candidate list.
@@ -216,10 +282,11 @@ pub(crate) fn push_cutter_fiber_over(
     fiber: &mut Fiber,
     mesh: &TriangleMesh,
     cutter: &dyn MillingCutter,
+    read: Option<ReadRect>,
     candidates: &[usize],
 ) {
     let z_min = fiber.z();
-    let window = FiberWindow::of(fiber, cutter);
+    let window = FiberWindow::of(fiber, cutter, read);
     let mut one = fiber.empty_like();
 
     for &tri_idx in candidates {
@@ -248,15 +315,27 @@ pub fn batch_push_cutter(
     index: &SpatialIndex,
     cutter: &dyn MillingCutter,
 ) {
-    let _ =
-        batch_push_cutter_with_cancel(fibers, mesh, index, cutter, &crate::interrupt::NeverCancel);
+    let _ = batch_push_cutter_with_cancel(
+        fibers,
+        mesh,
+        index,
+        cutter,
+        None,
+        &crate::interrupt::NeverCancel,
+    );
 }
 
+/// Batch push-cutter with a cancel poll between chunks.
+///
+/// `read`: `None` gives each fiber its whole interval set. `Some` gives
+/// each fiber the same intervals inside the rect and skips the triangles
+/// that cannot reach it ([`ReadRect`]).
 pub fn batch_push_cutter_with_cancel(
     fibers: &mut [Fiber],
     mesh: &TriangleMesh,
     index: &SpatialIndex,
     cutter: &dyn MillingCutter,
+    read: Option<ReadRect>,
     cancel: &dyn CancelCheck,
 ) -> Result<(), Cancelled> {
     use rayon::prelude::*;
@@ -274,11 +353,12 @@ pub fn batch_push_cutter_with_cancel(
         chunk
             .par_iter_mut()
             .for_each_init(QueryState::default, |state, fiber| {
-                push_cutter_fiber_into(
+                push_cutter_fiber_in(
                     fiber,
                     mesh,
                     index,
                     cutter,
+                    read,
                     &mut state.scratch,
                     &mut state.candidates,
                 );

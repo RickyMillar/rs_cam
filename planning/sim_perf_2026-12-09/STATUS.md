@@ -446,3 +446,24 @@ The core full gate is thus not clean, but each failure is explained.
 - `compare_runs.py`: a `None` key no longer stops the sort.
 
 Next: S4 (the parameter), S5 (the sort), S6 (the window; byte-equal to S5).
+
+## The `climb` field and the push cutter window: steps S4 to S6 (2026-12-11)
+
+`WATERLINE_S4_S6_REPORT.md`.
+
+- S4: `climb` on the waterline operation and `waterline_climb` on `unified_finish`, default `true`.
+  `false` reverses each ring and keeps its start. The benchmark G-code is byte-equal; `simulation.json` differs
+  only in `operation_config_hashes/8` and `/9` (the new key is in the config).
+- S5 (the sort): nothing moves.
+- S6 (the window): a VerySteep region pushes only the fibers near it, on the global lattice.
+  `WINDOW_PAD` is 2, with its proof at the constant; a case with a wall on a lattice line shows pad 1 red.
+  Seven injections: six red; the seventh (the clip at the bare envelope radius) has no case at f64 resolution,
+  and the derivation at `FiberWindow::of` is its proof. The windowed levels push 6407 fibers, before 37840.
+- Gates: core `--lib` 2966 passed, 7 red (all of the known 8; the time test passed); viz `--lib` 726; mcp 40;
+  cli; f140; clippy clean.
+- Lead: new reference `~/.cache/rs_cam_simperf/band/wlwin` (its `job.nc` is byte-equal to `band/wldir`).
+  Two runs `IDENTICAL`: `generate_s` 38.80 / 38.41 (before 45.03 / 45.71: -6.8 s, -15 %), wall 1:01.2 / 1:00.8
+  (before 1:07.0 / 1:08.0), `simulate_s` 9.94 / 9.92, `carve_s` 5.11 / 5.08, RSS 1.13 / 1.16 GB. Load 2.6 to 3.6.
+
+Benchmark over the campaign: wall 1:45.9 to 1:01, simulation work 55.7 s to 15.0 s, generation 45.1 s to 38.6 s.
+Open: the serial route stage of that phase (6.5 s, own design); the display mesh on the CLI path (424 MB on wanaka).

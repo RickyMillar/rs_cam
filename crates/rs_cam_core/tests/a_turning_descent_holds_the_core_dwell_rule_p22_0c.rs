@@ -289,6 +289,7 @@ fn waterline(core: Option<CoreZone>) -> Toolpath {
         plunge_rate: 300.0,
         safe_z: STOCK_TOP_Z + 5.0,
         stock_to_leave: 0.0,
+        climb: true,
     };
     // A small dome far below the rings: every link reads clear.
     let mesh = make_test_hemisphere(1.0, 8);

@@ -120,6 +120,7 @@ fn a_waterline_level_closes_no_contour_inside_a_hill() {
         plunge_rate: 500.0,
         safe_z: HILL_H + 5.0,
         stock_to_leave: 0.0,
+        climb: true,
     };
     let tp = rs_cam_core::interrupt::run_uncancellable(|cancel| {
         waterline_toolpath_with_cancel(
