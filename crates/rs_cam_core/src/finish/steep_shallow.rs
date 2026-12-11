@@ -688,6 +688,10 @@ pub(crate) struct SteepShallowClassified {
 impl ComposedSurfaceOp for SteepShallowOp<'_> {
     type Classified = SteepShallowClassified;
     type Fragment = (SteepShallowRegion, Toolpath);
+    /// The cut is the fragment: this op links in `cut_region` (`link`,
+    /// `link_levels`), so a region has nothing to finish.
+    type Cut = (SteepShallowRegion, Toolpath);
+    type RegionDelta = ();
     type Memo = ();
     type Annotation = ();
     type Report = SteepShallowReport;
@@ -857,6 +861,16 @@ impl ComposedSurfaceOp for SteepShallowOp<'_> {
             _ => Ok(None),
         }
     }
+
+    fn finish_region(
+        &self,
+        _classified: &SteepShallowClassified,
+        cut: (SteepShallowRegion, Toolpath),
+    ) -> (Option<(SteepShallowRegion, Toolpath)>, ()) {
+        (Some(cut), ())
+    }
+
+    fn absorb(_report: &mut SteepShallowReport, _delta: ()) {}
 
     /// Concatenate the two halves; `steep_first` puts the steep half first.
     fn route(

@@ -19,7 +19,7 @@
 //! clip polygons and the clip removes nothing that the planner stamped.
 
 use crate::geo::{P2, P3};
-use crate::geometry::boundary::maximal_inside_intervals;
+use crate::geometry::boundary::{ClipEdges, maximal_inside_intervals};
 use crate::polygon::Polygon2;
 
 use super::clearing::PlannerCursor;
@@ -48,7 +48,8 @@ const FAST_CHORD_CELLS: f64 = 3.0;
 /// The containment polygons of the post-generation boundary clip, as the
 /// planner applies them.
 pub(super) struct CentreClip {
-    polygons: Vec<Polygon2>,
+    /// The shrunk polygons and their clip edge grid, built one time.
+    polygons: ClipEdges<'static>,
     origin_x: f64,
     origin_y: f64,
     cell: f64,
@@ -69,7 +70,7 @@ impl CentreClip {
     /// the reach a Geodesic Adaptive plan may grow into (research C38
     /// §13.7, `outer_band::clip_to_centre_reach`).
     pub(super) fn polygons(&self) -> &[Polygon2] {
-        &self.polygons
+        self.polygons.polygons()
     }
 
     /// The clip for `boundaries` (the clip's containment polygons) over the
@@ -95,7 +96,7 @@ impl CentreClip {
             polygons.extend(shrunk);
         }
         let mut clip = Self {
-            polygons,
+            polygons: ClipEdges::owned(polygons),
             origin_x,
             origin_y,
             cell,
@@ -119,7 +120,7 @@ impl CentreClip {
 
     fn exact_contains(&self, x: f64, y: f64) -> bool {
         let p = P2::new(x, y);
-        self.polygons.iter().any(|b| b.contains_point(&p))
+        self.polygons().iter().any(|b| b.contains_point(&p))
     }
 
     /// Mark the cells near an edge, then give every other cell the side of
@@ -130,7 +131,7 @@ impl CentreClip {
     )]
     fn classify(&mut self) {
         let step = self.cell * 0.5;
-        for poly in &self.polygons {
+        for poly in self.polygons.polygons() {
             for ring in std::iter::once(&poly.exterior).chain(poly.holes.iter()) {
                 let n = ring.len();
                 for i in 0..n {

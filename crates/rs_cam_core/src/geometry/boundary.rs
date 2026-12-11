@@ -424,11 +424,14 @@ pub fn clip_annotated_to_boundary_set_keeping_links(
             .filter(|_| !produced.airborne_links.is_empty())
             .map(|room| AirborneLinkRoom {
                 keys: produced.airborne_links.keys(),
-                room,
+                room: ClipEdges::new(room),
             });
         clip_walk(
             &toolpath,
-            &BoundaryPermit { boundaries, links },
+            &BoundaryPermit {
+                boundaries: ClipEdges::new(boundaries),
+                links,
+            },
             safe_z,
             plunge_feed,
             &carried,
@@ -564,7 +567,7 @@ pub fn clip_toolpath_to_boundary_set_with_provenance(
     let (clipped, mapping, _reentries) = clip_walk(
         tp,
         &BoundaryPermit {
-            boundaries,
+            boundaries: ClipEdges::new(boundaries),
             links: None,
         },
         safe_z,
@@ -601,7 +604,7 @@ pub(crate) trait ClipPermit {
 /// The machining boundary as a [`ClipPermit`]: XY membership in the union
 /// of `boundaries`. An arc is kept when both ends are inside.
 struct BoundaryPermit<'b> {
-    boundaries: &'b [Polygon2],
+    boundaries: ClipEdges<'b>,
     /// G-LIVELINK: the lifted links on record and the room they may cross.
     /// `None`: every move is clipped.
     links: Option<AirborneLinkRoom<'b>>,
@@ -613,17 +616,20 @@ struct AirborneLinkRoom<'b> {
     /// The exact keys of the recorded moves (`AirborneLinks::keys`).
     keys: std::collections::HashSet<[u64; 6]>,
     /// Where a link may travel: the keep-outs are out of it.
-    room: &'b [Polygon2],
+    room: ClipEdges<'b>,
 }
 
 impl ClipPermit for BoundaryPermit<'_> {
     fn point_allowed(&self, p: P3) -> bool {
         let xy = P2::new(p.x, p.y);
-        self.boundaries.iter().any(|b| b.contains_point(&xy))
+        self.boundaries
+            .polygons()
+            .iter()
+            .any(|b| b.contains_point(&xy))
     }
 
     fn allowed_intervals(&self, start: P3, end: P3) -> Vec<(f64, f64)> {
-        maximal_inside_intervals(start, end, self.boundaries)
+        maximal_inside_intervals(start, end, &self.boundaries)
     }
 
     fn arc_allowed(&self, start: P3, m: &crate::toolpath::Move) -> bool {
@@ -641,7 +647,7 @@ impl ClipPermit for BoundaryPermit<'_> {
             return false;
         }
         // The whole segment inside the room: one interval from 0 to 1.
-        matches!(maximal_inside_intervals(start, end, links.room).as_slice(), [(a, b)]
+        matches!(maximal_inside_intervals(start, end, &links.room).as_slice(), [(a, b)]
             if *a <= CLIP_PARAMETER_EPSILON && *b >= 1.0 - CLIP_PARAMETER_EPSILON)
     }
 }
@@ -891,36 +897,99 @@ const CLIP_PARAMETER_EPSILON: f64 = 1e-9;
 /// 1 µm is far below any machining scale and far above the rounding.
 const CLIP_ON_EDGE_MM: f64 = 1e-6;
 
+/// The clip polygons and their edge grid (GEN_ROUTE_STAGE_DESIGN step 2).
+///
+/// Build it one time per polygon set, not per move. The grid holds every
+/// edge of every exterior and hole ring with the ring order and the closing
+/// edge of the old scan (`edge_grid::push_ring`), and its extent is the box
+/// of ALL edges, so a hole that pokes outside its exterior is in the grid.
+/// A borrowed set ([`Self::new`]) serves the boundary clip; an owner of its
+/// polygons (the obstacle bands, the adaptive3d centre clip) keeps an owned
+/// set ([`Self::owned`]).
+#[derive(Debug, Clone)]
+pub(crate) struct ClipEdges<'b> {
+    polygons: std::borrow::Cow<'b, [Polygon2]>,
+    grid: super::edge_grid::EdgeGrid,
+}
+
+impl<'b> ClipEdges<'b> {
+    /// The clip edges of a borrowed polygon set.
+    pub(crate) fn new(polygons: &'b [Polygon2]) -> Self {
+        Self::build(std::borrow::Cow::Borrowed(polygons))
+    }
+
+    /// The clip edges of an owned polygon set.
+    pub(crate) fn owned(polygons: Vec<Polygon2>) -> ClipEdges<'static> {
+        ClipEdges::build(std::borrow::Cow::Owned(polygons))
+    }
+
+    fn build(polygons: std::borrow::Cow<'b, [Polygon2]>) -> Self {
+        let mut edges = Vec::new();
+        for polygon in polygons.iter() {
+            super::edge_grid::push_ring(&mut edges, &polygon.exterior);
+            for hole in &polygon.holes {
+                super::edge_grid::push_ring(&mut edges, hole);
+            }
+        }
+        Self {
+            grid: super::edge_grid::EdgeGrid::from_edges(edges),
+            polygons,
+        }
+    }
+
+    /// The polygons of the set.
+    pub(crate) fn polygons(&self) -> &[Polygon2] {
+        &self.polygons
+    }
+}
+
 /// Maximal parameter intervals on the linear `start`→`end` segment whose
-/// midpoint is inside the union of `boundaries`. Every exterior and hole ring
-/// contributes crossings. Arc moves do not use these chord-derived intervals.
+/// midpoint is inside the union of the polygons of `edges`. Every exterior
+/// and hole ring contributes crossings. Arc moves do not use these
+/// chord-derived intervals.
 ///
 /// G-BOUNDARYPHANTOM: the adaptive3d planner reads the same intervals
 /// (`adaptive3d/centre_clip.rs`), so it stamps only the cut that this clip
 /// keeps.
+///
+/// The edge grid gives only the edges near the move. The result is the
+/// result of a scan of all edges, bit for bit:
+/// - The result depends only on the SET of accepted `t`: the sort is a
+///   total order and `dedup_by` keeps the first of each run.
+/// - An accepted hit lies within `1e-9 * len` of each segment
+///   (`segment_intersection_parameter` accepts `t` and `u` in
+///   `[-1e-9, 1 + 1e-9]`). The query box is the move box grown by
+///   `1e-6 + 1e-8 * len`, and the one-cell halo of the grid stamp covers
+///   the edge side. An edge that the grid skips thus has no accepted `t`.
+///
+/// `clip_edges_match_linear_scan_bitwise` is the sentry.
 pub(crate) fn maximal_inside_intervals(
     start: P3,
     end: P3,
-    boundaries: &[Polygon2],
+    edges: &ClipEdges<'_>,
 ) -> Vec<(f64, f64)> {
     let a = P2::new(start.x, start.y);
     let b = P2::new(end.x, end.y);
     let mut parameters = vec![0.0, 1.0];
 
-    for boundary in boundaries {
-        for ring in std::iter::once(&boundary.exterior).chain(boundary.holes.iter()) {
-            for (edge_start, edge_end) in ring
-                .iter()
-                .zip(ring.iter().cycle().skip(1))
-                .take(ring.len())
-            {
-                let Some(t) = segment_intersection_parameter(&a, &b, edge_start, edge_end) else {
-                    continue;
-                };
-                if t.is_finite() {
-                    parameters.push(t.clamp(0.0, 1.0));
-                }
-            }
+    let pad = 1e-6 + 1e-8 * (b - a).norm();
+    let mut ids: Vec<u32> = Vec::new();
+    edges.grid.edges_in_rect(
+        P2::new(a.x.min(b.x) - pad, a.y.min(b.y) - pad),
+        P2::new(a.x.max(b.x) + pad, a.y.max(b.y) + pad),
+        &mut ids,
+    );
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        let Some((edge_start, edge_end)) = edges.grid.edge(id) else {
+            continue;
+        };
+        let Some(t) = segment_intersection_parameter(&a, &b, edge_start, edge_end) else {
+            continue;
+        };
+        if t.is_finite() {
+            parameters.push(t.clamp(0.0, 1.0));
         }
     }
 
@@ -945,7 +1014,8 @@ pub(crate) fn maximal_inside_intervals(
         }
         let midpoint = (interval_start + interval_end) * 0.5;
         let midpoint_xy = P2::new(a.x + midpoint * (b.x - a.x), a.y + midpoint * (b.y - a.y));
-        if !boundaries
+        if !edges
+            .polygons()
             .iter()
             .any(|boundary| boundary.contains_point_eps(&midpoint_xy, CLIP_ON_EDGE_MM))
         {
@@ -1365,7 +1435,7 @@ mod tests {
             let boundaries = [poly];
             let a = P3::new(x0, 9.8, 13.0);
             let b = P3::new(x0 + 0.2, 10.0, 13.0);
-            let iv = maximal_inside_intervals(a, b, &boundaries);
+            let iv = maximal_inside_intervals(a, b, &ClipEdges::new(&boundaries));
             if matches!(iv.as_slice(), [(s, e)] if *s <= 1e-9 && *e >= 1.0 - 1e-9) {
                 kept += 1;
             }
@@ -1382,7 +1452,7 @@ mod tests {
         ]);
         let a = P3::new(4.99, 9.81, 13.0);
         let b = P3::new(5.19, 10.01, 13.0);
-        assert!(maximal_inside_intervals(a, b, &[poly]).is_empty());
+        assert!(maximal_inside_intervals(a, b, &ClipEdges::owned(vec![poly])).is_empty());
     }
 
     // --- effective_boundary tests ---
@@ -2391,5 +2461,314 @@ mod tests {
             "the link re-enters at the island edge: {:?}",
             out.moves
         );
+    }
+
+    // --- GEN_ROUTE_STAGE_DESIGN step 2: the clip edge grid ---
+
+    /// **Verbatim copy of `maximal_inside_intervals` at HEAD 91524aac9**
+    /// (the scan over every edge). Do not tidy it: it is the reference of
+    /// `clip_edges_match_linear_scan_bitwise`.
+    fn scan_intervals(start: P3, end: P3, boundaries: &[Polygon2]) -> Vec<(f64, f64)> {
+        let a = P2::new(start.x, start.y);
+        let b = P2::new(end.x, end.y);
+        let mut parameters = vec![0.0, 1.0];
+
+        for boundary in boundaries {
+            for ring in std::iter::once(&boundary.exterior).chain(boundary.holes.iter()) {
+                for (edge_start, edge_end) in ring
+                    .iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .take(ring.len())
+                {
+                    let Some(t) = segment_intersection_parameter(&a, &b, edge_start, edge_end)
+                    else {
+                        continue;
+                    };
+                    if t.is_finite() {
+                        parameters.push(t.clamp(0.0, 1.0));
+                    }
+                }
+            }
+        }
+
+        parameters.sort_by(f64::total_cmp);
+        parameters.dedup_by(|a, b| (*a - *b).abs() <= CLIP_PARAMETER_EPSILON);
+        // Keep the exact sentinels even when an intersection deduplicates with
+        // one of them, so t=0/t=1 continuity matches the emitted endpoint.
+        if let Some(first) = parameters.first_mut() {
+            *first = 0.0;
+        }
+        if let Some(last) = parameters.last_mut() {
+            *last = 1.0;
+        }
+
+        let mut intervals: Vec<(f64, f64)> = Vec::new();
+        for window in parameters.windows(2) {
+            let [interval_start, interval_end] = window else {
+                continue;
+            };
+            if interval_end - interval_start <= CLIP_PARAMETER_EPSILON {
+                continue;
+            }
+            let midpoint = (interval_start + interval_end) * 0.5;
+            let midpoint_xy = P2::new(a.x + midpoint * (b.x - a.x), a.y + midpoint * (b.y - a.y));
+            if !boundaries
+                .iter()
+                .any(|boundary| boundary.contains_point_eps(&midpoint_xy, CLIP_ON_EDGE_MM))
+            {
+                continue;
+            }
+
+            if let Some((_, previous_end)) = intervals.last_mut()
+                && *interval_start <= *previous_end + CLIP_PARAMETER_EPSILON
+            {
+                *previous_end = *interval_end;
+            } else {
+                intervals.push((*interval_start, *interval_end));
+            }
+        }
+        intervals
+    }
+
+    /// Tiny deterministic PRNG: no dev-dependency, reproducible failures.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let x = self.0;
+            (x >> 33) ^ x
+        }
+        fn unit(&mut self) -> f64 {
+            (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+        }
+        fn range(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + self.unit() * (hi - lo)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next_u64() % n as u64) as usize
+        }
+    }
+
+    /// A star-shaped ring of `n` vertices around `(cx, cy)`. With
+    /// `collinear`, each edge gets its midpoint as an extra vertex.
+    fn star(rng: &mut Lcg, cx: f64, cy: f64, r: f64, n: usize, collinear: bool) -> Vec<P2> {
+        let mut ring = Vec::new();
+        for i in 0..n {
+            let ang = std::f64::consts::TAU * i as f64 / n as f64;
+            let rr = r * rng.range(0.5, 1.0);
+            ring.push(P2::new(cx + rr * ang.cos(), cy + rr * ang.sin()));
+        }
+        if collinear && n >= 2 {
+            let mut out = Vec::new();
+            for i in 0..n {
+                let a = ring[i];
+                let b = ring[(i + 1) % n];
+                out.push(a);
+                out.push(P2::new(0.5 * (a.x + b.x), 0.5 * (a.y + b.y)));
+            }
+            ring = out;
+        }
+        ring
+    }
+
+    /// The edges of every ring of `set`, with the closing edge.
+    fn ring_edges(set: &[Polygon2]) -> Vec<(P2, P2)> {
+        let mut out = Vec::new();
+        for p in set {
+            for ring in std::iter::once(&p.exterior).chain(p.holes.iter()) {
+                for i in 0..ring.len() {
+                    out.push((ring[i], ring[(i + 1) % ring.len()]));
+                }
+            }
+        }
+        out
+    }
+
+    /// GEN_ROUTE_STAGE_DESIGN step 2, sentry S2. The grid query of
+    /// `maximal_inside_intervals` gives the intervals of the full edge scan,
+    /// bit for bit, on random polygon sets with holes, a hole that pokes
+    /// outside its exterior, collinear and degenerate rings, moves on an
+    /// edge and on a vertex, moves `1e-10` mm off an edge and parallel to
+    /// it, and zero-length moves.
+    #[test]
+    fn clip_edges_match_linear_scan_bitwise() {
+        let mut rng = Lcg(0xC11E_D9E5);
+        let mut sets: Vec<Vec<Polygon2>> = Vec::new();
+        for _ in 0..60 {
+            let mut set = Vec::new();
+            for _ in 0..1 + rng.below(3) {
+                let cx = rng.range(-40.0, 40.0);
+                let cy = rng.range(-40.0, 40.0);
+                let r = rng.range(2.0, 30.0);
+                let n = 3 + rng.below(60);
+                let collinear = rng.below(3) == 0;
+                let ext = star(&mut rng, cx, cy, r, n, collinear);
+                let mut holes = Vec::new();
+                if rng.below(2) == 0 {
+                    let hn = 3 + rng.below(12);
+                    holes.push(star(&mut rng, cx, cy, 0.3 * r, hn, collinear));
+                }
+                match rng.below(6) {
+                    0 => holes.push(vec![P2::new(cx, cy)]),
+                    1 => holes.push(vec![P2::new(cx, cy), P2::new(cx + 0.1 * r, cy)]),
+                    2 => holes.push(Vec::new()),
+                    _ => {}
+                }
+                set.push(Polygon2::with_holes(ext, holes));
+            }
+            sets.push(set);
+        }
+        // A tall hole that pokes far out of the right side of its exterior
+        // (see `bbox_reject_agrees_with_the_ray_cast_everywhere`, polygon.rs).
+        sets.push(vec![Polygon2::with_holes(
+            vec![
+                P2::new(0.0, 0.0),
+                P2::new(10.0, 0.0),
+                P2::new(10.0, 10.0),
+                P2::new(0.0, 10.0),
+            ],
+            vec![vec![
+                P2::new(6.0, -30.0),
+                P2::new(6.0, 40.0),
+                P2::new(60.0, 40.0),
+                P2::new(60.0, -30.0),
+            ]],
+        )]);
+        // Collinear: all vertices on one line (a zero-height grid).
+        sets.push(vec![Polygon2::new(vec![
+            P2::new(0.0, 5.0),
+            P2::new(4.0, 5.0),
+            P2::new(9.0, 5.0),
+        ])]);
+
+        let mut moves_checked = 0usize;
+        let mut nonempty = 0usize;
+        for (k, set) in sets.iter().enumerate() {
+            let edges = ClipEdges::new(set);
+            let mut moves: Vec<(P2, P2)> = Vec::new();
+            for _ in 0..200 {
+                let a = P2::new(rng.range(-80.0, 80.0), rng.range(-80.0, 80.0));
+                let len = [0.5, 5.0, 60.0][rng.below(3)];
+                let ang = rng.range(0.0, std::f64::consts::TAU);
+                moves.push((a, P2::new(a.x + len * ang.cos(), a.y + len * ang.sin())));
+            }
+            for (ea, eb) in ring_edges(set) {
+                let d = eb - ea;
+                let n = d.norm();
+                let (nx, ny) = if n > 0.0 {
+                    (-d.y / n, d.x / n)
+                } else {
+                    (0.0, 1.0)
+                };
+                let mid = P2::new(0.5 * (ea.x + eb.x), 0.5 * (ea.y + eb.y));
+                // On the edge, from vertex to vertex and along it.
+                moves.push((ea, eb));
+                moves.push((ea, mid));
+                moves.push((mid, P2::new(mid.x + 3.0 * nx, mid.y + 3.0 * ny)));
+                // Parallel to the edge, 1e-10 mm off it, on both sides.
+                for s in [1e-10, -1e-10] {
+                    moves.push((
+                        P2::new(ea.x + s * nx, ea.y + s * ny),
+                        P2::new(eb.x + s * nx, eb.y + s * ny),
+                    ));
+                }
+                // Through a vertex, across the edge, and zero-length moves.
+                moves.push((
+                    P2::new(ea.x - 2.0 * nx, ea.y - 2.0 * ny),
+                    P2::new(ea.x + 2.0 * nx, ea.y + 2.0 * ny),
+                ));
+                moves.push((ea, ea));
+                moves.push((mid, mid));
+            }
+            for (a2, b2) in moves {
+                let a = P3::new(a2.x, a2.y, 1.0);
+                let b = P3::new(b2.x, b2.y, -1.0);
+                let want = scan_intervals(a, b, set);
+                let got = maximal_inside_intervals(a, b, &edges);
+                assert_eq!(
+                    got.len(),
+                    want.len(),
+                    "set {k}, move {a2:?} -> {b2:?}: {got:?} vs {want:?}"
+                );
+                for (g, w) in got.iter().zip(&want) {
+                    assert_eq!(
+                        (g.0.to_bits(), g.1.to_bits()),
+                        (w.0.to_bits(), w.1.to_bits()),
+                        "set {k}, move {a2:?} -> {b2:?}: {got:?} vs {want:?}"
+                    );
+                }
+                moves_checked += 1;
+                nonempty += usize::from(!want.is_empty());
+            }
+        }
+        assert!(moves_checked > 20_000, "{moves_checked} moves");
+        assert!(nonempty > 1_000, "{nonempty} moves with an inside interval");
+
+        // A hit that the parameter tolerance accepts outside the edge bbox.
+        // A horizontal move passes 2e-9 mm under the end of a vertical hole
+        // edge, and a grid line lies between the two. Only the query pad
+        // and the stamp halo find that edge. Its parameter (0.5) dedups the
+        // real crossing 5e-10 later, so a miss moves the interval end.
+        let near_touch = |line_y: f64| {
+            let bottom = line_y + 1e-9;
+            let x1 = 5.0 + 5e-9;
+            vec![Polygon2::with_holes(
+                vec![
+                    P2::new(-10.0, -10.0),
+                    P2::new(20.0, -10.0),
+                    P2::new(20.0, 10.0),
+                    P2::new(-10.0, 10.0),
+                ],
+                vec![
+                    vec![
+                        P2::new(5.0, bottom),
+                        P2::new(5.0, bottom + 3.0),
+                        P2::new(4.0, bottom + 3.0),
+                    ],
+                    vec![
+                        P2::new(x1, line_y - 1.0),
+                        P2::new(6.0, line_y - 1.0),
+                        P2::new(6.0, line_y + 1.0),
+                        P2::new(x1, line_y + 1.0),
+                    ],
+                ],
+            )]
+        };
+        let probe = ClipEdges::owned(near_touch(0.0));
+        let (min_y, cell_y, ny) = (probe.grid.min_y, probe.grid.cell_y, probe.grid.ny);
+        let line_y = min_y + ((0.0 - min_y) / cell_y).round() * cell_y;
+        let set = near_touch(line_y);
+        let edges = ClipEdges::new(&set);
+        assert_eq!(
+            (
+                edges.grid.min_y.to_bits(),
+                edges.grid.cell_y.to_bits(),
+                edges.grid.ny
+            ),
+            (min_y.to_bits(), cell_y.to_bits(), ny),
+            "the holes move no grid line"
+        );
+        let ix = |y: f64| super::super::edge_grid::EdgeGrid::ix_of(min_y, cell_y, ny, y);
+        assert_eq!(
+            ix(line_y - 1e-9) + 1,
+            ix(line_y + 1e-9),
+            "a grid line lies between the move and the edge end"
+        );
+        let a = P3::new(0.0, line_y - 1e-9, 1.0);
+        let b = P3::new(10.0, line_y - 1e-9, -1.0);
+        let want = scan_intervals(a, b, &set);
+        let got = maximal_inside_intervals(a, b, &edges);
+        assert_eq!(
+            want.first().map(|w| w.1.to_bits()),
+            Some(0.5_f64.to_bits()),
+            "the near-touch sets the end of the first interval: {want:?}"
+        );
+        let bits = |v: &[(f64, f64)]| -> Vec<(u64, u64)> {
+            v.iter().map(|w| (w.0.to_bits(), w.1.to_bits())).collect()
+        };
+        assert_eq!(bits(&got), bits(&want), "near-touch: {got:?} vs {want:?}");
     }
 }

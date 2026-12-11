@@ -1827,9 +1827,47 @@ pub(crate) struct UnifiedClassified {
     crease_tp: Toolpath,
 }
 
+/// One unified region after its band cut, before its relink.
+pub(crate) struct UnifiedCut {
+    region_index: usize,
+    band: FinishBand,
+    /// The area of the planner region polygon (the band clip records).
+    area_mm2: f64,
+    /// The region's own polygon: the boundary of the intra-region relink.
+    region_set: RegionSet<'static>,
+    tp: Toolpath,
+    anns: Vec<ScallopRuntimeAnnotation>,
+    height_clip: Option<crate::compute::toolpath_stats::BandHeightClip>,
+}
+
+/// What one unified region finish adds to the report
+/// ([`ComposedSurfaceOp::absorb`]).
+pub(crate) struct UnifiedRegionDelta {
+    band: FinishBand,
+    /// The relink report and the recorded airborne links. `None`: no
+    /// relink ran (`intra_region_hookup_mm` is 0).
+    relink: Option<(
+        crate::finish::surface_link::RelinkReport,
+        crate::trace::produced::AirborneLinks,
+    )>,
+    clip: Option<BandClipEntry>,
+    /// The moves of the region after the relink.
+    move_count: usize,
+}
+
+/// A band clip record and the report list it goes to.
+enum BandClipEntry {
+    /// The height resolution dropped every move of the band.
+    Dropped(crate::compute::toolpath_stats::BandClipRecord),
+    /// The height resolution shortened the Z ladder of the band.
+    Clipped(crate::compute::toolpath_stats::BandClipRecord),
+}
+
 impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
     type Classified = UnifiedClassified;
     type Fragment = RegionPath;
+    type Cut = UnifiedCut;
+    type RegionDelta = UnifiedRegionDelta;
     /// The shared 0 deg raster grid of the Shallow band (unwindowed; only
     /// for non-rotated, non-derated regions).
     type Memo = Option<DropCutterGrid>;
@@ -2057,10 +2095,9 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
         classified.planned.regions.len()
     }
 
-    /// Step 4, one region: the band sub-kernel, then the intra-region
-    /// relink, then the height-clip bookkeeping. The relink stays here,
-    /// before the router: `strippable_preamble` and `trailing_retracts`
-    /// read the relinked path.
+    /// Step 4, one region, part 1: the band sub-kernel. The intra-region
+    /// relink and the height-clip records follow in
+    /// [`ComposedSurfaceOp::finish_region`].
     fn cut_region(
         &self,
         classified: &UnifiedClassified,
@@ -2068,15 +2105,9 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
         shallow_grid: &mut Option<DropCutterGrid>,
         report: &mut UnifiedFinishReport,
         cancel: &dyn CancelCheck,
-    ) -> Result<Option<RegionPath>, ScallopStop> {
+    ) -> Result<Option<UnifiedCut>, ScallopStop> {
         let params = self.params;
-        let (mesh, index, cutter, link_kinematics, link_ceiling) = (
-            self.mesh,
-            self.index,
-            self.cutter,
-            self.link_kinematics,
-            self.link_ceiling,
-        );
+        let (mesh, index, cutter) = (self.mesh, self.index, self.cutter);
         let Some(region) = classified.planned.regions.get(region_index) else {
             return Ok(None);
         };
@@ -2134,6 +2165,46 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
                 cancel,
             )?,
         };
+        Ok(Some(UnifiedCut {
+            region_index,
+            band: region.band,
+            area_mm2: region.polygon.area(),
+            region_set,
+            tp,
+            anns,
+            height_clip,
+        }))
+    }
+
+    /// Step 4, one region, part 2: the intra-region relink, then the
+    /// height-clip records and the band stats (as a delta), then the entry
+    /// and exit of the region. The relink stays before the router:
+    /// `strippable_preamble` and `trailing_retracts` read the relinked
+    /// path. It reads `&self`, `classified` and the cut only, so
+    /// [`ComposedSurfaceOp::finish_regions`] runs the regions in parallel.
+    fn finish_region(
+        &self,
+        _classified: &UnifiedClassified,
+        cut: UnifiedCut,
+    ) -> (Option<RegionPath>, UnifiedRegionDelta) {
+        let UnifiedCut {
+            region_index,
+            band,
+            area_mm2,
+            region_set,
+            tp,
+            anns,
+            height_clip,
+        } = cut;
+        let params = self.params;
+        let (mesh, index, cutter, link_kinematics, link_ceiling) = (
+            self.mesh,
+            self.index,
+            self.cutter,
+            self.link_kinematics,
+            self.link_ceiling,
+        );
+        let mut relink = None;
 
         // §9 lever: keep the tool DOWN between this region's own fragments.
         // Runs before the router sees the region, so `strippable_preamble` /
@@ -2191,9 +2262,6 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
                 cutter,
                 &rp,
             );
-            if let Some(totals) = report.relink.as_mut() {
-                totals.add(&rep);
-            }
             // C1: this band's ring annotations are the index-carrying
             // channel this site owns; declared, not hand-remapped.
             let mut anns = anns;
@@ -2202,10 +2270,7 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
                     crate::trace::transform_provenance::ReconcileSet::new(None, Some(&mut anns));
                 let linked = linked.reconcile(&mut channels).into_inner();
                 // G-LIVELINK: the boundary clip keeps these link moves whole.
-                report
-                    .produced
-                    .airborne_links
-                    .absorb(linked.produced.airborne_links);
+                relink = Some((rep, linked.produced.airborne_links));
                 linked.toolpath
             };
             (tp, anns)
@@ -2226,12 +2291,11 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
         // emitted nothing at all. The two now travel in separate
         // collections, so the loud one still cannot be buried under the
         // quiet ones.
-        if let Some(clip) = height_clip {
-            let area_mm2 = region.polygon.area();
+        let clip_record = height_clip.map(|clip| {
             if tp.total_cutting_distance() <= 0.0 {
                 tracing::warn!(
                     region_index,
-                    band = ?region.band,
+                    band = ?band,
                     area_mm2,
                     planned_levels = clip.planned_levels,
                     resolved_levels = clip.resolved_levels,
@@ -2240,18 +2304,16 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
                     "unified_finish: band dropped entirely by height resolution — \
                      this feature will be UNMACHINED"
                 );
-                report
-                    .dropped_bands
-                    .push(crate::compute::toolpath_stats::BandClipRecord {
-                        band: region.band,
-                        region_index,
-                        area_mm2,
-                        clip,
-                    });
+                BandClipEntry::Dropped(crate::compute::toolpath_stats::BandClipRecord {
+                    band,
+                    region_index,
+                    area_mm2,
+                    clip,
+                })
             } else {
                 tracing::info!(
                     region_index,
-                    band = ?region.band,
+                    band = ?band,
                     area_mm2,
                     planned_levels = clip.planned_levels,
                     resolved_levels = clip.resolved_levels,
@@ -2263,40 +2325,73 @@ impl ComposedSurfaceOp for UnifiedFinishOp<'_> {
                     "unified_finish: band Z ladder SHORTENED by height resolution — \
                      this feature is only partly machined"
                 );
-                report
-                    .clipped_bands
-                    .push(crate::compute::toolpath_stats::BandClipRecord {
-                        band: region.band,
-                        region_index,
-                        area_mm2,
-                        clip,
-                    });
+                BandClipEntry::Clipped(crate::compute::toolpath_stats::BandClipRecord {
+                    band,
+                    region_index,
+                    area_mm2,
+                    clip,
+                })
             }
+        });
+
+        let delta = UnifiedRegionDelta {
+            band,
+            relink,
+            clip: clip_record,
+            move_count: tp.moves.len(),
+        };
+        if tp.moves.is_empty() {
+            return (None, delta);
         }
 
-        let stats = match region.band {
+        let (head_strip, entry) = strippable_preamble(&tp).map_or((0, None), |(k, p)| (k, Some(p)));
+        let (tail_strip, exit) = trailing_retracts(&tp);
+        (
+            Some(RegionPath {
+                region_index,
+                band,
+                tp,
+                anns,
+                head_strip,
+                entry,
+                tail_strip,
+                exit,
+            }),
+            delta,
+        )
+    }
+
+    fn finish_regions(
+        &self,
+        classified: &UnifiedClassified,
+        cuts: Vec<UnifiedCut>,
+        cancel: &dyn CancelCheck,
+    ) -> Result<Vec<(Option<RegionPath>, UnifiedRegionDelta)>, Cancelled> {
+        crate::finish::composed::finish_in_parallel(self, classified, cuts, cancel)
+    }
+
+    /// The only writer of the relink totals, the airborne links, the band
+    /// clip records and the band stats. [`compose`] calls it in region
+    /// order, so each sum adds in the serial order.
+    fn absorb(report: &mut UnifiedFinishReport, delta: UnifiedRegionDelta) {
+        if let Some((rep, airborne_links)) = delta.relink {
+            if let Some(totals) = report.relink.as_mut() {
+                totals.add(&rep);
+            }
+            report.produced.airborne_links.absorb(airborne_links);
+        }
+        match delta.clip {
+            Some(BandClipEntry::Dropped(record)) => report.dropped_bands.push(record),
+            Some(BandClipEntry::Clipped(record)) => report.clipped_bands.push(record),
+            None => {}
+        }
+        let stats = match delta.band {
             FinishBand::VerySteep => &mut report.very_steep,
             FinishBand::MidSteep => &mut report.mid_steep,
             FinishBand::Shallow => &mut report.shallow,
         };
         stats.region_count += 1;
-        stats.move_count += tp.moves.len();
-        if tp.moves.is_empty() {
-            return Ok(None);
-        }
-
-        let (head_strip, entry) = strippable_preamble(&tp).map_or((0, None), |(k, p)| (k, Some(p)));
-        let (tail_strip, exit) = trailing_retracts(&tp);
-        Ok(Some(RegionPath {
-            region_index,
-            band: region.band,
-            tp,
-            anns,
-            head_strip,
-            entry,
-            tail_strip,
-            exit,
-        }))
+        stats.move_count += delta.move_count;
     }
 
     /// Steps 5 – 6: route the regions, stitch them with the winning links,

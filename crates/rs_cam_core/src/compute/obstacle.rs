@@ -75,7 +75,7 @@ use crate::compute::stock_change::{
     validate_stock_geometry,
 };
 use crate::geo::P3;
-use crate::geometry::boundary::{ClipPermit, maximal_inside_intervals};
+use crate::geometry::boundary::{ClipEdges, ClipPermit, maximal_inside_intervals};
 use crate::ids::{ModelId, ObstacleId};
 use crate::polygon::Polygon2;
 use crate::stock::collision::{CollisionEvent, CollisionKind};
@@ -820,7 +820,8 @@ struct BandEntry {
     /// The cutter band: the band whose ceiling is the grown top. Only it
     /// takes part in the territory pre-clip (K3).
     cutter: bool,
-    grown: Vec<Polygon2>,
+    /// The grown footprint and its clip edge grid, built one time.
+    grown: ClipEdges<'static>,
     /// For the cutter band, the footprint grown by [`MATERIAL_MARGIN_MM`]:
     /// the region an area op's OUTLINE must lose so that its tool centre,
     /// inset by the cutter radius, keeps out of `grown` (K3). Empty for
@@ -852,7 +853,7 @@ impl BandEntry {
             segment,
             tip_ceiling_z,
             cutter,
-            grown,
+            grown: ClipEdges::owned(grown),
             material,
             bbox: [lo[0], lo[1], hi[0], hi[1]],
         }
@@ -866,7 +867,7 @@ impl BandEntry {
             segment,
             tip_ceiling_z: tip_floor_z,
             cutter: false,
-            grown: Vec::new(),
+            grown: ClipEdges::owned(Vec::new()),
             material: Vec::new(),
             bbox: [
                 f64::NEG_INFINITY,
@@ -884,7 +885,7 @@ impl BandEntry {
                 && p.x <= self.bbox[2]
                 && p.y >= self.bbox[1]
                 && p.y <= self.bbox[3]
-                && strictly_inside(&self.grown, p))
+                && strictly_inside(self.grown.polygons(), p))
     }
 }
 
@@ -970,7 +971,7 @@ impl ObstacleToolView {
         self.entries
             .iter()
             .filter(|e| e.cutter && e.tip_ceiling_z > min_tip_z)
-            .flat_map(|e| e.grown.iter().cloned())
+            .flat_map(|e| e.grown.polygons().iter().cloned())
             .collect()
     }
 
@@ -1033,7 +1034,7 @@ impl ObstacleToolView {
                 vec![(0.0, 1.0)]
             } else if (b.x - a.x).abs() < 1e-12 && (b.y - a.y).abs() < 1e-12 {
                 let p = crate::geo::P2::new(a.x, a.y);
-                if strictly_inside(&entry.grown, &p) {
+                if strictly_inside(entry.grown.polygons(), &p) {
                     vec![(0.0, 1.0)]
                 } else {
                     Vec::new()
@@ -1247,7 +1248,7 @@ impl ObstacleToolView {
             let xy: Vec<(f64, f64)> = if entry.everywhere {
                 vec![(0.0, 1.0)]
             } else if (b.x - a.x).abs() < 1e-12 && (b.y - a.y).abs() < 1e-12 {
-                if strictly_inside(&entry.grown, &crate::geo::P2::new(a.x, a.y)) {
+                if strictly_inside(entry.grown.polygons(), &crate::geo::P2::new(a.x, a.y)) {
                     vec![(0.0, 1.0)]
                 } else {
                     Vec::new()

@@ -15,6 +15,8 @@ principal type is `RegionSet`; the boundary entry points are
 - `monotone_cells.rs` — the boustrophedon decomposition of a finish region.
 - `edge_distance.rs`, `fiber.rs` — the indexed point-to-boundary distance
   field, and the fiber and interval types for push cutter and waterline.
+- `edge_grid.rs` — THE uniform edge grid (one stamp rule, one-cell halo);
+  `EdgeDistanceField` and the clip `ClipEdges` (`boundary.rs`) read it.
 - `enriched_mesh.rs` — a triangle mesh with BREP face-group metadata.
 - `nn_order.rs`, `point_runs.rs`, `arc_util.rs` — shared primitives.
 

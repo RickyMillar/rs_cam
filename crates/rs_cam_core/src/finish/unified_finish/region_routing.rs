@@ -344,6 +344,26 @@ pub(super) fn trailing_retracts(tp: &Toolpath) -> (usize, Option<P3>) {
 /// `link_ceiling` (B16, W6.4) is the op's ceiling from the one builder
 /// (`compute::execute::link_ceiling_for`): each surface candidate takes its
 /// shape under it ([`choose_link`]).
+///
+/// # Exact pruning (GEN_ROUTE_STAGE_DESIGN step 1)
+///
+/// Each step picks the argmin of `(cost_s, j)` over the unvisited
+/// candidates `j`. The old loop built every candidate in index order and
+/// kept a new one only on a strict `<`, which is the same argmin. Now each
+/// candidate first gets a cheap lower bound `floor_j`
+/// ([`candidate_floor`]). The walk visits the candidates by `(floor_j, j)`
+/// and does not build a candidate whose `floor_j` is above the best cost
+/// so far. Such a candidate has `cost_j >= floor_j > best`, so it cannot
+/// win. The winner is always built by [`choose_link`], so its points,
+/// landing, `cost_s` and `alt_cost_s` are the old values.
+///
+/// A NaN cost: `cost_j` is NaN only when `retract_t_j` is NaN, because
+/// both arms of [`choose_link`] that do not return `surface_t` return
+/// `retract_t`, and `surface_t` wins only on `surface_t <= retract_t`. The
+/// old loop kept the first candidate in index order when its cost was NaN,
+/// and never took a NaN cost after it. [`pruned_walk_order`] keeps both
+/// rules. `route_greedy_pruning_is_exact` in `unified_finish/tests.rs` is
+/// the sentry.
 #[expect(
     clippy::too_many_arguments,
     reason = "link geometry + machine envelope are irreducible inputs"
@@ -384,14 +404,33 @@ pub(super) fn route_greedy(
             .and_then(|rp| rp.exit.or_else(|| rp.tp.moves.last().map(|m| m.target)));
         let Some(from) = from else { break };
 
+        let candidates: Vec<RankedCandidate> = paths
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| !visited.get(*j).copied().unwrap_or(true))
+            .map(|(j, candidate)| {
+                let retract_t = retract_cost(from, candidate, params, lk);
+                RankedCandidate {
+                    j,
+                    retract_t,
+                    floor: candidate_floor(from, candidate, retract_t, params, lk),
+                }
+            })
+            .collect();
         let mut best: Option<(usize, JunctionChoice)> = None;
-        for (j, candidate) in paths.iter().enumerate() {
-            if visited.get(j).copied().unwrap_or(true) {
+        for c in pruned_walk_order(candidates) {
+            if let Some((_, b)) = &best
+                && c.floor > b.cost_s
+            {
                 continue;
             }
+            let Some(candidate) = paths.get(c.j) else {
+                continue;
+            };
             let choice = choose_link(
                 from,
                 candidate,
+                c.retract_t,
                 mesh,
                 index,
                 cutter,
@@ -400,10 +439,11 @@ pub(super) fn route_greedy(
                 link_ceiling,
                 lk,
             );
-            // Strict `<` keeps the earliest candidate on exact ties —
-            // deterministic (`paths` preserves the planned-region order).
-            if best.as_ref().is_none_or(|(_, b)| choice.cost_s < b.cost_s) {
-                best = Some((j, choice));
+            // The argmin by `(cost_s, j)`: the lower index wins an exact tie.
+            if best.as_ref().is_none_or(|(best_j, b)| {
+                choice.cost_s < b.cost_s || (choice.cost_s == b.cost_s && c.j < *best_j)
+            }) {
+                best = Some((c.j, choice));
             }
         }
         let Some((next, choice)) = best else { break };
@@ -416,6 +456,128 @@ pub(super) fn route_greedy(
     }
 
     Ok((order, junctions))
+}
+
+/// One unvisited candidate of a [`route_greedy`] step, before it is built.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RankedCandidate {
+    /// Index into the `paths` of [`route_greedy`].
+    pub(super) j: usize,
+    /// The retract junction time ([`retract_cost`]).
+    pub(super) retract_t: f64,
+    /// The lower bound of the junction cost ([`candidate_floor`]).
+    pub(super) floor: f64,
+}
+
+/// The order in which [`route_greedy`] builds the candidates of one step.
+/// `candidates` comes in ascending `j`.
+///
+/// - The first candidate has a NaN `retract_t`: the old loop kept it (a
+///   strict `<` against NaN is false), so it is the only one to build.
+/// - Else a candidate with a NaN `retract_t` has a NaN cost and never wins,
+///   so it drops. The rest sort by `(floor, j)` with `f64::total_cmp`.
+pub(super) fn pruned_walk_order(candidates: Vec<RankedCandidate>) -> Vec<RankedCandidate> {
+    match candidates.first() {
+        None => Vec::new(),
+        Some(first) if first.retract_t.is_nan() => vec![*first],
+        Some(_) => {
+            let mut walk: Vec<RankedCandidate> = candidates
+                .into_iter()
+                .filter(|c| !c.retract_t.is_nan())
+                .collect();
+            walk.sort_by(|a, b| a.floor.total_cmp(&b.floor).then(a.j.cmp(&b.j)));
+            walk
+        }
+    }
+}
+
+/// The retract junction time from `from` into `to`: up to `safe_z`, over,
+/// and the plunge to the region's entry. [`choose_link`] prices the
+/// retract with this value.
+pub(super) fn retract_cost(
+    from: P3,
+    to: &RegionPath,
+    params: &UnifiedFinishParams,
+    lk: &LinkKinematics,
+) -> f64 {
+    let entry_surface = (to.head_strip > 0).then_some(to.entry).flatten();
+    let retract_to = entry_surface
+        .or(to.entry)
+        .or_else(|| to.tp.moves.first().map(|m| m.target))
+        .unwrap_or(from);
+    retract_link_time(
+        from,
+        retract_to,
+        params.safe_z,
+        // No rapid-down-to-clearance: the cost model can't verify the input
+        // stock's ceiling from here (that check lives in the post-generation
+        // `optimize_entry_descents` pass), so it must not assume a descent
+        // it can't guarantee is safe — same reasoning as pencil's emit path.
+        None,
+        params.plunge_rate,
+        &lk.kinematics,
+        lk.max_feed_mm_min,
+        lk.rapid_feed_mm_min,
+    )
+}
+
+/// The lower bound of the junction cost of `to`. With no strippable entry
+/// the cost is exactly `retract_t` (the `None` arm of [`choose_link`]).
+/// Else the cost is `retract_t` or a `surface_t` that is at most
+/// `retract_t`, so it is at least `min(retract_t, surface floor)`.
+/// `f64::min` ignores a NaN surface floor.
+pub(super) fn candidate_floor(
+    from: P3,
+    to: &RegionPath,
+    retract_t: f64,
+    params: &UnifiedFinishParams,
+    lk: &LinkKinematics,
+) -> f64 {
+    match (to.head_strip > 0).then_some(to.entry).flatten() {
+        Some(entry) => retract_t.min(surface_time_floor(from, entry, params, lk)),
+        None => retract_t,
+    }
+}
+
+/// A lower bound of every `surface_t` that [`choose_link`] can price from
+/// `from` to `entry`: the 3D chord at the fed-move speed cap.
+///
+/// Proof that the bound never exceeds the true time. `surface_link_time`
+/// (`machine/kinematics.rs`) builds a toolpath of a rapid seed at `from`
+/// (move 0 gives no segment) and one fed move to each link point and to
+/// `entry`. `compute_cycle_time` calls `compute_cycle_time_breakdown`,
+/// which calls `digest_moves`, then `walk_junctions`, then `solve_move` for
+/// each digest, and adds a jerk term that is never negative.
+///
+/// 1. `digest_moves` gives each fed move the command
+///    `(feed_rate / 60).max(1e-6).min(max_feed_mm_s)`, with
+///    `max_feed_mm_s = (max_feed_mm_min / 60).max(1e-6)`. `v_cap` below is
+///    that value.
+/// 2. `solve_move` calls `trapezoidal_time` with the ceiling of
+///    `cruise_ceiling`, which only lowers the command, so `v_cmd <= v_cap`.
+///    `trapezoidal_time` clamps `v_in` and `v_out` to `v_cmd`, and its peak
+///    is at most `v_cmd`. `plan_junction_speeds` makes every move reach its
+///    exit speed inside its length at the same `accel`, so the profile
+///    covers the whole length. A move of length `L` thus takes at least
+///    `L / v_cap`. `effective_accel` returns at least `1e-3`, so the
+///    `accel <= 1e-9` arm that returns 0 does not occur.
+/// 3. The polyline is at least as long as its chord (triangle inequality).
+///    `digest_moves` skips a move of `1e-9` mm or less; the margin `1e-6`
+///    mm covers 1000 such moves, and the relative margin `1e-9` covers the
+///    rounding of the sums.
+///
+/// `route_greedy_pruning_is_exact` checks `floor <= cost` on every
+/// candidate of its fixtures.
+pub(super) fn surface_time_floor(
+    from: P3,
+    entry: P3,
+    params: &UnifiedFinishParams,
+    lk: &LinkKinematics,
+) -> f64 {
+    let max_feed_mm_s = (lk.max_feed_mm_min / 60.0).max(1e-6);
+    let v_cap = (params.feed_rate / 60.0).max(1e-6).min(max_feed_mm_s);
+    let chord = (entry - from).norm();
+    (chord * (1.0 - 1e-9) - 1e-6).max(0.0) / v_cap
 }
 
 /// Cost both link candidates from `from` (the previous region's surface
@@ -434,13 +596,16 @@ pub(super) fn route_greedy(
 /// with it, else it lifts clear of the standing material, and a lift that
 /// reaches `safe_z` leaves the retract. The cost model then prices the
 /// geometry that is emitted.
+///
+/// `retract_t` is [`retract_cost`] of the same `from` and `to`.
 #[expect(
     clippy::too_many_arguments,
     reason = "link geometry + machine envelope are irreducible inputs"
 )]
-fn choose_link(
+pub(super) fn choose_link(
     from: P3,
     to: &RegionPath,
+    retract_t: f64,
     mesh: &TriangleMesh,
     index: &SpatialIndex,
     cutter: &dyn MillingCutter,
@@ -450,24 +615,6 @@ fn choose_link(
     lk: &LinkKinematics,
 ) -> JunctionChoice {
     let entry_surface = (to.head_strip > 0).then_some(to.entry).flatten();
-    let retract_to = entry_surface
-        .or(to.entry)
-        .or_else(|| to.tp.moves.first().map(|m| m.target))
-        .unwrap_or(from);
-    let retract_t = retract_link_time(
-        from,
-        retract_to,
-        params.safe_z,
-        // No rapid-down-to-clearance: the cost model can't verify the input
-        // stock's ceiling from here (that check lives in the post-generation
-        // `optimize_entry_descents` pass), so it must not assume a descent
-        // it can't guarantee is safe — same reasoning as pencil's emit path.
-        None,
-        params.plunge_rate,
-        &lk.kinematics,
-        lk.max_feed_mm_min,
-        lk.rapid_feed_mm_min,
-    );
 
     let surface_candidate = entry_surface.and_then(|entry| {
         let pts = build_surface_link(

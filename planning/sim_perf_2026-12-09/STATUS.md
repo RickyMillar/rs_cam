@@ -467,3 +467,23 @@ Next: S4 (the parameter), S5 (the sort), S6 (the window; byte-equal to S5).
 
 Benchmark over the campaign: wall 1:45.9 to 1:01, simulation work 55.7 s to 15.0 s, generation 45.1 s to 38.6 s.
 Open: the serial route stage of that phase (6.5 s, own design); the display mesh on the CLI path (424 MB on wanaka).
+
+## The route and link stage of the unified finish (2026-12-11)
+
+`GEN_ROUTE_STAGE_DESIGN.md`, `GEN_ROUTE_STAGE_REPORT.md`. Every step leaves the benchmark `IDENTICAL` to
+`band/wlwin` and `job.nc` byte-equal.
+
+- Step 1: `route_greedy` skips a candidate that an exact lower bound shows cannot win; minimum by (cost, j).
+- Step 2: `maximal_inside_intervals` reads an edge grid (`geometry/edge_grid.rs`, `ClipEdges`). Saving 0.94 s.
+- Step 3: the relinks of the regions run in parallel after the serial cuts (`finish_regions`), results by region index.
+  The calling thread checks the cancel flag between batches; the worst gap is one relink, as before (4.4 s on region 8;
+  `surface_link.rs` holds no cancel check, before or now).
+- Not proved: the build with no default features. HEAD does not compile that way either (`use rayon` in 7 files).
+- The order injection by `par_bridge` is red only on some runs (a race); the fixed reverse order injection is red always.
+- Lead gates: core `--lib` 2972 passed, the same 8 red; viz `--lib` 726; mcp 40; cli; f140; clippy clean.
+- Lead runs: `generate_s` 31.30 / 31.34 (before 38.80 / 38.41: -7.3 s, -19 %), wall 0:53.9 / 0:54.0,
+  `simulate_s` 10.04 / 10.07, `carve_s` 5.11 / 5.08, RSS 1.19 / 1.17 GB. Load 3.9 and 7.4.
+
+Benchmark over the campaign: wall 1:45.9 to 0:54, generation 45.1 s to 31.3 s, simulation work 55.7 s to 15.1 s.
+Open in that phase: the air-cut filter (1.25 s); 81 of 91 tier 1 routes take the boundary path (cause not read).
+Operator rulings 2026-12-11: the CLI shows its own (lower) preflight number; the programmed Z of a V-bit is the flat tip face.

@@ -10,7 +10,9 @@
 
 use crate::geo::P3;
 
-use super::region_routing::{build_shallow_raster_grid, region_sampling_window, rest_grid_index};
+use super::region_routing::{
+    JunctionChoice, build_shallow_raster_grid, region_sampling_window, rest_grid_index,
+};
 use crate::toolpath::raster_toolpath_from_grid;
 
 use super::*;
@@ -826,6 +828,121 @@ fn router_is_deterministic() {
     }
 }
 
+/// The parts of a unified result that S3 compares, as text. `move_bits`
+/// carries every move float as its bit pattern; the `Debug` text of an
+/// `f64` is its shortest round-trip form, so equal text is equal bits.
+fn s3_fingerprint(
+    tp: &Toolpath,
+    anns: &[ScallopRuntimeAnnotation],
+    report: &UnifiedFinishReport,
+) -> Vec<String> {
+    let mut out = move_bits(tp);
+    out.push(format!("anns {anns:?}"));
+    out.push(format!("relink {:?}", report.relink));
+    out.push(format!("airborne {:?}", report.produced.airborne_links));
+    out.push(format!("dropped {:?}", report.dropped_bands));
+    out.push(format!("clipped {:?}", report.clipped_bands));
+    out.push(format!(
+        "stats {:?} {:?} {:?}",
+        report.very_steep, report.mid_steep, report.shallow
+    ));
+    out.push(format!("route {:?}", report.route));
+    out
+}
+
+/// GEN_ROUTE_STAGE_DESIGN step 3, sentry S3. `compose` finishes the
+/// regions in parallel and absorbs the deltas in region order. The
+/// reference is the old serial loop: cut, finish and absorb one region,
+/// then the next. Both give the same toolpath bits and the same report
+/// (relink totals, airborne links, band clip records, band stats).
+#[test]
+fn parallel_finish_keeps_region_order() {
+    let (mesh, index, cutter, planner) = steep_cone_fixture();
+    let lk = test_link_kinematics();
+    let never_cancel = || false;
+    // Fresh stock, and flat stock tops that cut through the dome (top at
+    // z = 30): below a top a link hops over the standing stock, and the
+    // relink records each hop as an airborne link.
+    let ceilings = [None, Some(10.0), Some(20.0)].map(|top: Option<f64>| {
+        top.map(|fallback_top_z| crate::finish::surface_link::LinkCeiling {
+            stock: None,
+            tool_radius: 3.0,
+            fallback_top_z,
+            obstacles: None,
+        })
+    });
+    let mut order_sensitive_arms = 0usize;
+    let mut tally = Vec::new();
+    for (arm, link_ceiling) in ceilings.into_iter().enumerate() {
+        for hookup in [UnifiedFinishParams::default().intra_region_hookup_mm, 25.0] {
+            let params = UnifiedFinishParams {
+                intra_region_hookup_mm: hookup,
+                ..steep_cone_params()
+            };
+            let op = UnifiedFinishOp {
+                mesh: &mesh,
+                index: &index,
+                cutter: &cutter,
+                top_z: 35.0,
+                bottom_z: 0.0,
+                params: &params,
+                planner: &planner,
+                machining_boundary: None,
+                link_kinematics: Some(&lk),
+                claims: None,
+                debug: None,
+                link_ceiling,
+            };
+
+            // The serial reference (the loop before step 3).
+            let (classified, mut report) = op.classify(&never_cancel).unwrap();
+            let mut memo = None;
+            let mut fragments = Vec::new();
+            let mut sensitive_regions = 0usize;
+            for region in 0..op.region_count(&classified) {
+                let Some(cut) = op
+                    .cut_region(&classified, region, &mut memo, &mut report, &never_cancel)
+                    .unwrap()
+                else {
+                    continue;
+                };
+                let (fragment, delta) = op.finish_region(&classified, cut);
+                let airborne = delta.relink.as_ref().map_or(0, |(_, a)| a.len());
+                sensitive_regions += usize::from(airborne > 0 || delta.clip.is_some());
+                UnifiedFinishOp::absorb(&mut report, delta);
+                fragments.extend(fragment);
+            }
+            let Routed {
+                toolpath,
+                annotations,
+            } = op
+                .route(classified, fragments, &mut report, &never_cancel)
+                .unwrap();
+            let want = s3_fingerprint(&toolpath, &annotations, &report);
+
+            let got = compose(&op, &never_cancel).unwrap();
+            let got = s3_fingerprint(&got.toolpath, &got.annotations, &got.report);
+            assert!(
+                report.route.len() >= 3,
+                "arm {arm}, hookup {hookup}: {} regions",
+                report.route.len()
+            );
+            assert_eq!(got.len(), want.len(), "arm {arm}, hookup {hookup}");
+            for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(g, w, "arm {arm}, hookup {hookup}, line {k}");
+            }
+            order_sensitive_arms += usize::from(sensitive_regions >= 2);
+            tally.push((arm, hookup, sensitive_regions));
+        }
+    }
+    // Without two regions that each add an ordered report item, a reversed
+    // absorb (injection I6) stays green.
+    assert!(
+        order_sensitive_arms > 0,
+        "no arm has two regions with an airborne link or a band clip record: {tally:?}"
+    );
+}
+
 /// A synthetic region path at `x_center` on a flat surface (z = 0):
 /// the canonical `Linking rapid → EntryPlunge → cuts → Retract` shape
 /// every strategy in this module emits.
@@ -900,6 +1017,289 @@ fn route_greedy_seeds_at_steepest_and_chains_nearest() {
     for j in junctions.iter().flatten() {
         assert!(j.cost_s.is_finite() && j.cost_s > 0.0);
     }
+}
+
+// ── GEN_ROUTE_STAGE_DESIGN step 1: exact pruning in `route_greedy` ──
+
+/// A region at `(x, y)` with the canonical preamble. With `entry` false
+/// the region has no strippable entry, so its junction is a retract.
+fn synthetic_region_at(
+    region_index: usize,
+    band: FinishBand,
+    x: f64,
+    y: f64,
+    entry: bool,
+) -> RegionPath {
+    let mut rp = synthetic_region(region_index, band, x);
+    for m in &mut rp.tp.moves {
+        m.target.y = y;
+    }
+    let (head_strip, first) = strippable_preamble(&rp.tp).unwrap();
+    let (tail_strip, exit) = trailing_retracts(&rp.tp);
+    rp.head_strip = if entry { head_strip } else { 0 };
+    rp.entry = entry.then_some(first);
+    rp.tail_strip = tail_strip;
+    rp.exit = exit;
+    rp
+}
+
+/// What the oracle saw over all the fixtures.
+#[derive(Default)]
+struct OracleTally {
+    /// Candidates with `floor > cost` of the step winner: the pruned walk
+    /// does not build them.
+    prunable: usize,
+    /// Candidates whose cost equals the winner's cost bit for bit.
+    exact_ties: usize,
+    /// Steps that a retract junction wins.
+    retract_wins: usize,
+    /// Steps that a surface junction wins.
+    surface_wins: usize,
+    /// Candidates with an entry whose surface floor is above the retract
+    /// time: the `min` of `candidate_floor` sets their floor.
+    retract_caps_floor: usize,
+}
+
+/// The old full search of `route_greedy` (HEAD 91524aac9): every
+/// unvisited candidate is built in index order, and a strict `<` keeps
+/// the earliest one on a tie. It also checks `floor <= cost` on each
+/// candidate. `surface` is the mesh and its spatial index.
+fn oracle_route(
+    paths: &[RegionPath],
+    surface: (&TriangleMesh, &SpatialIndex),
+    cutter: &BallEndmill,
+    params: &UnifiedFinishParams,
+    boundary: Option<&RegionSet<'_>>,
+    lk: &crate::machine::kinematics::LinkKinematics,
+    tally: &mut OracleTally,
+) -> (Vec<usize>, Vec<Option<JunctionChoice>>) {
+    use super::region_routing::{candidate_floor, choose_link, retract_cost, surface_time_floor};
+    let (mesh, index) = surface;
+    let seed = (0..paths.len())
+        .max_by_key(|&i| (band_rank(paths[i].band), std::cmp::Reverse(i)))
+        .unwrap();
+    let mut visited = vec![false; paths.len()];
+    visited[seed] = true;
+    let mut order = vec![seed];
+    let mut junctions = Vec::new();
+    let mut current = seed;
+    for _ in 1..paths.len() {
+        let rp = &paths[current];
+        let from = rp
+            .exit
+            .or_else(|| rp.tp.moves.last().map(|m| m.target))
+            .unwrap();
+        let mut costs: Vec<(f64, f64)> = Vec::new();
+        let mut best: Option<(usize, JunctionChoice)> = None;
+        for (j, candidate) in paths.iter().enumerate() {
+            if visited[j] {
+                continue;
+            }
+            let retract_t = retract_cost(from, candidate, params, lk);
+            let floor = candidate_floor(from, candidate, retract_t, params, lk);
+            if let (true, Some(entry)) = (candidate.head_strip > 0, candidate.entry)
+                && surface_time_floor(from, entry, params, lk) > retract_t
+            {
+                tally.retract_caps_floor += 1;
+            }
+            let choice = choose_link(
+                from, candidate, retract_t, mesh, index, cutter, params, boundary, None, lk,
+            );
+            assert!(
+                floor <= choice.cost_s,
+                "the floor {floor} is above the cost {} (candidate {j})",
+                choice.cost_s
+            );
+            costs.push((floor, choice.cost_s));
+            if best.as_ref().is_none_or(|(_, b)| choice.cost_s < b.cost_s) {
+                best = Some((j, choice));
+            }
+        }
+        let (next, choice) = best.unwrap();
+        let won = choice.cost_s;
+        tally.prunable += costs.iter().filter(|(f, _)| *f > won).count();
+        tally.exact_ties += costs.iter().filter(|(_, c)| *c == won).count() - 1;
+        if choice.surface {
+            tally.surface_wins += 1;
+        } else {
+            tally.retract_wins += 1;
+        }
+        visited[next] = true;
+        order.push(next);
+        junctions.push(Some(choice));
+        current = next;
+    }
+    (order, junctions)
+}
+
+/// GEN_ROUTE_STAGE_DESIGN step 1, sentry S1. The pruned `route_greedy`
+/// gives the same order and the same junctions, bit for bit, as the old
+/// full search, on random and adversarial region sets. The fixtures must
+/// prune, tie and give retract and surface winners, else the sentry
+/// proves nothing.
+#[test]
+fn route_greedy_pruning_is_exact() {
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+        /// A grid coordinate in `[-lim, lim]`, so points coincide often.
+        fn coord(&mut self, lim: i64) -> f64 {
+            let span = (2 * lim + 1) as u64;
+            (self.next() % span) as f64 - lim as f64
+        }
+    }
+
+    let flat = make_test_flat(80.0);
+    let flat_index = SpatialIndex::build(&flat, 10.0);
+    let dome = make_test_hemisphere(30.0, 24);
+    let dome_index = SpatialIndex::build(&dome, 10.0);
+    let cutter = ball(6.0);
+    let params = UnifiedFinishParams::default();
+    // A low `safe_z` makes the retract short, so a long surface chord has
+    // a floor above the retract time (the `min` of `candidate_floor`).
+    let low = UnifiedFinishParams {
+        safe_z: 2.0,
+        ..UnifiedFinishParams::default()
+    };
+    let lk = test_link_kinematics();
+    let never_cancel = || false;
+    let bands = [
+        FinishBand::Shallow,
+        FinishBand::MidSteep,
+        FinishBand::VerySteep,
+    ];
+    // Two strips with a gap at x in (-4, 4): a surface link that crosses
+    // the gap leaves the boundary, so the retract wins.
+    let strips = vec![
+        Polygon2::rectangle(-40.0, -40.0, -4.0, 40.0),
+        Polygon2::rectangle(4.0, -40.0, 40.0, 40.0),
+    ];
+    let boundary = RegionSet::from_slice(&strips);
+
+    let mut cases: Vec<Vec<RegionPath>> = Vec::new();
+    let mut rng = Lcg(0x5EED_0001);
+    for _ in 0..24 {
+        let n = 3 + (rng.next() % 7) as usize;
+        let lim = if rng.next().is_multiple_of(2) { 6 } else { 25 };
+        cases.push(
+            (0..n)
+                .map(|i| {
+                    let band = bands[(rng.next() % 3) as usize];
+                    let entry = !rng.next().is_multiple_of(8);
+                    synthetic_region_at(i, band, rng.coord(lim), rng.coord(lim), entry)
+                })
+                .collect(),
+        );
+    }
+    // Adversarial: mirror pairs about the seed exit (exact ties), exact
+    // duplicates, one point for all, and far regions (retract winners).
+    cases.push(vec![
+        synthetic_region_at(0, FinishBand::VerySteep, 0.0, 0.0, true),
+        synthetic_region_at(1, FinishBand::Shallow, 6.0, 10.0, true),
+        synthetic_region_at(2, FinishBand::Shallow, 6.0, -10.0, true),
+        synthetic_region_at(3, FinishBand::Shallow, 6.0, 10.0, true),
+    ]);
+    cases.push(
+        (0..5)
+            .map(|i| synthetic_region_at(i, FinishBand::Shallow, 2.0, 2.0, true))
+            .collect(),
+    );
+    cases.push(vec![
+        synthetic_region_at(0, FinishBand::MidSteep, -30.0, -30.0, true),
+        synthetic_region_at(1, FinishBand::Shallow, 30.0, 30.0, true),
+        synthetic_region_at(2, FinishBand::Shallow, -30.0, 30.0, false),
+        synthetic_region_at(3, FinishBand::Shallow, 30.0, -30.0, true),
+        synthetic_region_at(4, FinishBand::Shallow, -27.0, -30.0, true),
+    ]);
+
+    let mut tally = OracleTally::default();
+    let mut runs = 0usize;
+    for (k, paths) in cases.iter().enumerate() {
+        type Arm<'a> = (
+            &'a TriangleMesh,
+            &'a SpatialIndex,
+            Option<&'a RegionSet<'a>>,
+            &'a UnifiedFinishParams,
+        );
+        let arms: [Arm<'_>; 4] = [
+            (&flat, &flat_index, None, &params),
+            (&flat, &flat_index, Some(&boundary), &params),
+            (&dome, &dome_index, None, &params),
+            (&flat, &flat_index, None, &low),
+        ];
+        for (arm, (mesh, index, bnd, prm)) in arms.into_iter().enumerate() {
+            let (want_order, want) =
+                oracle_route(paths, (mesh, index), &cutter, prm, bnd, &lk, &mut tally);
+            let (got_order, got) = route_greedy(
+                paths,
+                mesh,
+                index,
+                &cutter,
+                prm,
+                bnd,
+                None,
+                &lk,
+                &never_cancel,
+            )
+            .unwrap();
+            assert_eq!(got_order, want_order, "case {k} arm {arm}: the order");
+            assert_eq!(got.len(), want.len(), "case {k} arm {arm}: the junctions");
+            for (g, w) in got.iter().flatten().zip(want.iter().flatten()) {
+                assert_eq!(g.surface, w.surface, "case {k} arm {arm}: surface");
+                assert_eq!(g.landing, w.landing, "case {k} arm {arm}: landing");
+                assert_eq!(g.cost_s.to_bits(), w.cost_s.to_bits(), "case {k} arm {arm}");
+                assert_eq!(
+                    g.alt_cost_s.map(f64::to_bits),
+                    w.alt_cost_s.map(f64::to_bits),
+                    "case {k} arm {arm}: alt_cost_s"
+                );
+                assert_eq!(g.pts, w.pts, "case {k} arm {arm}: link points");
+            }
+            runs += 1;
+        }
+    }
+    assert!(runs >= 100, "{runs} runs");
+    assert!(tally.prunable > 0, "no candidate is prunable");
+    assert!(tally.exact_ties > 0, "no exact tie");
+    assert!(tally.retract_wins > 0, "no retract winner");
+    assert!(tally.surface_wins > 0, "no surface winner");
+    assert!(tally.retract_caps_floor > 0, "no floor set by the retract");
+}
+
+/// The NaN rules of the walk order: a NaN first candidate is the only
+/// one built (the old loop kept it), a later NaN drops (it never won),
+/// and the rest sort by `(floor, j)`.
+#[test]
+fn pruned_walk_order_keeps_the_old_nan_rules() {
+    use super::region_routing::{RankedCandidate, pruned_walk_order};
+    let c = |j, retract_t, floor| RankedCandidate {
+        j,
+        retract_t,
+        floor,
+    };
+    let walk = |v: Vec<RankedCandidate>| -> Vec<usize> {
+        pruned_walk_order(v).iter().map(|c| c.j).collect()
+    };
+    assert_eq!(
+        walk(vec![c(1, f64::NAN, 0.0), c(2, 1.0, 0.5), c(4, 0.1, 0.1)]),
+        vec![1]
+    );
+    assert_eq!(
+        walk(vec![
+            c(0, 2.0, 2.0),
+            c(3, f64::NAN, 0.0),
+            c(5, 1.0, 1.0),
+            c(6, 1.0, 1.0)
+        ]),
+        vec![5, 6, 0]
+    );
+    assert!(walk(Vec::new()).is_empty());
 }
 
 // ── machining boundary ───────────────────────────────────────────────

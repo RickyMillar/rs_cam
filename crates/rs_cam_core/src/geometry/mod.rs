@@ -8,6 +8,7 @@ pub mod arc_util;
 pub mod boundary;
 pub mod contour_extract;
 pub mod edge_distance;
+mod edge_grid;
 pub mod enriched_mesh;
 pub mod fiber;
 pub mod grid2;
