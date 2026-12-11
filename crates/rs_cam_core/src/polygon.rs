@@ -1896,15 +1896,272 @@ pub(crate) fn point_in_polygon(point: &P2, polygon: &[P2]) -> bool {
         reason = "Safety: i is bounded by 0..n, j tracks previous index (also < n)."
     )]
     for i in 0..n {
-        let pi = &polygon[i];
-        let pj = &polygon[(i + n - 1) % n];
-        if ((pi.y > point.y) != (pj.y > point.y))
-            && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x)
-        {
+        if crosses(point, &polygon[i], &polygon[(i + n - 1) % n]) {
             inside = !inside;
         }
     }
     inside
+}
+
+/// THE crossing test of the even-odd ray cast: true when the edge from
+/// `pi` (vertex `i`) to `pj` (vertex `i - 1`) crosses the ray that goes
+/// from `point` in the +X direction.
+///
+/// [`point_in_polygon`] and [`RingSlabs::contains`] both call it, so the
+/// indexed test and the full test evaluate one predicate. Do not change an
+/// operator or the operand order, and do not use `mul_add`: the bit
+/// identity of the two tests needs this exact expression.
+///
+/// The y clause is true only when `min(pi.y, pj.y) <= point.y <
+/// max(pi.y, pj.y)`. An edge with a NaN y never toggles: when the y clause
+/// is true, the x term holds the NaN (in `point.y - pi.y` or in the
+/// divisor), and `point.x < NaN` is false.
+#[inline]
+fn crosses(point: &P2, pi: &P2, pj: &P2) -> bool {
+    ((pi.y > point.y) != (pj.y > point.y))
+        && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x)
+}
+
+/// An exact y-slab edge index of one ring for the even-odd ray cast.
+///
+/// It holds indices only and borrows no ring: the caller gives the same
+/// ring to [`RingSlabs::contains`] that it gave to [`RingSlabs::new`].
+///
+/// Exactness (the query gives the same bit as [`point_in_polygon`]):
+///
+/// 1. [`crosses`] is true only if `min(pi.y, pj.y) <= point.y <=
+///    max(pi.y, pj.y)`, and never for an edge with a NaN y. The build
+///    skips a NaN-y edge.
+/// 2. [`RingSlabs::slab_of`] is THE one slab rule; the build and the
+///    query both call it. For a finite `y` it is non-decreasing: the
+///    IEEE subtraction of the finite `y0`, the product with the finite
+///    `inv_h > 0`, `floor` and the clamp are each monotone, and an
+///    overflow gives an infinity, never a NaN.
+/// 3. So for a finite `point.y`, every finite edge that can toggle is in
+///    the slab `slab_of(point.y)`. An edge with an infinite y sits in the
+///    `wide` list, which every query visits.
+/// 4. Each edge is in a slab at most one time and never in both lists.
+///    So each edge that can toggle is visited exactly once, with the
+///    same [`crosses`] arguments. The parity is a XOR: the visit order
+///    changes no bit. An edge that is not visited returns false.
+/// 5. A point with a non-finite y, a ring of fewer than 3 points and a
+///    ring longer than `u32::MAX` take the full [`point_in_polygon`].
+///
+/// The slab count is a speed choice only: no step of the proof reads it.
+#[derive(Debug, Clone)]
+pub(crate) struct RingSlabs {
+    y0: f64,
+    inv_h: f64,
+    slab_count: usize,
+    /// CSR offsets into `edges`, length `slab_count + 1`. Empty: no index;
+    /// the query is the full ray cast.
+    starts: Box<[usize]>,
+    /// Edge index `i` (vertex `i` to vertex `i - 1`), ascending in a slab.
+    edges: Box<[u32]>,
+    /// The edges with an infinite y (and no NaN y). Every query visits them.
+    wide: Box<[u32]>,
+    ring_len: usize,
+}
+
+impl RingSlabs {
+    /// Build the index of `ring` (see the type doc for the rules).
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "edge indices are in 0..n; slab_of is below slab_count and counts, starts and \
+                  fill hold slab_count + 1 entries; the fill pass sees the spans of the count pass"
+    )]
+    pub(crate) fn new(ring: &[P2]) -> RingSlabs {
+        let n = ring.len();
+        let mut slabs = RingSlabs {
+            y0: 0.0,
+            inv_h: 0.0,
+            slab_count: 1,
+            starts: Box::new([]),
+            edges: Box::new([]),
+            wide: Box::new([]),
+            ring_len: n,
+        };
+        if n < 3 || u32::try_from(n).is_err() {
+            return slabs;
+        }
+        let edge = |i: usize| -> (&P2, &P2) { (&ring[i], &ring[(i + n - 1) % n]) };
+        // The finite edges set the slab grid; the grid is a speed choice only.
+        let mut y_min = f64::INFINITY;
+        let mut y_max = f64::NEG_INFINITY;
+        let mut sum_dy = 0.0;
+        let mut wide = Vec::new();
+        for i in 0..n {
+            let (pi, pj) = edge(i);
+            if pi.y.is_nan() || pj.y.is_nan() {
+                continue;
+            }
+            if !pi.y.is_finite() || !pj.y.is_finite() {
+                wide.push(i);
+                continue;
+            }
+            let (lo, hi) = if pi.y < pj.y {
+                (pi.y, pj.y)
+            } else {
+                (pj.y, pi.y)
+            };
+            y_min = y_min.min(lo);
+            y_max = y_max.max(hi);
+            sum_dy += hi - lo;
+        }
+        let range = y_max - y_min;
+        if range.is_finite() && range > 0.0 && sum_dy.is_finite() {
+            let m = (n as f64 * range / (range + sum_dy)).floor();
+            if m >= 2.0 {
+                let inv_h = m / range;
+                if inv_h.is_finite() && inv_h > 0.0 {
+                    slabs.y0 = y_min;
+                    slabs.inv_h = inv_h;
+                    slabs.slab_count = m as usize;
+                }
+            }
+        }
+        // Two passes over the finite edges: the slab counts, then the fill.
+        let mut counts = vec![0usize; slabs.slab_count + 1];
+        let finite_span = |i: usize| -> Option<(usize, usize)> {
+            let (pi, pj) = edge(i);
+            if !pi.y.is_finite() || !pj.y.is_finite() {
+                return None;
+            }
+            let (lo, hi) = if pi.y < pj.y {
+                (pi.y, pj.y)
+            } else {
+                (pj.y, pi.y)
+            };
+            Some((slabs.slab_of(lo), slabs.slab_of(hi)))
+        };
+        for i in 0..n {
+            if let Some((a, b)) = finite_span(i) {
+                for s in a..=b {
+                    counts[s + 1] += 1;
+                }
+            }
+        }
+        for s in 0..slabs.slab_count {
+            counts[s + 1] += counts[s];
+        }
+        let starts = counts;
+        let mut fill: Vec<usize> = starts.clone();
+        let mut edges = vec![0u32; starts.last().copied().unwrap_or(0)];
+        for i in 0..n {
+            if let Some((a, b)) = finite_span(i) {
+                for s in a..=b {
+                    // n <= u32::MAX (checked above), so i fits.
+                    edges[fill[s]] = i as u32;
+                    fill[s] += 1;
+                }
+            }
+        }
+        slabs.starts = starts.into_boxed_slice();
+        slabs.edges = edges.into_boxed_slice();
+        slabs.wide = wide.into_iter().map(|i| i as u32).collect();
+        slabs
+    }
+
+    /// THE slab rule of a finite `y`: `floor((y - y0) * inv_h)`, clamped
+    /// in f64 to `[0, slab_count - 1]`. The build and the query both call
+    /// it; keep no second copy.
+    #[inline]
+    fn slab_of(&self, y: f64) -> usize {
+        if self.slab_count <= 1 {
+            return 0;
+        }
+        let top = (self.slab_count - 1) as f64;
+        ((y - self.y0) * self.inv_h).floor().clamp(0.0, top) as usize
+    }
+
+    /// The even-odd containment of `point` in `ring`. It returns the same
+    /// bit as `point_in_polygon(point, ring)` for every point.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "s < slab_count and starts holds slab_count + 1 entries; an edge index is below \
+                  ring_len, and the caller gives the ring of the build (debug_assert)"
+    )]
+    pub(crate) fn contains(&self, ring: &[P2], point: &P2) -> bool {
+        debug_assert_eq!(ring.len(), self.ring_len);
+        if self.starts.is_empty() || !point.y.is_finite() {
+            return point_in_polygon(point, ring);
+        }
+        let n = ring.len();
+        let s = self.slab_of(point.y);
+        let slab = &self.edges[self.starts[s]..self.starts[s + 1]];
+        let mut inside = false;
+        for &i in slab.iter().chain(self.wide.iter()) {
+            let i = i as usize;
+            if crosses(point, &ring[i], &ring[(i + n - 1) % n]) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    /// The number of slab entries plus the number of wide edges.
+    #[cfg(test)]
+    fn entry_total(&self) -> usize {
+        self.edges.len() + self.wide.len()
+    }
+}
+
+/// The slab indices of a polygon: one [`RingSlabs`] for the exterior and
+/// one for each hole. It borrows no polygon; [`IndexedPolygon`] ties one
+/// to its polygon.
+#[derive(Debug, Clone)]
+pub(crate) struct PolygonSlabs {
+    exterior: RingSlabs,
+    holes: Box<[RingSlabs]>,
+}
+
+impl PolygonSlabs {
+    pub(crate) fn new(poly: &Polygon2) -> PolygonSlabs {
+        PolygonSlabs {
+            exterior: RingSlabs::new(&poly.exterior),
+            holes: poly.holes.iter().map(|h| RingSlabs::new(h)).collect(),
+        }
+    }
+
+    /// The same sequence as [`Polygon2::contains_point`]: the box reject,
+    /// the exterior parity, then no hole parity. It returns the same bit.
+    pub(crate) fn contains(&self, poly: &Polygon2, p: &P2) -> bool {
+        debug_assert_eq!(poly.holes.len(), self.holes.len());
+        if !poly.bbox_may_contain(p) {
+            return false;
+        }
+        if !self.exterior.contains(&poly.exterior, p) {
+            return false;
+        }
+        !self
+            .holes
+            .iter()
+            .zip(poly.holes.iter())
+            .any(|(s, h)| s.contains(h, p))
+    }
+}
+
+/// A polygon with its slab index. The borrow ties the index to its
+/// polygon. A grid loop that tests many points against one polygon uses
+/// it in place of [`Polygon2::contains_point`]; the answer is the same bit.
+#[derive(Debug, Clone)]
+pub(crate) struct IndexedPolygon<'p> {
+    poly: &'p Polygon2,
+    slabs: PolygonSlabs,
+}
+
+impl<'p> IndexedPolygon<'p> {
+    pub(crate) fn new(poly: &'p Polygon2) -> IndexedPolygon<'p> {
+        IndexedPolygon {
+            poly,
+            slabs: PolygonSlabs::new(poly),
+        }
+    }
+
+    /// The same bit as `poly.contains_point(p)`.
+    pub(crate) fn contains(&self, p: &P2) -> bool {
+        self.slabs.contains(self.poly, p)
+    }
 }
 
 /// `[x_min, y_min, x_max, y_max]` of a ring, **NaN-poisoning**.
@@ -3393,5 +3650,518 @@ mod tests {
         let tidied = tidied.expect("a square is not a collapsed ring");
         assert_eq!(tidied.vertex_count(), 4);
         assert!(failure.is_none(), "no panic, no failure: {failure:?}");
+    }
+}
+
+/// G-RAYCASTSLAB: the slab index gives the same bit as the HEAD ray cast.
+///
+/// The oracle is a frozen copy of `point_in_polygon` and
+/// `Polygon2::contains_point` at commit 07ef4ba37 (polygon.rs:1888-1908 and
+/// :301-309). The copy inlines the crossing expression and does not call
+/// [`crosses`], so a change of the shared predicate goes red here.
+/// Design: `planning/sim_perf_2026-12-09/GEN_DROPCUTTER2_DESIGN.md` §4.
+#[cfg(test)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+mod g_raycastslab {
+    use super::*;
+    use crate::geometry::region_set::RegionSet;
+
+    /// Frozen copy of `point_in_polygon` at 07ef4ba37. Do not edit.
+    fn oracle_point_in_polygon(point: &P2, polygon: &[P2]) -> bool {
+        let n = polygon.len();
+        if n < 3 {
+            return false;
+        }
+        let mut inside = false;
+        for i in 0..n {
+            let pi = &polygon[i];
+            let pj = &polygon[(i + n - 1) % n];
+            if ((pi.y > point.y) != (pj.y > point.y))
+                && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x)
+            {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    /// Frozen copy of `Polygon2::contains_point` at 07ef4ba37. Do not edit.
+    fn oracle_contains_point(poly: &Polygon2, p: &P2) -> bool {
+        if !poly.bbox_may_contain(p) {
+            return false;
+        }
+        if !oracle_point_in_polygon(p, &poly.exterior) {
+            return false;
+        }
+        !poly.holes.iter().any(|h| oracle_point_in_polygon(p, h))
+    }
+
+    /// SplitMix64: a small seeded generator (the crate has no `rand`).
+    struct Rng(u64);
+
+    impl Rng {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        /// Uniform in [0, 1).
+        fn unit(&mut self) -> f64 {
+            (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+        }
+
+        fn range(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * self.unit()
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next_u64() % n as u64) as usize
+        }
+    }
+
+    /// A star-shaped ring of `k` vertices around `(cx, cy)`.
+    fn star(rng: &mut Rng, k: usize, cx: f64, cy: f64, r: f64) -> Vec<P2> {
+        let mut angles: Vec<f64> = (0..k)
+            .map(|_| rng.range(0.0, std::f64::consts::TAU))
+            .collect();
+        angles.sort_by(f64::total_cmp);
+        angles
+            .into_iter()
+            .map(|a| {
+                let rr = r * rng.range(0.2, 1.0);
+                P2::new(cx + rr * a.cos(), cy + rr * a.sin())
+            })
+            .collect()
+    }
+
+    /// A ring of `k` random points on a small integer grid: many
+    /// horizontal, vertical and collinear edges, repeated vertices and
+    /// points exactly on edges.
+    fn grid_ring(rng: &mut Rng, k: usize, size: usize, scale: f64) -> Vec<P2> {
+        (0..k)
+            .map(|_| {
+                P2::new(
+                    rng.below(size) as f64 * scale,
+                    rng.below(size) as f64 * scale,
+                )
+            })
+            .collect()
+    }
+
+    /// A rectangle with `per_side` collinear points on each side, and
+    /// every third vertex repeated.
+    fn collinear_rect(per_side: usize, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<P2> {
+        let mut out = Vec::new();
+        let t = |i: usize| i as f64 / per_side as f64;
+        for i in 0..per_side {
+            out.push(P2::new(x0 + (x1 - x0) * t(i), y0));
+        }
+        for i in 0..per_side {
+            out.push(P2::new(x1, y0 + (y1 - y0) * t(i)));
+        }
+        for i in 0..per_side {
+            out.push(P2::new(x1 - (x1 - x0) * t(i), y1));
+        }
+        for i in 0..per_side {
+            out.push(P2::new(x0, y1 - (y1 - y0) * t(i)));
+        }
+        let mut dup = Vec::new();
+        for (i, p) in out.into_iter().enumerate() {
+            dup.push(p);
+            if i % 3 == 0 {
+                dup.push(p);
+            }
+        }
+        dup
+    }
+
+    /// The named polygon cases of one seed.
+    fn cases(seed: u64) -> Vec<(String, Polygon2)> {
+        let mut rng = Rng(seed);
+        let mut out: Vec<(String, Polygon2)> = Vec::new();
+        // Rings of 0, 1, 2 and 3 points.
+        for k in 0..=3 {
+            out.push((
+                format!("tiny{k}"),
+                Polygon2::new(star(&mut rng, k, 0.0, 0.0, 5.0)),
+            ));
+        }
+        // Stars at three scales, with and without holes.
+        for (tag, scale, k) in [
+            ("unit", 1.0, 40),
+            ("tiny", 1e-9, 60),
+            ("huge", 1e12, 60),
+            ("big_n", 10.0, 3000),
+        ] {
+            let ext = star(&mut rng, k, scale * 0.3, -scale * 0.7, scale * 10.0);
+            out.push((format!("star_{tag}"), Polygon2::new(ext.clone())));
+            let holes = vec![
+                star(&mut rng, 12, scale * 0.3, -scale * 0.7, scale * 1.5),
+                collinear_rect(5, scale * 2.5, -scale * 0.2, scale * 3.5, scale * 0.6),
+            ];
+            out.push((
+                format!("star_{tag}_holes"),
+                Polygon2::with_holes(ext, holes),
+            ));
+        }
+        // Grid rings: self-crossing, collinear, horizontal, vertical, repeated.
+        for k in [4, 9, 30, 200] {
+            let ext = grid_ring(&mut rng, k, 8, 1.0);
+            let hole = grid_ring(&mut rng, 6, 8, 1.0);
+            out.push((format!("grid{k}"), Polygon2::with_holes(ext, vec![hole])));
+        }
+        out.push((
+            "grid_fine".to_owned(),
+            Polygon2::new(grid_ring(&mut rng, 120, 40, 0.1)),
+        ));
+        out.push((
+            "collinear".to_owned(),
+            Polygon2::new(collinear_rect(50, -3.0, -2.0, 7.0, 4.0)),
+        ));
+        // Zero height: every y equal.
+        out.push((
+            "zero_height".to_owned(),
+            Polygon2::new(vec![
+                P2::new(0.0, 1.0),
+                P2::new(3.0, 1.0),
+                P2::new(5.0, 1.0),
+                P2::new(2.0, 1.0),
+            ]),
+        ));
+        // A thin spike: one tall edge beside many short ones.
+        let mut spike = star(&mut rng, 80, 0.0, 0.0, 1.0);
+        spike.insert(10, P2::new(0.01, 500.0));
+        out.push(("spike".to_owned(), Polygon2::new(spike)));
+        // Signed zeros and edges with one end at y = 0.
+        out.push((
+            "signed_zero".to_owned(),
+            Polygon2::new(vec![
+                P2::new(-1.0, -0.0),
+                P2::new(1.0, 0.0),
+                P2::new(1.0, 2.0),
+                P2::new(0.0, -0.0),
+                P2::new(-1.0, 2.0),
+            ]),
+        ));
+        // `y - y0` overflows to infinity.
+        out.push((
+            "overflow".to_owned(),
+            Polygon2::new(vec![
+                P2::new(0.0, -1e308),
+                P2::new(1.0, -1e308),
+                P2::new(1.0, 1e308),
+                P2::new(0.5, 0.0),
+                P2::new(0.0, 1e308),
+            ]),
+        ));
+        // A subnormal height: `m / range` is not finite.
+        out.push((
+            "subnormal".to_owned(),
+            Polygon2::new(vec![
+                P2::new(0.0, 0.0),
+                P2::new(1.0, 0.0),
+                P2::new(1.0, 5e-324),
+                P2::new(0.5, 0.0),
+                P2::new(0.0, 5e-324),
+            ]),
+        ));
+        // Non-finite vertices. The NaN-y case has one end above the
+        // other: the y clause is true and only the x term stops the toggle.
+        let base = star(&mut rng, 24, 0.0, 0.0, 4.0);
+        let poison = |i: usize, p: P2| {
+            let mut r = base.clone();
+            r[i] = p;
+            r
+        };
+        out.push((
+            "nan_x".to_owned(),
+            Polygon2::new(poison(3, P2::new(f64::NAN, 1.0))),
+        ));
+        out.push((
+            "nan_y".to_owned(),
+            Polygon2::new(poison(5, P2::new(0.5, f64::NAN))),
+        ));
+        out.push((
+            "nan_y_hole".to_owned(),
+            Polygon2::with_holes(
+                collinear_rect(4, -6.0, -6.0, 6.0, 6.0),
+                vec![poison(7, P2::new(0.0, f64::NAN))],
+            ),
+        ));
+        out.push((
+            "inf_y".to_owned(),
+            Polygon2::new(poison(2, P2::new(1.0, f64::INFINITY))),
+        ));
+        out.push((
+            "neg_inf_y".to_owned(),
+            Polygon2::new(poison(9, P2::new(-2.0, f64::NEG_INFINITY))),
+        ));
+        out.push((
+            "inf_x".to_owned(),
+            Polygon2::new(poison(4, P2::new(f64::INFINITY, 0.3))),
+        ));
+        let mut two_inf = base.clone();
+        two_inf[1] = P2::new(0.0, f64::INFINITY);
+        two_inf[2] = P2::new(1.0, f64::NEG_INFINITY);
+        two_inf[6] = P2::new(f64::NAN, f64::INFINITY);
+        out.push(("mixed_non_finite".to_owned(), Polygon2::new(two_inf)));
+        out.push((
+            "all_nan_y".to_owned(),
+            Polygon2::new(vec![
+                P2::new(0.0, f64::NAN),
+                P2::new(1.0, f64::NAN),
+                P2::new(1.0, f64::NAN),
+            ]),
+        ));
+        out
+    }
+
+    fn mid(a: &P2, b: &P2) -> P2 {
+        P2::new(0.5 * (a.x + b.x), 0.5 * (a.y + b.y))
+    }
+
+    /// The query points of one polygon.
+    fn points(rng: &mut Rng, poly: &Polygon2) -> Vec<P2> {
+        let mut out = Vec::new();
+        let rings: Vec<&Vec<P2>> = std::iter::once(&poly.exterior)
+            .chain(poly.holes.iter())
+            .collect();
+        let finite: Vec<&P2> = rings
+            .iter()
+            .flat_map(|r| r.iter())
+            .filter(|p| p.x.is_finite() && p.y.is_finite())
+            .collect();
+        let (mut x0, mut y0, mut x1, mut y1) = (0.0f64, 0.0f64, 1.0f64, 1.0f64);
+        if let Some(first) = finite.first() {
+            (x0, y0, x1, y1) = (first.x, first.y, first.x, first.y);
+            for p in &finite {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+        }
+        let w = (x1 - x0).max(y1 - y0).max(1e-300);
+        let dense = finite.len() <= 120;
+        for ring in &rings {
+            let n = ring.len();
+            for (i, v) in ring.iter().enumerate() {
+                out.push(*v);
+                if !dense && i % 7 != 0 {
+                    continue;
+                }
+                // The y of a vertex: left of, on and right of every vertex.
+                let ys = v.y;
+                let others: Vec<f64> = if dense {
+                    finite.iter().map(|p| p.x).collect()
+                } else {
+                    vec![v.x]
+                };
+                for ox in others {
+                    out.push(P2::new(ox, ys));
+                    out.push(P2::new(ox - w * 1e-3, ys));
+                    out.push(P2::new(ox + w * 1e-3, ys));
+                }
+                out.push(P2::new(v.x.next_down(), v.y));
+                out.push(P2::new(v.x.next_up(), v.y));
+                out.push(P2::new(v.x, v.y.next_down()));
+                out.push(P2::new(v.x, v.y.next_up()));
+                out.push(P2::new(x0 - w, ys));
+                if n > 0 {
+                    out.push(mid(v, &ring[(i + n - 1) % n]));
+                }
+            }
+            // Slab limits and one ulp on each side of them.
+            let slabs = RingSlabs::new(ring);
+            if slabs.slab_count > 1 {
+                for k in 0..=slabs.slab_count {
+                    let y = slabs.y0 + k as f64 / slabs.inv_h;
+                    for yy in [y.next_down(), y, y.next_up()] {
+                        out.push(P2::new(rng.range(x0, x1), yy));
+                        out.push(P2::new(x0 - w, yy));
+                    }
+                }
+            }
+        }
+        for _ in 0..400 {
+            out.push(P2::new(
+                rng.range(x0 - w, x1 + w),
+                rng.range(y0 - w, y1 + w),
+            ));
+        }
+        let mid_x = 0.5 * (x0 + x1);
+        let mid_y = 0.5 * (y0 + y1);
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            out.push(P2::new(v, mid_y));
+            out.push(P2::new(mid_x, v));
+            out.push(P2::new(v, v));
+        }
+        out.push(P2::new(mid_x, -0.0));
+        out.push(P2::new(mid_x, 0.0));
+        out.push(P2::new(-0.0, -0.0));
+        out
+    }
+
+    fn describe(p: &P2) -> String {
+        format!(
+            "({:?}, {:?}) bits ({:#x}, {:#x})",
+            p.x,
+            p.y,
+            p.x.to_bits(),
+            p.y.to_bits()
+        )
+    }
+
+    /// The points checked, and the rings with more than one slab.
+    fn check_seed(seed: u64) -> (usize, usize) {
+        let mut rng = Rng(seed ^ 0xA5A5_5A5A_DEAD_BEEF);
+        let polys = cases(seed);
+        let mut checked = 0;
+        let mut multi_slab = 0;
+        for (name, poly) in &polys {
+            let slabs = PolygonSlabs::new(poly);
+            let indexed = IndexedPolygon::new(poly);
+            let rings: Vec<(&Vec<P2>, &RingSlabs)> =
+                std::iter::once((&poly.exterior, &slabs.exterior))
+                    .chain(poly.holes.iter().zip(slabs.holes.iter()))
+                    .collect();
+            for (ring, rs) in &rings {
+                let n = ring.len();
+                multi_slab += usize::from(rs.slab_count > 1);
+                assert!(
+                    rs.edges.len() <= 3 * n + 3,
+                    "seed {seed} case {name}: {} slab entries for n = {n}",
+                    rs.edges.len()
+                );
+                assert!(rs.entry_total() <= 4 * n + 3, "seed {seed} case {name}");
+            }
+            for p in points(&mut rng, poly) {
+                for (k, (ring, rs)) in rings.iter().enumerate() {
+                    let want = oracle_point_in_polygon(&p, ring);
+                    let got = rs.contains(ring, &p);
+                    assert_eq!(
+                        got,
+                        want,
+                        "seed {seed} case {name} ring {k}: RingSlabs {got} vs oracle {want} at {}",
+                        describe(&p)
+                    );
+                }
+                let want = oracle_contains_point(poly, &p);
+                let got = slabs.contains(poly, &p);
+                assert_eq!(
+                    got,
+                    want,
+                    "seed {seed} case {name}: PolygonSlabs {got} vs oracle {want} at {}",
+                    describe(&p)
+                );
+                assert_eq!(
+                    indexed.contains(&p),
+                    want,
+                    "seed {seed} case {name}: IndexedPolygon at {}",
+                    describe(&p)
+                );
+                assert_eq!(
+                    poly.contains_point(&p),
+                    want,
+                    "seed {seed} case {name}: contains_point at {}",
+                    describe(&p)
+                );
+                checked += 1;
+            }
+        }
+        (checked, multi_slab)
+    }
+
+    #[test]
+    fn the_slab_index_gives_the_bit_of_the_full_ray_cast() {
+        let mut total = 0;
+        let mut multi_slab = 0;
+        for seed in 0..6u64 {
+            let (checked, multi) = check_seed(seed);
+            total += checked;
+            multi_slab += multi;
+        }
+        assert!(total > 50_000, "too few points checked: {total}");
+        // Most rings must take the indexed path, not the one-slab path.
+        assert!(
+            multi_slab >= 6 * 20,
+            "too few rings with slabs: {multi_slab}"
+        );
+    }
+
+    /// A region set of disjoint polygons, one of them with a hole: the
+    /// set gives the bit of the oracle `any`, and a clone gives the same.
+    #[test]
+    fn a_region_set_gives_the_bit_of_the_oracle_any() {
+        for seed in 0..4u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x1234_5678_9ABC_DEF1));
+            let regions = vec![
+                Polygon2::new(star(&mut rng, 30, 0.0, 0.0, 3.0)),
+                Polygon2::with_holes(
+                    collinear_rect(6, 10.0, -2.0, 16.0, 4.0),
+                    vec![collinear_rect(3, 12.0, 0.0, 14.0, 2.0)],
+                ),
+                Polygon2::new(grid_ring(&mut rng, 40, 8, 1.0)),
+                Polygon2::new(Vec::new()),
+            ];
+            let set = RegionSet::from_slice(&regions);
+            let mut queries = Vec::new();
+            for r in &regions {
+                queries.extend(points(&mut rng, r));
+            }
+            for _ in 0..2000 {
+                queries.push(P2::new(rng.range(-5.0, 20.0), rng.range(-5.0, 10.0)));
+            }
+            // The hole of region 1, and points of region 1 outside region 0's box.
+            queries.push(P2::new(13.0, 1.0));
+            queries.push(P2::new(11.0, 3.5));
+            let clone_before = set.clone();
+            for p in &queries {
+                let want = regions.iter().any(|r| oracle_contains_point(r, p));
+                assert_eq!(
+                    set.contains(p),
+                    want,
+                    "seed {seed}: RegionSet at {}",
+                    describe(p)
+                );
+            }
+            let clone_after = set.clone();
+            for p in &queries {
+                let want = regions.iter().any(|r| oracle_contains_point(r, p));
+                assert_eq!(
+                    clone_before.contains(p),
+                    want,
+                    "seed {seed}: clone before build"
+                );
+                assert_eq!(
+                    clone_after.contains(p),
+                    want,
+                    "seed {seed}: clone after build"
+                );
+            }
+        }
+    }
+
+    /// The `Debug` text of a region set is the text of the old derive (the
+    /// regions only), before and after the first query. The `bbox_cache`
+    /// of each `Polygon2` shows in that text, as it did at HEAD.
+    #[test]
+    fn the_region_set_debug_text_has_no_index() {
+        let regions = vec![Polygon2::rectangle(0.0, 0.0, 1.0, 1.0)];
+        let set = RegionSet::from_slice(&regions);
+        assert_eq!(
+            format!("{set:?}"),
+            format!("RegionSet {{ regions: {regions:?} }}")
+        );
+        assert!(set.contains(&P2::new(0.5, 0.5)));
+        let after = format!("{set:?}");
+        assert_eq!(after, format!("RegionSet {{ regions: {regions:?} }}"));
+        assert!(!after.contains("slabs"), "{after}");
     }
 }

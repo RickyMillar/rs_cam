@@ -17,17 +17,38 @@
 
 use crate::geo::P2;
 use crate::geometry::boundary::subtract_keepouts;
-use crate::polygon::{Polygon2, largest_by_area, offset_polygon};
+use crate::polygon::{Polygon2, PolygonSlabs, largest_by_area, offset_polygon};
 use std::borrow::Cow;
+use std::fmt;
+use std::sync::OnceLock;
 
 /// A set of disjoint machining-region polygons.
 ///
 /// `RegionSet::from_slice` borrows (no clone) for read-only hot paths like
 /// containment tests during generation; `RegionSet::new` takes ownership for
 /// call sites building a fresh set (e.g. `processed`'s output).
-#[derive(Debug, Clone)]
+///
+/// The set holds a lazy slab index of each region for [`RegionSet::contains`]
+/// (G-RAYCASTSLAB). The index is derived from `regions` only, and no method
+/// takes `&mut self`, so the regions cannot change after the build. Do not
+/// add a `&mut self` method. `Clone` copies the index (still correct: the
+/// regions are the same); `Debug` leaves it out. The set has no
+/// `PartialEq`, `Hash` or serde.
+#[derive(Clone)]
 pub struct RegionSet<'a> {
     regions: Cow<'a, [Polygon2]>,
+    /// One `PolygonSlabs` per region, in region order. Built one time, at
+    /// the first `contains`, without rayon.
+    slabs: OnceLock<Box<[PolygonSlabs]>>,
+}
+
+impl fmt::Debug for RegionSet<'_> {
+    /// The text of the old derived `Debug`: the regions only.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegionSet")
+            .field("regions", &self.regions)
+            .finish()
+    }
 }
 
 impl<'a> RegionSet<'a> {
@@ -35,6 +56,7 @@ impl<'a> RegionSet<'a> {
     pub fn new(regions: Vec<Polygon2>) -> RegionSet<'static> {
         RegionSet {
             regions: Cow::Owned(regions),
+            slabs: OnceLock::new(),
         }
     }
 
@@ -44,6 +66,7 @@ impl<'a> RegionSet<'a> {
     pub fn from_slice(regions: &'a [Polygon2]) -> RegionSet<'a> {
         RegionSet {
             regions: Cow::Borrowed(regions),
+            slabs: OnceLock::new(),
         }
     }
 
@@ -61,15 +84,21 @@ impl<'a> RegionSet<'a> {
 
     /// Is `p` inside any region in the set?
     ///
-    /// The per-region AABB pre-filter (PERF_REVIEW 2026-08-19, G4) lives
-    /// *inside* `Polygon2::contains_point`, which rejects on its cached
-    /// exterior box before ray-casting. Regions are disjoint by construction,
-    /// so for a set of `m` regions a query now costs `m` box tests plus at
-    /// most the ray casts of the boxes it actually lands in — the `m × V`
-    /// factor this `.any()` used to layer on is gone. Do **not** re-test the
-    /// box here: it would double the check on the region that hits.
+    /// The answer is the same bit as
+    /// `regions.iter().any(|r| r.contains_point(p))` (G-RAYCASTSLAB,
+    /// `--lib g_raycastslab`): each region reads its slab index
+    /// (`PolygonSlabs::contains`), which keeps the per-region AABB reject
+    /// (PERF_REVIEW 2026-08-19, G4) and then visits only the edges of one
+    /// y slab. Do **not** re-test the box here: it would double the check
+    /// on the region that hits.
     pub fn contains(&self, p: &P2) -> bool {
-        self.regions.iter().any(|r| r.contains_point(p))
+        let slabs = self
+            .slabs
+            .get_or_init(|| self.regions.iter().map(PolygonSlabs::new).collect());
+        self.regions
+            .iter()
+            .zip(slabs.iter())
+            .any(|(r, s)| s.contains(r, p))
     }
 
     /// Union every region into one polygon, but only return it when the

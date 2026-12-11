@@ -586,3 +586,19 @@ seed drops onto a scratch point and gives only a skip threshold), and no typed r
   9,801,636 KiB, wall 7:19 (before 7:23: no gain there; where the wanaka time goes is not profiled).
 
 Benchmark over the campaign: wall 1:45.9 to 0:48.4; generation 45.1 s to 24.8 s; simulation work 55.7 s to 15.7 s; RSS 1.53 to 0.95 GB.
+
+## The slab index of the point-in-polygon test (2026-12-12)
+
+`GEN_DROPCUTTER2_DESIGN.md` stage 1, `GEN_SLAB_REPORT.md`. A fresh profile (`prof2`) showed that the serial cost was the
+ray cast `point_in_polygon` (2.9 s on one thread), not the drop cutter (its samples run on many threads).
+
+- `RingSlabs`, `PolygonSlabs`, `IndexedPolygon` in `polygon.rs`: one y-slab edge index per ring, one shared `crosses`
+  helper, one `slab_of` rule. Users: `RegionSet::contains` (lazy `OnceLock`) and three grid loops of `adaptive3d/path.rs`.
+- Sentry `--lib g_raycastslab` (differential against the ray cast); injections red (2b in place of 2: the design's
+  injection 2 cannot go red, the build and the query share `slab_of`).
+- Lead gates: core `--lib` 2978 passed, the same 8 red; viz 735; mcp 41; cli; f140; clippy clean.
+- Lead runs: `IDENTICAL` twice, `job.nc` byte-equal; `generate_s` 21.56 / 21.62 (before 25.26 / 24.80: -3.4 s, -14 %),
+  wall 0:45.2 (load 2.9 and 7.1). Wanaka 0.1 mm (`wanaka_i`): `summary.json` equal, wall 7:10 (before 7:19), peak 9.34 GiB.
+
+Benchmark over the campaign: wall 1:45.9 to 0:45.2; generation 45.1 s to 21.6 s; simulation work 55.7 s to 15.6 s; RSS 1.53 to 0.95 GB.
+Not started: stage 2 (a floor for the flat end mill, about 0.9 s) and a skip per index cell; both wait for a profile with call chains.

@@ -569,7 +569,13 @@ pub(super) fn rest_ceiling_keeps_doc(
     params: &Adaptive3dParams,
     first_level: f64,
 ) -> bool {
-    let reach = &params.geometry.centre_boundary;
+    // G-RAYCASTSLAB: the slab index gives the bit of `contains_point`.
+    let reach: Vec<crate::polygon::IndexedPolygon<'_>> = params
+        .geometry
+        .centre_boundary
+        .iter()
+        .map(crate::polygon::IndexedPolygon::new)
+        .collect();
     let limit = params.depth.depth_per_pass + params.geometry.tolerance;
     let grid = &material_stock.z_grid;
     for row in 0..grid.rows {
@@ -577,7 +583,7 @@ pub(super) fn rest_ceiling_keeps_doc(
             if !reach.is_empty() {
                 let (x, y) = grid.cell_to_world(row, col);
                 let p = crate::geo::P2::new(x, y);
-                if !reach.iter().any(|q| q.contains_point(&p)) {
+                if !reach.iter().any(|q| q.contains(&p)) {
                     continue;
                 }
             }
@@ -614,12 +620,17 @@ pub(super) fn tool_reach_cells(
         .iter()
         .flat_map(|p| crate::polygon::offset_polygon(p, -grow))
         .collect();
+    // G-RAYCASTSLAB: the slab index gives the bit of `contains_point`.
+    let reach: Vec<crate::polygon::IndexedPolygon<'_>> = reach
+        .iter()
+        .map(crate::polygon::IndexedPolygon::new)
+        .collect();
     let mut cells = Vec::with_capacity(grid.rows * grid.cols);
     for row in 0..grid.rows {
         for col in 0..grid.cols {
             let (x, y) = grid.cell_to_world(row, col);
             let p = crate::geo::P2::new(x, y);
-            cells.push(reach.iter().any(|q| q.contains_point(&p)));
+            cells.push(reach.iter().any(|q| q.contains(&p)));
         }
     }
     Some(cells)
@@ -1284,6 +1295,11 @@ fn adaptive_3d_segments_probed(
             && matches!(params.linking.region_ordering, RegionOrdering::Global))
         .then(|| super::outer_band::boundary_reach(boundary, tool_radius))
         .flatten();
+        // G-RAYCASTSLAB: the slab index gives the bit of `contains_point`.
+        let boundary_index = crate::polygon::IndexedPolygon::new(boundary);
+        let reach_index: Option<Vec<crate::polygon::IndexedPolygon<'_>>> = reach
+            .as_ref()
+            .map(|r| r.iter().map(crate::polygon::IndexedPolygon::new).collect());
         let mut inside_mask: Vec<bool> = Vec::new();
         let mut boundary_cleared = 0u32;
         for row in 0..material_stock.z_grid.rows {
@@ -1293,13 +1309,13 @@ fn adaptive_3d_segments_probed(
             for col in 0..material_stock.z_grid.cols {
                 let (x, y) = material_stock.z_grid.cell_to_world(row, col);
                 let p = crate::geo::P2::new(x, y);
-                let inside = boundary.contains_point(&p);
+                let inside = boundary_index.contains(&p);
                 // Geodesic Adaptive (G-CLIPAIR): keep the cells a disc
                 // centred inside the boundary reaches.
-                let kept = match &reach {
+                let kept = match &reach_index {
                     Some(reach) => {
                         inside_mask.push(inside);
-                        inside || reach.iter().any(|q| q.contains_point(&p))
+                        inside || reach.iter().any(|q| q.contains(&p))
                     }
                     None => inside,
                 };

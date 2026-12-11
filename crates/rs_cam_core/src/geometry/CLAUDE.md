@@ -36,6 +36,7 @@ principal type is `RegionSet`; the boundary entry points are
 - `cargo test -p rs_cam_core -q --test skipped_boundary_offset_f8`
 - `cargo test -p rs_cam_core -q --test nn_order_scaling_g5_g6`
 - `cargo test -p rs_cam_core -q --test thin_organic_island_widths`
+- `cargo test -p rs_cam_core -q --lib g_raycastslab` (the slab index of `polygon.rs` gives the ray cast answer; `RegionSet::contains` reads it)
 
 ## Do not
 
