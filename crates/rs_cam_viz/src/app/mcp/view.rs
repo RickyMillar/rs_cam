@@ -1,4 +1,4 @@
-//! The MCP view surface: the reach map, the two screenshot routes and
+//! The MCP view surface: the reach map, the two screenshot routes, `ui_input` and
 //! `set_ui_view`, the one door that writes what the operator sees.
 //!
 //! Split out of `app/mcp.rs` (P4). Every item is a verbatim move; the
@@ -10,12 +10,13 @@ use std::path::Path;
 use rs_cam_mcp::server::{json_str, text};
 
 use crate::app::RsCamApp;
+use crate::app::synthetic_input;
 use crate::mcp_bridge::McpResponse;
 use crate::state::Workspace;
 use crate::state::selection::Selection;
 use crate::ui::AppEvent;
 use crate::ui::properties::ToolpathTab;
-use crate::ui_command::{NoArgs, UiCommand};
+use crate::ui_command::{NoArgs, UiCommand, UiInputArgs};
 
 use super::simulation::sim_mesh_in_world_frame;
 use super::{ScreenshotToolpathOptions, workspace_of};
@@ -456,6 +457,125 @@ impl RsCamApp {
         };
         let _ = slot.response_tx.send(McpResponse { result: Ok(result) });
         true
+    }
+
+    /// `ui_input`: check the actions against the window, then arm the
+    /// sequencer in `pending.ui_input`. The reply is deferred: the end of
+    /// the pass after the last settle frame sends it
+    /// ([`Self::finish_ui_input_pass`]). A refusal applies no action.
+    pub(super) fn mcp_ui_input(
+        &mut self,
+        ctx: &egui::Context,
+        args: &UiInputArgs,
+        response_tx: tokio::sync::oneshot::Sender<McpResponse>,
+    ) {
+        let Some(pending) = self.controller.pending_mcp.as_mut() else {
+            let _ = response_tx.send(McpResponse {
+                result: Err("MCP compute tracking not initialized".to_owned()),
+            });
+            return;
+        };
+        if pending.ui_input.is_some() {
+            let _ = response_tx.send(McpResponse {
+                result: Ok(text(
+                    "ui_input REFUSED: another ui_input sequence is in flight. Retry after it \
+                     replies. No action was applied.",
+                )),
+            });
+            return;
+        }
+        if let Err(reason) = synthetic_input::validate(&args.actions, ctx.viewport_rect()) {
+            let _ = response_tx.send(McpResponse {
+                result: Ok(text(reason)),
+            });
+            return;
+        }
+        pending.ui_input = Some(crate::mcp_bridge::PendingUiInput {
+            sequencer: synthetic_input::InputSequencer::new(&args.actions, args.settle_frames),
+            requested_at: std::time::Instant::now(),
+            response_tx,
+        });
+        ctx.request_repaint();
+    }
+
+    /// The raw input hook of `ui_input`: append the events of the current
+    /// step, one time only.
+    pub(crate) fn feed_ui_input(&mut self, raw_input: &mut egui::RawInput) {
+        let Some(frame) = self
+            .controller
+            .pending_mcp
+            .as_mut()
+            .and_then(|p| p.ui_input.as_mut())
+            .and_then(|slot| slot.sequencer.emit())
+        else {
+            return;
+        };
+        raw_input.events.extend(frame.events.iter().cloned());
+    }
+
+    /// The off-frame half of `ui_input`: refuse a sequence on a window
+    /// that does not paint, with the count of the actions it applied.
+    pub(crate) fn pump_mcp_ui_input(&mut self) {
+        let refusal = {
+            let Some(slot) = self
+                .controller
+                .pending_mcp
+                .as_ref()
+                .and_then(|p| p.ui_input.as_ref())
+            else {
+                return;
+            };
+            slot.park_refusal(self.mcp_reads.frame_loop())
+        };
+        let Some(reason) = refusal else {
+            return;
+        };
+        if let Some(slot) = self
+            .controller
+            .pending_mcp
+            .as_mut()
+            .and_then(|p| p.ui_input.take())
+        {
+            tracing::warn!("{reason}");
+            let _ = slot.response_tx.send(McpResponse {
+                result: Ok(text(reason)),
+            });
+        }
+    }
+
+    /// The end of a pass: spend the step that this pass took. After the
+    /// last settle frame, reply with what the window shows now.
+    pub(crate) fn finish_ui_input_pass(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.controller.pending_mcp.as_mut() else {
+            return;
+        };
+        let Some(slot) = pending.ui_input.as_mut() else {
+            return;
+        };
+        slot.sequencer.advance();
+        if !slot.sequencer.is_done() {
+            // The next frames carry no real input; ask for them.
+            ctx.request_repaint();
+            return;
+        }
+        let Some(slot) = pending.ui_input.take() else {
+            return;
+        };
+        let screen = ctx.viewport_rect();
+        let pointer = ctx
+            .input(|i| i.pointer.latest_pos())
+            .map(|p| serde_json::json!([p.x, p.y]));
+        let reply = json_str(serde_json::json!({
+            "ok": true,
+            "frames": slot.sequencer.frames_used(),
+            "actions_applied": slot.sequencer.actions_applied(),
+            "screen": {"width": screen.width(), "height": screen.height()},
+            "pixels_per_point": ctx.pixels_per_point(),
+            "pointer": pointer,
+            "popup_open": ctx.any_popup_open(),
+            "wants_keyboard_input": ctx.egui_wants_keyboard_input(),
+        }));
+        let _ = slot.response_tx.send(McpResponse { result: Ok(reply) });
     }
 
     /// Apply a `set_ui_view` navigation request. Mutations route through

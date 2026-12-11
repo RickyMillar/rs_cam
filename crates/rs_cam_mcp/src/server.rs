@@ -1013,6 +1013,133 @@ pub struct ScreenshotGuiParam {
     pub height: Option<f32>,
 }
 
+/// The `ui_input` request: synthetic pointer and keyboard input that the
+/// GUI plays frame by frame. Pair it with `screenshot_gui`.
+#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiInputParam {
+    /// The actions, in order (1 to 16). A coordinate is in egui logical
+    /// points in the window (a screenshot pixel divided by
+    /// `pixels_per_point`). A refusal applies no action.
+    pub actions: Vec<UiInputActionParam>,
+    /// The frames to let pass after the last action before the reply
+    /// (default 2).
+    pub settle_frames: Option<u8>,
+}
+
+/// One synthetic input action of `ui_input`, named by `action`.
+#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(inline)]
+pub enum UiInputActionParam {
+    /// Move the pointer to `x`, `y` (a hover).
+    Move {
+        /// Logical points from the left edge of the window.
+        x: f32,
+        /// Logical points from the top edge of the window.
+        y: f32,
+    },
+    /// Move the pointer to `x`, `y`, then press and release a button.
+    Click {
+        /// Logical points from the left edge of the window.
+        x: f32,
+        /// Logical points from the top edge of the window.
+        y: f32,
+        /// The button (default left).
+        button: Option<PointerButtonParam>,
+        /// 1 for a click, 2 for a double click (default 1).
+        count: Option<u8>,
+        /// The modifier keys held during the click.
+        modifiers: Option<ModifiersParam>,
+    },
+    /// Press at `from`, move in steps, release at `to`.
+    Drag {
+        /// The start point `[x, y]` in logical points.
+        from: [f32; 2],
+        /// The end point `[x, y]` in logical points.
+        to: [f32; 2],
+        /// The button (default left).
+        button: Option<PointerButtonParam>,
+    },
+    /// Move the pointer to `x`, `y`, then turn the wheel by `dx`, `dy`
+    /// logical points.
+    Scroll {
+        /// Logical points from the left edge of the window.
+        x: f32,
+        /// Logical points from the top edge of the window.
+        y: f32,
+        /// The horizontal wheel delta in logical points.
+        dx: f32,
+        /// The vertical wheel delta in logical points.
+        dy: f32,
+    },
+    /// Press and release one key.
+    Key {
+        /// The key.
+        key: KeyParam,
+        /// The modifier keys held during the key press.
+        modifiers: Option<ModifiersParam>,
+    },
+    /// Type text into the focused field.
+    Text {
+        /// The text.
+        text: String,
+    },
+    /// Let frames pass with no input (a tooltip needs a still pointer).
+    Wait {
+        /// The frames to let pass (1 to 120).
+        frames: u8,
+    },
+}
+
+/// The pointer button of a `ui_input` click or drag.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(inline)]
+pub enum PointerButtonParam {
+    Left,
+    Right,
+    Middle,
+}
+
+/// The modifier keys of a `ui_input` click or key. An omitted key is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct ModifiersParam {
+    /// The Ctrl key (the Command key on macOS).
+    pub ctrl: Option<bool>,
+    /// The Shift key.
+    pub shift: Option<bool>,
+    /// The Alt key.
+    pub alt: Option<bool>,
+}
+
+/// The key of a `ui_input` key action.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(inline)]
+pub enum KeyParam {
+    Escape,
+    Enter,
+    Tab,
+    Space,
+    Backspace,
+    Delete,
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
 /// The view preset `set_ui_view camera.preset` turns the camera to.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema,
@@ -4274,6 +4401,10 @@ pub fn build_info() -> serde_json::Value {
             // (`budget::estimate::admit`) for the GUI, MCP and the CLI; the
             // refusal is one core sentence on every surface.
             "session_memory_preflight",
+            // UI flow review (2026-12-11): `ui_input` plays synthetic
+            // pointer and keyboard input in the GUI window, so an agent
+            // can open a menu and photograph it with `screenshot_gui`.
+            "ui_input",
         ],
     })
 }
@@ -4375,6 +4506,7 @@ mod tests {
             "get_ui_view",
             "selection_batch",
             "rule_offers",
+            "ui_input",
         ] {
             assert!(
                 features.contains(&flag),
@@ -4919,6 +5051,80 @@ mod tests {
         .unwrap();
         assert_eq!(p.width, Some(1600.0));
         assert_eq!(p.height, Some(1000.0));
+    }
+
+    /// `ui_input`: every action variant parses; an unknown field and an
+    /// unknown token are refused.
+    #[test]
+    fn ui_input_param_deserializes() {
+        let p: UiInputParam = serde_json::from_value(serde_json::json!({
+            "actions": [
+                {"action": "move", "x": 10.0, "y": 20.0},
+                {"action": "click", "x": 1.0, "y": 2.0},
+                {"action": "click", "x": 1.0, "y": 2.0, "button": "right", "count": 2,
+                 "modifiers": {"ctrl": true, "shift": false, "alt": true}},
+                {"action": "drag", "from": [1.0, 2.0], "to": [30.0, 40.0], "button": "middle"},
+                {"action": "scroll", "x": 5.0, "y": 6.0, "dx": 0.0, "dy": -50.0},
+                {"action": "key", "key": "escape"},
+                {"action": "key", "key": "page_down", "modifiers": {"shift": true}},
+                {"action": "text", "text": "abc"},
+                {"action": "wait", "frames": 30}
+            ],
+            "settle_frames": 4
+        }))
+        .unwrap();
+        assert_eq!(p.settle_frames, Some(4));
+        assert_eq!(p.actions.len(), 9);
+        assert_eq!(
+            p.actions.get(2),
+            Some(&UiInputActionParam::Click {
+                x: 1.0,
+                y: 2.0,
+                button: Some(PointerButtonParam::Right),
+                count: Some(2),
+                modifiers: Some(ModifiersParam {
+                    ctrl: Some(true),
+                    shift: Some(false),
+                    alt: Some(true),
+                }),
+            })
+        );
+        assert_eq!(
+            p.actions.get(6),
+            Some(&UiInputActionParam::Key {
+                key: KeyParam::PageDown,
+                modifiers: Some(ModifiersParam {
+                    ctrl: None,
+                    shift: Some(true),
+                    alt: None,
+                }),
+            })
+        );
+
+        let p: UiInputParam = serde_json::from_value(serde_json::json!({
+            "actions": [{"action": "wait", "frames": 1}]
+        }))
+        .unwrap();
+        assert!(p.settle_frames.is_none());
+
+        let refused = [
+            // An unknown field on the request, on an action, on the modifiers.
+            serde_json::json!({"actions": [], "speed": 1}),
+            serde_json::json!({"actions": [{"action": "move", "x": 1.0, "y": 1.0, "z": 0.0}]}),
+            serde_json::json!({"actions": [{"action": "key", "key": "enter",
+                                            "modifiers": {"meta": true}}]}),
+            // An unknown action, key and button token.
+            serde_json::json!({"actions": [{"action": "hover", "x": 1.0, "y": 1.0}]}),
+            serde_json::json!({"actions": [{"action": "key", "key": "f13"}]}),
+            serde_json::json!({"actions": [{"action": "click", "x": 1.0, "y": 1.0,
+                                            "button": "back"}]}),
+        ];
+        for value in refused {
+            assert!(
+                serde_json::from_value::<UiInputParam>(value.clone()).is_err(),
+                "{value} must be refused"
+            );
+        }
     }
 
     /// `SetUiViewParam` is all-optional — an empty object is a valid no-op

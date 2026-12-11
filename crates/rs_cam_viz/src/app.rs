@@ -13,6 +13,7 @@ mod pin_marks;
 #[cfg(feature = "mcp")]
 pub use mcp::suggest_basis_json;
 mod simulation;
+pub mod synthetic_input;
 mod viewport;
 
 use crate::controller::AppController;
@@ -851,6 +852,9 @@ impl RsCamApp {
             // needs a real frame, which is the one honest boundary (§6 of
             // `DISPATCH_DECOUPLING_DESIGN.md`).
             self.pump_mcp_gui_screenshot(&ctx);
+            // Refuses an in-flight `ui_input` on a window that does not
+            // paint; only a painted pass takes its steps.
+            self.pump_mcp_ui_input();
         }
     }
 
@@ -922,6 +926,17 @@ impl eframe::App for RsCamApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.draw_frame(&ctx, ui, frame);
+    }
+
+    /// `ui_input`: append the synthetic events of the current step. eframe
+    /// calls this before each pass, and also for a minimised window with
+    /// no pass; the sequencer gives each step one time only, and the end
+    /// of `draw_frame` spends it (`finish_ui_input_pass`).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        #[cfg(feature = "mcp")]
+        self.feed_ui_input(raw_input);
+        #[cfg(not(feature = "mcp"))]
+        let _ = raw_input;
     }
 }
 
@@ -1461,6 +1476,12 @@ impl RsCamApp {
                 ctx.request_repaint();
             }
         }
+
+        // `ui_input`: this pass took the current step of an in-flight
+        // sequence; spend it. After the last settle frame the reply reads
+        // this pass (open popup, keyboard focus).
+        #[cfg(feature = "mcp")]
+        self.finish_ui_input_pass(ctx);
 
         // Auto-screenshot mode: request on frame 3, save on frame 4, exit on frame 5
         if let Some(ref mut frame_count) = self.auto_screenshot_frame {

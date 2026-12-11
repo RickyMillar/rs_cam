@@ -8468,5 +8468,339 @@
       "type": "object"
     },
     "name": "tab_layout"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The `ui_input` request: synthetic pointer and keyboard input that the\nGUI plays frame by frame. Pair it with `screenshot_gui`.",
+      "properties": {
+        "actions": {
+          "description": "The actions, in order (1 to 16). A coordinate is in egui logical\npoints in the window (a screenshot pixel divided by\n`pixels_per_point`). A refusal applies no action.",
+          "items": {
+            "description": "One synthetic input action of `ui_input`, named by `action`.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "description": "Move the pointer to `x`, `y` (a hover).",
+                "properties": {
+                  "action": {
+                    "const": "move",
+                    "type": "string"
+                  },
+                  "x": {
+                    "description": "Logical points from the left edge of the window.",
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "y": {
+                    "description": "Logical points from the top edge of the window.",
+                    "format": "float",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "action",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Move the pointer to `x`, `y`, then press and release a button.",
+                "properties": {
+                  "action": {
+                    "const": "click",
+                    "type": "string"
+                  },
+                  "button": {
+                    "description": "The button (default left).",
+                    "enum": [
+                      "left",
+                      "right",
+                      "middle",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "count": {
+                    "description": "1 for a click, 2 for a double click (default 1).",
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "modifiers": {
+                    "additionalProperties": false,
+                    "description": "The modifier keys held during the click.",
+                    "properties": {
+                      "alt": {
+                        "description": "The Alt key.",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "ctrl": {
+                        "description": "The Ctrl key (the Command key on macOS).",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "shift": {
+                        "description": "The Shift key.",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "x": {
+                    "description": "Logical points from the left edge of the window.",
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "y": {
+                    "description": "Logical points from the top edge of the window.",
+                    "format": "float",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "action",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Press at `from`, move in steps, release at `to`.",
+                "properties": {
+                  "action": {
+                    "const": "drag",
+                    "type": "string"
+                  },
+                  "button": {
+                    "description": "The button (default left).",
+                    "enum": [
+                      "left",
+                      "right",
+                      "middle",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "from": {
+                    "description": "The start point `[x, y]` in logical points.",
+                    "items": {
+                      "format": "float",
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "to": {
+                    "description": "The end point `[x, y]` in logical points.",
+                    "items": {
+                      "format": "float",
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "action",
+                  "from",
+                  "to"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Move the pointer to `x`, `y`, then turn the wheel by `dx`, `dy`\nlogical points.",
+                "properties": {
+                  "action": {
+                    "const": "scroll",
+                    "type": "string"
+                  },
+                  "dx": {
+                    "description": "The horizontal wheel delta in logical points.",
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "dy": {
+                    "description": "The vertical wheel delta in logical points.",
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "x": {
+                    "description": "Logical points from the left edge of the window.",
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "y": {
+                    "description": "Logical points from the top edge of the window.",
+                    "format": "float",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "action",
+                  "x",
+                  "y",
+                  "dx",
+                  "dy"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Press and release one key.",
+                "properties": {
+                  "action": {
+                    "const": "key",
+                    "type": "string"
+                  },
+                  "key": {
+                    "description": "The key.",
+                    "enum": [
+                      "escape",
+                      "enter",
+                      "tab",
+                      "space",
+                      "backspace",
+                      "delete",
+                      "arrow_up",
+                      "arrow_down",
+                      "arrow_left",
+                      "arrow_right",
+                      "home",
+                      "end",
+                      "page_up",
+                      "page_down"
+                    ],
+                    "type": "string"
+                  },
+                  "modifiers": {
+                    "additionalProperties": false,
+                    "description": "The modifier keys held during the key press.",
+                    "properties": {
+                      "alt": {
+                        "description": "The Alt key.",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "ctrl": {
+                        "description": "The Ctrl key (the Command key on macOS).",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "shift": {
+                        "description": "The Shift key.",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "action",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Type text into the focused field.",
+                "properties": {
+                  "action": {
+                    "const": "text",
+                    "type": "string"
+                  },
+                  "text": {
+                    "description": "The text.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action",
+                  "text"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Let frames pass with no input (a tooltip needs a still pointer).",
+                "properties": {
+                  "action": {
+                    "const": "wait",
+                    "type": "string"
+                  },
+                  "frames": {
+                    "description": "The frames to let pass (1 to 120).",
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "action",
+                  "frames"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "settle_frames": {
+          "description": "The frames to let pass after the last action before the reply\n(default 2).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "actions"
+      ],
+      "title": "UiInputParam",
+      "type": "object"
+    },
+    "name": "ui_input"
   }
 ]

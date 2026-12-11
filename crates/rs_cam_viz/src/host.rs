@@ -81,10 +81,11 @@ pub(crate) type AppLatch = Rc<RefCell<Option<AppCell>>>;
 
 /// What eframe actually owns: a handle onto the shared app.
 ///
-/// **`RsCamApp` implements exactly one `eframe::App` method — `ui`.** If it
-/// ever grows another (`logic`, `save`, `on_exit`, `raw_input_hook`), that
-/// method must be forwarded here too or it will silently stop being called.
-/// `logic` is already forwarded so the common case is covered.
+/// **`RsCamApp` implements two `eframe::App` methods: `ui` and
+/// `raw_input_hook` (the `ui_input` MCP tool).** If it ever grows another
+/// (`logic`, `save`, `on_exit`), that method must be forwarded here too or
+/// it will silently stop being called. `logic` is already forwarded so the
+/// common case is covered.
 ///
 /// The `&self` methods (`clear_color`, `persist_egui_memory`,
 /// `auto_save_interval`) are deliberately **not** forwarded: eframe can call
@@ -106,6 +107,15 @@ impl eframe::App for RsCamAppProxy {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Ok(mut app) = self.app.try_borrow_mut() {
             app.logic(ctx, frame);
+        }
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // The same `try_borrow_mut` rule as `ui` below: a lost borrow
+        // drops this frame's synthetic input, which the sequencer gives
+        // again on the next hook call, because no pass spent the step.
+        if let Ok(mut app) = self.app.try_borrow_mut() {
+            app.raw_input_hook(ctx, raw_input);
         }
     }
 

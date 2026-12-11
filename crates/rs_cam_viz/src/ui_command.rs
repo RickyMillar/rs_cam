@@ -177,6 +177,15 @@ pub struct ScreenshotGuiArgs {
     pub height: Option<f32>,
 }
 
+/// Which synthetic input to play in the window (`ui_input`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiInputArgs {
+    /// The actions, in order. The handler checks them against the window.
+    pub actions: Vec<crate::app::synthetic_input::InputAction>,
+    /// The frames to let pass after the last action before the reply.
+    pub settle_frames: u8,
+}
+
 /// Which view state to drive the application to.
 ///
 /// The fields are applied in declaration order. `overlays` is applied
@@ -577,6 +586,14 @@ macro_rules! for_each_ui_command {
              Surfaces {
                  gui: Reach::Skip(
                      "the operator reads the window; no GUI control captures it",
+                 ),
+                 mcp: Reach::Reached,
+                 cli: Reach::Skip("the batch CLI draws no window"),
+             }),
+            (UiCommand, UiInput, "ui_input", UiInputArgs, (),
+             Surfaces {
+                 gui: Reach::Skip(
+                     "the operator clicks the window; no GUI control plays input",
                  ),
                  mcp: Reach::Reached,
                  cli: Reach::Skip("the batch CLI draws no window"),

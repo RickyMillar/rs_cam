@@ -618,6 +618,11 @@ impl super::RsCamApp {
                     // later.
                     self.mcp_screenshot_gui(ctx, &path, width, height, response_tx);
                 }
+                UiCommand::UiInput(args) => {
+                    // Deferred response: the end of the pass after the last
+                    // settle frame sends it.
+                    self.mcp_ui_input(ctx, &args, response_tx);
+                }
                 UiCommand::SetUiView(SetUiViewArgs {
                     workspace,
                     toolpath_index,

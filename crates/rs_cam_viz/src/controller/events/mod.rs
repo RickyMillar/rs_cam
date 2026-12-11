@@ -965,6 +965,7 @@ impl<B: ComputeBackend> AppController<B> {
                 | UiCommand::ScreenshotSimulation(_)
                 | UiCommand::ScreenshotToolpath(_)
                 | UiCommand::ScreenshotGui(_)
+                | UiCommand::UiInput(_)
                 | UiCommand::SetUiView(_) => {}
             },
         }

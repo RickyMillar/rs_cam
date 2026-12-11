@@ -1576,6 +1576,10 @@ pub struct PendingMcpCompute {
     /// pumps this every frame (`pump_mcp_gui_screenshot`) until the
     /// `egui::Event::Screenshot` result lands and the response is sent.
     pub gui_screenshot: Option<PendingGuiScreenshot>,
+    /// For ui_input: the in-flight synthetic input sequence. The raw
+    /// input hook takes its steps; the end of each pass spends them and
+    /// sends the reply after the last settle frame.
+    pub ui_input: Option<PendingUiInput>,
 }
 
 impl PendingMcpCompute {
@@ -1597,7 +1601,8 @@ impl PendingMcpCompute {
             + self.jobs.len()
             + usize::from(self.simulation.is_some())
             + usize::from(self.collision.is_some())
-            + usize::from(self.gui_screenshot.is_some());
+            + usize::from(self.gui_screenshot.is_some())
+            + usize::from(self.ui_input.is_some());
         count as u64
     }
 }
@@ -1673,13 +1678,7 @@ impl PendingGuiScreenshot {
     /// 255→466). The present-blocked case is addressed by not being in it:
     /// Checkpoint O-1's `--mcp` flip to `AutoNoVsync`.
     pub fn park_refusal(&self, frame_loop: &FrameLoopBeat) -> Option<String> {
-        if !frame_loop.is_parked() || self.requested_at.elapsed() < PARKED_FRAME_LOOP {
-            return None;
-        }
-        let age = frame_loop.frame_age().map_or_else(
-            || "never".to_owned(),
-            |d| format!("{:.1}s ago", d.as_secs_f64()),
-        );
+        let age = parked_frame_age(self.requested_at, frame_loop)?;
         Some(format!(
             "screenshot_gui REFUSED: this window is not rendering, so there is no frame to \
              capture. A GUI screenshot is the one MCP call that needs a real rendered frame — \
@@ -1692,6 +1691,49 @@ impl PendingGuiScreenshot {
              picks X11/XWayland; and check frame_loop.present_mode.negotiated — if it reads \
              Fifo or FifoRelaxed the park hazard is in force. screenshot_simulation and \
              screenshot_toolpath are CPU rasterisers and still work.",
+            PARKED_FRAME_LOOP.as_secs()
+        ))
+    }
+}
+
+/// The age of the last frame when a request that needs a real frame must
+/// be refused, else `None`. The two conditions of
+/// [`PendingGuiScreenshot::park_refusal`] apply: the frame loop is parked,
+/// and at least [`PARKED_FRAME_LOOP`] passed since the request arrived.
+fn parked_frame_age(requested_at: Instant, frame_loop: &FrameLoopBeat) -> Option<String> {
+    if !frame_loop.is_parked() || requested_at.elapsed() < PARKED_FRAME_LOOP {
+        return None;
+    }
+    Some(frame_loop.frame_age().map_or_else(
+        || "never".to_owned(),
+        |d| format!("{:.1}s ago", d.as_secs_f64()),
+    ))
+}
+
+/// State for a pending synthetic input sequence (`ui_input`).
+pub struct PendingUiInput {
+    /// The frame-by-frame player of the actions.
+    pub sequencer: crate::app::synthetic_input::InputSequencer,
+    /// When the request was accepted (the refusal clock of
+    /// [`Self::park_refusal`]).
+    pub requested_at: Instant,
+    pub response_tx: tokio::sync::oneshot::Sender<McpResponse>,
+}
+
+impl PendingUiInput {
+    /// The refusal of a sequence on a window that does not paint. Only a
+    /// painted pass takes synthetic input, so the sequence cannot go on.
+    /// The text names the actions that were applied before the stop.
+    pub fn park_refusal(&self, frame_loop: &FrameLoopBeat) -> Option<String> {
+        let age = parked_frame_age(self.requested_at, frame_loop)?;
+        Some(format!(
+            "ui_input REFUSED: this window is not rendering, so no frame takes the synthetic \
+             input. {} of {} actions were applied before the stop. Last frame {age}; \
+             frame_loop.healthy is false and has been for at least {}s. The cause and the \
+             remedies are the same as for a screenshot_gui refusal: make the window visible; \
+             or relaunch with WAYLAND_DISPLAY unset so winit picks X11/XWayland.",
+            self.sequencer.actions_applied(),
+            self.sequencer.action_count(),
             PARKED_FRAME_LOOP.as_secs()
         ))
     }

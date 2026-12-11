@@ -44,6 +44,99 @@ use rs_cam_mcp::server::{
     json_str,
 };
 
+/// The `ui_input` wire actions as sequencer actions. Each match is
+/// exhaustive (F166), so a wire variant that has no sequencer form does not
+/// compile.
+fn ui_input_args(param: rs_cam_mcp::server::UiInputParam) -> crate::ui_command::UiInputArgs {
+    use crate::app::synthetic_input::{DEFAULT_SETTLE_FRAMES, InputAction};
+    use rs_cam_mcp::server::{KeyParam, ModifiersParam, PointerButtonParam, UiInputActionParam};
+
+    fn button(b: Option<PointerButtonParam>) -> egui::PointerButton {
+        match b {
+            None | Some(PointerButtonParam::Left) => egui::PointerButton::Primary,
+            Some(PointerButtonParam::Right) => egui::PointerButton::Secondary,
+            Some(PointerButtonParam::Middle) => egui::PointerButton::Middle,
+        }
+    }
+    fn modifiers(m: Option<ModifiersParam>) -> egui::Modifiers {
+        let ModifiersParam { ctrl, shift, alt } = m.unwrap_or_default();
+        let ctrl = ctrl.unwrap_or(false);
+        egui::Modifiers {
+            alt: alt.unwrap_or(false),
+            ctrl,
+            shift: shift.unwrap_or(false),
+            mac_cmd: false,
+            command: ctrl,
+        }
+    }
+    fn key(k: KeyParam) -> egui::Key {
+        match k {
+            KeyParam::Escape => egui::Key::Escape,
+            KeyParam::Enter => egui::Key::Enter,
+            KeyParam::Tab => egui::Key::Tab,
+            KeyParam::Space => egui::Key::Space,
+            KeyParam::Backspace => egui::Key::Backspace,
+            KeyParam::Delete => egui::Key::Delete,
+            KeyParam::ArrowUp => egui::Key::ArrowUp,
+            KeyParam::ArrowDown => egui::Key::ArrowDown,
+            KeyParam::ArrowLeft => egui::Key::ArrowLeft,
+            KeyParam::ArrowRight => egui::Key::ArrowRight,
+            KeyParam::Home => egui::Key::Home,
+            KeyParam::End => egui::Key::End,
+            KeyParam::PageUp => egui::Key::PageUp,
+            KeyParam::PageDown => egui::Key::PageDown,
+        }
+    }
+
+    let actions = param
+        .actions
+        .into_iter()
+        .map(|action| match action {
+            UiInputActionParam::Move { x, y } => InputAction::Move {
+                pos: egui::pos2(x, y),
+            },
+            UiInputActionParam::Click {
+                x,
+                y,
+                button: b,
+                count,
+                modifiers: m,
+            } => InputAction::Click {
+                pos: egui::pos2(x, y),
+                button: button(b),
+                count: count.unwrap_or(1),
+                modifiers: modifiers(m),
+            },
+            UiInputActionParam::Drag {
+                from: [from_x, from_y],
+                to: [to_x, to_y],
+                button: b,
+            } => InputAction::Drag {
+                from: egui::pos2(from_x, from_y),
+                to: egui::pos2(to_x, to_y),
+                button: button(b),
+            },
+            UiInputActionParam::Scroll { x, y, dx, dy } => InputAction::Scroll {
+                pos: egui::pos2(x, y),
+                delta: egui::vec2(dx, dy),
+            },
+            UiInputActionParam::Key {
+                key: k,
+                modifiers: m,
+            } => InputAction::Key {
+                key: key(k),
+                modifiers: modifiers(m),
+            },
+            UiInputActionParam::Text { text } => InputAction::Text { text },
+            UiInputActionParam::Wait { frames } => InputAction::Wait { frames },
+        })
+        .collect();
+    crate::ui_command::UiInputArgs {
+        actions,
+        settle_frames: param.settle_frames.unwrap_or(DEFAULT_SETTLE_FRAMES),
+    }
+}
+
 /// How long a cheap read waits for the GUI frame loop before falling back to
 /// the published snapshot.
 ///
@@ -1953,6 +2046,20 @@ impl EmbeddedCamServer {
                 },
             )))
             .await,
+        )
+    }
+
+    #[tool(
+        name = "ui_input",
+        description = "Play synthetic pointer and keyboard input in the GUI window, so you can open a menu, a drop-down list, a drawer, a tooltip or a wizard step and then photograph it. Pair with screenshot_gui: call ui_input, then screenshot_gui. `actions` is an ordered list of 1 to 16 objects, each named by `action`: {\"action\":\"move\",x,y} hovers; {\"action\":\"click\",x,y,button?: left|right|middle (default left),count?: 1|2 (default 1),modifiers?: {ctrl,shift,alt}}; {\"action\":\"drag\",from:[x,y],to:[x,y],button?}; {\"action\":\"scroll\",x,y,dx,dy} turns the wheel by dx, dy points; {\"action\":\"key\",key: escape|enter|tab|space|backspace|delete|arrow_up|arrow_down|arrow_left|arrow_right|home|end|page_up|page_down,modifiers?}; {\"action\":\"text\",text} types into the focused field; {\"action\":\"wait\",frames: 1..120} lets frames pass with a still pointer. `settle_frames` (default 2) lets frames pass after the last action before the reply. Coordinates are egui logical points in the window, the unit of the screenshot_gui width and height: a screenshot pixel divided by `pixels_per_point` gives them. A coordinate that is not finite or is outside the window is refused, and a refusal applies no action. A click is a real click: it can change the project. An open menu closes on {\"action\":\"key\",\"key\":\"escape\"} or on a click elsewhere. Do NOT click an item that opens a NATIVE file dialog (File > Import..., Open Job, Save Job on an unsaved project, an export Save): this tool cannot see or close that dialog. `wait` and `settle_frames` count frames, not time; with no vsync a frame can be very short, so a tooltip can need more frames, or a second call. One sequence runs at a time; a second call while one runs is refused. The reply comes after the last settle frame: {ok, frames, actions_applied, screen {width, height} in points, pixels_per_point, pointer [x,y] or null, popup_open (a popup or a menu is open; a tooltip does not count), wants_keyboard_input}. On a window that does not paint the call is refused, as screenshot_gui is."
+    )]
+    async fn ui_input(
+        &self,
+        Parameters(param): Parameters<rs_cam_mcp::server::UiInputParam>,
+    ) -> String {
+        Self::format_result(
+            self.send_request(McpRequestKind::Ui(UiCommand::UiInput(ui_input_args(param))))
+                .await,
         )
     }
 

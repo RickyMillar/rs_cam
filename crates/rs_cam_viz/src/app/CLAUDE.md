@@ -5,7 +5,8 @@ The egui application, its per-frame work and the GUI-side MCP requests. The serv
 ## Files
 
 - `../app.rs`: `RsCamApp` and the frame loop.
-- `mcp.rs` + `mcp/`: the MCP pump (`handle_mcp_request`); `commands.rs` (core route); `commands/` (`stock_changes.rs`, `selection.rs`, `import.rs`, `drawing.rs`, `dressups.rs`, `floor.rs`, `obstacles.rs`, each with its GUI parity tests); `project.rs` (`list_toolpaths` = `mcp_bridge::build_list_toolpaths_response`), `generation.rs`, `diagnostics.rs`, `simulation.rs`, `view.rs` (screenshots, `set_ui_view`).
+- `mcp.rs` + `mcp/`: the MCP pump (`handle_mcp_request`); `commands.rs` (core route); `commands/` (`stock_changes.rs`, `selection.rs`, `import.rs`, `drawing.rs`, `dressups.rs`, `floor.rs`, `obstacles.rs`, each with its GUI parity tests); `project.rs` (`list_toolpaths` = `mcp_bridge::build_list_toolpaths_response`), `generation.rs`, `diagnostics.rs`, `simulation.rs`, `view.rs` (screenshots, `set_ui_view`, `ui_input`).
+- `synthetic_input.rs`: the `ui_input` sequencer; `raw_input_hook` feeds it.
 - `export.rs`: the GUI export path. `simulation.rs`: per-frame simulation work. `input.rs`: app input. `file_dialog.rs`: every `rfd` dialog, off the frame, one at a time (`AfterPick`).
 - `viewport.rs`, `gpu_upload.rs` + `gpu_upload/` (a file per slot; key and build read one `SlotInputs`; `face_state.rs`, `model_edges.rs`, `wireframe.rs`), `pin_marks.rs`, `obstacle_marks.rs`: the frame and the upload.
 
