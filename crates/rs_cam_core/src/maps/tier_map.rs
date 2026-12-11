@@ -145,8 +145,8 @@ use std::sync::atomic::Ordering;
 use crate::interrupt::{CancelCheck, Cancelled};
 use crate::maps::grid::{GridSpec, walk_rows};
 use crate::mesh::{SpatialIndex, TriangleMesh};
-use crate::surface::dropcutter::point_is_over_mesh_xy;
-use crate::tool::{CLPoint, MillingCutter, drop_cutter_can_contact};
+use crate::surface::dropcutter::{drop_over_candidates, point_is_over_mesh_xy};
+use crate::tool::{CLPoint, MillingCutter};
 
 /// Label for a cell no ladder tool owns: off the part, or outside the mesh
 /// footprint entirely. Reserved, so a ladder may carry at most
@@ -626,36 +626,12 @@ pub fn ladder_drops_at(
     ladder: &TierLadder<'_>,
 ) -> Vec<CLPoint> {
     let candidates = index.query(x, y, ladder.max_envelope_radius_mm());
+    let seed = index.cell_triangles_at(x, y);
     ladder
         .tools()
         .iter()
-        .map(|tool| drop_against_candidates(x, y, mesh, &candidates, *tool))
+        .map(|tool| drop_over_candidates(x, y, mesh, seed, &candidates, *tool))
         .collect()
-}
-
-/// [`crate::surface::dropcutter::point_drop_cutter`]'s body with the index query lifted
-/// out, so one candidate set can serve every tool on the ladder.
-fn drop_against_candidates(
-    x: f64,
-    y: f64,
-    mesh: &TriangleMesh,
-    candidates: &[usize],
-    cutter: &dyn MillingCutter,
-) -> CLPoint {
-    let mut cl = CLPoint::new(x, y);
-    // Hoisted once per CL point, exactly as `point_drop_cutter` does: on a
-    // `Box<dyn MillingCutter>` `radius()` is itself an indirect call.
-    let envelope_radius = cutter.radius();
-    for &idx in candidates {
-        let Some(tri) = mesh.faces.get(idx) else {
-            continue;
-        };
-        if !drop_cutter_can_contact(&cl, tri, envelope_radius) {
-            continue;
-        }
-        cutter.drop_cutter(&mut cl, tri);
-    }
-    cl
 }
 
 /// The reference (finest) tool's drop at `(x, y)`, together with the shared
@@ -678,7 +654,14 @@ fn reference_drop(
     let Some(finest) = ladder.finest() else {
         return (None, candidates, 0);
     };
-    let cl = drop_against_candidates(x, y, mesh, &candidates, finest);
+    let cl = drop_over_candidates(
+        x,
+        y,
+        mesh,
+        index.cell_triangles_at(x, y),
+        &candidates,
+        finest,
+    );
     if !cl.contacted || !point_is_over_mesh_xy(x, y, mesh, index) {
         return (None, candidates, 1);
     }
@@ -711,13 +694,14 @@ fn tier_for(
     x: f64,
     y: f64,
     mesh: &TriangleMesh,
+    seed: &[usize],
     candidates: &[usize],
     reference_z: f64,
     rule: &ResidualRule<'_>,
 ) -> (u8, u64) {
     let mut drops = 0u64;
     for (k, tool) in rule.coarser.iter().enumerate() {
-        let cl = drop_against_candidates(x, y, mesh, candidates, *tool);
+        let cl = drop_over_candidates(x, y, mesh, seed, candidates, *tool);
         drops += 1;
         if !cl.contacted {
             continue;
@@ -762,7 +746,15 @@ fn classify_cell(
         tolerance_mm: params.tolerance_mm,
         bias_scale: 0.0,
     };
-    let (label, verdict_drops) = tier_for(x, y, mesh, &candidates, reference_z, &rule);
+    let (label, verdict_drops) = tier_for(
+        x,
+        y,
+        mesh,
+        index.cell_triangles_at(x, y),
+        &candidates,
+        reference_z,
+        &rule,
+    );
     drops += verdict_drops;
     (label, reference_z as f32, drops)
 }
@@ -932,7 +924,15 @@ fn compensated_walk(
                 };
                 let x = grid.x_of(col);
                 let candidates = index.query(x, y, ladder.max_envelope_radius_mm());
-                let (label, d) = tier_for(x, y, mesh, &candidates, reference_z, &rule);
+                let (label, d) = tier_for(
+                    x,
+                    y,
+                    mesh,
+                    index.cell_triangles_at(x, y),
+                    &candidates,
+                    reference_z,
+                    &rule,
+                );
                 drops += d;
                 label
             })
@@ -1053,10 +1053,11 @@ fn formed_tip_planes(
         for col in 0..grid.nx {
             let x = grid.x_of(col);
             let candidates = index.query(x, y, ladder.max_envelope_radius_mm());
+            let seed = index.cell_triangles_at(x, y);
             let mut finest_contacted = false;
             let start = cells.len();
             for (k, tool) in tools.iter().enumerate() {
-                let cl = drop_against_candidates(x, y, mesh, &candidates, *tool);
+                let cl = drop_over_candidates(x, y, mesh, seed, &candidates, *tool);
                 drops += 1;
                 if k == finest_slot {
                     finest_contacted = cl.contacted;

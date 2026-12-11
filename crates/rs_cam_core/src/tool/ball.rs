@@ -43,6 +43,9 @@ impl BallEndmill {
 }
 
 impl MillingCutter for BallEndmill {
+    fn profile_floor(&self) -> super::ProfileFloor {
+        super::ProfileFloor::Off
+    }
     fn diameter(&self) -> f64 {
         self.diameter
     }

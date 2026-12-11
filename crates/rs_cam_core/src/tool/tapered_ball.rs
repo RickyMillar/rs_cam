@@ -127,6 +127,29 @@ impl TaperedBallEndmill {
 }
 
 impl MillingCutter for TaperedBallEndmill {
+    /// G-DROPFLOOR: the tangent line of the ball at the junction,
+    /// `L(rho) = rho / tan(alpha) + cone_offset`. Proof that
+    /// `L(rho) <= height_at_radius(rho)` on `[0, shaft_radius]`:
+    ///
+    /// - Cone part (`rho >= r_contact`): `height_at_radius` is
+    ///   `min(rho, r_max) / tan(alpha) + cone_offset`; it equals `L` up to
+    ///   `r_max` (the drop reach is `shaft_radius() = r_max`).
+    /// - Ball part (`rho <= r_contact`): the ball profile
+    ///   `R - sqrt(R^2 - rho^2)` is convex, and `L` is its tangent at
+    ///   `r_contact` (the slope there is `r_contact / sqrt(R^2 -
+    ///   r_contact^2) = cos / sin = 1 / tan(alpha)`, the value
+    ///   `h_contact = R (1 - sin)` is matched by `cone_offset`). A convex
+    ///   function lies on or above each tangent line.
+    ///
+    /// `cone_offset = R (sin - 1) / sin < 0`, so `L(0) < 0`; the reader
+    /// clamps the floor at 0 (`h >= 0`). The unit test
+    /// `profile_floor_is_below_the_profile` samples this.
+    fn profile_floor(&self) -> super::ProfileFloor {
+        super::ProfileFloor::Line {
+            tan_alpha: self.tan_alpha,
+            offset: self.cone_offset(),
+        }
+    }
     fn diameter(&self) -> f64 {
         self.shaft_diameter // effective cutting diameter at widest point
     }
@@ -365,6 +388,37 @@ mod tests {
     fn make_tool() -> TaperedBallEndmill {
         // 6mm ball tip, 10° taper, 12mm shaft
         TaperedBallEndmill::new(6.0, 10.0, 12.0, 30.0).unwrap()
+    }
+
+    /// G-DROPFLOOR: `profile_floor` is below `height_at_radius` on the whole
+    /// drop reach, for the two fixture tools and the bit-identity tool of
+    /// `tool::tests`. `h` increases, so `L(r) <= h(r) <= h(r2)` for each
+    /// `r <= r2`. The allowance 1e-12 mm is the float rounding of the two
+    /// formulas; it is 1e-8 of `DROP_CONTACT_SLACK_MM`, which the skip
+    /// keeps as its headroom.
+    #[test]
+    fn profile_floor_is_below_the_profile() {
+        for (ball, half_angle, shaft) in [(2.0, 5.7, 6.0), (4.0, 2.9, 6.0), (2.0, 5.0, 6.0)] {
+            let tool = TaperedBallEndmill::new(ball, half_angle, shaft, 25.0).unwrap();
+            let floor = tool.profile_floor();
+            let r_max = tool.shaft_radius();
+            let steps = (r_max / 1e-3).round() as usize;
+            let mut worst = f64::NEG_INFINITY;
+            let mut last_h = f64::NEG_INFINITY;
+            for i in 0..=steps {
+                let r = (i as f64 * 1e-3).min(r_max);
+                let h = tool.height_at_radius(r).unwrap();
+                let l = floor.at(r).unwrap();
+                worst = worst.max(l - h);
+                assert!(h >= last_h, "h decreases at r = {r}");
+                last_h = h;
+            }
+            assert!(
+                worst <= 1e-12,
+                "floor above the profile by {worst} mm for ({ball}, {half_angle}, {shaft})"
+            );
+            assert!(floor.at(0.0).unwrap() < 0.0);
+        }
     }
 
     #[test]

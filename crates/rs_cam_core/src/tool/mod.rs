@@ -197,6 +197,145 @@ pub fn drop_cutter_can_contact(cl: &CLPoint, tri: &Triangle, envelope_radius: f6
         || cl.y > tri.bbox.max.y + reach)
 }
 
+/// A lower bound `L(rho)` of the profile height that a drop of this tool
+/// subtracts for a contact at XY radius `rho` or more (facet, vertex, edge,
+/// axis point). [`MillingCutter::profile_floor`] states it per shape.
+///
+/// `Off`: no bound; [`DropEnvelope::can_raise`] uses the G3 early-out only.
+/// Only a shape with a proof returns a floor (`TaperedBallEndmill`; the
+/// proof is on [`DropEnvelope::can_raise`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ProfileFloor {
+    Off,
+    /// `L(rho) = rho / tan_alpha + offset`. Linear and increasing; negative
+    /// near the axis (then the floor reads 0, the G3 bound).
+    Line {
+        tan_alpha: f64,
+        offset: f64,
+    },
+}
+
+impl ProfileFloor {
+    /// `L(rho)`, or `None` for `Off`.
+    #[inline]
+    #[must_use]
+    pub fn at(self, rho: f64) -> Option<f64> {
+        match self {
+            Self::Off => None,
+            Self::Line { tan_alpha, offset } => Some(rho / tan_alpha + offset),
+        }
+    }
+}
+
+/// The per-query constants of a drop (the envelope radius and the profile
+/// floor), read once per CL point, so the drop loop makes no virtual call
+/// per triangle.
+#[derive(Debug, Clone, Copy)]
+pub struct DropEnvelope {
+    radius: f64,
+    floor: ProfileFloor,
+}
+
+impl DropEnvelope {
+    pub fn of<C: MillingCutter + ?Sized>(cutter: &C) -> Self {
+        Self {
+            radius: cutter.radius(),
+            floor: cutter.profile_floor(),
+        }
+    }
+
+    /// The envelope radius ([`MillingCutter::radius`]).
+    #[must_use]
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The profile floor ([`MillingCutter::profile_floor`]).
+    #[must_use]
+    pub fn floor(&self) -> ProfileFloor {
+        self.floor
+    }
+
+    /// Can `tri` raise the drop at `cl`? `false` proves that every value
+    /// that a full `drop_cutter` of `tri` can give is either below `cl.z`
+    /// (the G3 early-out, [`drop_cutter_can_contact`], unchanged) or
+    /// **strictly** below `threshold`. `threshold` must be at most the final
+    /// `z` of the drop at this `(x, y)` (the drop of a subset of the
+    /// candidates gives one: `surface::dropcutter::drop_over_candidates`).
+    ///
+    /// The floor test (G-DROPFLOOR,
+    /// `planning/sim_perf_2026-12-09/GEN_DROPCUTTER_DESIGN.md` §E3, with the
+    /// two corrections of `GEN_DROPCUTTER_REPORT.md`):
+    ///
+    /// 1. Every value that a drop writes is `z_c − h(rho_c)`: `z_c` a point
+    ///    of `tri` (a facet point `cc_z`, a vertex, an edge point) and
+    ///    `h(rho_c)` the profile height at the XY distance `rho_c` from the
+    ///    axis to that point. For `Line`, `h(rho) >= max(L(rho), 0)` on
+    ///    `[0, radius]` (see `TaperedBallEndmill::profile_floor`), and `L`
+    ///    increases.
+    /// 2. A vertex or an edge point is in the XY box of `tri`. A facet point
+    ///    is a point that `Triangle::contains_point_xy` accepts: for a
+    ///    triangle with a safe condition it is at most `margin` outside the
+    ///    box on each axis (`mesh::point_acceptance`, the proof on
+    ///    `mesh::PointReach`). So `rho_c >= delta`, the XY distance from the
+    ///    axis to the box grown by `margin`.
+    /// 3. `z_c <= bbox.max.z` up to the overshoot that
+    ///    [`DROP_CONTACT_SLACK_MM`] covers for G3 (the same Z bound, the
+    ///    same constant). The rounding of `rho_c`, `delta`, `h` and `L` is
+    ///    about 1e-15 mm of radius, so about 1e-13 mm of Z after the factor
+    ///    `1 / tan_alpha`, inside that slack.
+    /// 4. So every value is `< bbox.max.z + SLACK − max(L(delta), 0)`. The
+    ///    test skips only when that bound is `<= bar`, `bar = max(cl.z,
+    ///    threshold)`. The slack is strictly positive, so every value of a
+    ///    skipped triangle is strictly below `bar`. `cl.z <= final z` and
+    ///    `threshold <= final z`, so the skipped values are strictly below
+    ///    the final `z`: none of them is the first value that reaches the
+    ///    final `z` in the HEAD order, and none decides `contacted`. The
+    ///    result keeps every bit, the sign of a zero included (`-0.0` and
+    ///    `+0.0` compare equal; a value strictly below `bar` is neither).
+    ///
+    /// No floor (the triangle is evaluated, never skipped by the floor):
+    /// the floor `Off`; a `bar` that is not finite (the initial
+    /// `NEG_INFINITY` of a drop with no contact yet, or a NaN); a triangle
+    /// that `point_acceptance` calls `Never` (degenerate, `|D| < 1e-15`) or
+    /// `Ill` (a sliver or a NaN); a margin that is not finite (a vertex
+    /// with an infinite XY value). A vertical facet keeps the floor: its
+    /// `facet_drop` writes nothing (`|n.z| < 1e-12`), and its vertex and
+    /// edge values satisfy items 1-3. A NaN anywhere in the comparison
+    /// makes it false: evaluate.
+    #[inline]
+    #[must_use]
+    pub fn can_raise(&self, cl: &CLPoint, threshold: f64, tri: &Triangle) -> bool {
+        if !drop_cutter_can_contact(cl, tri, self.radius) {
+            return false;
+        }
+        let ProfileFloor::Line { tan_alpha, offset } = self.floor else {
+            return true;
+        };
+        let bar = if threshold > cl.z { threshold } else { cl.z };
+        if !bar.is_finite() {
+            return true;
+        }
+        let margin = match crate::mesh::point_acceptance(tri) {
+            crate::mesh::PointAcceptance::Within { margin } if margin.is_finite() => margin,
+            crate::mesh::PointAcceptance::Within { .. }
+            | crate::mesh::PointAcceptance::Never
+            | crate::mesh::PointAcceptance::Ill => return true,
+        };
+        let dx = (tri.bbox.min.x - margin - cl.x)
+            .max(cl.x - (tri.bbox.max.x + margin))
+            .max(0.0);
+        let dy = (tri.bbox.min.y - margin - cl.y)
+            .max(cl.y - (tri.bbox.max.y + margin))
+            .max(0.0);
+        let delta = (dx * dx + dy * dy).sqrt();
+        let floor = (delta / tan_alpha + offset).max(0.0);
+        // A NaN anywhere: the comparison is false, nothing is skipped.
+        let below_bar = tri.bbox.max.z + DROP_CONTACT_SLACK_MM - floor <= bar;
+        !below_bar
+    }
+}
+
 /// The core trait for all milling cutter types.
 ///
 /// Follows OpenCAMLib's template-method pattern: the drop-cutter algorithm
@@ -346,6 +485,13 @@ pub trait MillingCutter: Send + Sync {
     fn radius(&self) -> f64 {
         self.diameter() / 2.0
     }
+    /// G-DROPFLOOR: a proven lower bound of the profile height that a drop
+    /// subtracts at a given XY radius ([`ProfileFloor`]). Required, no
+    /// default: a shape states its floor or `ProfileFloor::Off`. A floor
+    /// that is not a true lower bound changes the drop result; the
+    /// differential sentry `the_drop_floor_changes_no_bit_g_dropfloor`
+    /// holds each shape.
+    fn profile_floor(&self) -> ProfileFloor;
     /// ENVELOPE radius (mm) — the maximum lateral extent any part of the
     /// cutter sweeps, at any height. Documented alias of
     /// [`Self::radius`]; identical value, no new math.
@@ -938,6 +1084,9 @@ impl MillingCutter for ToolDefinition {
     // §2.1/§7.4; pinned by `tests/tool_scale_semantics_pr2.rs`.
     fn radius(&self) -> f64 {
         self.cutter.radius()
+    }
+    fn profile_floor(&self) -> ProfileFloor {
+        self.cutter.profile_floor()
     }
     fn envelope_radius_mm(&self) -> f64 {
         self.cutter.envelope_radius_mm()

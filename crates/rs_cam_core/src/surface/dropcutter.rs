@@ -7,7 +7,7 @@
 use crate::interrupt::check_cancel;
 use crate::interrupt::{CancelCheck, Cancelled};
 use crate::mesh::{SpatialIndex, TriangleMesh};
-use crate::tool::{CLPoint, MillingCutter, drop_cutter_can_contact};
+use crate::tool::{CLPoint, DropEnvelope, MillingCutter, ProfileFloor};
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -20,30 +20,91 @@ pub fn point_drop_cutter<C: MillingCutter + ?Sized>(
     index: &SpatialIndex,
     cutter: &C,
 ) -> CLPoint {
-    let mut cl = CLPoint::new(x, y);
-    // Hoisted once per CL point rather than re-fetched per triangle: on a
-    // `Box<dyn MillingCutter>` (the `ToolDefinition` wrapper) `radius()` is
-    // itself an indirect call. Rejecting here rather than inside
-    // `drop_cutter` also skips the per-triangle virtual dispatch entirely
-    // for the triangles that cannot contribute — PERF_REVIEW G3.
-    let envelope_radius = cutter.radius();
     // `with_query` lends the candidate list from a thread-local buffer, so a
     // CL point allocates nothing in steady state (P1).
-    index.with_query(x, y, envelope_radius, |tri_indices| {
-        for &idx in tri_indices {
-            #[expect(
-                clippy::indexing_slicing,
-                reason = "idx comes from SpatialIndex which only stores valid face indices"
-            )]
-            let tri = &mesh.faces[idx];
-            if !drop_cutter_can_contact(&cl, tri, envelope_radius) {
-                continue;
-            }
-            cutter.drop_cutter(&mut cl, tri);
-        }
-    });
+    index.with_query(x, y, cutter.radius(), |candidates| {
+        drop_over_candidates(
+            x,
+            y,
+            mesh,
+            index.cell_triangles_at(x, y),
+            candidates,
+            cutter,
+        )
+    })
+}
 
+/// THE drop loop: the drop of `cutter` at `(x, y)` over the triangles
+/// `candidates` of `mesh`, in the given order. `point_drop_cutter` and the
+/// tier map (`maps::tier_map`) call it.
+///
+/// G-DROPFLOOR (`planning/sim_perf_2026-12-09/GEN_DROPCUTTER_DESIGN.md`):
+/// when the cutter has a [`ProfileFloor`], a first pass drops a scratch
+/// point over `seed` (the triangles of the index cell under the axis,
+/// `SpatialIndex::cell_triangles_at`). Only its `z` is kept, as the skip
+/// threshold of [`DropEnvelope::can_raise`]. Proof that the threshold is at
+/// most the final `z`:
+///
+/// - `seed` is a subset of `candidates`: the query rectangle of
+///   `SpatialIndex::with_query` holds the axis cell (both read the cell of
+///   `(x, y)` with the same floor of the same expression). A caller passes
+///   the two lists of one index at one `(x, y)`.
+/// - A drop is the maximum of the values of its triangles; the maximum
+///   over a subset is at most the maximum over the whole set. The skips in
+///   the first pass remove only values strictly below its own `z`.
+///
+/// The second pass is the HEAD loop: every candidate in the given order,
+/// each written by `CLPoint::update_z` (strict `>`). The seed does not go
+/// first in it: on a tie at `-0.0` / `+0.0` the first writer decides the
+/// sign, so a reorder changes a bit. A skipped triangle has every value
+/// strictly below the threshold (`can_raise`), so it is never a first
+/// writer of the final `z`. With the floor `Off` the first pass does not
+/// run and the threshold is `NEG_INFINITY` (no skip beyond G3).
+pub(crate) fn drop_over_candidates<C: MillingCutter + ?Sized>(
+    x: f64,
+    y: f64,
+    mesh: &TriangleMesh,
+    seed: &[usize],
+    candidates: &[usize],
+    cutter: &C,
+) -> CLPoint {
+    // Read once per CL point: on a `Box<dyn MillingCutter>` (the
+    // `ToolDefinition` wrapper) `radius()` and `profile_floor()` are
+    // indirect calls. A rejection here also skips the per-triangle virtual
+    // dispatch of `drop_cutter` (PERF_REVIEW G3).
+    let envelope = DropEnvelope::of(cutter);
+    let threshold = match envelope.floor() {
+        ProfileFloor::Off => f64::NEG_INFINITY,
+        ProfileFloor::Line { .. } => {
+            let mut probe = CLPoint::new(x, y);
+            drop_pass(&mut probe, f64::NEG_INFINITY, mesh, seed, cutter, &envelope);
+            probe.z
+        }
+    };
+    let mut cl = CLPoint::new(x, y);
+    drop_pass(&mut cl, threshold, mesh, candidates, cutter, &envelope);
     cl
+}
+
+/// One pass of the drop loop over `tris`, in order.
+#[inline]
+fn drop_pass<C: MillingCutter + ?Sized>(
+    cl: &mut CLPoint,
+    threshold: f64,
+    mesh: &TriangleMesh,
+    tris: &[usize],
+    cutter: &C,
+    envelope: &DropEnvelope,
+) {
+    for &idx in tris {
+        let Some(tri) = mesh.faces.get(idx) else {
+            continue;
+        };
+        if !envelope.can_raise(cl, threshold, tri) {
+            continue;
+        }
+        cutter.drop_cutter(cl, tri);
+    }
 }
 
 /// Result of a batch drop-cutter operation: a grid of CL points.

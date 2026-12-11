@@ -3289,6 +3289,9 @@ mod tests {
     struct SampledVBit(VBitEndmill);
 
     impl MillingCutter for SampledVBit {
+        fn profile_floor(&self) -> crate::tool::ProfileFloor {
+            crate::tool::ProfileFloor::Off
+        }
         fn diameter(&self) -> f64 {
             self.0.diameter()
         }

@@ -898,6 +898,46 @@ struct PointReach {
     ill: Vec<usize>,
 }
 
+/// Where `Triangle::contains_point_xy` can accept a point for one triangle.
+/// [`point_acceptance`] gives it; the proof is the one of [`PointReach`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PointAcceptance {
+    /// `|D| < 1e-15`: the predicate accepts no point.
+    Never,
+    /// The triangle fails the safe condition `1e-9 * W^2 <= |D|` (a sliver,
+    /// or a NaN or very large value). No bound holds: it can accept a point
+    /// millimetres outside its box.
+    Ill,
+    /// An accepted point is at most `margin` (mm) outside the triangle's XY
+    /// box, on each axis: `margin = 1e-5 * W + 1e-12 * size`.
+    Within { margin: f64 },
+}
+
+/// THE owner of the acceptance margin of `Triangle::contains_point_xy`
+/// (the proof is on [`PointReach`]). `PointReach::of` and the drop floor
+/// (`tool::DropEnvelope::can_raise`) read it.
+#[inline]
+pub(crate) fn point_acceptance(face: &Triangle) -> PointAcceptance {
+    let [p0, p1, p2] = face.v;
+    let (x0, y0, x1, y1, x2, y2) = (p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    // The same expression as `Triangle::contains_point_xy`, so the
+    // same value.
+    let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+    if denom.abs() < 1e-15 {
+        return PointAcceptance::Never;
+    }
+    let w = (y1 - y2).abs() + (x2 - x1).abs() + (y2 - y0).abs() + (x0 - x2).abs();
+    // A NaN fails this test, so a NaN triangle is `Ill`.
+    let safe = 1e-9 * w * w <= denom.abs();
+    if !safe {
+        return PointAcceptance::Ill;
+    }
+    let size = x0.abs() + x1.abs() + x2.abs() + y0.abs() + y1.abs() + y2.abs();
+    PointAcceptance::Within {
+        margin: 1e-5 * w + 1e-12 * size,
+    }
+}
+
 impl PointReach {
     fn of(mesh: &TriangleMesh) -> Self {
         let mut reach = Self {
@@ -908,23 +948,16 @@ impl PointReach {
             ill: Vec::new(),
         };
         for (i, face) in mesh.faces.iter().enumerate() {
+            let margin = match point_acceptance(face) {
+                PointAcceptance::Never => continue,
+                PointAcceptance::Ill => {
+                    reach.ill.push(i);
+                    continue;
+                }
+                PointAcceptance::Within { margin } => margin,
+            };
             let [p0, p1, p2] = face.v;
             let (x0, y0, x1, y1, x2, y2) = (p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
-            // The same expression as `Triangle::contains_point_xy`, so the
-            // same value.
-            let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-            if denom.abs() < 1e-15 {
-                continue;
-            }
-            let w = (y1 - y2).abs() + (x2 - x1).abs() + (y2 - y0).abs() + (x0 - x2).abs();
-            // A NaN fails this test, so a NaN triangle goes to `ill`.
-            let safe = 1e-9 * w * w <= denom.abs();
-            if !safe {
-                reach.ill.push(i);
-                continue;
-            }
-            let size = x0.abs() + x1.abs() + x2.abs() + y0.abs() + y1.abs() + y2.abs();
-            let margin = 1e-5 * w + 1e-12 * size;
             reach.lo_x = reach.lo_x.min(x0.min(x1).min(x2) - margin);
             reach.lo_y = reach.lo_y.min(y0.min(y1).min(y2) - margin);
             reach.hi_x = reach.hi_x.max(x0.max(x1).max(x2) + margin);

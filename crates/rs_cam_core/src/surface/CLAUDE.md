@@ -6,7 +6,7 @@ The two cutter walks and the derived surface fields. The entry point is
 ## Files
 
 - `mod.rs` — the facade.
-- `dropcutter.rs` — the drop-cutter walk for 3D finishing. `chord_refine.rs`
+- `dropcutter.rs` — the drop-cutter walk for 3D finishing. `drop_over_candidates` is THE drop loop (`point_drop_cutter`, the tier map): HEAD candidate order, the seed drop only as a skip threshold (G-DROPFLOOR). `chord_refine.rs`
   — split a straight feed that leaves the drop-cutter surface (G-TIERBURIAL). `chord_lift.rs` — raise each chord of a fed path to the model plus the leave (G-DRAPEGAP; P40: the 3D Rough cuts and links, and every ramp and helix entry).
 - `pushcutter.rs` — the horizontal push along a fiber at constant Z.
 - `slope.rs` — surface slope analysis and the heightmap infrastructure.
@@ -37,4 +37,4 @@ The two cutter walks and the derived surface fields. The entry point is
 - `cargo test -p rs_cam_core -q --test reach_policy_pr4`; `... -q --lib stock_reference`
 - `... --features test-support -q --test grid_z_uncovered_contract_c2`
 - `cargo test -p rs_cam_core -q --features test-support --test rest_routing_probe_e9 --test catchment_basin_census_w0`
-- `... --test drop_cutter_off_mesh --test waterline_sees_material_above_the_flute_top_g_flutetop --test an_off_grid_query_reads_no_band_perf5` (W1)
+- `... --test drop_cutter_off_mesh --test waterline_sees_material_above_the_flute_top_g_flutetop --test an_off_grid_query_reads_no_band_perf5` (W1); `... --test the_drop_floor_changes_no_bit_g_dropfloor`

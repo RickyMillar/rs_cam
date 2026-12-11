@@ -182,6 +182,9 @@ struct DirectlyOverridingCutter {
 }
 
 impl MillingCutter for DirectlyOverridingCutter {
+    fn profile_floor(&self) -> rs_cam_core::tool::ProfileFloor {
+        self.inner.profile_floor()
+    }
     fn diameter(&self) -> f64 {
         self.inner.diameter()
     }

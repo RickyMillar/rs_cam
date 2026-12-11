@@ -568,3 +568,21 @@ The job without the obstacle generates. Reproduced through the CLI on HEAD, on 4
   `project.sim_outside_envelope` on tier 1 (3 of 28086 cutting samples). `formed` + fill 6400: 1920.2 s, the same
   warning (2 samples). The simulated surface is not compared yet. Not adopted: the new warning and the fixture
   change need the operator.
+
+## The exact skip in the tapered-ball drop cutter (2026-12-12)
+
+`GEN_DROPCUTTER_DESIGN.md`, `GEN_DROPCUTTER_REPORT.md`. The implementer stopped on two gaps of the design proof before
+any edit; the lead ruled: the HEAD visit order stays (a seed-first order can change the sign of a zero `cl.z`; the
+seed drops onto a scratch point and gives only a skip threshold), and no typed radial slack (the margin is
+`mesh::point_acceptance` per triangle; a sliver, a degenerate face and a non-finite value are always evaluated).
+
+- `drop_over_candidates` (`surface/dropcutter.rs`) is the one drop loop (`point_drop_cutter`, four tier map sites).
+  `MillingCutter::profile_floor` is required; only `TaperedBallEndmill` gives a floor. Proof at `can_raise` (`tool/mod.rs`).
+- Sentry `the_drop_floor_changes_no_bit_g_dropfloor` (`to_bits` against the loop with no skip; the zero cases), 5 injections red.
+- Evaluated per query: 24.8 of 405.8 candidates (tier 1 tool), 63.1 of 301.9 (tier 0 tool).
+- Lead gates: core `--lib` 2975 passed, the same 8 red; viz 735; mcp 41; cli; f140; clippy clean.
+- Lead runs: `IDENTICAL` twice, `job.nc` byte-equal; `generate_s` 25.26 / 24.80 (before 30.99: -6 s, -20 %), wall 0:48.8 /
+  0:48.4, RSS 0.95 GB (load 4.0 and 3.3). Wanaka 0.1 mm (`wanaka_h`): `summary.json` equal to `wanaka_g`, peak
+  9,801,636 KiB, wall 7:19 (before 7:23: no gain there; where the wanaka time goes is not profiled).
+
+Benchmark over the campaign: wall 1:45.9 to 0:48.4; generation 45.1 s to 24.8 s; simulation work 55.7 s to 15.7 s; RSS 1.53 to 0.95 GB.
