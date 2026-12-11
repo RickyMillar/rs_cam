@@ -536,3 +536,11 @@ A run of 754 of the core test targets shows no other red target that the full ga
 - Break: after a batch run, an op changed from Fresh to FromRemainingStock holds no prior stock until the next
   simulation; `snapshot_is_current` refuses a stale one. The GUI is not affected.
 - Timing not valid in this gate: the machine was loaded (load 8 to 9, a GUI job of the other session).
+
+## Open defect found by the UI review session (2026-12-11), not from this campaign
+
+A default box obstacle (min 0,0,0; max 30,15,20; clearance 3) on a dome job (50 x 50 x 20 stock, Model silhouette
+boundary, Center containment, offset 6 mm, 6 mm tools) makes 3D Adaptive and Scallop Finish refuse: "no area of the
+boundary is left" (`session/compute/generation.rs`, `boundary_collapse_of`). The sentence does not name the obstacle.
+The job without the obstacle generates. Reproduced through the CLI on HEAD, on 4c9c8413d and on e2089b491
+(2026-12-09, before the campaign): it is older behaviour. Files: `~/.cache/rs_cam_simperf/obst/`. Cause not read.
