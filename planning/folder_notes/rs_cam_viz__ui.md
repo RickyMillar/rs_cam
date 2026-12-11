@@ -43,6 +43,12 @@ Every panel, modal and workspace. `../app.rs` calls the `draw` of each surface o
 - The crate is on egui 0.36 with `egui_plot` 0.37; the two differ on purpose. The envelope plot, the nomogram and the cut-metric charts use the kit (`components/chart.rs`, `histogram.rs`), not `egui_plot`; only the readiness scatter (`readiness_panel.rs`, its machine-envelope layer included) still does.
 - A panel draws a field, a list, a table or a message with the kit (`components/`); the toolpath inspector is held to it by `the_inspector_draws_only_kit_rows_w6`.
 
+- 2026-12-12 (Stage 2 P1): these facts left `ui/CLAUDE.md` to keep it under 4,000 characters. They stay true:
+  - `sim_*.rs` holds `draw_trace_badge`; the sim inspector tabs are Metrics, Warnings, Navigate, Project.
+  - `role_of_tone` is the one colour map and `CheckRow::worse_than` the one rank; the allow-list of `no_surface_matches_a_limit_p29_10` is empty. Span help is core `DebugSpanKind::help`.
+  - The feed modulation text comes from core `FeedModulationSwitch::label`. The feeds line is `properties::draw_emitted_feeds_line`.
+  - `import_modal.rs`: a number reads the file again on commit only (`committed_number`; the draft is in `state.panels.number_drafts`).
+
 ### Sentries
 
 - `cargo test -p rs_cam_viz -q --test viewport_draws_selected_only_wp27 --test pick_mode_picks_by_kind_p4_5`

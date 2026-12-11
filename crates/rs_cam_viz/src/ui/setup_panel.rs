@@ -30,6 +30,7 @@ use super::{AppEvent, MODEL_FILE_EXTENSIONS};
 use crate::state::AppState;
 use crate::state::job::FaceUp;
 use crate::state::selection::Selection;
+use crate::ui::automation::{self, Recorded, WidgetKind};
 use crate::ui::components::{Card, Role};
 use crate::ui::tokens;
 use crate::ui_command::{NoArgs, UiCommand};
@@ -80,13 +81,22 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
         .hline(x, y, egui::Stroke::new(1.0, tokens::HAIRLINE));
     ui.add_space(tokens::SPACE_3);
 
-    for setup in state.session().list_setups() {
-        draw_setup_card(ui, setup, state, events);
+    for (index, setup) in state.session().list_setups().iter().enumerate() {
+        draw_setup_card(ui, index, setup, state, events);
         ui.add_space(tokens::SPACE_2);
     }
 
     ui.add_space(tokens::SPACE_2);
-    if ui.button("+").on_hover_text("Add a setup").clicked() {
+    let add = ui.button("+");
+    automation::record_as(
+        ui,
+        "rail.setup.add_setup",
+        WidgetKind::Button,
+        &add,
+        "+",
+        None,
+    );
+    if add.on_hover_text("Add a setup").clicked() {
         events.push(AppEvent::AddSetup);
     }
 }
@@ -155,7 +165,7 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
         return;
     }
     ui.indent("setup_rail_models", |ui| {
-        for model in models {
+        for (index, model) in models.iter().enumerate() {
             let mid = model.id;
             let selected = *state.focus() == Selection::Model(mid);
             let response = ui
@@ -166,6 +176,14 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
                     ui.selectable_label(selected, &model.name)
                 })
                 .inner;
+            automation::record_as(
+                ui,
+                &format!("rail.setup.models.{index}"),
+                WidgetKind::Row,
+                &response,
+                &model.name,
+                None,
+            );
             if response.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Model(mid))));
             }
@@ -243,6 +261,7 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
     let mut menu = |ui: &mut egui::Ui| {
         if ui
             .button("Manage library…")
+            .recorded(WidgetKind::MenuItem, "Manage library…")
             .on_hover_text("Browse, edit, and organise the reusable tool catalogs.")
             .clicked()
         {
@@ -250,9 +269,13 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
             ui.close();
         }
         ui.separator();
-        ui.menu_button("Add tool", |ui| {
+        automation::menu_button(ui, "", WidgetKind::Menu, "Add tool", |ui| {
             for &tt in crate::state::job::ToolType::ALL {
-                if ui.button(tt.label()).clicked() {
+                if ui
+                    .button(tt.label())
+                    .recorded(WidgetKind::MenuItem, tt.label())
+                    .clicked()
+                {
                     events.push(AppEvent::AddTool(tt));
                     ui.close();
                 }
@@ -262,18 +285,21 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
                 return;
             }
             ui.separator();
-            ui.menu_button("From library", |ui| {
+            automation::menu_button(ui, "", WidgetKind::Menu, "From library", |ui| {
                 for lib in &libraries {
-                    ui.menu_button(
-                        lib,
-                        |ui| match rs_cam_core::io::tool_library::load_library(lib) {
+                    automation::menu_button(ui, "", WidgetKind::Menu, lib, |ui| {
+                        match rs_cam_core::io::tool_library::load_library(lib) {
                             Ok(catalog) if catalog.tools.is_empty() => {
                                 ui.label("(empty)");
                             }
                             Ok(catalog) => {
                                 for tool in &catalog.tools {
                                     let label = format!("{} — {}", tool.name, tool.size_label());
-                                    if ui.button(label).clicked() {
+                                    if ui
+                                        .button(&label)
+                                        .recorded(WidgetKind::MenuItem, &label)
+                                        .clicked()
+                                    {
                                         events.push(AppEvent::AddToolFromLibrary(Box::new(
                                             tool.clone(),
                                         )));
@@ -284,8 +310,8 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
                             Err(e) => {
                                 ui.label(format!("load error: {e}"));
                             }
-                        },
-                    );
+                        }
+                    });
                 }
             });
         });
@@ -311,9 +337,18 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
         return;
     }
     ui.indent("setup_rail_tools", |ui| {
-        for tool in state.session().tools() {
+        for (index, tool) in state.session().tools().iter().enumerate() {
             let selected = *state.focus() == Selection::Tool(tool.id);
-            let response = ui.selectable_label(selected, tool.summary());
+            let summary = tool.summary();
+            let response = ui.selectable_label(selected, &summary);
+            automation::record_as(
+                ui,
+                &format!("rail.setup.tools.{index}"),
+                WidgetKind::Row,
+                &response,
+                &summary,
+                None,
+            );
             if response.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Tool(tool.id))));
             }
@@ -352,57 +387,77 @@ fn resource_row(
     has_resources: bool,
     menu: Option<&mut dyn FnMut(&mut egui::Ui)>,
 ) -> egui::Response {
-    ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
-        let fill = if selected {
-            tokens::ACCENT_QUIET
-        } else if ui.response().hovered() {
-            tokens::hover_lift(tokens::SURFACE_BASE)
-        } else {
-            tokens::SURFACE_BASE
-        };
-        egui::Frame::default()
-            .fill(fill)
-            .corner_radius(tokens::RADIUS_SM)
-            .inner_margin(egui::Margin::symmetric(tokens::SPACE_2 as i8, 0))
-            .show(ui, |ui| {
-                let width = ui.available_width();
-                ui.set_min_width(width);
-                ui.spacing_mut().interact_size.y = tokens::ROW_DENSE;
-                ui.horizontal(|ui| {
-                    ui.set_min_height(tokens::ROW_DENSE);
-                    ui.allocate_ui(egui::vec2(LABEL_COLUMN, tokens::ROW_DENSE), |ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(label).color(tokens::TEXT_MUTED))
-                                .selectable(false),
-                        );
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        match menu {
-                            Some(menu) => {
-                                ui.menu_button(ELLIPSIS, menu);
-                            }
-                            None if has_resources => {
-                                ui.label(egui::RichText::new(CHEVRON).color(tokens::TEXT_FAINT));
-                            }
-                            None => {}
-                        }
-                        // The value reads from the label column
-                        // rightwards and truncates, so a long
-                        // machine name cannot grow the row.
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    // UI flow review Stage 0: the row records as `rail.setup.<label slug>`
+    // and its menu as `rail.setup.<label slug>.more`.
+    let row_id = format!("rail.setup.{}", automation::slug(label));
+    let _scope = automation::Scope::enter(ui.ctx(), &row_id);
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            let fill = if selected {
+                tokens::ACCENT_QUIET
+            } else if ui.response().hovered() {
+                tokens::hover_lift(tokens::SURFACE_BASE)
+            } else {
+                tokens::SURFACE_BASE
+            };
+            egui::Frame::default()
+                .fill(fill)
+                .corner_radius(tokens::RADIUS_SM)
+                .inner_margin(egui::Margin::symmetric(tokens::SPACE_2 as i8, 0))
+                .show(ui, |ui| {
+                    let width = ui.available_width();
+                    ui.set_min_width(width);
+                    ui.spacing_mut().interact_size.y = tokens::ROW_DENSE;
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(tokens::ROW_DENSE);
+                        ui.allocate_ui(egui::vec2(LABEL_COLUMN, tokens::ROW_DENSE), |ui| {
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(value).color(tokens::TEXT_STRONG),
+                                    egui::RichText::new(label).color(tokens::TEXT_MUTED),
                                 )
-                                .truncate()
                                 .selectable(false),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            match menu {
+                                Some(menu) => {
+                                    automation::menu_button(
+                                        ui,
+                                        "more",
+                                        WidgetKind::RowMenu,
+                                        ELLIPSIS,
+                                        |ui| menu(ui),
+                                    );
+                                }
+                                None if has_resources => {
+                                    ui.label(
+                                        egui::RichText::new(CHEVRON).color(tokens::TEXT_FAINT),
+                                    );
+                                }
+                                None => {}
+                            }
+                            // The value reads from the label column
+                            // rightwards and truncates, so a long
+                            // machine name cannot grow the row.
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(value).color(tokens::TEXT_STRONG),
+                                        )
+                                        .truncate()
+                                        .selectable(false),
+                                    );
+                                },
                             );
                         });
                     });
                 });
-            });
-    })
-    .response
+        })
+        .response;
+    automation::record_as(ui, &row_id, WidgetKind::Row, &response, label, None);
+    response
 }
 
 // ── the setup cards ──────────────────────────────────────────────────
@@ -415,6 +470,7 @@ fn resource_row(
 /// the count is on hover and the card carries the Role.
 fn draw_setup_card(
     ui: &mut egui::Ui,
+    index: usize,
     setup: &SetupData,
     state: &AppState,
     events: &mut Vec<AppEvent>,
@@ -489,6 +545,14 @@ fn draw_setup_card(
         })
         .response;
 
+    automation::record_as(
+        ui,
+        &format!("rail.setup.setup.{index}"),
+        WidgetKind::Row,
+        &response,
+        &setup.name,
+        None,
+    );
     let response = response.on_hover_text(detail);
     if response.clicked() {
         events.push(AppEvent::Ui(UiCommand::Select(Selection::Setup(setup_id))));

@@ -988,3 +988,49 @@ pub(super) fn get_ui_view_json(state: &crate::state::AppState) -> String {
         "display_mode": display_mode_json(state.viewport.display_mode),
     }))
 }
+
+/// The `get_ui_widgets` answer (UI flow review Stage 0): the widgets that
+/// the last painted frame recorded, in paint order, after the two filters.
+/// The rect is in logical points, the unit of `ui_input`.
+pub(super) fn get_ui_widgets_json(
+    ctx: &egui::Context,
+    state: &crate::state::AppState,
+    args: &crate::ui_command::GetUiWidgetsArgs,
+) -> String {
+    use rs_cam_mcp::response::MAX_UI_WIDGETS;
+    let snapshot = crate::ui::automation::last_frame(ctx);
+    let matching: Vec<_> = snapshot
+        .in_record_order()
+        .into_iter()
+        .filter(|(_, w)| args.kind.is_none_or(|kind| w.kind == kind))
+        .filter(|(id, _)| {
+            args.id_prefix
+                .as_deref()
+                .is_none_or(|prefix| id.starts_with(prefix))
+        })
+        .collect();
+    let total = matching.len();
+    let widgets: Vec<_> = matching
+        .into_iter()
+        .take(MAX_UI_WIDGETS)
+        .map(|(id, w)| {
+            serde_json::json!({
+                "id": id,
+                "label": w.label,
+                "kind": w.kind.token(),
+                "rect": [w.rect.min.x, w.rect.min.y, w.rect.max.x, w.rect.max.y],
+                "enabled": w.enabled,
+                "open": w.open,
+            })
+        })
+        .collect();
+    let screen = ctx.content_rect();
+    json_str(serde_json::json!({
+        "screen": {"width": screen.width(), "height": screen.height()},
+        "pixels_per_point": ctx.pixels_per_point(),
+        "workspace": state.workspace.wire_key(),
+        "total": total,
+        "truncated": total > widgets.len(),
+        "widgets": widgets,
+    }))
+}

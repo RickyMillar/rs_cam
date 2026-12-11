@@ -10,14 +10,19 @@ pub fn draw(ui: &mut egui::Ui, post: &mut PostConfig, stock_top_z: f64) {
 
     ui.param_grid("post_params", |ui| {
         ui.label("Format:");
-        egui::ComboBox::from_id_salt("post_format")
-            .truncate()
-            .selected_text(post.format.label())
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Format",
+            egui::ComboBox::from_id_salt("post_format")
+                .truncate()
+                .selected_text(post.format.label()),
+            |ui| {
                 for &fmt in PostFormat::ALL {
-                    ui.selectable_value(&mut post.format, fmt, fmt.label());
+                    crate::ui::automation::selectable_value(ui, &mut post.format, fmt, fmt.label());
                 }
-            });
+            },
+        );
         ui.end_row();
 
         // UI-10: `spindle_speed` is a `u32`. `ValueRow` edits an `f64`, and a

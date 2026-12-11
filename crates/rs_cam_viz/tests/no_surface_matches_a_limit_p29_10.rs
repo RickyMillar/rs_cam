@@ -477,17 +477,16 @@ fn one_function_colours_a_tone_p29_10() {
         "a second map from a tone to a colour; read `tone_color(tone, surface)`:\n{}",
         offenders.join("\n")
     );
-    for (file, surface) in [
-        ("ui/feeds/envelope.rs", "ToneSurface::PlotMark"),
-        ("ui/sim_op_list.rs", "ToneSurface::Row"),
-    ] {
-        let src = std::fs::read_to_string(src_root().join(file)).unwrap_or_default();
-        let code = product_code(&src).join("\n");
-        assert!(
-            code.contains("tone_color(") && code.contains(surface),
-            "{file} reads `tone_color` on `{surface}`"
-        );
-    }
+    // S1C: the "Run order" rows show the op verdict word of the core report
+    // (`OpVerdict`), not the limit-row flags, so `ui/sim_op_list.rs` reads
+    // no limit tone now. Its verdict tone has one map: `ui/verdict.rs`.
+    let (file, surface) = ("ui/feeds/envelope.rs", "ToneSurface::PlotMark");
+    let src = std::fs::read_to_string(src_root().join(file)).unwrap_or_default();
+    let code = product_code(&src).join("\n");
+    assert!(
+        code.contains("tone_color(") && code.contains(surface),
+        "{file} reads `tone_color` on `{surface}`"
+    );
 }
 
 /// Non-vacuity: the one tone map exists, and the simulation surfaces read
@@ -499,10 +498,11 @@ fn the_tone_map_and_a_row_reader_exist_p29_10() {
         kit.contains("pub fn role_of_tone("),
         "the one `Tone` to `Role` map lives in the kit (`ui/components/chip.rs`)"
     );
+    // S1C: `ui/sim_op_list.rs` shows the op verdict of the core report, not
+    // a limit row (`one_verdict_on_every_surface_s1c` holds its word).
     for file in [
         "ui/sim_diagnostics.rs",
         "ui/readiness_panel.rs",
-        "ui/sim_op_list.rs",
         // P29-10 10f: the Suggest card and its stage lines.
         "ui/feeds/compare.rs",
         "ui/feeds/why.rs",

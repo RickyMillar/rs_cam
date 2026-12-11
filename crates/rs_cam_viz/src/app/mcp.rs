@@ -705,6 +705,11 @@ impl super::RsCamApp {
     /// `AppState`, so a door on `AppState` could answer neither.
     fn ui_query(&self, query: UiQuery) -> UiQueryAnswer {
         match query {
+            UiQuery::GetUiWidgets(args) => UiQueryAnswer::GetUiWidgets(view::get_ui_widgets_json(
+                &self.egui_ctx,
+                self.controller.state(),
+                &args,
+            )),
             UiQuery::GetUiView(NoArgs) => {
                 UiQueryAnswer::GetUiView(view::get_ui_view_json(self.controller.state()))
             }

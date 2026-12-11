@@ -128,6 +128,7 @@ pub fn draw(ctx: &egui::Context, refusal: &LoadRefusal) -> bool {
                 .inner;
             (expand_clicked, copy, close)
         });
+    crate::ui::automation::modal(ctx, "load_refusal", &modal.response);
     let (expand_clicked, copy_clicked, close_clicked) = modal.inner;
     if expand_clicked {
         ctx.data_mut(|d| d.insert_temp(expand_id, true));

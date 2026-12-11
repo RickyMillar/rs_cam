@@ -230,6 +230,9 @@ pub(super) fn draw_toolpath_panel(
 
     // ── Tab content ─────────────────────────────────────────────────
 
+    // UI flow review Stage 0: a field of a tab records as
+    // `<tab key>.<label slug>`, for example `passes.entry_style`.
+    let _scope = crate::ui::automation::Scope::enter(ui.ctx(), active_tab.key());
     match active_tab {
         // GT-1: what the op cuts. R2: the Input row, the selection, the
         // floor, the machining boundary and the Reach row.

@@ -28,9 +28,7 @@ use rs_cam_core::limits::{CheckRow, LimitId};
 enum FirstUnmetAction {
     ReviewToolpaths,
     RunSimulation,
-    ReviewCollisions,
-    RecheckHolderClearance,
-    ReviewToolLoad,
+    ReviewFindings,
     ReviewFeeds,
 }
 
@@ -39,9 +37,7 @@ impl FirstUnmetAction {
         match self {
             Self::ReviewToolpaths => "Review toolpaths",
             Self::RunSimulation => "Run simulation",
-            Self::ReviewCollisions => "Review collisions",
-            Self::RecheckHolderClearance => "Re-check holder clearance",
-            Self::ReviewToolLoad => "Review tool load",
+            Self::ReviewFindings => "Review findings",
             Self::ReviewFeeds => "Review feeds…",
         }
     }
@@ -50,30 +46,26 @@ impl FirstUnmetAction {
         match self {
             Self::ReviewToolpaths => AppEvent::Ui(UiCommand::SwitchWorkspace(Workspace::Toolpaths)),
             Self::RunSimulation => AppEvent::RunSimulation,
-            Self::ReviewCollisions | Self::ReviewToolLoad => {
-                AppEvent::Ui(UiCommand::SwitchWorkspace(Workspace::Simulation))
-            }
-            Self::RecheckHolderClearance => AppEvent::RunCollisionCheck,
+            Self::ReviewFindings => AppEvent::Ui(UiCommand::SwitchWorkspace(Workspace::Simulation)),
             Self::ReviewFeeds => AppEvent::Ui(UiCommand::SetProjectFeedsOpen(true)),
         }
     }
 }
 
-/// Return the ordered, first unmet readiness remedy.
+/// Return the ordered, first unmet readiness remedy (S1C: from the one
+/// verdict report).
 ///
 /// A non-buildable simulation cannot be remedied from this screen. In that
-/// case operations wins when it is unmet; otherwise route to Toolpaths rather
-/// than offering a disabled simulation action.
+/// case route to Toolpaths rather than offering a disabled simulation
+/// action.
 fn first_unmet_action(
-    operations: CheckStatus,
+    ops_ready: bool,
     simulation: CheckStatus,
     simulation_buildable: bool,
-    rapid: CheckStatus,
-    holder: CheckStatus,
-    tool_load: CheckStatus,
+    to_act_on: usize,
     feeds: CheckStatus,
 ) -> Option<FirstUnmetAction> {
-    if operations != CheckStatus::Pass {
+    if !ops_ready {
         return Some(FirstUnmetAction::ReviewToolpaths);
     }
     if simulation != CheckStatus::Pass {
@@ -83,14 +75,8 @@ fn first_unmet_action(
             FirstUnmetAction::ReviewToolpaths
         });
     }
-    if rapid == CheckStatus::Fail {
-        return Some(FirstUnmetAction::ReviewCollisions);
-    }
-    if holder != CheckStatus::Pass {
-        return Some(FirstUnmetAction::RecheckHolderClearance);
-    }
-    if tool_load != CheckStatus::Pass {
-        return Some(FirstUnmetAction::ReviewToolLoad);
+    if to_act_on > 0 {
+        return Some(FirstUnmetAction::ReviewFindings);
     }
     if feeds != CheckStatus::Pass {
         return Some(FirstUnmetAction::ReviewFeeds);
@@ -101,17 +87,11 @@ fn first_unmet_action(
 pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     let sim = &state.simulation;
 
-    // Compute every check up front (cheap reads of existing producers) so the
-    // headline verdict is the worst of them.
-    let (ops_status, computed, enabled) = readiness::operations_check(state);
+    // S1C: the headline, the Ops row and the finding rows come from the one
+    // verdict report (`readiness::rows`). No surface folds its own tier.
+    let page = readiness::rows(state);
     let sim_status = readiness::simulation_check(state);
-    // Q6: the rapid-collision row reads the export warnings, the rows the
-    // pre-flight card, the MCP export text and the CLI summary give.
     let export_warnings = crate::io::export::preflight_warnings(state.session(), &state.gui, sim);
-    let rapid_status = readiness::rapid_collision_check(state, &export_warnings);
-    let holder_status = readiness::holder_clearance_check(state);
-    let report = readiness::load_report(state);
-    let load_status = readiness::tool_load_check(&report);
 
     // DC5a. The rollup's rows feed BOTH the check row below and the detail
     // window, so the feeds maths runs once per frame, not once per surface.
@@ -119,70 +99,44 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     let feeds_status = project_feeds_status(&feeds_rows);
     let simulation_buildable = readiness::simulation_request_is_buildable(state.session());
     let first_unmet = first_unmet_action(
-        ops_status,
+        page.ops_ready,
         sim_status,
         simulation_buildable,
-        rapid_status,
-        holder_status,
-        load_status,
+        page.to_act_on.len(),
         feeds_status,
     );
 
-    let worst = ops_status
-        .worse(sim_status)
-        .worse(rapid_status)
-        .worse(holder_status)
-        .worse(load_status)
-        .worse(feeds_status);
-
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.add_space(8.0);
-        draw_verdict_banner(ui, worst);
+        draw_verdict_banner(ui, &page);
         ui.add_space(12.0);
 
         // Detail rows gated by freshness: a stale sim dims + banners the whole
         // readout rather than asserting fresh verdicts on stale evidence.
         FreshnessGate::new(state.simulation_stale_reason()).show(ui, |ui| {
-            // F2.2 — "current", not "computed". An operation edited after
-            // generation WAS computed; what it is not is the answer to the
-            // configuration now in the project, and the count here is the
-            // one the export gate will read. Naming the edited ones
-            // separately is what distinguishes "never generated" from
-            // "generated, then changed" — the same distinction the card
-            // chip draws, on the surface that predicts the export.
-            let (stale_ops, _) = readiness::freshness_counts(state);
-            let ops_detail = if stale_ops > 0 {
-                format!("{computed}/{enabled} current \u{2014} {stale_ops} edited since generation")
-            } else {
-                format!("{computed}/{enabled} current")
-            };
-            check_row(ui, ops_status, "Operations", &ops_detail);
+            // S1C: row 1 is the ops line of the report, then one row per
+            // counted finding to act on, then the notes, folded.
+            ops_row(ui, &page);
+            for row in &page.to_act_on {
+                finding_row(ui, row, theme::ERROR);
+            }
+            if !page.notes.is_empty() {
+                let label = format!("Notes ({})", page.notes.len());
+                let section = egui::CollapsingHeader::new(&label)
+                    .id_salt("readiness_notes")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        for row in &page.notes {
+                            finding_row(ui, row, theme::TEXT_MUTED);
+                        }
+                    });
+                crate::ui::automation::drawer(ui, &label, &section);
+            }
 
-            // The pre-flight card's text, one per `SimFreshness` arm. This
-            // row read "Stale — parameters changed" for every stale cause,
-            // also for a machine import, and "Not run" during a run.
+            // The pre-flight card's text, one per `SimFreshness` arm. The
+            // run freshness is not a finding, so this row stays.
             let sim_detail = crate::ui::preflight::simulation_detail(state);
-            let sim_detail = if sim_status == CheckStatus::Pass {
-                format!("{sim_detail} · {computed}/{enabled} operations")
-            } else {
-                sim_detail
-            };
             check_row(ui, sim_status, "Simulation", &sim_detail);
-
-            let rapid_detail = readiness::rapid_collision_detail(state, &export_warnings);
-            check_row(ui, rapid_status, "Rapid collisions", &rapid_detail);
-
-            // F2.12 — one derivation, shared with the pre-flight gate. This
-            // arm used to read `min_safe_stickout`, which the drain writes
-            // only on a FAILING check, so a clean current check printed "Not
-            // checked" and a stale verdict printed as if it were current.
-            //
-            // F2.13 — the title is the job's, and the check reads ONE
-            // toolpath. Where the two differ the detail names the operation
-            // the check examined and how many it did not, and the tier
-            // refuses `Pass`.
-            let holder_detail = readiness::holder_clearance_detail(state);
-            check_row(ui, holder_status, "Holder clearance", &holder_detail);
 
             // Tool load — V3 (2026-09-18). This row used to be a `check_row`
             // plus three `CountPill::verdict` counters: `within 1/1`,
@@ -193,9 +147,8 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
             // rows replace them, drawn by the Simulation Inspector's own
             // renderer in the 560-point column this page gets.
             //
-            // The tier the pills carried is not lost: `load_status` still
-            // folds into the headline verdict and into the first unmet
-            // action, both above.
+            // A limit row over its bound is a finding to act on, so the
+            // headline and the finding rows above carry it (S1C).
             let row_set = state.simulation.cached_limit_rows(state.session());
             let worst = worst_limit_rows(&row_set);
             draw_limit_rows(ui, &worst);
@@ -386,7 +339,7 @@ fn draw_project_feeds_window(
         return;
     }
     let mut still_open = true;
-    egui::Window::new("Feeds & Speeds \u{2014} all toolpaths")
+    let automation_window = egui::Window::new("Feeds & Speeds \u{2014} all toolpaths")
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -396,38 +349,72 @@ fn draw_project_feeds_window(
         .show(ctx, |ui| {
             draw_project_rollup(ui, &state.project_feeds, rows, events);
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Feeds & Speeds all toolpaths", &window.response);
+    }
     if !still_open {
         events.push(AppEvent::Ui(UiCommand::SetProjectFeedsOpen(false)));
     }
 }
 
-/// The headline "is this safe to cut?" banner — worst-of-checks verdict.
-fn draw_verdict_banner(ui: &mut egui::Ui, status: CheckStatus) {
-    let (text, fill, stroke) = match status {
-        CheckStatus::Pass => (
-            "\u{2713}  READY TO CUT",
-            crate::ui::tokens::TINT_OK,
-            theme::SUCCESS,
-        ),
-        CheckStatus::Warning => (
-            "\u{26A0}  REVIEW BEFORE CUTTING",
-            crate::ui::tokens::TINT_CAUTION,
-            theme::WARNING,
-        ),
-        CheckStatus::Fail => (
-            "\u{2717}  NOT READY — resolve issues first",
-            crate::ui::tokens::TINT_DANGER,
-            theme::ERROR,
-        ),
+/// The headline "is this safe to cut?" banner: the project headline of the
+/// one verdict report, in its tone (S1C).
+fn draw_verdict_banner(ui: &mut egui::Ui, page: &readiness::ReadinessPage) {
+    use rs_cam_core::session::VerdictTone;
+    let fill = match page.tone {
+        VerdictTone::Danger => tokens::TINT_DANGER,
+        VerdictTone::Caution => tokens::TINT_CAUTION,
+        VerdictTone::Neutral => tokens::TINT_INFO,
+        VerdictTone::Good => tokens::TINT_OK,
     };
-    egui::Frame::default()
+    let stroke = crate::ui::verdict::tone_color(page.tone);
+    let response = egui::Frame::default()
         .fill(fill)
         .stroke(egui::Stroke::new(1.5_f32, stroke))
         .inner_margin(10.0)
         .corner_radius(6)
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).heading().strong().color(stroke));
-        });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&page.headline)
+                        .heading()
+                        .strong()
+                        .color(stroke),
+                )
+                .wrap(),
+            );
+        })
+        .response;
+    crate::ui::automation::record(ui, "readiness.headline", &response, &page.headline);
+}
+
+/// Row 1 of the Readiness checks: the ops line of the report.
+fn ops_row(ui: &mut egui::Ui, page: &readiness::ReadinessPage) {
+    let color = if page.ops_ready {
+        theme::SUCCESS
+    } else {
+        theme::WARNING
+    };
+    // The core line counts the current ops; an op edited since its run
+    // is not current, and the row names how many are out of date.
+    let line = if page.ops_stale > 0 {
+        format!("{} \u{00B7} {} out of date", page.ops_line, page.ops_stale)
+    } else {
+        page.ops_line.clone()
+    };
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(line).color(color));
+    });
+    ui.add_space(4.0);
+}
+
+/// One finding row: the op name and the face, the detail on hover.
+fn finding_row(ui: &mut egui::Ui, row: &readiness::ReadinessRow, color: egui::Color32) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Label::new(egui::RichText::new(row.text()).color(color)).wrap())
+            .on_hover_text(&row.finding.detail);
+    });
+    ui.add_space(4.0);
 }
 
 /// A wrapped, indented qualifier under a check row — for the case where the
@@ -994,32 +981,24 @@ fn draw_machine_envelope(
 #[cfg(test)]
 mod tests {
     use super::{FirstUnmetAction, first_unmet_action};
-    use crate::ui::readiness::CheckStatus::{Fail, Pass, Warning};
+    use crate::ui::readiness::CheckStatus::{Pass, Warning};
 
     #[test]
     fn first_unmet_action_uses_readiness_order() {
         assert_eq!(
-            first_unmet_action(Fail, Warning, true, Fail, Fail, Fail, Warning),
+            first_unmet_action(false, Warning, true, 2, Warning),
             Some(FirstUnmetAction::ReviewToolpaths)
         );
         assert_eq!(
-            first_unmet_action(Pass, Warning, true, Fail, Fail, Fail, Warning),
+            first_unmet_action(true, Warning, true, 2, Warning),
             Some(FirstUnmetAction::RunSimulation)
         );
         assert_eq!(
-            first_unmet_action(Pass, Pass, true, Fail, Fail, Fail, Warning),
-            Some(FirstUnmetAction::ReviewCollisions)
+            first_unmet_action(true, Pass, true, 2, Warning),
+            Some(FirstUnmetAction::ReviewFindings)
         );
         assert_eq!(
-            first_unmet_action(Pass, Pass, true, Pass, Warning, Fail, Warning),
-            Some(FirstUnmetAction::RecheckHolderClearance)
-        );
-        assert_eq!(
-            first_unmet_action(Pass, Pass, true, Pass, Pass, Warning, Warning),
-            Some(FirstUnmetAction::ReviewToolLoad)
-        );
-        assert_eq!(
-            first_unmet_action(Pass, Pass, true, Pass, Pass, Pass, Warning),
+            first_unmet_action(true, Pass, true, 0, Warning),
             Some(FirstUnmetAction::ReviewFeeds)
         );
     }
@@ -1027,12 +1006,9 @@ mod tests {
     #[test]
     fn non_buildable_simulation_routes_to_toolpaths() {
         assert_eq!(
-            first_unmet_action(Pass, Warning, false, Warning, Warning, Warning, Warning),
+            first_unmet_action(true, Warning, false, 1, Warning),
             Some(FirstUnmetAction::ReviewToolpaths)
         );
-        assert_eq!(
-            first_unmet_action(Pass, Pass, true, Pass, Pass, Pass, Pass),
-            None
-        );
+        assert_eq!(first_unmet_action(true, Pass, true, 0, Pass), None);
     }
 }

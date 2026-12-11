@@ -50,7 +50,8 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
         return;
     };
     let mut still_open = true;
-    egui::Window::new("Tool Library")
+    let _scope = crate::ui::automation::Scope::enter(ctx, "tool_library");
+    let automation_window = egui::Window::new("Tool Library")
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -58,6 +59,9 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
         .default_height(560.0)
         .open(&mut still_open)
         .show(ctx, |ui| draw_content(ui, modal, events));
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Tool Library", &window.response);
+    }
 
     if !still_open {
         events.push(AppEvent::Ui(UiCommand::CloseToolLibrary(NoArgs)));
@@ -431,17 +435,28 @@ fn draw_detail_panel(
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("Move to:");
-                egui::ComboBox::from_id_salt("toollib_move_target")
-                    .selected_text(if view.move_target.is_empty() {
-                        "(choose catalog)".to_owned()
-                    } else {
-                        view.move_target.clone()
-                    })
-                    .show_ui(ui, |ui| {
+                crate::ui::automation::combo(
+                    ui,
+                    "",
+                    "Move to",
+                    egui::ComboBox::from_id_salt("toollib_move_target").selected_text(
+                        if view.move_target.is_empty() {
+                            "(choose catalog)".to_owned()
+                        } else {
+                            view.move_target.clone()
+                        },
+                    ),
+                    |ui| {
                         for t in &targets {
-                            ui.selectable_value(&mut view.move_target, t.clone(), t);
+                            crate::ui::automation::selectable_value(
+                                ui,
+                                &mut view.move_target,
+                                t.clone(),
+                                t,
+                            );
                         }
-                    });
+                    },
+                );
                 let can_move = targets.contains(&view.move_target);
                 if ui
                     .add_enabled(can_move, egui::Button::new("Move"))

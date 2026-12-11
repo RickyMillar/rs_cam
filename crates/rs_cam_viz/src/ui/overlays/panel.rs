@@ -265,6 +265,16 @@ pub(crate) fn draw_control(
             resp
         }
     };
+    // UI flow review Stage 0: the row records under the current scope by
+    // its stable id (`dock.grid`, `dock.more.datum`, `catalogue.datum`).
+    crate::ui::automation::record_in(
+        ui.ctx(),
+        row.id,
+        crate::ui::automation::WidgetKind::Button,
+        &response,
+        label,
+        None,
+    );
     // A disabled control (the dock bar's Collisions outside Simulation)
     // gives its reason on hover too.
     response
@@ -721,6 +731,7 @@ pub fn draw_rest_confirm(ctx: &egui::Context, state: &mut AppState, events: &mut
             }
         });
     });
+    crate::ui::automation::modal(ctx, "compute_rest_confirm", &response.response);
     match choice {
         Some(Some(outcome)) => compute_rest(state, events, id, outcome),
         Some(None) => state.overlays.rest_confirm = None,
@@ -783,8 +794,16 @@ pub(crate) fn draw_display_mode(ui: &mut egui::Ui, state: &mut AppState) {
             Some(reason) => format!("{hover}\n\n{} {reason}", tokens::GLYPH_UNKNOWN),
             None => hover.to_owned(),
         };
-        let response = ui
-            .add_enabled(refusal.is_none(), egui::Button::selectable(selected, word))
+        let response = ui.add_enabled(refusal.is_none(), egui::Button::selectable(selected, word));
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            &format!("display_mode.{}", crate::ui::automation::slug(word)),
+            crate::ui::automation::WidgetKind::Segmented,
+            &response,
+            word,
+            None,
+        );
+        let response = response
             .on_hover_text(hover)
             .on_disabled_hover_text(disabled_hover);
         if response.clicked() && !selected {
@@ -820,11 +839,19 @@ pub(crate) fn draw_stock_display(ui: &mut egui::Ui, state: &mut AppState) {
                 None => "No stock drawn.".to_owned(),
             };
             let selected = current == mode;
-            let response = ui
-                .add_enabled(
-                    refusal.is_none() || selected,
-                    egui::Button::selectable(selected, word),
-                )
+            let response = ui.add_enabled(
+                refusal.is_none() || selected,
+                egui::Button::selectable(selected, word),
+            );
+            crate::ui::automation::record_in(
+                ui.ctx(),
+                &format!("stock_display.{}", crate::ui::automation::slug(word)),
+                crate::ui::automation::WidgetKind::Segmented,
+                &response,
+                word,
+                None,
+            );
+            let response = response
                 .on_hover_text(hover.clone())
                 .on_disabled_hover_text(hover);
             if response.clicked() && !selected {
@@ -886,7 +913,7 @@ pub fn draw_catalogue(
         .max(1.0);
     let list_height = (viewport_rect.height() - 160.0).max(160.0);
     let mut open = true;
-    egui::Window::new("All viewport options")
+    let automation_window = egui::Window::new("All viewport options")
         .id(egui::Id::new("viewport_catalogue"))
         .open(&mut open)
         .default_pos(viewport_rect.min + egui::vec2(tokens::SPACE_5, tokens::SPACE_3))
@@ -895,8 +922,12 @@ pub fn draw_catalogue(
         .resizable(true)
         .collapsible(false)
         .show(ctx, |ui| {
+            let _scope = crate::ui::automation::Scope::enter(ui.ctx(), "catalogue");
             catalogue_body(ui, state, events, list_height);
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "All viewport options", &window.response);
+    }
     if !open {
         state.overlays.open = false;
     }

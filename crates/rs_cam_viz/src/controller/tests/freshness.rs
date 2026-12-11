@@ -585,7 +585,12 @@ fn freshness_surfaces_agree_after_one_edit_g_freshrender() {
     assert_eq!((current, enabled), (total, total));
     assert_eq!(status, readiness::CheckStatus::Pass);
     assert_eq!(readiness::freshness_counts(&controller.state), (0, 0));
-    assert!(workspace_bar::toolpath_badge(&controller.state).is_none());
+    // S1C: the Toolpaths dot takes the tone of the one project verdict.
+    let (headline, role) =
+        workspace_bar::tab_dot(&controller.state, crate::state::Workspace::Toolpaths)
+            .expect("a project with enabled ops has a dot");
+    assert!(!headline.contains("Out of date"), "{headline}");
+    assert_ne!(role, crate::ui::components::Role::Caution, "{headline}");
 
     panel_edit(&mut controller, id, |entry| {
         entry.operation.set_feed_rate(4321.0);
@@ -609,13 +614,15 @@ fn freshness_surfaces_agree_after_one_edit_g_freshrender() {
     assert_eq!(status, readiness::CheckStatus::Warning);
 
     let (chip, role) =
-        workspace_bar::toolpath_badge(&controller.state).expect("the Toolpaths tab must say so");
-    assert_eq!(chip, "1 stale");
+        workspace_bar::tab_dot(&controller.state, crate::state::Workspace::Toolpaths)
+            .expect("the Toolpaths tab must say so");
+    assert!(chip.starts_with("Out of date"), "{chip}");
     assert_eq!(role, crate::ui::components::Role::Caution);
 
-    let (chip, _) = workspace_bar::readiness_badge(&controller.state)
-        .expect("the Readiness tab must say so too");
-    assert_eq!(chip, "1 stale");
+    let (readiness_chip, _) =
+        workspace_bar::tab_dot(&controller.state, crate::state::Workspace::Readiness)
+            .expect("the Readiness tab must say so too");
+    assert_eq!(readiness_chip, chip, "one headline on both tabs");
 
     // And the card's own chip.
     let (text, _, _) = crate::ui::toolpath_panel::status_chip(&state_of(&controller, 0));
@@ -653,10 +660,11 @@ fn freshness_chip_reports_stale_ahead_of_pending() {
     assert_eq!(state_of(&controller, 1), FreshnessState::NoResult);
     assert_eq!(readiness::freshness_counts(&controller.state), (1, 1));
 
-    let (chip, _) = workspace_bar::toolpath_badge(&controller.state).expect("something to report");
-    assert_eq!(
-        chip, "1 stale",
-        "a stale operation outranks a pending one; folding them into one \
+    let (chip, _) = workspace_bar::tab_dot(&controller.state, crate::state::Workspace::Toolpaths)
+        .expect("something to report");
+    assert!(
+        chip.starts_with("Out of date"),
+        "{chip}: a stale operation outranks a pending one; folding them into one \
          count is what let the chip read zero on a fully edited project"
     );
 }
@@ -669,10 +677,9 @@ fn freshness_does_not_outrank_a_collision() {
 
     let mut controller = sample_controller();
     generate_all_for_test(&mut controller);
-    let id = controller.state.session().toolpath_configs()[0].id;
-    panel_edit(&mut controller, id, |entry| {
-        entry.operation.set_feed_rate(4321.0);
-    });
+    // S1C count rule: a finding of an out-of-date op does not count (its
+    // result is void). The fixture has one op, so the op stays current
+    // here; an edit would void the collision with the result.
     controller.state.simulation.checks.rapid_collisions =
         vec![rs_cam_core::stock::collision::RapidCollision {
             move_index: 0,
@@ -681,10 +688,11 @@ fn freshness_does_not_outrank_a_collision() {
         }];
 
     let (chip, role) =
-        workspace_bar::readiness_badge(&controller.state).expect("a collision must be reported");
-    // UR2 (e7901838): one shared safety text replaces the two per-tab
-    // spellings. The count, not the word "collision", is the claim.
-    assert_eq!(chip, "1 safety");
+        workspace_bar::tab_dot(&controller.state, crate::state::Workspace::Readiness)
+            .expect("a collision must be reported");
+    // S1C: the dot hover is the project headline; a rapid collision is a
+    // finding to act on, and it outranks an out-of-date op.
+    assert!(chip.starts_with("To act on"), "{chip}");
     // UP4: the badge producers hand back a ROLE now, not a colour, so the
     // `role_for` shim in the bar is gone and a safety badge cannot drift
     // onto a non-safety hue.

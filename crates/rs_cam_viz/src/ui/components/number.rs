@@ -343,6 +343,7 @@ mod tests {
             reference: None,
             clamped,
             calculator,
+            writes: None,
         }
     }
 

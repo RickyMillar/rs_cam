@@ -1092,6 +1092,52 @@ pub enum UiInputActionParam {
     },
 }
 
+/// Stage 0 of the UI flow review (2026-12-11): read the widgets that the
+/// GUI recorded in its last painted frame. Pair it with `ui_input`, which
+/// clicks at the centre of a widget rect.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetUiWidgetsParam {
+    /// Report only the widgets of this kind. Omit it for every kind.
+    pub kind: Option<UiWidgetKindParam>,
+    /// Report only the widgets whose id starts with this text, for example
+    /// `menu.file`. Omit it for every id.
+    pub id_prefix: Option<String>,
+}
+
+/// The kind of a recorded GUI widget (`get_ui_widgets`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(inline)]
+pub enum UiWidgetKindParam {
+    /// A button that opens a menu.
+    Menu,
+    /// An item of an open menu.
+    MenuItem,
+    /// A tab of a tab strip or of the workspace bar.
+    Tab,
+    /// A button that opens a drop-down list.
+    Dropdown,
+    /// An item of an open drop-down list.
+    DropdownItem,
+    /// A header that opens or closes a section.
+    Drawer,
+    /// A plain button.
+    Button,
+    /// A row of a rail list.
+    Row,
+    /// The button of a row that opens the row menu.
+    RowMenu,
+    /// A segmented control or one of its options.
+    Segmented,
+    /// A field row: the control area of the row.
+    Field,
+    /// A modal window or a control of its frame.
+    Modal,
+}
+
 /// The pointer button of a `ui_input` click or drag.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema,
@@ -4405,6 +4451,10 @@ pub fn build_info() -> serde_json::Value {
             // pointer and keyboard input in the GUI window, so an agent
             // can open a menu and photograph it with `screenshot_gui`.
             "ui_input",
+            // UI flow review Stage 0: `get_ui_widgets` reads the id, label,
+            // kind, rect and open state of each recorded widget of the last
+            // painted frame, so `ui_input` needs no typed coordinate.
+            "ui_widgets",
         ],
     })
 }
@@ -4507,6 +4557,7 @@ mod tests {
             "selection_batch",
             "rule_offers",
             "ui_input",
+            "ui_widgets",
         ] {
             assert!(
                 features.contains(&flag),
@@ -5122,6 +5173,52 @@ mod tests {
         for value in refused {
             assert!(
                 serde_json::from_value::<UiInputParam>(value.clone()).is_err(),
+                "{value} must be refused"
+            );
+        }
+    }
+
+    /// `GetUiWidgetsParam`: both filters are optional; the kind is a closed
+    /// token set; an unknown field or kind token is refused.
+    #[test]
+    fn get_ui_widgets_param_deserializes() {
+        let p: GetUiWidgetsParam = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(p, GetUiWidgetsParam::default());
+
+        let p: GetUiWidgetsParam = serde_json::from_value(serde_json::json!({
+            "kind": "row_menu",
+            "id_prefix": "rail.setup"
+        }))
+        .unwrap();
+        assert_eq!(p.kind, Some(UiWidgetKindParam::RowMenu));
+        assert_eq!(p.id_prefix.as_deref(), Some("rail.setup"));
+
+        for (token, kind) in [
+            ("menu", UiWidgetKindParam::Menu),
+            ("menu_item", UiWidgetKindParam::MenuItem),
+            ("tab", UiWidgetKindParam::Tab),
+            ("dropdown", UiWidgetKindParam::Dropdown),
+            ("dropdown_item", UiWidgetKindParam::DropdownItem),
+            ("drawer", UiWidgetKindParam::Drawer),
+            ("button", UiWidgetKindParam::Button),
+            ("row", UiWidgetKindParam::Row),
+            ("row_menu", UiWidgetKindParam::RowMenu),
+            ("segmented", UiWidgetKindParam::Segmented),
+            ("field", UiWidgetKindParam::Field),
+            ("modal", UiWidgetKindParam::Modal),
+        ] {
+            let p: GetUiWidgetsParam =
+                serde_json::from_value(serde_json::json!({ "kind": token })).unwrap();
+            assert_eq!(p.kind, Some(kind), "{token}");
+        }
+
+        for value in [
+            serde_json::json!({"kind": "menuitem"}),
+            serde_json::json!({"kind": "Menu"}),
+            serde_json::json!({"prefix": "menu"}),
+        ] {
+            assert!(
+                serde_json::from_value::<GetUiWidgetsParam>(value.clone()).is_err(),
                 "{value} must be refused"
             );
         }

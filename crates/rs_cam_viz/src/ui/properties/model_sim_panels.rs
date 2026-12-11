@@ -146,24 +146,29 @@ pub(super) fn draw_model_properties(
 
             ui.horizontal(|ui| {
                 ui.label("Import as:");
-                egui::ComboBox::from_id_salt("model_units")
-                    .truncate()
-                    .selected_text(&current_label)
-                    .show_ui(ui, |ui| {
+                crate::ui::automation::combo(
+                    ui,
+                    "",
+                    "Import as",
+                    egui::ComboBox::from_id_salt("model_units")
+                        .truncate()
+                        .selected_text(&current_label),
+                    |ui| {
                         for &(units, label) in ModelUnits::PRESETS {
-                            if ui
-                                .selectable_label(
-                                    std::mem::discriminant(&units)
-                                        == std::mem::discriminant(&current_units)
-                                        && units.scale_factor() == current_units.scale_factor(),
-                                    label,
-                                )
-                                .clicked()
+                            if crate::ui::automation::selectable_label(
+                                ui,
+                                std::mem::discriminant(&units)
+                                    == std::mem::discriminant(&current_units)
+                                    && units.scale_factor() == current_units.scale_factor(),
+                                label,
+                            )
+                            .clicked()
                             {
                                 events.push(AppEvent::RescaleModel(id, units));
                             }
                         }
-                    });
+                    },
+                );
             });
 
             // Custom scale

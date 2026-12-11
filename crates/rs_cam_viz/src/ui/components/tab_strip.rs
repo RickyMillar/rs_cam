@@ -76,6 +76,9 @@ struct Tab<'a, T> {
 pub struct TabStrip<'a, T: Copy + PartialEq> {
     active: &'a mut T,
     tabs: Vec<Tab<'a, T>>,
+    /// The automation id prefix of the strip (UI flow review Stage 0), or
+    /// `None` for a strip that records nothing.
+    automation: Option<&'a str>,
 }
 
 impl<'a, T: Copy + PartialEq> TabStrip<'a, T> {
@@ -84,7 +87,16 @@ impl<'a, T: Copy + PartialEq> TabStrip<'a, T> {
         Self {
             active,
             tabs: Vec::new(),
+            automation: None,
         }
+    }
+
+    /// Record each tab as `<prefix>.<label slug>`, the `»` button as
+    /// `<prefix>.more` and its items as `<prefix>.more.<label slug>` in the
+    /// automation snapshot.
+    pub fn automation(mut self, prefix: &'a str) -> Self {
+        self.automation = Some(prefix);
+        self
     }
 
     /// Add a tab with no badge.
@@ -108,6 +120,7 @@ impl<'a, T: Copy + PartialEq> TabStrip<'a, T> {
     pub fn show(self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let active = self.active;
+        let automation = self.automation;
         let width = ui.available_width();
         let layout = plan(ui, &self.tabs, *active, width);
         let compact = layout.mode != Mode::Full;
@@ -142,6 +155,16 @@ impl<'a, T: Copy + PartialEq> TabStrip<'a, T> {
                     })
                     .min_size(egui::vec2(min_width, tokens::ROW_ACTION));
                 let response = ui.add(button);
+                if let Some(prefix) = automation {
+                    crate::ui::automation::record_as(
+                        ui,
+                        &format!("{prefix}.{}", crate::ui::automation::slug(tab.label)),
+                        crate::ui::automation::WidgetKind::Tab,
+                        &response,
+                        tab.label,
+                        None,
+                    );
+                }
                 if let Some(TabBadge::Dot(color)) = tab.badge {
                     let corner = response.rect.left_top() + egui::vec2(DOT_INSET, DOT_INSET);
                     ui.painter().circle_filled(corner, DOT_RADIUS, color);
@@ -167,7 +190,7 @@ impl<'a, T: Copy + PartialEq> TabStrip<'a, T> {
                     .iter()
                     .filter_map(|&index| self.tabs.get(index))
                     .collect();
-                if let Some(value) = more_menu(ui, &hidden, size) {
+                if let Some(value) = more_menu(ui, &hidden, size, automation) {
                     *active = value;
                     changed = true;
                 }
@@ -302,7 +325,12 @@ fn more_width(ui: &egui::Ui) -> f32 {
 
 /// Draw the `»` button and its menu of the hidden tabs. Returns the value
 /// of the tab the operator picked in the menu.
-fn more_menu<T: Copy>(ui: &mut egui::Ui, hidden: &[&Tab<'_, T>], size: f32) -> Option<T> {
+fn more_menu<T: Copy>(
+    ui: &mut egui::Ui,
+    hidden: &[&Tab<'_, T>],
+    size: f32,
+    automation: Option<&str>,
+) -> Option<T> {
     let dot = hidden.iter().find_map(|tab| tab.badge.map(badge_color));
     let button = egui::Button::new(more_text(ui.style(), dot, size))
         .fill(egui::Color32::TRANSPARENT)
@@ -315,14 +343,35 @@ fn more_menu<T: Copy>(ui: &mut egui::Ui, hidden: &[&Tab<'_, T>], size: f32) -> O
             .join(", "),
     );
     let mut picked = None;
-    let _ = egui::Popup::menu(&response).show(|ui| {
+    let shown = egui::Popup::menu(&response).show(|ui| {
         for tab in hidden {
             let label = tab_label(ui, tab, tokens::TEXT_BODY, tokens::SIZE_BODY, true);
-            if ui.add(egui::Button::new(label).frame(false)).clicked() {
+            let item = ui.add(egui::Button::new(label).frame(false));
+            if let Some(prefix) = automation {
+                crate::ui::automation::record_as(
+                    ui,
+                    &format!("{prefix}.more.{}", crate::ui::automation::slug(tab.label)),
+                    crate::ui::automation::WidgetKind::MenuItem,
+                    &item,
+                    tab.label,
+                    None,
+                );
+            }
+            if item.clicked() {
                 picked = Some(tab.value);
             }
         }
     });
+    if let Some(prefix) = automation {
+        crate::ui::automation::record_as(
+            ui,
+            &format!("{prefix}.more"),
+            crate::ui::automation::WidgetKind::Menu,
+            &response,
+            MORE_GLYPH,
+            Some(shown.is_some()),
+        );
+    }
     picked
 }
 

@@ -410,7 +410,11 @@ fn cut_trace_surfaces_cutting_issues() {
 const POISON: usize = usize::MAX;
 
 fn poison(sim: &mut SimulationState) {
-    sim.debug.triage_cache.triage.counts.samples_total = POISON;
+    let mut guard = sim.debug.triage_cache.lock();
+    let entry = guard.as_mut().expect("a built triage entry");
+    let mut triage = (*entry.triage).clone();
+    triage.counts.samples_total = POISON;
+    entry.triage = Arc::new(triage);
 }
 
 //
@@ -480,7 +484,7 @@ fn invalidate_then_resimulate_misses_the_triage_cache() {
     drop(first); // only `sim.results` holds the trace, as in the GUI
 
     let _ = sim.cached_simulation_triage(&session);
-    assert_eq!(sim.debug.triage_cache.builds, 1);
+    assert_eq!(sim.debug.triage_cache.builds(), 1);
 
     // A second ask at the same version is a hit — the cache still earns
     // its keep after the key change. Witnessed by a sentinel poked into
@@ -509,7 +513,8 @@ fn invalidate_then_resimulate_misses_the_triage_cache() {
         "the invalidate → re-simulate gesture must MISS the cache"
     );
     assert_eq!(
-        sim.debug.triage_cache.builds, 2,
+        sim.debug.triage_cache.builds(),
+        2,
         "the triage must have been rebuilt against the new trace"
     );
     assert!(
@@ -530,7 +535,7 @@ fn evidence_movement_invalidates_the_cached_triage() {
     attach_cut_trace(&mut sim);
 
     let _ = sim.cached_simulation_triage(&session);
-    let baseline_fp = sim.debug.triage_cache.evidence_fp;
+    let baseline_fp = sim.debug.triage_cache.evidence_fp();
     poison(&mut sim);
     assert_eq!(
         sim.cached_simulation_triage(&session).counts.samples_total,
@@ -558,7 +563,7 @@ fn evidence_movement_invalidates_the_cached_triage() {
         POISON,
         "the holder report must force a rebuild"
     );
-    let after_holder = sim.debug.triage_cache.evidence_fp;
+    let after_holder = sim.debug.triage_cache.evidence_fp();
     assert_ne!(
         after_holder, baseline_fp,
         "a holder report arriving must invalidate the triage — it feeds \
@@ -573,7 +578,7 @@ fn evidence_movement_invalidates_the_cached_triage() {
     }];
     sim.checks.rapid_collision_move_indices = vec![5];
     let _ = sim.cached_simulation_triage(&session);
-    let after_rapids = sim.debug.triage_cache.evidence_fp;
+    let after_rapids = sim.debug.triage_cache.evidence_fp();
     assert_ne!(after_rapids, after_holder, "rapid collisions must be keyed");
 
     // (c) the simulated cell size, which enriches a measurability
@@ -583,7 +588,8 @@ fn evidence_movement_invalidates_the_cached_triage() {
     }
     let _ = sim.cached_simulation_triage(&session);
     assert_ne!(
-        sim.debug.triage_cache.evidence_fp, after_rapids,
+        sim.debug.triage_cache.evidence_fp(),
+        after_rapids,
         "resolution_mm must be keyed"
     );
 }
@@ -766,10 +772,11 @@ fn a_result_adoption_rebuilds_the_triage_once_g_cachekeys() {
     attach_cut_trace(&mut sim);
 
     let _ = sim.cached_simulation_triage(&session);
-    assert_eq!(sim.debug.triage_cache.builds, 1);
+    assert_eq!(sim.debug.triage_cache.builds(), 1);
     let _ = sim.cached_simulation_triage(&session);
     assert_eq!(
-        sim.debug.triage_cache.builds, 1,
+        sim.debug.triage_cache.builds(),
+        1,
         "an unchanged call rebuilt"
     );
 
@@ -777,11 +784,12 @@ fn a_result_adoption_rebuilds_the_triage_once_g_cachekeys() {
     adopt(&mut session, 1, plunging_result(1500.0));
     let _ = sim.cached_simulation_triage(&session);
     assert_eq!(
-        sim.debug.triage_cache.builds, 2,
+        sim.debug.triage_cache.builds(),
+        2,
         "a result adoption was missed"
     );
     let cached = format!("{:?}", sim.cached_simulation_triage(&session));
-    assert_eq!(sim.debug.triage_cache.builds, 2, "a repeat call rebuilt");
+    assert_eq!(sim.debug.triage_cache.builds(), 2, "a repeat call rebuilt");
 
     let fresh = session.simulation_triage(&sim.project_evidence());
     assert!(

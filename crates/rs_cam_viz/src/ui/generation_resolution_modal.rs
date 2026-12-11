@@ -23,21 +23,27 @@ pub enum PlanResolutionChoice {
 /// Draw the question. Modal: nothing behind it is clickable.
 pub fn draw(ctx: &egui::Context, confirm: &PlanResolutionConfirm) -> Option<PlanResolutionChoice> {
     let mut choice = None;
-    egui::Modal::new(egui::Id::new("generation_resolution_confirm")).show(ctx, |ui| {
-        ui.set_max_width(420.0);
-        ui.heading("Simulation resolution");
-        ui.add_space(8.0);
-        ui.label(&confirm.message);
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if ui.button(&confirm.accept_label).clicked() {
-                choice = Some(PlanResolutionChoice::UseRequired);
-            }
-            if ui.button("Cancel").clicked() {
-                choice = Some(PlanResolutionChoice::Cancel);
-            }
+    let automation_modal =
+        egui::Modal::new(egui::Id::new("generation_resolution_confirm")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading("Simulation resolution");
+            ui.add_space(8.0);
+            ui.label(&confirm.message);
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button(&confirm.accept_label).clicked() {
+                    choice = Some(PlanResolutionChoice::UseRequired);
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = Some(PlanResolutionChoice::Cancel);
+                }
+            });
         });
-    });
+    crate::ui::automation::modal(
+        ctx,
+        "generation_resolution_confirm",
+        &automation_modal.response,
+    );
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         choice = Some(PlanResolutionChoice::Cancel);
     }

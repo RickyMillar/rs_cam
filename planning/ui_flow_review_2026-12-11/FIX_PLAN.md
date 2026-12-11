@@ -1,8 +1,7 @@
 # GUI fix plan, from the review of 2026-12-11
 
-Status: active. The operator accepted the five recommendations of Part 1
-on 2026-12-12 and asked for parallel work. Stages 0 and 1 started on
-2026-12-12; the designs of Stage 1 item 3 and Stage 2 are in progress.
+Status: paused by the operator on 2026-12-12 (to save tokens). No agent
+runs. Resume from the "State on 2026-12-12" section at the end of this file.
 
 Source: `FINDINGS.md` (F01 to F31) and `IA_FINDINGS.md` (M01 to M21).
 Each stage lists the findings that it closes.
@@ -205,3 +204,43 @@ each panel stage, so that a panel is changed one time only.
 - F01 in full (results in the project file): see R3.
 - The tool library window and the pin wizard were not in the second
   pass. Capture them with the atlas of Stage 0 before Stage 4.
+
+## State on 2026-12-12 (pause)
+
+Done and committed:
+
+- Stage 0: MCP `get_ui_widgets` and the widget records
+  (`stage0_report.md`, `ATLAS_PROCEDURE.md`).
+- Stage 1 item 1a (obstacle form: Apply adds, Cancel adds nothing) and
+  item 2 (text labels on each button that writes a cutting value)
+  (`stage1ab_report.md`).
+- Stage 1 item 3, steps S1 to S3: the core verdict door
+  `session/verdict.rs`, the sentry `one_verdict_on_every_surface_s1c`,
+  and the GUI readers (`STAGE1C_DESIGN.md`, `stage1c_s1_report.md`,
+  `stage1c_s3_report.md`).
+- Stage 2 part P1: the kit (`DropDown`, `choice::pick`, `RowMenu`)
+  (`STAGE2_DESIGN.md`, `stage2_p1_report.md`). No call site uses it yet.
+
+Open, in this order:
+
+1. **Operator ruling: the obstacle geometry defect** (Stage 1 item 1b,
+   `stage1ab_report.md`). `subtract_keepouts` adds an obstacle as a raw
+   hole, and the boundary offset runs after it. An obstacle inside a
+   boundary with an offset loses its keep-out zone with no message; an
+   obstacle on the boundary edge gives the false "no area left" refusal.
+   Lead recommendation: fix it (a true difference, after the offset), one
+   test for each case. Until then the refusal text does not name the
+   obstacle.
+2. Verdict step S4: MCP and CLI readers and the core deletions
+   (`ProjectVerdict`, `Severity::is_actionable`).
+3. Verdict follow-up from S3: wire `banner_line` into the Toolpaths
+   inspector and delete `collect_diagnostics` (F11 is open until then);
+   put a "cuts into the model" finding first in Readiness; show a check
+   that did not run as "Not checked" again (rapid collisions, holder
+   clearance); add the verdict line to `ui/CLAUDE.md` (the file is full).
+4. Stage 2 parts P5 step 1 (core label functions), then P2, P3, P4 and
+   P5 in parallel, then P5 step 3.
+5. Stages 3 to 9.
+6. The lead takes before and after captures with `get_ui_widgets` and
+   `ui_input` (`ATLAS_PROCEDURE.md`). No capture was taken for the work
+   of 2026-12-12: the running GUI binary is older than these commits.

@@ -543,7 +543,7 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
     };
     let mut still_open = true;
     let mut cancel = false;
-    egui::Window::new("Preferences")
+    let automation_window = egui::Window::new("Preferences")
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -553,6 +553,9 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
         .show(ctx, |ui| {
             cancel = draw_content(ui, prefs, events);
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Preferences", &window.response);
+    }
     let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     if !still_open || cancel || escape {
         state.preferences = None;

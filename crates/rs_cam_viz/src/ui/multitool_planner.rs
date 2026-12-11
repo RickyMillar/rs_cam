@@ -56,7 +56,8 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
     }
 
     let mut still_open = true;
-    egui::Window::new("Plan multi-tool finishing")
+    let _scope = crate::ui::automation::Scope::enter(ctx, "planner");
+    let automation_window = egui::Window::new("Plan multi-tool finishing")
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -65,6 +66,9 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
         .show(ctx, |ui| {
             draw_body(ui, planner, lane_busy, events);
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Plan multi-tool finishing", &window.response);
+    }
 
     if !still_open {
         events.push(AppEvent::Ui(UiCommand::CloseMultitoolPlanner(NoArgs)));
@@ -191,25 +195,33 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
                         TierStrategy::Scallop => "Scallop (rings)",
                         TierStrategy::IsoScallop => "Iso Scallop",
                     };
-                    egui::ComboBox::from_id_salt(("tier_strategy", row.tool_id))
-                        .selected_text(egui::RichText::new(label).small())
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
+                    crate::ui::automation::combo(
+                        ui,
+                        "",
+                        "Strategy",
+                        egui::ComboBox::from_id_salt(("tier_strategy", row.tool_id))
+                            .selected_text(egui::RichText::new(label).small()),
+                        |ui| {
+                            crate::ui::automation::selectable_value(
+                                ui,
                                 &mut row.strategy,
                                 TierStrategy::UnifiedFinish,
                                 "Unified (bands)",
                             );
-                            ui.selectable_value(
+                            crate::ui::automation::selectable_value(
+                                ui,
                                 &mut row.strategy,
                                 TierStrategy::Scallop,
                                 "Scallop (rings)",
                             );
-                            ui.selectable_value(
+                            crate::ui::automation::selectable_value(
+                                ui,
                                 &mut row.strategy,
                                 TierStrategy::IsoScallop,
                                 "Iso Scallop",
                             );
-                        });
+                        },
+                    );
                 } else {
                     ui.label(egui::RichText::new("—").small().color(theme::TEXT_MUTED));
                 }
@@ -241,22 +253,30 @@ fn draw_row_feeds(ui: &mut egui::Ui, row: &mut PlannerToolRow) {
             Some(PlannerRowFeeds::Set { .. }) => "Set",
         };
         let is_set = matches!(row.feeds, Some(PlannerRowFeeds::Set { .. }));
-        egui::ComboBox::from_id_salt(("tier_feeds", row.tool_id))
-            .selected_text(egui::RichText::new(label).small())
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(row.feeds == Some(PlannerRowFeeds::Suggest), "Suggest")
-                    .clicked()
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Feeds",
+            egui::ComboBox::from_id_salt(("tier_feeds", row.tool_id))
+                .selected_text(egui::RichText::new(label).small()),
+            |ui| {
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    row.feeds == Some(PlannerRowFeeds::Suggest),
+                    "Suggest",
+                )
+                .clicked()
                 {
                     row.feeds = Some(PlannerRowFeeds::Suggest);
                 }
-                if ui.selectable_label(is_set, "Set").clicked() && !is_set {
+                if crate::ui::automation::selectable_label(ui, is_set, "Set").clicked() && !is_set {
                     row.feeds = Some(PlannerRowFeeds::Set {
                         feed_rate_mm_min: None,
                         spindle_rpm: None,
                     });
                 }
-            });
+            },
+        );
         if let Some(PlannerRowFeeds::Set {
             feed_rate_mm_min,
             spindle_rpm,
@@ -420,12 +440,13 @@ fn draw_advanced(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
     let title = egui::RichText::new("Advanced")
         .small()
         .color(theme::TEXT_MUTED);
-    egui::CollapsingHeader::new(title)
+    let section = egui::CollapsingHeader::new(title)
         .id_salt("multitool_planner_advanced")
         .default_open(false)
         .show(ui, |ui| {
             draw_advanced_body(ui, planner);
         });
+    crate::ui::automation::drawer(ui, "Advanced", &section);
 }
 
 fn draw_advanced_body(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {

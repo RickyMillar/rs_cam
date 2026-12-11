@@ -14,6 +14,7 @@
 //! 5. Preview + validator findings inline.
 //! 6. Save with summary.
 
+use crate::ui::automation::Recorded as _;
 use rs_cam_core::export::gcode_validator::{Finding, Severity};
 use rs_cam_core::gcode::{CoolantMode, PostDefinition, PostFormat, Units, WcsCode};
 
@@ -45,7 +46,8 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
         return;
     }
     let mut still_open = true;
-    egui::Window::new("Export Wizard")
+    let _scope = crate::ui::automation::Scope::enter(ctx, "wizard.export");
+    let automation_window = egui::Window::new("Export Wizard")
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -69,12 +71,16 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
             ui.separator();
             draw_nav(ui, state.wizard_active_step, events);
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Export Wizard", &window.response);
+    }
     if !still_open {
         events.push(AppEvent::Ui(UiCommand::CloseExportWizard(NoArgs)));
     }
 }
 
 fn draw_stepper(ui: &mut egui::Ui, active: u8, events: &mut Vec<AppEvent>) {
+    let _scope = crate::ui::automation::Scope::enter(ui.ctx(), "wizard.export.step");
     ui.horizontal(|ui| {
         for (idx, title) in STEP_TITLES.iter().enumerate() {
             let n = idx as u8;
@@ -83,9 +89,12 @@ fn draw_stepper(ui: &mut egui::Ui, active: u8, events: &mut Vec<AppEvent>) {
             if n == active {
                 text = text.strong();
             }
-            if ui
-                .add(egui::Button::selectable(n == active, text))
-                .clicked()
+            if crate::ui::automation::Recorded::recorded(
+                ui.add(egui::Button::selectable(n == active, text)),
+                crate::ui::automation::WidgetKind::Tab,
+                title,
+            )
+            .clicked()
             {
                 events.push(AppEvent::WizardSetStep(n));
             }
@@ -97,9 +106,11 @@ fn draw_stepper(ui: &mut egui::Ui, active: u8, events: &mut Vec<AppEvent>) {
 }
 
 fn draw_nav(ui: &mut egui::Ui, active: u8, events: &mut Vec<AppEvent>) {
+    let _scope = crate::ui::automation::Scope::enter(ui.ctx(), "wizard.export");
     ui.horizontal(|ui| {
         if ui
             .add_enabled(active > 0, egui::Button::new("◀ Back"))
+            .recorded_id("back", crate::ui::automation::WidgetKind::Button, "Back")
             .clicked()
         {
             events.push(AppEvent::WizardSetStep(active.saturating_sub(1)));
@@ -107,11 +118,19 @@ fn draw_nav(ui: &mut egui::Ui, active: u8, events: &mut Vec<AppEvent>) {
         if active + 1 == STEP_COUNT {
             // Save lives in step_save's body so it can disable based on
             // the validator gate.
-        } else if ui.button("Next ▶").clicked() {
+        } else if ui
+            .button("Next ▶")
+            .recorded_id("next", crate::ui::automation::WidgetKind::Button, "Next")
+            .clicked()
+        {
             events.push(AppEvent::WizardSetStep(active + 1));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Cancel").clicked() {
+            if ui
+                .button("Cancel")
+                .recorded(crate::ui::automation::WidgetKind::Button, "Cancel")
+                .clicked()
+            {
                 events.push(AppEvent::Ui(UiCommand::CloseExportWizard(NoArgs)));
             }
         });
@@ -137,13 +156,17 @@ fn step_post(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     let current = state.session().post_config().format;
     let mut selected = current;
 
-    egui::ComboBox::from_label("Controller")
-        .selected_text(current.label())
-        .show_ui(ui, |ui| {
+    crate::ui::automation::combo(
+        ui,
+        "",
+        "Controller",
+        egui::ComboBox::from_label("Controller").selected_text(current.label()),
+        |ui| {
             for pf in PostFormat::ALL {
-                ui.selectable_value(&mut selected, *pf, pf.label());
+                crate::ui::automation::selectable_value(ui, &mut selected, *pf, pf.label());
             }
-        });
+        },
+    );
 
     if selected != current {
         events.push(AppEvent::WizardSetPost(selected));
@@ -331,10 +354,18 @@ fn step_coord_units(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEve
     let mut wcs_selected = wiz.wcs_override;
     let wcs_label =
         wcs_selected.map_or_else(|| "Use post default".to_owned(), |w| w.as_word().to_owned());
-    egui::ComboBox::from_label("Work coordinate system (WCS)")
-        .selected_text(wcs_label)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut wcs_selected, None, "Use post default");
+    crate::ui::automation::combo(
+        ui,
+        "",
+        "Work coordinate system (WCS)",
+        egui::ComboBox::from_label("Work coordinate system (WCS)").selected_text(wcs_label),
+        |ui| {
+            crate::ui::automation::selectable_value(
+                ui,
+                &mut wcs_selected,
+                None,
+                "Use post default",
+            );
             for w in [
                 WcsCode::G54,
                 WcsCode::G55,
@@ -343,9 +374,15 @@ fn step_coord_units(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEve
                 WcsCode::G58,
                 WcsCode::G59,
             ] {
-                ui.selectable_value(&mut wcs_selected, Some(w), w.as_word());
+                crate::ui::automation::selectable_value(
+                    ui,
+                    &mut wcs_selected,
+                    Some(w),
+                    w.as_word(),
+                );
             }
-        });
+        },
+    );
     if wcs_selected != wiz.wcs_override {
         events.push(AppEvent::WizardSetWcsOverride(wcs_selected));
     }
@@ -367,13 +404,32 @@ fn step_coord_units(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEve
         || "Use post default".to_owned(),
         |u| format!("{} ({})", u.as_word(), units_label(u)),
     );
-    egui::ComboBox::from_label("Units")
-        .selected_text(units_label_text)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut units_selected, None, "Use post default");
-            ui.selectable_value(&mut units_selected, Some(Units::Mm), "G21 (mm)");
-            ui.selectable_value(&mut units_selected, Some(Units::Inch), "G20 (inch)");
-        });
+    crate::ui::automation::combo(
+        ui,
+        "",
+        "Units",
+        egui::ComboBox::from_label("Units").selected_text(units_label_text),
+        |ui| {
+            crate::ui::automation::selectable_value(
+                ui,
+                &mut units_selected,
+                None,
+                "Use post default",
+            );
+            crate::ui::automation::selectable_value(
+                ui,
+                &mut units_selected,
+                Some(Units::Mm),
+                "G21 (mm)",
+            );
+            crate::ui::automation::selectable_value(
+                ui,
+                &mut units_selected,
+                Some(Units::Inch),
+                "G20 (inch)",
+            );
+        },
+    );
     if units_selected != wiz.units_override {
         events.push(AppEvent::WizardSetUnitsOverride(units_selected));
     }
@@ -564,18 +620,32 @@ fn step_tool_change(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEve
         let mut selected = wiz.tool_change_override;
         let selected_label =
             selected.map_or_else(|| "Use post default".to_owned(), |m| m.label().to_owned());
-        egui::ComboBox::from_label("Tool change")
-            .selected_text(selected_label)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut selected, None, "Use post default");
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Tool change",
+            egui::ComboBox::from_label("Tool change").selected_text(selected_label),
+            |ui| {
+                crate::ui::automation::selectable_value(
+                    ui,
+                    &mut selected,
+                    None,
+                    "Use post default",
+                );
                 for mode in [
                     ToolChangeMode::Pause,
                     ToolChangeMode::M6,
                     ToolChangeMode::Suppress,
                 ] {
-                    ui.selectable_value(&mut selected, Some(mode), mode.label());
+                    crate::ui::automation::selectable_value(
+                        ui,
+                        &mut selected,
+                        Some(mode),
+                        mode.label(),
+                    );
                 }
-            });
+            },
+        );
         if selected != wiz.tool_change_override {
             events.push(AppEvent::WizardSetToolChangeMode(selected));
         }
@@ -826,12 +896,15 @@ fn step_setup_pauses(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEv
             let label = matched_preset.map_or("Custom", |idx| {
                 PAUSE_PRESETS.get(idx).map_or("Custom", |(name, _)| *name)
             });
-            egui::ComboBox::from_id_salt(("pause_preset", setup_id))
-                .selected_text(label)
-                .show_ui(ui, |ui| {
+            crate::ui::automation::combo(
+                ui,
+                "",
+                "Preset",
+                egui::ComboBox::from_id_salt(("pause_preset", setup_id)).selected_text(label),
+                |ui| {
                     for (idx, (name, msg)) in PAUSE_PRESETS.iter().enumerate() {
                         let selected = matched_preset == Some(idx);
-                        if ui.selectable_label(selected, *name).clicked() {
+                        if crate::ui::automation::selectable_label(ui, selected, *name).clicked() {
                             let new_msg = if msg.is_empty() {
                                 None
                             } else {
@@ -845,7 +918,8 @@ fn step_setup_pauses(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEv
                             }
                         }
                     }
-                });
+                },
+            );
         });
 
         // Free-form override — typing here switches to "Custom" implicitly.

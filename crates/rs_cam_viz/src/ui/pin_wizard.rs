@@ -22,6 +22,7 @@
 //! from the one core report, `ProjectSession::pin_set_report_for`, of the
 //! draft.
 
+use crate::ui::automation::Recorded as _;
 use rs_cam_core::compute::alignment_pins::{AlignmentPin, NOMINAL_DOWEL_MM, same_pin_diameter};
 use rs_cam_core::session::{PinPreset, PinSetReport, ProjectSession};
 
@@ -217,7 +218,7 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
 
     let mut close = Close::Stay;
     let mut still_open = true;
-    egui::Window::new("Pin setup")
+    let automation_window = egui::Window::new("Pin setup")
         .id(egui::Id::new("pin_wizard_window"))
         .collapsible(false)
         .resizable(true)
@@ -241,6 +242,9 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
             ui.separator();
             close = nav(ui, &mut wizard, session, &report);
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Pin setup", &window.response);
+    }
     if !still_open {
         close = Close::Cancel;
     }
@@ -264,13 +268,20 @@ fn go_to(wizard: &mut PinWizardState, session: &ProjectSession, step: WizardStep
 }
 
 fn stepper(ui: &mut egui::Ui, wizard: &mut PinWizardState, session: &ProjectSession) {
+    let _scope = crate::ui::automation::Scope::enter(ui.ctx(), "wizard.pins.step");
     ui.horizontal_wrapped(|ui| {
         for s in WizardStep::ALL {
             let mut title = egui::RichText::new(s.title());
             if s == wizard.step {
                 title = title.strong();
             }
-            if ui.selectable_label(s == wizard.step, title).clicked() {
+            if crate::ui::automation::Recorded::recorded(
+                ui.selectable_label(s == wizard.step, title),
+                crate::ui::automation::WidgetKind::Tab,
+                s.title(),
+            )
+            .clicked()
+            {
                 go_to(wizard, session, s);
             }
         }
@@ -292,20 +303,28 @@ fn nav(
         });
     }
     let valid = !wizard.pins.is_empty() && report.flip.seats() && report.flip.keyed();
+    let _scope = crate::ui::automation::Scope::enter(ui.ctx(), "wizard.pins");
     ui.horizontal_wrapped(|ui| {
         if ui
             .add(Button::new("Back").enabled(wizard.step == WizardStep::Place))
+            .recorded(crate::ui::automation::WidgetKind::Button, "Back")
             .clicked()
         {
             wizard.step = WizardStep::Dowels;
         }
-        if wizard.step == WizardStep::Dowels && ui.add(Button::primary("Next")).clicked() {
+        if wizard.step == WizardStep::Dowels
+            && ui
+                .add(Button::primary("Next"))
+                .recorded(crate::ui::automation::WidgetKind::Button, "Next")
+                .clicked()
+        {
             go_to(wizard, session, WizardStep::Place);
         }
         let can_apply = !wizard.pins.is_empty() && (wizard.step == WizardStep::Place || valid);
         if ui
             .add(Button::primary("Apply").enabled(can_apply))
             .on_hover_text("Writes the pins and the drills (one undo step).")
+            .recorded(crate::ui::automation::WidgetKind::Button, "Apply")
             .clicked()
         {
             close = Close::Apply;
@@ -313,6 +332,7 @@ fn nav(
         if ui
             .add(Button::quiet("Cancel"))
             .on_hover_text("Closes the wizard. The pins and the tools do not change.")
+            .recorded(crate::ui::automation::WidgetKind::Button, "Cancel")
             .clicked()
         {
             close = Close::Cancel;

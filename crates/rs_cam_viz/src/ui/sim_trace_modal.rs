@@ -162,6 +162,7 @@ pub fn draw(
                 .inner;
             (next, line.clicked_move, close)
         });
+    crate::ui::automation::modal(ctx, "sim_trace", &modal.response);
 
     let (next, clicked_move, close_clicked) = modal.inner;
     if close_clicked || modal.should_close() {

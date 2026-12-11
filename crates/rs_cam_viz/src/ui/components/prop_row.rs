@@ -181,7 +181,15 @@ enum Frame {
 }
 
 impl<'a> PropRow<'a> {
+    /// A row labelled `label`. No label ends in a colon (UI flow review
+    /// Stage 2): the label column already separates the name from the
+    /// value. A debug build stops on a colon label, so a harness test finds
+    /// it.
     pub fn new(label: &'a str) -> Self {
+        debug_assert!(
+            !label.ends_with(':'),
+            "a PropRow label ends in a colon: {label:?}"
+        );
         Self {
             label,
             unit: None,
@@ -194,6 +202,18 @@ impl<'a> PropRow<'a> {
             numeric: false,
             unit_slot: true,
         }
+    }
+
+    /// The label of the row. Kit-private: `choice::pick` gives it to a
+    /// segmented row.
+    pub(in crate::ui::components) fn label_text(&self) -> &'a str {
+        self.label
+    }
+
+    /// The hover text of the row ([`hover_text`]). Kit-private, as
+    /// [`Self::label_text`].
+    pub(in crate::ui::components) fn hover_string(&self) -> String {
+        hover_text(self.label, self.explanation, self.state, self.detail)
     }
 
     /// W3k: a lock toggle, a painted padlock, at the right end of the label
@@ -460,7 +480,18 @@ impl<'a> PropRow<'a> {
 
         // The control.
         let mut control_ui = child(ui, rects.control);
+        let mark = crate::ui::automation::mark(ui.ctx());
+        let field = crate::ui::automation::FieldLabel::enter(ui.ctx(), self.label);
         let inner = control(&mut control_ui);
+        drop(field);
+        // UI flow review Stage 0: the control area is the field rect. A
+        // drop-down list in the control records itself and wins.
+        crate::ui::automation::record_field(
+            ui,
+            self.label,
+            rects.control.intersect(ui.clip_rect()),
+            mark,
+        );
 
         // The trailing action.
         let mut action_clicked = false;

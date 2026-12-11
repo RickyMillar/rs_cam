@@ -645,7 +645,13 @@ pub fn series_with_breaks(
     series
 }
 
-/// Cached [`rs_cam_core::stock::sim_triage::SimulationTriage`] for the inspector.
+/// Cached [`rs_cam_core::stock::sim_triage::SimulationTriage`] for the
+/// inspector, and the [`rs_cam_core::session::VerdictFindings`] (S1C) of
+/// the same build.
+///
+/// The entry sits behind a `Mutex`, so a `&self` reader (Readiness, the
+/// status bar) can refresh it, as in [`LimitRowCache`]. A build runs with
+/// the lock released.
 ///
 /// The key is the inputs the triage reads, in three parts, and no counter:
 ///
@@ -661,20 +667,24 @@ pub fn series_with_breaks(
 ///   trace identity alone does not see it.
 #[derive(Default)]
 pub(crate) struct SimulationTriageCache {
-    report: Option<LoadReportStamp>,
-    session: Option<TriageSessionKey>,
+    entry: std::sync::Mutex<Option<TriageEntry>>,
+    /// How many times the cache built an entry. Read by the sentries.
+    builds: std::sync::atomic::AtomicU64,
+}
+
+/// One build of [`SimulationTriageCache`] and its key.
+pub(crate) struct TriageEntry {
+    report: LoadReportStamp,
+    session: TriageSessionKey,
     /// Fingerprint over the non-trace [`rs_cam_core::session::ProjectEvidence`]
     /// inputs — see [`SimulationState::evidence_fingerprint`].
     pub(crate) evidence_fp: u64,
-    pub(crate) triage: rs_cam_core::stock::sim_triage::SimulationTriage,
-    /// The project verdict of the same diagnostics build (F113). `None`
-    /// before the first build.
-    pub(crate) verdict: Option<rs_cam_core::session::ProjectVerdict>,
-    /// How many times the cache built a triage. Read by the sentries.
-    pub(crate) builds: u64,
+    pub(crate) triage: Arc<rs_cam_core::stock::sim_triage::SimulationTriage>,
+    /// S1C: the verdict findings of the same build.
+    pub(crate) findings: Arc<rs_cam_core::session::VerdictFindings>,
 }
 
-impl SimulationTriageCache {
+impl TriageEntry {
     /// True when this entry answers for exactly this report, session and
     /// evidence fingerprint. It allocates nothing and reads no move.
     fn matches(
@@ -683,14 +693,31 @@ impl SimulationTriageCache {
         session: &rs_cam_core::session::ProjectSession,
         evidence_fp: u64,
     ) -> bool {
-        self.report
-            .as_ref()
-            .is_some_and(|stamp| stamp.answers(report))
+        self.report.answers(report)
             && self.evidence_fp == evidence_fp
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|key| key.matches(session))
+            && self.session.matches(session)
+    }
+}
+
+impl SimulationTriageCache {
+    /// The lock on the entry. A poisoned lock still holds a whole entry.
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Option<TriageEntry>> {
+        match self.entry.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// How many times the cache built an entry.
+    #[cfg(test)]
+    pub(crate) fn builds(&self) -> u64 {
+        self.builds.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The evidence fingerprint of the held entry; 0 with no entry.
+    #[cfg(test)]
+    pub(crate) fn evidence_fp(&self) -> u64 {
+        self.lock().as_ref().map_or(0, |entry| entry.evidence_fp)
     }
 }
 

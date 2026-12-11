@@ -15,7 +15,7 @@ use rs_cam_core::stock::sim_triage::{
     Bounded, DedupKey, Finding, SimulationTriage, TriageClass, WorstEvidence,
 };
 use rs_cam_viz::ui::components::{Role, TabBadge};
-use rs_cam_viz::ui::sim_diagnostics::{triage_row_role, warnings_badge_for};
+use rs_cam_viz::ui::sim_diagnostics::{badge_of, triage_row_role};
 
 fn finding(class: TriageClass, id: &str, message: &str) -> Finding {
     Finding {
@@ -95,13 +95,16 @@ fn the_warnings_rows_show_every_class_f189() {
     );
 }
 
+/// S1C: the badge counts the counted findings to act on of the one verdict
+/// report (`counts.to_act_on`), not the triage classes. `badge_of` is the
+/// one map from that count to the badge; the S1C sentry drives the count on
+/// a real project.
 #[test]
-fn the_badge_counts_safety_and_actions_by_class_f189() {
-    let triage = one_of_each();
+fn the_badge_counts_the_findings_to_act_on_f189() {
     assert_eq!(
-        warnings_badge_for(&triage),
+        badge_of(2),
         Some(TabBadge::Count(2, Role::Danger)),
-        "the badge counts what to act on; the advisory is a row, not a count"
+        "the badge counts what to act on"
     );
-    assert_eq!(warnings_badge_for(&SimulationTriage::default()), None);
+    assert_eq!(badge_of(0), None);
 }

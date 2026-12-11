@@ -1,4 +1,5 @@
 use super::AppEvent;
+use super::automation::{self, Recorded, WidgetKind};
 use crate::app::file_dialog::{AfterPick, FileDialogRequest};
 use crate::state::AppState;
 use crate::state::selection::Selection;
@@ -34,8 +35,11 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
 
     egui::Panel::top("menu_bar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("Import STL...").clicked() {
+            let _scope = automation::Scope::enter(ui.ctx(), "menu");
+            automation::menu_button(ui, "", WidgetKind::Menu, "File", |ui| {
+                if ui.button("Import STL...")
+                    .recorded(WidgetKind::MenuItem, "Import STL...")
+                    .clicked() {
                     ui.close();
                     events.push(
                         FileDialogRequest::pick_file()
@@ -43,7 +47,9 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                             .event(AfterPick::ImportModel),
                     );
                 }
-                if ui.button("Import SVG...").clicked() {
+                if ui.button("Import SVG...")
+                    .recorded(WidgetKind::MenuItem, "Import SVG...")
+                    .clicked() {
                     ui.close();
                     events.push(
                         FileDialogRequest::pick_file()
@@ -51,7 +57,9 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                             .event(AfterPick::ImportModel),
                     );
                 }
-                if ui.button("Import DXF...").clicked() {
+                if ui.button("Import DXF...")
+                    .recorded(WidgetKind::MenuItem, "Import DXF...")
+                    .clicked() {
                     ui.close();
                     events.push(
                         FileDialogRequest::pick_file()
@@ -59,7 +67,9 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                             .event(AfterPick::ImportModel),
                     );
                 }
-                if ui.button("Import STEP...").clicked() {
+                if ui.button("Import STEP...")
+                    .recorded(WidgetKind::MenuItem, "Import STEP...")
+                    .clicked() {
                     ui.close();
                     events.push(
                         FileDialogRequest::pick_file()
@@ -68,12 +78,16 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                     );
                 }
                 ui.separator();
-                if ui.add(egui::Button::new("Open Job...  Ctrl+O")).clicked() {
+                if ui
+                    .add(egui::Button::new("Open Job...  Ctrl+O"))
+                    .recorded(WidgetKind::MenuItem, "Open Job...  Ctrl+O")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::OpenJob);
                 }
                 if ui
                     .add(egui::Button::new("Save Job").shortcut_text("Ctrl+S"))
+                    .recorded(WidgetKind::MenuItem, "Save Job")
                     .clicked()
                 {
                     ui.close();
@@ -82,45 +96,58 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                 ui.separator();
                 if ui
                     .add(egui::Button::new("Export G-code...").shortcut_text("Ctrl+Shift+E"))
+                    .recorded(WidgetKind::MenuItem, "Export G-code...")
                     .clicked()
                 {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::OpenExportWizard(NoArgs)));
                 }
-                ui.menu_button("Direct export (skip wizard)", |ui| {
+                automation::menu_button(ui, "", WidgetKind::Menu, "Direct export (skip wizard)", |ui| {
                     if ui
                         .add(egui::Button::new("All toolpaths").shortcut_text("Ctrl+Alt+E"))
+                        .recorded(WidgetKind::MenuItem, "All toolpaths")
                         .clicked()
                     {
                         ui.close();
                         events.push(AppEvent::Ui(UiCommand::ExportGcode(NoArgs)));
                     }
                     if state.session().list_setups().len() > 1 {
-                        if ui.button("Combined (M0 pauses)").clicked() {
+                        if ui.button("Combined (M0 pauses)")
+                    .recorded(WidgetKind::MenuItem, "Combined (M0 pauses)")
+                    .clicked() {
                             ui.close();
                             events.push(AppEvent::ExportCombinedGcode);
                         }
                         ui.separator();
                         for setup in state.session().list_setups() {
                             let label = format!("Setup: {}", setup.name);
-                            if ui.button(&label).clicked() {
+                            if ui
+                                .button(&label)
+                                .recorded(WidgetKind::MenuItem, &label)
+                                .clicked()
+                            {
                                 ui.close();
                                 events.push(AppEvent::ExportSetupGcode(setup.id));
                             }
                         }
                     }
                 });
-                if ui.button("Export Setup Sheet...").clicked() {
+                if ui.button("Export Setup Sheet...")
+                    .recorded(WidgetKind::MenuItem, "Export Setup Sheet...")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::ExportSetupSheet);
                 }
-                if ui.button("Export SVG Preview...").clicked() {
+                if ui.button("Export SVG Preview...")
+                    .recorded(WidgetKind::MenuItem, "Export SVG Preview...")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::ExportSvgPreview);
                 }
                 ui.separator();
                 if ui
                     .button("Preferences...")
+                    .recorded(WidgetKind::MenuItem, "Preferences...")
                     .on_hover_text("The memory budget of the app")
                     .clicked()
                 {
@@ -128,14 +155,17 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                     events.push(AppEvent::OpenPreferences);
                 }
                 ui.separator();
-                if ui.button("Quit").clicked() {
+                if ui.button("Quit")
+                    .recorded(WidgetKind::MenuItem, "Quit")
+                    .clicked() {
                     events.push(AppEvent::Ui(UiCommand::Quit(NoArgs)));
                 }
             });
 
-            ui.menu_button("Edit", |ui| {
+            automation::menu_button(ui, "", WidgetKind::Menu, "Edit", |ui| {
                 if ui
                     .add(egui::Button::new("Undo").shortcut_text("Ctrl+Z"))
+                    .recorded(WidgetKind::MenuItem, "Undo")
                     .clicked()
                 {
                     ui.close();
@@ -143,6 +173,7 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                 }
                 if ui
                     .add(egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z"))
+                    .recorded(WidgetKind::MenuItem, "Redo")
                     .clicked()
                 {
                     ui.close();
@@ -162,6 +193,7 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                         delete_event.is_some(),
                         egui::Button::new("Delete Selected").shortcut_text("Del"),
                     )
+                    .recorded(WidgetKind::MenuItem, "Delete Selected")
                     .clicked()
                 {
                     ui.close();
@@ -171,8 +203,10 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                 }
             });
 
-            ui.menu_button("Toolpath", |ui| {
-                if ui.button("Generate All").clicked() {
+            automation::menu_button(ui, "", WidgetKind::Menu, "Toolpath", |ui| {
+                if ui.button("Generate All")
+                    .recorded(WidgetKind::MenuItem, "Generate All")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::GenerateAll);
                 }
@@ -186,6 +220,7 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                         planner_enabled,
                         egui::Button::new("Plan multi-tool finishing…"),
                     )
+                    .recorded(WidgetKind::MenuItem, "Plan multi-tool finishing…")
                     .on_disabled_hover_text(
                         "Needs a 3D model and at least two tools in the drawer — the tier \
                          map is a drop-cutter residual between two cutters over a surface.",
@@ -197,8 +232,10 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                 }
             });
 
-            ui.menu_button("Tools", |ui| {
-                if ui.button("Tool Library…").clicked() {
+            automation::menu_button(ui, "", WidgetKind::Menu, "Tools", |ui| {
+                if ui.button("Tool Library…")
+                    .recorded(WidgetKind::MenuItem, "Tool Library…")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::OpenToolLibrary(NoArgs)));
                 }
@@ -209,21 +246,26 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
             // other. Readiness had been on the tab bar since W3.8 and
             // absent here because this menu listed three of four by hand
             // (G-WSMENU, 2026-09-10).
-            ui.menu_button("Workspace", |ui| {
+            automation::menu_button(ui, "", WidgetKind::Menu, "Workspace", |ui| {
                 for target in crate::state::Workspace::ALL {
-                    if ui.button(target.label()).clicked() {
+                    if ui
+                        .button(target.label())
+                        .recorded(WidgetKind::MenuItem, target.label())
+                        .clicked()
+                    {
                         ui.close();
                         events.push(AppEvent::Ui(UiCommand::SwitchWorkspace(target)));
                     }
                 }
             });
 
-            ui.menu_button("Simulation", |ui| {
+            automation::menu_button(ui, "", WidgetKind::Menu, "Simulation", |ui| {
                 // `ui/CLAUDE.md`: every Run Simulation button reads the one
                 // buildable predicate, as the workspace primary does.
                 let can_run = super::readiness::simulation_request_is_buildable(state.session());
                 if ui
                     .add_enabled(can_run, egui::Button::new("Run Simulation"))
+                    .recorded(WidgetKind::MenuItem, "Run Simulation")
                     .on_disabled_hover_text(
                         "Generate at least one enabled toolpath before simulation.",
                     )
@@ -232,64 +274,86 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                     ui.close();
                     events.push(AppEvent::RunSimulation);
                 }
-                if ui.button("Reset Simulation").clicked() {
+                if ui.button("Reset Simulation")
+                    .recorded(WidgetKind::MenuItem, "Reset Simulation")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::ResetSimulation(NoArgs)));
                 }
                 ui.separator();
-                if ui.button("Check Holder Clearance").clicked() {
+                if ui.button("Check Holder Clearance")
+                    .recorded(WidgetKind::MenuItem, "Check Holder Clearance")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::RunCollisionCheck);
                 }
             });
 
-            ui.menu_button("View", |ui| {
-                if ui.button("Reset View").clicked() {
+            automation::menu_button(ui, "", WidgetKind::Menu, "View", |ui| {
+                if ui.button("Reset View")
+                    .recorded(WidgetKind::MenuItem, "Reset View")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::ResetView(NoArgs)));
                 }
-                if ui.button("Fit Selection").clicked() {
+                if ui.button("Fit Selection")
+                    .recorded(WidgetKind::MenuItem, "Fit Selection")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::FitSelection(NoArgs)));
                 }
                 ui.separator();
-                if ui.button("Top").clicked() {
+                if ui.button("Top")
+                    .recorded(WidgetKind::MenuItem, "Top")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::SetViewPreset(
                         crate::render::camera::ViewPreset::Top,
                     )));
                 }
-                if ui.button("Front").clicked() {
+                if ui.button("Front")
+                    .recorded(WidgetKind::MenuItem, "Front")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::SetViewPreset(
                         crate::render::camera::ViewPreset::Front,
                     )));
                 }
-                if ui.button("Right").clicked() {
+                if ui.button("Right")
+                    .recorded(WidgetKind::MenuItem, "Right")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::SetViewPreset(
                         crate::render::camera::ViewPreset::Right,
                     )));
                 }
-                if ui.button("Bottom").clicked() {
+                if ui.button("Bottom")
+                    .recorded(WidgetKind::MenuItem, "Bottom")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::SetViewPreset(
                         crate::render::camera::ViewPreset::Bottom,
                     )));
                 }
-                if ui.button("Back").clicked() {
+                if ui.button("Back")
+                    .recorded(WidgetKind::MenuItem, "Back")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::SetViewPreset(
                         crate::render::camera::ViewPreset::Back,
                     )));
                 }
-                if ui.button("Left").clicked() {
+                if ui.button("Left")
+                    .recorded(WidgetKind::MenuItem, "Left")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::SetViewPreset(
                         crate::render::camera::ViewPreset::Left,
                     )));
                 }
-                if ui.button("Isometric").clicked() {
+                if ui.button("Isometric")
+                    .recorded(WidgetKind::MenuItem, "Isometric")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::SetViewPreset(
                         crate::render::camera::ViewPreset::Isometric,
@@ -297,8 +361,10 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
                 }
             });
 
-            ui.menu_button("Help", |ui| {
-                if ui.button("Keyboard Shortcuts...").clicked() {
+            automation::menu_button(ui, "", WidgetKind::Menu, "Help", |ui| {
+                if ui.button("Keyboard Shortcuts...")
+                    .recorded(WidgetKind::MenuItem, "Keyboard Shortcuts...")
+                    .clicked() {
                     ui.close();
                     events.push(AppEvent::Ui(UiCommand::ShowShortcuts(NoArgs)));
                 }

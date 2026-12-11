@@ -58,21 +58,29 @@ pub fn draw(
     SectionHeader::new("Orientation").show(ui);
     ui.horizontal(|ui| {
         ui.label("Face Up:");
-        egui::ComboBox::from_id_salt("face_up")
-            .truncate()
-            .selected_text(setup_data.face_up.label())
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Face Up",
+            egui::ComboBox::from_id_salt("face_up")
+                .truncate()
+                .selected_text(setup_data.face_up.label()),
+            |ui| {
                 for &face in FaceUp::ALL {
-                    if ui
-                        .selectable_label(setup_data.face_up == face, face.label())
-                        .clicked()
+                    if crate::ui::automation::selectable_label(
+                        ui,
+                        setup_data.face_up == face,
+                        face.label(),
+                    )
+                    .clicked()
                     {
                         setup_data.face_up = face;
                         edit.commit();
                         events.push(AppEvent::Ui(UiCommand::PreviewOrientation(face)));
                     }
                 }
-            });
+            },
+        );
     });
     // IC1: the shared closed-choice row. The four buttons with "deg" words
     // painted past the 280-point panel.
@@ -118,95 +126,114 @@ pub fn draw(
     };
     ui.horizontal(|ui| {
         ui.label("XY Method:");
-        egui::ComboBox::from_id_salt("xy_datum")
-            .truncate()
-            .selected_text(&xy_label)
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "XY Method",
+            egui::ComboBox::from_id_salt("xy_datum")
+                .truncate()
+                .selected_text(&xy_label),
+            |ui| {
                 for &corner in Corner::ALL {
                     let label = format!("Corner Probe ({})", corner.label());
-                    if ui
-                        .selectable_label(
-                            setup_data.datum.xy_method == XYDatum::CornerProbe(corner),
-                            &label,
-                        )
-                        .clicked()
+                    if crate::ui::automation::selectable_label(
+                        ui,
+                        setup_data.datum.xy_method == XYDatum::CornerProbe(corner),
+                        &label,
+                    )
+                    .clicked()
                     {
                         setup_data.datum.xy_method = XYDatum::CornerProbe(corner);
                         edit.commit();
                     }
                 }
-                if ui
-                    .selectable_label(
-                        setup_data.datum.xy_method == XYDatum::CenterOfStock,
-                        "Center of Stock",
-                    )
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    setup_data.datum.xy_method == XYDatum::CenterOfStock,
+                    "Center of Stock",
+                )
+                .clicked()
                 {
                     setup_data.datum.xy_method = XYDatum::CenterOfStock;
                     edit.commit();
                 }
-                if ui
-                    .selectable_label(
-                        setup_data.datum.xy_method == XYDatum::AlignmentPins,
-                        "Alignment Pins",
-                    )
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    setup_data.datum.xy_method == XYDatum::AlignmentPins,
+                    "Alignment Pins",
+                )
+                .clicked()
                 {
                     setup_data.datum.xy_method = XYDatum::AlignmentPins;
                     edit.commit();
                 }
-                if ui
-                    .selectable_label(setup_data.datum.xy_method == XYDatum::Manual, "Manual")
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    setup_data.datum.xy_method == XYDatum::Manual,
+                    "Manual",
+                )
+                .clicked()
                 {
                     setup_data.datum.xy_method = XYDatum::Manual;
                     edit.commit();
                 }
-            });
+            },
+        );
     });
 
     let z_label = setup_data.datum.z_method.label();
     ui.horizontal(|ui| {
         ui.label("Z Method:");
-        egui::ComboBox::from_id_salt("z_datum")
-            .truncate()
-            .selected_text(&z_label)
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(setup_data.datum.z_method == ZDatum::StockTop, "Stock Top")
-                    .clicked()
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Z Method",
+            egui::ComboBox::from_id_salt("z_datum")
+                .truncate()
+                .selected_text(&z_label),
+            |ui| {
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    setup_data.datum.z_method == ZDatum::StockTop,
+                    "Stock Top",
+                )
+                .clicked()
                 {
                     setup_data.datum.z_method = ZDatum::StockTop;
                     edit.commit();
                 }
-                if ui
-                    .selectable_label(
-                        setup_data.datum.z_method == ZDatum::MachineTable,
-                        "Machine Table",
-                    )
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    setup_data.datum.z_method == ZDatum::MachineTable,
+                    "Machine Table",
+                )
+                .clicked()
                 {
                     setup_data.datum.z_method = ZDatum::MachineTable;
                     edit.commit();
                 }
-                if ui
-                    .selectable_label(
-                        matches!(setup_data.datum.z_method, ZDatum::FixedOffset(_)),
-                        "Fixed Offset",
-                    )
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    matches!(setup_data.datum.z_method, ZDatum::FixedOffset(_)),
+                    "Fixed Offset",
+                )
+                .clicked()
                 {
                     setup_data.datum.z_method = ZDatum::FixedOffset(0.0);
                     edit.commit();
                 }
-                if ui
-                    .selectable_label(setup_data.datum.z_method == ZDatum::Manual, "Manual")
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    setup_data.datum.z_method == ZDatum::Manual,
+                    "Manual",
+                )
+                .clicked()
                 {
                     setup_data.datum.z_method = ZDatum::Manual;
                     edit.commit();
                 }
-            });
+            },
+        );
     });
     if let ZDatum::FixedOffset(ref mut z) = setup_data.datum.z_method {
         ui.horizontal(|ui| {

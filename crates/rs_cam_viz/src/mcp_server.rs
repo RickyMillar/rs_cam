@@ -17,9 +17,9 @@ use crate::mcp_bridge::{
     ProgressUpdate, build_cancel_generation_response, build_generation_status_response,
 };
 use crate::ui_command::{
-    GetCutTraceArgs, GetNotificationsArgs, NoArgs, ScreenshotGuiArgs, ScreenshotSimulationArgs,
-    ScreenshotToolpathArgs, SetUiViewArgs, SimJumpToMoveArgs, SimJumpToToolpathEndArgs,
-    SimJumpToToolpathStartArgs, SimScrubToolpathArgs, UiCommand, UiQuery,
+    GetCutTraceArgs, GetNotificationsArgs, GetUiWidgetsArgs, NoArgs, ScreenshotGuiArgs,
+    ScreenshotSimulationArgs, ScreenshotToolpathArgs, SetUiViewArgs, SimJumpToMoveArgs,
+    SimJumpToToolpathEndArgs, SimJumpToToolpathStartArgs, SimScrubToolpathArgs, UiCommand, UiQuery,
 };
 
 // Re-use parameter structs from the standalone MCP crate.
@@ -27,8 +27,8 @@ use rs_cam_mcp::server::{
     AddAlignmentPinParam, AddToolFromLibraryParam, AddToolParam, AddToolpathParam,
     AddToolpathViaGuiParam, ApplyFeedsParam, CollisionCheckParam, CompareRestWithFreshParam,
     CutTraceParam, EditToolpathSelectionParam, ExportParam, GenDebugTraceParam, GenerateAllParam,
-    GenerateToolpathParam, GetNotificationsParam, ImportMachineSettingsParam, IndexParam,
-    InspectSpansParam, ListModelItemsParam, ListRuleOffersParam, ListToolCatalogParam,
+    GenerateToolpathParam, GetNotificationsParam, GetUiWidgetsParam, ImportMachineSettingsParam,
+    IndexParam, InspectSpansParam, ListModelItemsParam, ListRuleOffersParam, ListToolCatalogParam,
     LoadMachineFromLibraryParam, LoadProjectParam, ModelIdParam, MoveAlignmentPinsParam,
     OperationSchemaParam, PlaceAlignmentPatternParam, PlanMultitoolFinishingParam,
     PreviewTierMapParam, ReachMapParam, RemoveAlignmentPinParam, RemoveToolParam,
@@ -43,6 +43,27 @@ use rs_cam_mcp::server::{
     SimJumpToToolpathBoundaryParam, SimScrubToolpathParam, SimulationParam, TabLayoutParam,
     json_str,
 };
+
+/// The `get_ui_widgets` wire kind as the viz widget kind. The match is
+/// exhaustive (F166), so a kind that one side gains does not compile.
+fn widget_kind_of(p: rs_cam_mcp::server::UiWidgetKindParam) -> crate::ui::automation::WidgetKind {
+    use crate::ui::automation::WidgetKind;
+    use rs_cam_mcp::server::UiWidgetKindParam;
+    match p {
+        UiWidgetKindParam::Menu => WidgetKind::Menu,
+        UiWidgetKindParam::MenuItem => WidgetKind::MenuItem,
+        UiWidgetKindParam::Tab => WidgetKind::Tab,
+        UiWidgetKindParam::Dropdown => WidgetKind::Dropdown,
+        UiWidgetKindParam::DropdownItem => WidgetKind::DropdownItem,
+        UiWidgetKindParam::Drawer => WidgetKind::Drawer,
+        UiWidgetKindParam::Button => WidgetKind::Button,
+        UiWidgetKindParam::Row => WidgetKind::Row,
+        UiWidgetKindParam::RowMenu => WidgetKind::RowMenu,
+        UiWidgetKindParam::Segmented => WidgetKind::Segmented,
+        UiWidgetKindParam::Field => WidgetKind::Field,
+        UiWidgetKindParam::Modal => WidgetKind::Modal,
+    }
+}
 
 /// The `ui_input` wire actions as sequencer actions. Each match is
 /// exhaustive (F166), so a wire variant that has no sequencer form does not
@@ -609,6 +630,25 @@ impl EmbeddedCamServer {
         Self::format_result(
             self.send_request(McpRequestKind::UiQuery(UiQuery::GetUiView(NoArgs)))
                 .await,
+        )
+    }
+
+    #[tool(
+        name = "get_ui_widgets",
+        description = "The widgets the GUI recorded in its LAST PAINTED frame, so ui_input can click one without a typed coordinate: each menu and menu item, workspace and inspector tab, drop-down list, drawer, rail row and its row menu, dock button, segmented control, field row and modal control. Returns {screen {width, height} in logical points, pixels_per_point, workspace (setup, toolpaths, simulation, readiness), total, truncated, widgets: [{id, label, kind, rect [x0,y0,x1,y1] in logical points, enabled, open (true or false for a menu, a drop-down list or a drawer; else null)}]}, in paint order. An id is a stable dotted path, for example menu.file, menu.file.save_job, tab.workspace.setup, inspector.tab.passes, rail.setup.tools.more, passes.entry_style, dock.more. A second widget with an id the frame already holds takes the suffix #2. The items of a menu or a drop-down list are recorded only while it is open: click the rect centre with ui_input, then call get_ui_widgets again. `kind` (menu, menu_item, tab, dropdown, dropdown_item, drawer, button, row, row_menu, segmented, field, modal) and `id_prefix` filter the list; the list is capped (truncated: true) and a filter gives the rest. The rect is the visible part of the widget (clipped by its scroll area), so its centre is on the widget. Read only."
+    )]
+    async fn get_ui_widgets(
+        &self,
+        Parameters(GetUiWidgetsParam { kind, id_prefix }): Parameters<GetUiWidgetsParam>,
+    ) -> String {
+        Self::format_result(
+            self.send_request(McpRequestKind::UiQuery(UiQuery::GetUiWidgets(
+                GetUiWidgetsArgs {
+                    kind: kind.map(widget_kind_of),
+                    id_prefix,
+                },
+            )))
+            .await,
         )
     }
 

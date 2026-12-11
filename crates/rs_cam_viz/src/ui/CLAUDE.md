@@ -1,6 +1,6 @@
 # `ui/` — the egui surfaces
 
-Every panel, modal and workspace. `../app.rs` calls the `draw` of each surface once per frame.
+`../app.rs` calls the `draw` of each panel, modal and workspace once per frame.
 
 ## Files
 
@@ -8,23 +8,28 @@ Every panel, modal and workspace. `../app.rs` calls the `draw` of each surface o
 - `tokens.rs`: every token (`PATH_OPEN` too); `theme.rs` re-exports it.
 - `components/`, `feeds/`, `overlays/`, `properties/`: see each child file.
 - `setup_panel.rs`, `toolpath_panel.rs`, `toolpath_row_controls.rs`: the Setup rail and the toolpath rows; `add_menu_offers` calls `LoadedModel::serves` for each model.
-- `sim_*.rs`: the Simulation workspace (`draw_trace_badge`; `sim_cut_chart.rs` the cut heat map on the kit; `sim_op_list.rs` "Setup & run"). The inspector is the verdict line, then ONE `TabStrip`: Metrics, Warnings, Navigate, Project.
+- `sim_*.rs`: the Simulation workspace (`sim_cut_chart.rs` the cut heat map; `sim_op_list.rs` "Run order"). The inspector is the verdict line, then ONE `TabStrip`.
 - `readiness.rs`, `readiness_panel.rs`, `preflight.rs`: is this safe to cut? `shoe_list.rs`: the dust shoe run sheet (Readiness and the export wizard).
-- `export_wizard.rs`, `pin_wizard.rs` (the only pin editor), `multitool_planner.rs`, `*_modal.rs`. `import_modal.rs`: a number reads the file again on commit only (`committed_number`; draft in `state.panels.number_drafts`).
-- `viewport_overlay.rs`, `view_cube.rs` (logic: `../interaction/view_cube.rs`), `automation.rs`, `shortcuts_window.rs`, `preferences.rs`.
+- `export_wizard.rs`, `pin_wizard.rs` (the only pin editor), `multitool_planner.rs`, `*_modal.rs`.
+- `viewport_overlay.rs`, `view_cube.rs` (logic: `../interaction/view_cube.rs`), `shortcuts_window.rs`, `preferences.rs`.
+- `automation.rs`: the widget record of MCP `get_ui_widgets` (the last frame). Record at a shared door (`combo`, `menu_button`, `drawer`, `modal`, `Scope`, `TabStrip::automation`); a popup item records only while open. Ids: `planning/ui_flow_review_2026-12-11/stage0_report.md`.
 - `pick_bar.rs`: the pick filter bar and the tab editor bar. `click_event` is THE click map. A disabled chip names the core reason; a chip is a view filter.
 
 ## Invariants
 
 - The selected toolpath is the default viewport draw set. An eye control stays usable when a hidden selection would draw nothing.
-- The Simulation workspace has ONE visible full-run primary. Every Run Simulation button is enabled by `simulation_request_is_buildable`; the `AppEvent::RunSimulation` handler refuses through the builder.
-- Every sim limit row is a core `CheckRow` from `cached_limit_rows`; `role_of_tone` is the one colour map, `CheckRow::worse_than` the one rank; no viz match on a limit or state enum (`no_surface_matches_a_limit_p29_10`, allow-list empty). Span help is core `DebugSpanKind::help`.
+- The Simulation workspace has ONE visible full-run primary. `simulation_request_is_buildable` enables every Run Simulation button; the `AppEvent::RunSimulation` handler refuses through the builder.
+- Every sim limit row is a core `CheckRow` from `cached_limit_rows`; no viz match on a limit or state enum (`no_surface_matches_a_limit_p29_10`).
 - The pre-flight refuses nothing: check cards, ONE chip row (`danger_counts`), ONE Export button (Danger style while a Machine warning stands, `export_asks_a_click`); no checkbox.
-- Feed modulation is ONE stored switch: the `ChoiceRow` (`feed_modulation_control`, text from core `FeedModulationSwitch::label`) sends `AppEvent::SetFeedModulation`. The feeds line is `properties::draw_emitted_feeds_line`.
+- Feed modulation is ONE stored switch: the `ChoiceRow` `feed_modulation_control` sends `AppEvent::SetFeedModulation`.
 - Declutter removes a control; it does not hide a duplicate route. An empty queue keeps its "Add toolpath".
 - A dependency between ops is ONE gutter line from `dependencies::primary_edges`; no second badge.
-- egui 0.36 with `egui_plot` 0.37; the two differ on purpose. Charts use the kit (`components/chart.rs`, `histogram.rs`); only the readiness scatter (`readiness_panel.rs`) uses `egui_plot`.
-- A panel draws a field, list, table or message with the kit (`components/`).
+- egui 0.36 and `egui_plot` 0.37 differ on purpose. Charts use the kit (`components/chart.rs`, `histogram.rs`); only `readiness_panel.rs` uses `egui_plot`.
+- A panel draws a field, list, table, menu or message with the kit (`components/`): a field is `PropRow`, a value pick `choice::pick` (2-3 values segmented, more a `DropDown`), a row menu `RowMenu`. Names come from core `ToolConfig::label`, `setup_label`, `op_label`. "⚡" marks a suggested value; never a button face.
+
+## Words (one word, one meaning)
+
+project (not Job); Simulation (not Verification); Alignment pins (not Dowels, Pin setup); Retract height, Feed height = planes, Feed rate = speed; Delete = destroy a row, Remove = out of a set; limit, over limit (not ceiling, exceeding); budget = memory only; Stock corner (not Origin), work zero = the datum; out of date (an edit), not complete (no result); Run order (not Setup & run).
 
 ## Sentries (`cargo test -p rs_cam_viz -q --test <name>`)
 

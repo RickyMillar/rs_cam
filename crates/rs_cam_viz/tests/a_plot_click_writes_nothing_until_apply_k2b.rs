@@ -1,11 +1,14 @@
 //! K2b (feeds contract P5b): a click on the envelope plot writes nothing
-//! until the ⚡ applies it; the nomogram follows the candidate.
+//! until the apply button ("Use picked cut") applies it; the nomogram
+//! follows the candidate.
 //!
 //! # The claim
 //!
 //! 1. A click inside the plot moves the candidate ring to the point under
 //!    the pointer (GUI state, `state::panels::EnvelopeCandidates`) and
-//!    sends no event. The ⚡ then sends ONE
+//!    sends no event. The header button changes from "Use suggested" to
+//!    "Use picked cut" (M14: the button states what it writes). It then
+//!    sends ONE
 //!    `AppEvent::ApplyFeedsPick { pick: Point { ap, ae } }` at the ring.
 //! 2. Live link (operator ruling 2026-11-03): while the candidate exists,
 //!    the nomogram input (`envelope::candidate_speeds`, what the Passes tab
@@ -41,7 +44,7 @@ use rs_cam_viz::compute::{
 use rs_cam_viz::controller::AppController;
 use rs_cam_viz::state::panels::EnvelopeCandidates;
 use rs_cam_viz::ui::AppEvent;
-use rs_cam_viz::ui::feeds::envelope::{APPLY_GLYPH, EnvelopeShape, candidate_speeds};
+use rs_cam_viz::ui::feeds::envelope::{EnvelopeShape, USE_PICKED, USE_SUGGESTED, candidate_speeds};
 
 struct SilentBackend;
 
@@ -75,6 +78,19 @@ fn target(env: &rs_cam_core::feeds::envelope::SafeEnvelope) -> CutPoint {
     }
 }
 
+/// The centre of the painted text `label`, if the frame painted it.
+fn text_center(shapes: &[egui::epaint::ClippedShape], label: &str) -> Option<egui::Pos2> {
+    shapes.iter().find_map(|c| {
+        if let egui::Shape::Text(t) = &c.shape
+            && t.galley.job.text == label
+        {
+            Some(t.visual_bounding_rect().center())
+        } else {
+            None
+        }
+    })
+}
+
 #[test]
 fn a_plot_click_moves_the_ring_and_the_apply_sends_the_pick_k2b() {
     let (config, env) = envelope_for(OperationType::Pocket).expect("the Pocket is backed");
@@ -84,6 +100,13 @@ fn a_plot_click_moves_the_ring_and_the_apply_sends_the_pick_k2b() {
     let _ = frame(&ctx, &config, Some(&env), &mut candidates, Vec::new());
     let _ = frame(&ctx, &config, Some(&env), &mut candidates, Vec::new());
     let first = frame(&ctx, &config, Some(&env), &mut candidates, Vec::new());
+    // M14: with no candidate the header button states that it writes the
+    // proposal.
+    assert!(
+        text_center(&first.shapes, USE_SUGGESTED).is_some()
+            && text_center(&first.shapes, USE_PICKED).is_none(),
+        "no candidate: the header button reads {USE_SUGGESTED:?}"
+    );
     let want = target(&env);
     let pos = first
         .response
@@ -121,21 +144,13 @@ fn a_plot_click_moves_the_ring_and_the_apply_sends_the_pick_k2b() {
         "no candidate, the stored cut"
     );
 
-    // 1. The ⚡ sends one pick at the ring.
+    // 1. The apply button, found by its label, sends one pick at the ring.
     let f = frame(&ctx, &config, Some(&env), &mut candidates, Vec::new());
-    let chip = f
-        .shapes
-        .iter()
-        .find_map(|c| {
-            if let egui::Shape::Text(t) = &c.shape
-                && t.galley.job.text == APPLY_GLYPH
-            {
-                Some(t.visual_bounding_rect().center())
-            } else {
-                None
-            }
-        })
-        .expect("the header paints the ⚡");
+    assert!(
+        text_center(&f.shapes, USE_SUGGESTED).is_none(),
+        "a candidate stands: the header no longer offers the proposal"
+    );
+    let chip = text_center(&f.shapes, USE_PICKED).expect("the header paints \"Use picked cut\"");
     let mut sent = Vec::new();
     for events in click_at(chip) {
         let f = frame(&ctx, &config, Some(&env), &mut candidates, events);
@@ -147,7 +162,7 @@ fn a_plot_click_moves_the_ring_and_the_apply_sends_the_pick_k2b() {
         pick: PickRequest::Point { ap_mm, ae_mm },
     }) = sent.first()
     else {
-        panic!("the ⚡ sent {sent:?}");
+        panic!("the apply button sent {sent:?}");
     };
     assert_eq!(*toolpath_id, ID);
     assert_eq!((*ap_mm, *ae_mm), (got.ap_mm, got.ae_mm));

@@ -173,14 +173,24 @@ pub(crate) fn draw_tool_fields(
     let previous_type = tool.tool_type;
     ui.horizontal(|ui| {
         ui.label("Type:");
-        egui::ComboBox::from_id_salt("tool_type")
-            .truncate()
-            .selected_text(tool.tool_type.label())
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Type",
+            egui::ComboBox::from_id_salt("tool_type")
+                .truncate()
+                .selected_text(tool.tool_type.label()),
+            |ui| {
                 for &tt in ToolType::ALL {
-                    ui.selectable_value(&mut tool.tool_type, tt, tt.label());
+                    crate::ui::automation::selectable_value(
+                        ui,
+                        &mut tool.tool_type,
+                        tt,
+                        tt.label(),
+                    );
                 }
-            });
+            },
+        );
     });
     if tool.tool_type != previous_type {
         tool.normalize_geometry();
@@ -305,26 +315,46 @@ pub(crate) fn draw_tool_fields(
 
         // Tool material
         ui.label("Material:");
-        egui::ComboBox::from_id_salt("tool_material")
-            .truncate()
-            .selected_text(tool.tool_material.label())
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Material",
+            egui::ComboBox::from_id_salt("tool_material")
+                .truncate()
+                .selected_text(tool.tool_material.label()),
+            |ui| {
                 for &tm in ToolMaterial::ALL {
-                    ui.selectable_value(&mut tool.tool_material, tm, tm.label());
+                    crate::ui::automation::selectable_value(
+                        ui,
+                        &mut tool.tool_material,
+                        tm,
+                        tm.label(),
+                    );
                 }
-            });
+            },
+        );
         ui.end_row();
 
         // Cut direction
         ui.label("Cut Dir:");
-        egui::ComboBox::from_id_salt("cut_direction")
-            .truncate()
-            .selected_text(tool.cut_direction.label())
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Cut Dir",
+            egui::ComboBox::from_id_salt("cut_direction")
+                .truncate()
+                .selected_text(tool.cut_direction.label()),
+            |ui| {
                 for &cd in BitCutDirection::ALL {
-                    ui.selectable_value(&mut tool.cut_direction, cd, cd.label());
+                    crate::ui::automation::selectable_value(
+                        ui,
+                        &mut tool.cut_direction,
+                        cd,
+                        cd.label(),
+                    );
                 }
-            });
+            },
+        );
         // P24a: "Straight" writes helix 0 in the same edit.
         let _ = tool.hold_flute_form();
         ui.end_row();
@@ -484,36 +514,38 @@ pub(crate) fn draw_tool_fields(
     ui.add_space(12.0);
     // H1: the holder is the machine head, one for every tool, so the tool
     // panel holds the shank only. H2: the head editor is the Machine panel.
-    egui::CollapsingHeader::new(egui::RichText::new("Shank").color(theme::TEXT_HEADING))
-        .id_salt("tool_holder_shank")
-        .show(ui, |ui| {
-            ui.param_grid("holder_params", |ui| {
-                // TOO-005: role-bearing label, distinct from the tapered
-                // "Upper shaft Ø" in the Cutter geometry group above.
-                let mut shank_diameter = tool.shank_diameter_planning_mm();
-                ValueRow::new(
-                    "Shank \u{00D8} (in collet):",
-                    &mut shank_diameter,
-                    " mm",
-                    rs_cam_core::tool::domain::SHANK_DRAG_STEP_MM,
-                    ToolDimension::ShankDiameter.ui_range(tool.diameter),
-                )
-                .keep_existing()
-                .show(ui);
-                if shank_diameter.to_bits() != tool.shank_diameter_planning_mm().to_bits() {
-                    tool.set_shank_diameter(ToolFact::Stated(shank_diameter));
-                }
-
-                let stickout_range = ToolDimension::Stickout.ui_range(tool.diameter);
-                let mut stickout = tool.stickout_planning_mm();
-                ValueRow::new("Stickout:", &mut stickout, " mm", 0.5, stickout_range)
+    let section =
+        egui::CollapsingHeader::new(egui::RichText::new("Shank").color(theme::TEXT_HEADING))
+            .id_salt("tool_holder_shank")
+            .show(ui, |ui| {
+                ui.param_grid("holder_params", |ui| {
+                    // TOO-005: role-bearing label, distinct from the tapered
+                    // "Upper shaft Ø" in the Cutter geometry group above.
+                    let mut shank_diameter = tool.shank_diameter_planning_mm();
+                    ValueRow::new(
+                        "Shank \u{00D8} (in collet):",
+                        &mut shank_diameter,
+                        " mm",
+                        rs_cam_core::tool::domain::SHANK_DRAG_STEP_MM,
+                        ToolDimension::ShankDiameter.ui_range(tool.diameter),
+                    )
                     .keep_existing()
                     .show(ui);
-                if stickout.to_bits() != tool.stickout_planning_mm().to_bits() {
-                    tool.set_stickout(ToolFact::Stated(stickout));
-                }
+                    if shank_diameter.to_bits() != tool.shank_diameter_planning_mm().to_bits() {
+                        tool.set_shank_diameter(ToolFact::Stated(shank_diameter));
+                    }
+
+                    let stickout_range = ToolDimension::Stickout.ui_range(tool.diameter);
+                    let mut stickout = tool.stickout_planning_mm();
+                    ValueRow::new("Stickout:", &mut stickout, " mm", 0.5, stickout_range)
+                        .keep_existing()
+                        .show(ui);
+                    if stickout.to_bits() != tool.stickout_planning_mm().to_bits() {
+                        tool.set_stickout(ToolFact::Stated(stickout));
+                    }
+                });
             });
-        });
+    crate::ui::automation::drawer(ui, "Shank", &section);
 
     // TOO-004 — Catalog metadata: vendor / product-id are now editable (they
     // previously rendered read-only in the library modal and were absent from

@@ -181,42 +181,39 @@ fn the_inspector_names_no_control_that_lives_elsewhere_dc6() {
     );
 }
 
-/// Arm 2. The verdict line reads the shared triage, in the contract's order.
+/// Arm 2. The verdict line prints the one project headline (S1C) and keeps
+/// the abstention count. It counts no triage class itself.
 #[test]
-fn the_verdict_line_reads_the_shared_triage_in_class_order_dc6() {
+fn the_verdict_line_reads_the_one_headline_dc6() {
     let src = code_only(&read(DIAGNOSTICS));
 
     assert!(
         src.contains("cached_simulation_triage"),
-        "the verdict line must read ProjectSession::simulation_triage (via \
+        "the not-measured count reads ProjectSession::simulation_triage (via \
          SimulationState::cached_simulation_triage). It is the single \
-         construction site for the bounded typed answer; a panel that \
-         re-derives one is how the GUI came to rank a project's findings \
-         differently from the CLI and the MCP."
+         construction site for the bounded typed answer."
+    );
+
+    let header = function_source(&src, "fn draw_status_header(");
+    assert!(
+        header.contains("verdict_report(") && header.contains("headline()"),
+        "the header must print the headline of the one verdict report \
+         (ProjectSession::verdict_report), the answer of Readiness and the \
+         status bar"
     );
 
     let verdict = function_source(&src, "fn verdict_line(");
-    let safety = verdict
-        .find("triage.safety")
-        .expect("the verdict line must read triage.safety");
-    let actions = verdict
-        .find("triage.actions")
-        .expect("the verdict line must read triage.actions");
-    let advisories = verdict
-        .find("triage.advisories")
-        .expect("the verdict line must read triage.advisories");
-
     assert!(
-        safety < actions,
-        "safety must be read BEFORE actions. Safety is class A — uncapped and \
-         never deduped, because each entry is a place the machine will be \
-         damaged."
+        verdict.contains("headline"),
+        "the verdict line must print the headline it is given"
     );
-    assert!(
-        actions < advisories,
-        "actions must be read BEFORE advisories. Advisories are the capped \
-         class and must never outrank something the operator has to do."
-    );
+    for count in ["triage.safety", "triage.actions", "triage.advisories"] {
+        assert!(
+            !verdict.contains(count),
+            "the verdict line counts `{count}` again. The count belongs to the \
+             one verdict report; a second count drifts from Readiness."
+        );
+    }
 
     assert!(
         verdict.contains("not_measured"),

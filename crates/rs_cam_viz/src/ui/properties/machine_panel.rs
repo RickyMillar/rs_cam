@@ -40,12 +40,16 @@ pub(super) fn draw_machine_library_row(
         } else {
             "Import a machine from the library. The project keeps a copy."
         };
-        egui::ComboBox::from_id_salt("machine_library_import")
-            .truncate()
-            .selected_text("Import…")
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Import from library",
+            egui::ComboBox::from_id_salt("machine_library_import")
+                .truncate()
+                .selected_text("Import…"),
+            |ui| {
                 for name in &machines {
-                    if ui.selectable_label(false, name).clicked() {
+                    if crate::ui::automation::selectable_label(ui, false, name).clicked() {
                         match rs_cam_core::io::machine_library::load(name) {
                             Ok(profile) => {
                                 // Snapshot copy into the inline machine — no ref.
@@ -60,9 +64,10 @@ pub(super) fn draw_machine_library_row(
                         }
                     }
                 }
-            })
-            .response
-            .on_hover_text(import_hover);
+            },
+        )
+        .response
+        .on_hover_text(import_hover);
         if ui.button("Manage…").clicked() {
             events.push(AppEvent::Ui(UiCommand::OpenMachineLibrary(NoArgs)));
         }
@@ -129,20 +134,24 @@ pub(super) fn draw_machine_panel(
 
     ui.horizontal(|ui| {
         ui.label("Preset:");
-        egui::ComboBox::from_id_salt("machine_preset")
-            .truncate()
-            .selected_text(selected_idx.map_or("Custom", |i| presets[i].0))
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Preset",
+            egui::ComboBox::from_id_salt("machine_preset")
+                .truncate()
+                .selected_text(selected_idx.map_or("Custom", |i| presets[i].0)),
+            |ui| {
                 for (i, (label, _)) in presets.iter().enumerate() {
-                    if ui
-                        .selectable_label(selected_idx == Some(i), *label)
+                    if crate::ui::automation::selectable_label(ui, selected_idx == Some(i), *label)
                         .clicked()
                     {
                         // Snapshot: copy the preset into the inline machine.
                         apply_machine(state, presets[i].1.clone());
                     }
                 }
-            });
+            },
+        );
     });
 
     draw_machine_library_row(ui, state, events);
@@ -254,13 +263,15 @@ fn draw_collet_row(
     use rs_cam_core::machine::collet::{ColletNut, ColletSpec, ColletSystem};
     let mut pick = None;
     ui.label("Collet:").on_hover_text(COLLET_HOVER);
-    egui::ComboBox::from_id_salt("machine_collet")
-        .truncate()
-        .selected_text(stored.map_or_else(|| "Not stated".to_owned(), ColletSpec::label))
-        .show_ui(ui, |ui| {
-            if ui
-                .selectable_label(stored.is_none(), "Not stated")
-                .clicked()
+    crate::ui::automation::combo(
+        ui,
+        "",
+        "Collet",
+        egui::ComboBox::from_id_salt("machine_collet")
+            .truncate()
+            .selected_text(stored.map_or_else(|| "Not stated".to_owned(), ColletSpec::label)),
+        |ui| {
+            if crate::ui::automation::selectable_label(ui, stored.is_none(), "Not stated").clicked()
                 && stored.is_some()
             {
                 pick = Some(None);
@@ -268,18 +279,22 @@ fn draw_collet_row(
             for system in ColletSystem::ALL {
                 for nut in ColletNut::ALL {
                     let spec = ColletSpec { system, nut };
-                    if ui
-                        .selectable_label(stored == Some(spec), spec.label())
-                        .clicked()
+                    if crate::ui::automation::selectable_label(
+                        ui,
+                        stored == Some(spec),
+                        spec.label(),
+                    )
+                    .clicked()
                         && stored != Some(spec)
                     {
                         pick = Some(Some(spec));
                     }
                 }
             }
-        })
-        .response
-        .on_hover_text(COLLET_HOVER);
+        },
+    )
+    .response
+    .on_hover_text(COLLET_HOVER);
     ui.end_row();
     pick
 }
@@ -307,6 +322,7 @@ fn draw_rigidity_section(ui: &mut egui::Ui, machine: &rs_cam_core::machine::Mach
             }
         });
     });
+    crate::ui::automation::drawer(ui, "Rigidity", &section);
     let _ = section.header_response.on_hover_text(basis.text());
 }
 
@@ -347,6 +363,7 @@ fn draw_head_section(ui: &mut egui::Ui, state: &mut AppState) {
     .id_salt("machine_head_section")
     .default_open(false)
     .show(ui, |ui| draw_head(ui, &stored, &mut editor, &mut open));
+    crate::ui::automation::drawer(ui, "Head", &section);
     let _ = section
         .header_response
         .on_hover_text(super::head::SECTION_HOVER);

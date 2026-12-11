@@ -26,7 +26,7 @@
 //! - An op with no free value draws nothing.
 //!
 //! The marks (P5d D3, one rule on both charts): the white dot is the
-//! setpoint that the ⚡ writes. A click or a drag moves the dot itself:
+//! setpoint that the apply button writes. A click or a drag moves the dot itself:
 //! while a candidate exists, the dot sits at the candidate (a draft of the
 //! setpoint) and a hollow ghost marks the stored point. Esc returns the dot
 //! to the stored point. The recommendation is quiet ACCENT
@@ -38,8 +38,9 @@
 //! candidate (GUI state, `state::panels::EnvelopeCandidates`); the hover
 //! readout and the nomogram read the `SpeedsMap` at the candidate on every
 //! frame, a lookup with no Suggest run. Nothing is written until the header
-//! ⚡ sends `AppEvent::ApplyFeedsPick`. A drag that leaves the plot keeps
-//! the candidate on the frame edge; the view range does not follow the
+//! apply button ("Use suggested", "Use picked cut") sends
+//! `AppEvent::ApplyFeedsPick`. A drag that leaves the plot keeps the
+//! candidate on the frame edge; the view range does not follow the
 //! candidate, so the axes stay still during a drag (P5c).
 //!
 //! The header is the one text row this section adds; the readout is the
@@ -143,8 +144,61 @@ const HOVER_NEAR_PX: f32 = 8.0;
 /// `placement_of` rule).
 const OUTSIDE_EPS: f64 = 1e-9;
 
-/// The ⚡ of the header (design rule 8: the Suggest mark).
-pub const APPLY_GLYPH: &str = "\u{26A1}";
+/// The label of the header button with no candidate: it writes the
+/// proposal (M14: a button that writes a cutting value states it in text).
+pub const USE_SUGGESTED: &str = "Use suggested";
+
+/// The label of the header button while a plot candidate stands: it writes
+/// the candidate, not the proposal.
+pub const USE_PICKED: &str = "Use picked cut";
+
+/// The fields the proposal apply writes, in the order the hover names them,
+/// with the label and the unit of each.
+const WRITE_FIELDS: [(rs_cam_core::feeds::FeedsField, &str, &str); 5] = [
+    (
+        rs_cam_core::feeds::FeedsField::DepthPerPass,
+        "Depth/pass",
+        "mm",
+    ),
+    (rs_cam_core::feeds::FeedsField::Stepover, "Stepover", "mm"),
+    (rs_cam_core::feeds::FeedsField::FeedRate, "Feed", "mm/min"),
+    (
+        rs_cam_core::feeds::FeedsField::PlungeRate,
+        "Plunge",
+        "mm/min",
+    ),
+    (rs_cam_core::feeds::FeedsField::SpindleRpm, "Spindle", "rpm"),
+];
+
+/// The text of one suggested value on a button or in a hover: no decimals
+/// at 100 or more, else two.
+#[must_use]
+pub fn suggested_value_text(value: f64) -> String {
+    if value.abs() >= 100.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+/// M14: each field and value that the proposal apply
+/// (`PickRequest::Proposal`) writes, from the funnel dry run
+/// (`FeedsMemo::previews`), so the hover shows the numbers that the click
+/// writes (G-PILLCLAMP). `None` when the dry run writes no field.
+#[must_use]
+pub fn proposal_writes(
+    previews: &rs_cam_core::feeds::suggest::FieldApplyPreviews,
+) -> Option<String> {
+    let parts: Vec<String> = WRITE_FIELDS
+        .iter()
+        .filter_map(|(field, label, unit)| {
+            previews
+                .get(*field)
+                .map(|p| format!("{label} {} {unit}", suggested_value_text(p.value)))
+        })
+        .collect();
+    (!parts.is_empty()).then(|| format!("Writes: {}.", parts.join(", ")))
+}
 
 /// The section title of a plane op.
 pub const TITLE_PLANE: &str = "Safe cut";
@@ -174,7 +228,7 @@ pub const fn short_label(kind: LimitKind) -> &'static str {
 }
 
 /// The name of a limit of `env` on every envelope surface: the line label,
-/// the hover, the readout, the bar end and the ⚡ hover (P5d D4). The
+/// the hover, the readout, the bar end and the apply hover (P5d D4). The
 /// vendor depth names its depth as a share of D ("Vendor DOC 1×D"): the
 /// vendor prints a depth per pass, not the tool length.
 #[must_use]
@@ -569,7 +623,7 @@ impl EnvelopeScene {
         }
     }
 
-    /// The pick that the ⚡ sends: the candidate, else the proposal. A
+    /// The pick that the apply button sends: the candidate, else the proposal. A
     /// drill takes its free value as its peck.
     #[must_use]
     pub const fn pick(&self, peck: bool) -> PickRequest {
@@ -845,7 +899,7 @@ pub struct EnvelopeResponse {
     pub ae_range: (f64, f64),
     /// The depth range of the frame (mm).
     pub ap_range: (f64, f64),
-    /// The ⚡ was clicked this frame.
+    /// The apply button was clicked this frame.
     pub applied: bool,
 }
 
@@ -872,19 +926,28 @@ impl EnvelopeResponse {
     }
 }
 
-/// The envelope section of the Passes tab: the header with the ⚡ chip, then
-/// the plot or the bar.
+/// The envelope section of the Passes tab: the header with the apply
+/// button ("Use suggested", or "Use picked cut" while a candidate stands),
+/// then the plot or the bar.
 ///
 /// - `envelope`: the memo's envelope (`FeedsMemo::envelope`); `None` with
-///   a `refusal`: the chip is disabled and the refusal is its hover (an
+///   a `refusal`: the button is disabled and the refusal is its hover (an
 ///   `Unbacked` cell has no numbers to apply; the job still generates).
+/// - `previews`: the funnel dry run of the proposal apply
+///   (`FeedsMemo::previews`); the hover of "Use suggested" lists each field
+///   and value it writes.
 /// - `candidates`: the candidates (GUI state).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the toolpath, its op, the envelope or its refusal, the dry run, the candidates and the sink"
+)]
 pub fn draw_envelope(
     ui: &mut egui::Ui,
     toolpath_id: rs_cam_core::ToolpathId,
     operation: &OperationConfig,
     envelope: Option<&SafeEnvelope>,
     refusal: Option<&str>,
+    previews: Option<&rs_cam_core::feeds::suggest::FieldApplyPreviews>,
     candidates: &mut EnvelopeCandidates,
     events: &mut Vec<AppEvent>,
 ) -> EnvelopeResponse {
@@ -899,7 +962,7 @@ pub fn draw_envelope(
                 | Radial::SurfaceFollow
                 | Radial::Axial => TITLE_DEPTH,
             };
-            let _ = header(ui, title, None, reason, &[]);
+            let _ = header(ui, title, USE_SUGGESTED, None, reason, &[]);
         }
         return EnvelopeResponse::default();
     };
@@ -921,8 +984,14 @@ pub fn draw_envelope(
     } else {
         tokens::CAUTION
     };
-    let hover = apply_hover(env, &scene, &unsourced);
-    let applied = header(ui, title, Some(chip_color), &hover, &env.notes);
+    let writes = previews.and_then(proposal_writes);
+    let hover = apply_hover(env, &scene, &unsourced, writes.as_deref());
+    let label = if scene.candidate.is_some() {
+        USE_PICKED
+    } else {
+        USE_SUGGESTED
+    };
+    let applied = header(ui, title, label, Some(chip_color), &hover, &env.notes);
     if applied {
         events.push(AppEvent::ApplyFeedsPick {
             toolpath_id,
@@ -948,15 +1017,25 @@ pub fn draw_envelope(
     }
 }
 
-/// The hover of the ⚡ chip: what it writes, and the Unsourced rules.
-fn apply_hover(env: &SafeEnvelope, scene: &EnvelopeScene, unsourced: &[String]) -> String {
+/// The hover of the apply button: what it writes, and the Unsourced rules.
+/// With no candidate, `writes` (M14, [`proposal_writes`]) follows the
+/// proposal sentence.
+fn apply_hover(
+    env: &SafeEnvelope,
+    scene: &EnvelopeScene,
+    unsourced: &[String],
+    writes: Option<&str>,
+) -> String {
     let what = match scene.candidate {
         Some(c) => format!(
             "Apply ap {:.2} \u{00D7} ae {:.2} and its speeds.",
             c.ap_mm, c.ae_mm
         ),
         // P29-7 7c, P29-10 10f: the hover reads the binding planned row.
-        None => proposal_hover(env),
+        None => match writes {
+            Some(writes) => format!("{} {writes}", proposal_hover(env)),
+            None => proposal_hover(env),
+        },
     };
     let outside = match scene.candidate_placement {
         Some(Placement::Outside { binding, .. }) => {
@@ -972,7 +1051,7 @@ fn apply_hover(env: &SafeEnvelope, scene: &EnvelopeScene, unsourced: &[String]) 
     format!("{what}{outside}{rules}")
 }
 
-/// The ⚡ hover with no candidate (P29-7 7c, P29-10 10f): the hover reads
+/// The apply hover with no candidate (P29-7 7c, P29-10 10f): the hover reads
 /// the binding planned row, the row of the declared cut that sets the
 /// limit that sets the proposal ("The proposal stands on: planner cap ·
 /// depth 100 % of force cap."). Core wrote its face; the row detail is on
@@ -1008,9 +1087,10 @@ pub fn binding_planned_row(env: &SafeEnvelope) -> Option<&rs_cam_core::limits::C
         .find(|row| row.is_planned() && row.cut() == Some(cut) && row.check().limit == limit)
 }
 
-/// The header row: the small-caps title and the ⚡ chip at the right. A
-/// `None` colour draws the chip disabled, with `hover` as the reason.
-/// True when the chip was clicked.
+/// The header row: the small-caps title and the apply button at the right,
+/// with the text `label` (M14: no glyph-only button writes a value). A
+/// `None` colour draws the button disabled, with `hover` as the reason.
+/// True when the button was clicked.
 ///
 /// P13c (ruling O3): the envelope notes (core `SafeEnvelope::notes`, the
 /// text MCP and the CLI print) sit on this row as one caution: the short
@@ -1020,6 +1100,7 @@ pub fn binding_planned_row(env: &SafeEnvelope) -> Option<&rs_cam_core::limits::C
 fn header(
     ui: &mut egui::Ui,
     title: &str,
+    label: &str,
     chip: Option<egui::Color32>,
     hover: &str,
     notes: &[rs_cam_core::feeds::envelope::EnvelopeNote],
@@ -1031,8 +1112,12 @@ fn header(
             // Clear of the inspector's scroll bar.
             ui.add_space(tokens::SPACE_2);
             let color = chip.unwrap_or(tokens::TEXT_FAINT);
-            let button =
-                egui::Button::new(egui::RichText::new(APPLY_GLYPH).color(color)).frame(false);
+            let button = egui::Button::new(
+                egui::RichText::new(label)
+                    .color(color)
+                    .size(tokens::SIZE_CAPTION),
+            )
+            .small();
             let response = ui.add_enabled(chip.is_some(), button);
             let response = if chip.is_some() {
                 response.on_hover_text(hover)

@@ -294,7 +294,7 @@ fn edit_fixture_geometry(controller: &mut AppController<ScriptedLane>) {
         crate::ui::properties::apply_obstacle_draft(
             &mut controller.state,
             setup_index,
-            &stored,
+            Some(&stored),
             fixture,
         )
         .expect("the obstacle edit applies");

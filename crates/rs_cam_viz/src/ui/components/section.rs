@@ -56,10 +56,19 @@ impl UiExt for egui::Ui {
         default_open: bool,
         add: impl FnOnce(&mut egui::Ui),
     ) -> egui::CollapsingResponse<()> {
-        egui::CollapsingHeader::new(title)
+        let response = egui::CollapsingHeader::new(title)
             .id_salt(id_salt)
             .default_open(default_open)
-            .show(self, add)
+            .show(self, add);
+        crate::ui::automation::record_in(
+            self.ctx(),
+            "",
+            crate::ui::automation::WidgetKind::Drawer,
+            &response.header_response,
+            title,
+            Some(response.body_returned.is_some()),
+        );
+        response
     }
 
     fn param_grid(&mut self, id_salt: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui)) {
@@ -91,8 +100,17 @@ impl SummaryCard {
     }
 
     pub fn show(self, ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
-        egui::CollapsingHeader::new(self.headline)
+        let label = self.headline.text().to_owned();
+        let response = egui::CollapsingHeader::new(self.headline)
             .default_open(self.default_open)
             .show(ui, body);
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            "",
+            crate::ui::automation::WidgetKind::Drawer,
+            &response.header_response,
+            &label,
+            Some(response.body_returned.is_some()),
+        );
     }
 }

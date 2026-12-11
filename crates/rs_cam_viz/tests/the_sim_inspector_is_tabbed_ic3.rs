@@ -41,7 +41,7 @@ use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::simulation::SimInspectorTab;
 use rs_cam_viz::ui::components::tab_strip::count_text;
 use rs_cam_viz::ui::components::{DataRow, DataTable, NOT_MEASURED_TEXT, Role, TabBadge, TabStrip};
-use rs_cam_viz::ui::sim_diagnostics::warnings_badge;
+use rs_cam_viz::ui::sim_diagnostics::{badge_of, warnings_badge};
 use rs_cam_viz::ui::tokens;
 
 /// The tolerance for layout rounding, in points.
@@ -146,18 +146,15 @@ fn each_tab_draws_its_own_content_ic3() {
 
 // ── arm (b) — the Warnings tab label carries the count ────────────────────
 
+/// S1C: the badge is the count of the findings to act on of the one
+/// verdict report (`counts.to_act_on`), in the danger role.
 #[test]
-fn the_warnings_badge_counts_the_triage_ic3() {
-    assert_eq!(warnings_badge(0, 0), None, "no badge at 0");
+fn the_warnings_badge_counts_the_findings_to_act_on_ic3() {
+    assert_eq!(badge_of(0), None, "no badge at 0");
     assert_eq!(
-        warnings_badge(0, 2),
-        Some(TabBadge::Count(2, Role::Caution)),
-        "actions alone take the caution role"
-    );
-    assert_eq!(
-        warnings_badge(1, 2),
+        badge_of(3),
         Some(TabBadge::Count(3, Role::Danger)),
-        "one safety item takes the danger role, and the count is the sum"
+        "a finding to act on takes the danger role"
     );
 }
 
@@ -174,13 +171,13 @@ fn strip_text(badge: Option<TabBadge>) -> Vec<String> {
 
 #[test]
 fn the_warnings_label_carries_the_count_ic3() {
-    let with = strip_text(warnings_badge(1, 2));
+    let with = strip_text(badge_of(3));
     let label = format!("Warnings {}", count_text(3));
     assert!(
         with.contains(&label),
         "the Warnings tab must read {label:?}. Runs were {with:#?}"
     );
-    let without = strip_text(warnings_badge(0, 0));
+    let without = strip_text(badge_of(0));
     assert!(
         without.iter().any(|t| t == "Warnings"),
         "with no item the tab reads \"Warnings\" alone. Runs were {without:#?}"
@@ -190,17 +187,17 @@ fn the_warnings_label_carries_the_count_ic3() {
         "a count of 0 shows no badge"
     );
 
-    // The real inspector paints the label with the triage count.
+    // The real inspector paints the label with the count of the one
+    // verdict report.
     let mut state = simulated_state(Cut::InsideTheRigidityCap);
-    let (safety, actions) = {
-        let parts = state.split_mut();
-        let triage = parts.simulation.cached_simulation_triage(parts.session);
-        (triage.safety.len(), triage.actions.len())
-    };
+    let badge = warnings_badge(state.session(), &state.gui, &state.simulation);
     let painted = faces(&inspector_text(&mut state));
-    let expected = match safety + actions {
-        0 => "Warnings".to_owned(),
-        n => format!("Warnings {}", count_text(n)),
+    let expected = match badge {
+        None => "Warnings".to_owned(),
+        Some(TabBadge::Count(n, _)) => format!("Warnings {}", count_text(n)),
+        // The Warnings badge is a count; a dot names no text, so the assert
+        // below fails on it.
+        Some(TabBadge::Dot(_)) => "Warnings badge is a count, not a dot".to_owned(),
     };
     assert!(
         painted.contains(&expected),

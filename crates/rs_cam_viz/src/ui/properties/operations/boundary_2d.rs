@@ -511,7 +511,7 @@ fn draw_profile_tabs(
     } else {
         "Tabs"
     };
-    egui::CollapsingHeader::new(header)
+    let section = egui::CollapsingHeader::new(header)
         .id_salt("Tabs")
         .default_open(tabs_default_open)
         .open(tabs_force_open)
@@ -579,6 +579,7 @@ fn draw_profile_tabs(
                 draw_tab_diagram(ui, cfg.tab_count, cfg.tab_width, cfg.tab_height);
             }
         });
+    crate::ui::automation::drawer(ui, "Tabs", &section);
 }
 
 pub(in crate::ui::properties) fn draw_adaptive_params(

@@ -331,43 +331,63 @@ pub(super) fn draw_hierarchical_material_picker(
 
     ui.horizontal(|ui| {
         ui.label("Material:");
-        let response = ui.menu_button(menu_text, |ui| {
-            // Wood ▶ nests Softwood + Hardwood. Other categories
-            // render as direct leaves with their species list.
-            let mut wood_buckets: Vec<&(MaterialCategory, Vec<(String, Material)>)> =
-                groups.iter().filter(|(c, _)| c.is_wood()).collect();
-            wood_buckets.sort_by_key(|(c, _)| match c {
-                MaterialCategory::Softwood => 0,
-                _ => 1,
-            });
-
-            if !wood_buckets.is_empty() {
-                ui.menu_button("Wood  ▶", |ui| {
-                    for (cat, entries) in &wood_buckets {
-                        if draw_wood_subcategory(ui, *cat, entries, material) {
-                            changed = true;
-                            ui.close();
-                        }
-                    }
+        let response = crate::ui::automation::menu_button(
+            ui,
+            "material",
+            crate::ui::automation::WidgetKind::Dropdown,
+            &menu_text,
+            |ui| {
+                // Wood ▶ nests Softwood + Hardwood. Other categories
+                // render as direct leaves with their species list.
+                let mut wood_buckets: Vec<&(MaterialCategory, Vec<(String, Material)>)> =
+                    groups.iter().filter(|(c, _)| c.is_wood()).collect();
+                wood_buckets.sort_by_key(|(c, _)| match c {
+                    MaterialCategory::Softwood => 0,
+                    _ => 1,
                 });
-            }
 
-            for (cat, entries) in groups {
-                if cat.is_wood() || entries.is_empty() {
-                    continue;
+                if !wood_buckets.is_empty() {
+                    crate::ui::automation::menu_button(
+                        ui,
+                        "wood",
+                        crate::ui::automation::WidgetKind::Menu,
+                        "Wood  ▶",
+                        |ui| {
+                            for (cat, entries) in &wood_buckets {
+                                if draw_wood_subcategory(ui, *cat, entries, material) {
+                                    changed = true;
+                                    ui.close();
+                                }
+                            }
+                        },
+                    );
                 }
-                ui.menu_button(format!("{}  ▶", cat.label()), |ui| {
-                    for (label, mat) in entries {
-                        let selected = *material == *mat;
-                        if ui.selectable_label(selected, label).clicked() {
-                            *material = mat.clone();
-                            changed = true;
-                            ui.close();
-                        }
+
+                for (cat, entries) in groups {
+                    if cat.is_wood() || entries.is_empty() {
+                        continue;
                     }
-                });
-            }
-        });
+                    crate::ui::automation::menu_button(
+                        ui,
+                        "",
+                        crate::ui::automation::WidgetKind::Menu,
+                        &format!("{}  ▶", cat.label()),
+                        |ui| {
+                            for (label, mat) in entries {
+                                let selected = *material == *mat;
+                                if crate::ui::automation::selectable_label(ui, selected, label)
+                                    .clicked()
+                                {
+                                    *material = mat.clone();
+                                    changed = true;
+                                    ui.close();
+                                }
+                            }
+                        },
+                    );
+                }
+            },
+        );
         response.response.on_hover_text(format!(
             "Current: {} ({})",
             current_label,
@@ -392,54 +412,63 @@ fn draw_wood_subcategory(
     let mut changed = false;
     let label = cat.label();
     let filter_id = egui::Id::new(("wood_subcategory_filter", label));
-    ui.menu_button(format!("{}  ▶", label), |ui| {
-        let mut filter: String = ui.data(|d| d.get_temp(filter_id).unwrap_or_default());
-        ui.horizontal(|ui| {
-            ui.label("🔍");
-            ui.add(
-                egui::TextEdit::singleline(&mut filter)
-                    .hint_text("Filter")
-                    .desired_width(180.0),
-            );
-        });
-        ui.add_space(2.0);
-
-        let filter_lc = filter.to_lowercase();
-        let visible: Vec<&(String, rs_cam_core::material::Material)> = entries
-            .iter()
-            .filter(|(l, _)| filter_lc.is_empty() || l.to_lowercase().contains(&filter_lc))
-            .collect();
-
-        ui.label(
-            egui::RichText::new(format!("{} of {}", visible.len(), entries.len()))
-                .small()
-                .color(crate::ui::tokens::TEXT_MUTED),
-        );
-        ui.separator();
-
-        egui::ScrollArea::vertical()
-            .max_height(280.0)
-            .show(ui, |ui| {
-                for (entry_label, mat) in &visible {
-                    let selected = *material == *mat;
-                    if ui
-                        .selectable_label(selected, entry_label.as_str())
-                        .clicked()
-                    {
-                        *material = mat.clone();
-                        changed = true;
-                    }
-                }
-                if visible.is_empty() {
-                    ui.label(
-                        egui::RichText::new("no matches")
-                            .small()
-                            .italics()
-                            .color(crate::ui::tokens::TEXT_MUTED),
-                    );
-                }
+    crate::ui::automation::menu_button(
+        ui,
+        "",
+        crate::ui::automation::WidgetKind::Menu,
+        &format!("{}  ▶", label),
+        |ui| {
+            let mut filter: String = ui.data(|d| d.get_temp(filter_id).unwrap_or_default());
+            ui.horizontal(|ui| {
+                ui.label("🔍");
+                ui.add(
+                    egui::TextEdit::singleline(&mut filter)
+                        .hint_text("Filter")
+                        .desired_width(180.0),
+                );
             });
-        ui.data_mut(|d| d.insert_temp(filter_id, filter));
-    });
+            ui.add_space(2.0);
+
+            let filter_lc = filter.to_lowercase();
+            let visible: Vec<&(String, rs_cam_core::material::Material)> = entries
+                .iter()
+                .filter(|(l, _)| filter_lc.is_empty() || l.to_lowercase().contains(&filter_lc))
+                .collect();
+
+            ui.label(
+                egui::RichText::new(format!("{} of {}", visible.len(), entries.len()))
+                    .small()
+                    .color(crate::ui::tokens::TEXT_MUTED),
+            );
+            ui.separator();
+
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    for (entry_label, mat) in &visible {
+                        let selected = *material == *mat;
+                        if crate::ui::automation::selectable_label(
+                            ui,
+                            selected,
+                            entry_label.as_str(),
+                        )
+                        .clicked()
+                        {
+                            *material = mat.clone();
+                            changed = true;
+                        }
+                    }
+                    if visible.is_empty() {
+                        ui.label(
+                            egui::RichText::new("no matches")
+                                .small()
+                                .italics()
+                                .color(crate::ui::tokens::TEXT_MUTED),
+                        );
+                    }
+                });
+            ui.data_mut(|d| d.insert_temp(filter_id, filter));
+        },
+    );
     changed
 }

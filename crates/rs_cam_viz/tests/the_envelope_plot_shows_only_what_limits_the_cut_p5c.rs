@@ -485,7 +485,8 @@ fn scrolled_frame(
             .max_height(200.0)
             .show(ui, |ui| {
                 let mut sent = Vec::new();
-                response = draw_envelope(ui, ID, config, Some(env), None, candidates, &mut sent);
+                response =
+                    draw_envelope(ui, ID, config, Some(env), None, None, candidates, &mut sent);
                 ui.add_space(800.0);
             });
         offset = scroll.state.offset;

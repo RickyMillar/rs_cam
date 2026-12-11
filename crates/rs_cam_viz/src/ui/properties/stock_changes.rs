@@ -539,18 +539,25 @@ pub(crate) fn draw_mesh_pick(
         .map_or_else(|| "Pick a model".to_owned(), |m| m.name.clone());
     ui.horizontal(|ui| {
         ui.label("Model:");
-        egui::ComboBox::from_id_salt(salt)
-            .truncate()
-            .selected_text(selected)
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Model",
+            egui::ComboBox::from_id_salt(salt)
+                .truncate()
+                .selected_text(selected),
+            |ui| {
                 for m in &meshes {
-                    if ui.selectable_label(m.id == *model_id, &m.name).clicked() {
+                    if crate::ui::automation::selectable_label(ui, m.id == *model_id, &m.name)
+                        .clicked()
+                    {
                         *model_id = m.id;
                     }
                 }
-            })
-            .response
-            .on_hover_text(hover);
+            },
+        )
+        .response
+        .on_hover_text(hover);
     });
 }
 

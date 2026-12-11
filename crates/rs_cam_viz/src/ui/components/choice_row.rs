@@ -102,10 +102,20 @@ impl<T: PartialEq + Copy> egui::Widget for ChoiceRow<'_, T> {
         let one_line = inline || self.options_fit_on_a_line(ui);
         let value = self.value;
         let options = self.options;
+        let row_id = crate::ui::automation::slug(self.label);
         let mut draw_options = |ui: &mut egui::Ui| {
             for (option, text) in options {
                 let selected = *value == *option;
-                if ui.add(egui::Button::selectable(selected, *text)).clicked() && !selected {
+                let button = ui.add(egui::Button::selectable(selected, *text));
+                crate::ui::automation::record_in(
+                    ui.ctx(),
+                    &format!("{row_id}.{}", crate::ui::automation::slug(text)),
+                    crate::ui::automation::WidgetKind::Segmented,
+                    &button,
+                    text,
+                    None,
+                );
+                if button.clicked() && !selected {
                     *value = *option;
                     changed = true;
                 }
@@ -114,10 +124,10 @@ impl<T: PartialEq + Copy> egui::Widget for ChoiceRow<'_, T> {
         let inner = ui.vertical(|ui| {
             if inline {
                 ui.horizontal(|ui| {
-                    // A fixed, truncating label column, the same cell
-                    // `ValueRow` uses, so this row lines up with the
+                    // A fixed, truncating label column, the label cell of
+                    // the field row, so this row lines up with the
                     // parameter rows above it and cannot widen the panel.
-                    super::value_row::label_cell(ui, self.label);
+                    super::prop_row::label_cell(ui, self.label);
                     draw_options(ui);
                 });
             } else {
@@ -132,6 +142,14 @@ impl<T: PartialEq + Copy> egui::Widget for ChoiceRow<'_, T> {
             }
         });
         let mut response = inner.response;
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            &row_id,
+            crate::ui::automation::WidgetKind::Segmented,
+            &response,
+            self.label,
+            None,
+        );
         if let Some(hover) = self.hover {
             response = response.on_hover_text(hover);
         }

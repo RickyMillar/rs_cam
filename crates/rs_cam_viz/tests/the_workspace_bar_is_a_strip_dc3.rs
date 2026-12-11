@@ -36,18 +36,14 @@
 //! - no badge arm adds text or a chip to the strip;
 //! - `hint()` is gone from the surface.
 //!
-//! # This is a source scan, and the reason is visibility
+//! # Arm 4 and the one verdict (S1C)
 //!
-//! `toolpath_badge` and `readiness_badge` are `pub(crate)` and
-//! `simulation_badge` is private, so an integration test in another crate
-//! cannot call any of the three. Widening them to `pub` to let a test drive
-//! them would add public API for a test's convenience. The fourth arm
-//! therefore reads the source and asserts the ordering ARMS appear in their
-//! documented order. That is weaker than driving the functions: it proves the
-//! branches are still written in the right order, not that they still return
-//! the right thing. `freshness_surfaces_g_freshrender.rs` and F2.2 own the
-//! behaviour; this arm owns the fact that DC3's render change did not
-//! reorder or delete a branch while moving the badge onto the tab.
+//! The per-tab badge functions are gone. `tab_dot` is the one producer: the
+//! Toolpaths and Readiness dots take the tone and the headline of
+//! `ProjectSession::verdict_report`, and the Simulation dot reads the run
+//! freshness only. `one_verdict_on_every_surface_s1c.rs` drives `tab_dot`
+//! on a real project; arm 4 here owns the fact that the bar keeps no private
+//! count (no collision count, no freshness tally).
 
 #![expect(
     clippy::panic,
@@ -229,58 +225,34 @@ fn the_workspace_hint_strip_is_deleted() {
     );
 }
 
-// ── arm 4 — the three badge functions keep their documented order ────────
+// ── arm 4 — one dot producer reads the one verdict ──────────────────────
 
-/// F2.2 and SHE-003. Safety outranks staleness, and staleness outranks an
-/// operation that never ran.
-///
-/// This is a source scan; the file header says why. It asserts the branches
-/// appear in order, not that they return the right value.
+/// S1C. The Toolpaths and Readiness dots read the project verdict, and the
+/// Simulation dot reads the run freshness. The bar keeps no count of its
+/// own.
 #[test]
-fn the_badge_functions_keep_their_order() {
+fn the_tab_dots_read_the_one_verdict_s1c() {
     let src = strip_comments(SRC);
-
-    // Toolpaths: stale outranks pending. A stale operation is showing a
-    // WRONG answer; a pending one is showing none.
-    let toolpath = between(&src, "fn toolpath_badge", "fn simulation_badge");
+    let dot = between(&src, "pub fn tab_dot", "fn simulation_dot");
     assert!(
-        at(toolpath, "{stale} stale") < at(toolpath, "{pending} pending"),
-        "stale outranks pending on the Toolpaths tab. A stale operation is \
-         showing a wrong answer; a pending one is showing none."
+        dot.contains("verdict_report(") && dot.contains("headline()"),
+        "the Toolpaths and Readiness dots read the one project verdict"
     );
-
-    // Simulation: collisions, then stale, then clean.
-    let simulation = between(&src, "fn simulation_badge", "fn readiness_badge");
-    let collisions = at(simulation, "collision_count > 0");
-    let stale = at(simulation, "is_stale");
-    let ok = at(simulation, "Role::Ok");
+    let simulation = &src[at(&src, "fn simulation_dot")..];
     assert!(
-        collisions < stale && stale < ok,
-        "a safety error must never hide behind the yellow stale warning \
-         (SHE-003)"
+        at(simulation, "is_stale") < at(simulation, "Role::Ok"),
+        "an out-of-date run reads Caution before the Ok dot"
     );
-
-    // Readiness: collisions, stale operations, uncomputed, a stale
-    // simulation, then the abstention.
-    let readiness = &src[at(&src, "fn readiness_badge")..];
-    let order = [
-        "collisions > 0",
-        "stale_ops > 0",
-        "uncomputed > 0",
-        "sim stale",
-        "not simulated",
-    ];
-    let mut previous = 0usize;
-    for needle in order {
-        let here = at(readiness, needle);
+    for gone in [
+        "total_collision_count",
+        "freshness_counts",
+        "fn toolpath_badge",
+        "fn readiness_badge",
+    ] {
         assert!(
-            here > previous,
-            "the Readiness badge's arms are out of order at `{needle}`. \
-             Safety outranks everything, and an edited operation outranks \
-             an ungenerated one, because one of the two is showing a wrong \
-             answer rather than no answer."
+            !src.contains(gone),
+            "the workspace bar keeps a private count again: `{gone}`"
         );
-        previous = here;
     }
 }
 

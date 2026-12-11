@@ -75,7 +75,7 @@ fn draw_danger_chips(ui: &mut egui::Ui, warnings: &[ExportWarning]) {
 pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) -> bool {
     let mut still_open = true;
 
-    egui::Window::new("Export Readiness")
+    let automation_window = egui::Window::new("Export Readiness")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -280,6 +280,9 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) -
                 }
             });
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Export Readiness", &window.response);
+    }
 
     still_open
 }

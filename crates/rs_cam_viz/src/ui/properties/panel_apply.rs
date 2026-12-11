@@ -279,13 +279,21 @@ pub(super) fn apply_setup_draft(
     }
 }
 
-/// Apply the obstacle editor's draft through `Command::ReplaceObstacle`
-/// (K1, K2).
+/// Apply the obstacle editor's draft (K1, K2, M10). One door for both
+/// cases:
 ///
-/// `stored` is the record the setup holds. A draft equal to it applies
-/// nothing. The draft keeps the STORED `enabled` flag: the list-row
-/// checkbox is the one control for that field, so an open editor cannot
-/// undo a row toggle.
+/// - `stored` is `None`: the draft is new. The door adds it through
+///   `Command::AddObstacle`. The core id rule (`next_obstacle_id`) mints
+///   the id again at apply time, so a record that MCP added while the form
+///   was open keeps its id.
+/// - `stored` is the record the setup holds: the door replaces it through
+///   `Command::ReplaceObstacle`. A draft equal to it applies nothing. The
+///   draft keeps the STORED `enabled` flag: the list-row checkbox is the
+///   one control for that field, so an open editor cannot undo a row
+///   toggle.
+///
+/// An applied write pushes one undo step and marks the project edited.
+/// The return is the id of the record that the setup holds.
 ///
 /// G-FRESHSTATE: an edit that moves the obstacle drops every result in the
 /// setup and its dependents, because every operation in the setup keeps
@@ -297,35 +305,48 @@ pub(super) fn apply_setup_draft(
 pub(crate) fn apply_obstacle_draft(
     state: &mut AppState,
     setup_index: usize,
-    stored: &rs_cam_core::session::Obstacle,
+    stored: Option<&rs_cam_core::session::Obstacle>,
     mut obstacle: rs_cam_core::session::Obstacle,
-) -> Result<(), String> {
-    use rs_cam_core::session::{Command, ReplaceObstacleArgs};
-    obstacle.enabled = stored.enabled;
-    if obstacle == *stored {
-        return Ok(());
-    }
-    let Some(setup_id) = state.session().list_setups().get(setup_index).map(|s| s.id) else {
+) -> Result<rs_cam_core::ids::ObstacleId, String> {
+    use rs_cam_core::session::{AddObstacleArgs, Command, ReplaceObstacleArgs};
+    let Some(setup) = state.session().list_setups().get(setup_index) else {
         return Err(format!("no setup at index {setup_index}"));
     };
-    let command = Command::ReplaceObstacle(ReplaceObstacleArgs {
-        setup_index,
-        obstacle_id: stored.id,
-        obstacle: Box::new(obstacle.clone()),
-    });
+    let setup_id = setup.id;
+    let command = match stored {
+        Some(stored) => {
+            obstacle.enabled = stored.enabled;
+            if obstacle == *stored {
+                return Ok(stored.id);
+            }
+            Command::ReplaceObstacle(ReplaceObstacleArgs {
+                setup_index,
+                obstacle_id: stored.id,
+                obstacle: Box::new(obstacle.clone()),
+            })
+        }
+        None => {
+            obstacle.id = rs_cam_core::compute::obstacle::next_obstacle_id(&setup.obstacles);
+            Command::AddObstacle(AddObstacleArgs {
+                setup_index,
+                obstacle: Box::new(obstacle.clone()),
+            })
+        }
+    };
     match state.apply(command) {
         Ok(_) => {
+            let obstacle_id = obstacle.id;
             state
                 .history
                 .push(crate::state::history::UndoAction::ObstacleChange {
                     setup_id,
-                    obstacle_id: stored.id,
-                    old: Some(stored.clone()),
+                    obstacle_id,
+                    old: stored.cloned(),
                     new: Some(obstacle),
                 });
             state.gui.mark_edited();
             state.panel_side_effects.upload = true;
-            Ok(())
+            Ok(obstacle_id)
         }
         Err(error) => Err(error.to_string()),
     }

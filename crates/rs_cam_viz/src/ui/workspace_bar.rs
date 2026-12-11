@@ -37,12 +37,7 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
         // export-readiness chip lives on its named tab (W3.8), not
         // interleaved onto Setup.
         for target in Workspace::ALL {
-            let badge = match target {
-                Workspace::Setup => None,
-                Workspace::Toolpaths => toolpath_badge(state),
-                Workspace::Simulation => simulation_badge(state),
-                Workspace::Readiness => readiness_badge(state),
-            };
+            let badge = tab_dot(state, target);
             // Every tab shares one baseline, so the last one answers for
             // all four.
             let bottom = workspace_tab(ui, target.label(), target, current, badge, events);
@@ -136,6 +131,14 @@ fn workspace_tab(
     .min_size(egui::vec2(90.0, tokens::ROW_ACTION));
 
     let response = ui.add(button);
+    crate::ui::automation::record_as(
+        ui,
+        &format!("tab.workspace.{}", target.wire_key()),
+        crate::ui::automation::WidgetKind::Tab,
+        &response,
+        label,
+        None,
+    );
     let rect = response.rect;
     if response.clicked() && !is_active {
         events.push(AppEvent::Ui(UiCommand::SwitchWorkspace(target)));
@@ -174,97 +177,42 @@ fn workspace_tab(
     rect.max.y
 }
 
-/// Badge for the Toolpaths tab: stale operations, else pending ones.
+/// The dot of a workspace tab and its hover text (S1C), or `None` for no
+/// dot.
 ///
-/// F2.2 (R0.1 §4.4). Stale outranks pending and is reported separately,
-/// because the two ask the operator for different things: a pending
-/// operation has never produced an answer, while a stale one has produced a
-/// WRONG one that every other surface is still drawing and counting. Folding
-/// them into one "N pending" would have gone on reading zero on a project
-/// where every operation was edited after generation.
-pub(crate) fn toolpath_badge(state: &AppState) -> Option<(String, Role)> {
-    let (stale, pending) = crate::ui::readiness::freshness_counts(state);
-    if stale > 0 {
-        Some((format!("{stale} stale"), Role::Caution))
-    } else if pending > 0 {
-        Some((format!("{pending} pending"), Role::Caution))
-    } else {
-        None
+/// - Toolpaths and Readiness take the tone of the project verdict, and the
+///   hover is the project headline of `ProjectSession::verdict_report`.
+/// - Simulation reads the freshness of the run only (`SimFreshness`).
+/// - Setup has no dot.
+#[must_use]
+pub fn tab_dot(state: &AppState, target: Workspace) -> Option<(String, Role)> {
+    match target {
+        Workspace::Setup => None,
+        Workspace::Toolpaths | Workspace::Readiness => {
+            let report = crate::state::freshness::verdict_report(
+                state.session(),
+                &state.gui,
+                &state.simulation,
+            );
+            (report.counts.ops_enabled > 0).then(|| {
+                (
+                    report.headline(),
+                    crate::ui::verdict::tone_role(report.project.tone()),
+                )
+            })
+        }
+        Workspace::Simulation => simulation_dot(state),
     }
 }
 
-/// Shared collision badge text for the Simulation and Readiness tabs.
-///
-/// The dot itself is intentionally compact; this tooltip keeps its safety
-/// count available without creating another status chip in the tab strip.
-fn collision_badge(collision_count: usize) -> (String, Role) {
-    (format!("{collision_count} safety"), Role::Danger)
-}
-
-/// Badge for the Simulation tab: stale, collisions, or empty.
-fn simulation_badge(state: &AppState) -> Option<(String, Role)> {
-    let sim = &state.simulation;
-
-    if !sim.has_results() {
+/// The Simulation tab dot: the freshness of the run, or no dot before a
+/// run.
+fn simulation_dot(state: &AppState) -> Option<(String, Role)> {
+    if !state.simulation.has_results() {
         return None;
     }
-
-    // Collisions outrank staleness: a safety error must never hide behind
-    // the yellow "stale" warning (SHE-003 — mirror readiness_badge's order).
-    let collision_count = sim.checks.total_collision_count();
-    if collision_count > 0 {
-        return Some(collision_badge(collision_count));
-    }
-
     if state.simulation_is_stale() {
-        return Some((" stale".to_owned(), Role::Caution));
+        return Some(("Simulation out of date".to_owned(), Role::Caution));
     }
-
-    Some((" \u{2713}".to_owned(), Role::Ok))
-}
-
-/// Badge for the Setup tab: aggregate export readiness.
-/// Shows issues that would prevent a clean export.
-pub(crate) fn readiness_badge(state: &AppState) -> Option<(String, Role)> {
-    let sim = &state.simulation;
-
-    // F2.2 — from the one freshness model. This used to ask
-    // `gui.toolpath_rt[..].result.is_none()`, the GUI store, which an edited
-    // operation KEEPS so the viewport can still draw it. So the chip counted
-    // an operation whose result the core had dropped as computed, and read
-    // clean on a project where nothing could be reproduced.
-    let (stale_ops, uncomputed) = crate::ui::readiness::freshness_counts(state);
-
-    // Check collisions
-    let collisions = sim.checks.total_collision_count();
-
-    // Check simulation staleness
-    let stale = state.simulation_is_stale();
-
-    // Order: collisions, then stale operations, then uncomputed, then a
-    // stale simulation. Safety outranks everything (SHE-003), and an edited
-    // operation outranks an ungenerated one for the same reason it does on
-    // the Toolpaths chip — one of the two is currently showing a wrong
-    // answer rather than no answer.
-    if collisions > 0 {
-        Some(collision_badge(collisions))
-    } else if stale_ops > 0 {
-        Some((format!("{stale_ops} stale"), Role::Caution))
-    } else if uncomputed > 0 {
-        Some((format!("{uncomputed} uncomputed"), Role::Caution))
-    } else if stale {
-        Some(("sim stale".to_owned(), Role::Caution))
-    } else if !sim.has_results()
-        && state
-            .session()
-            .toolpath_configs()
-            .iter()
-            .any(|tc| tc.enabled)
-    {
-        // "not simulated" is an ABSTENTION, not a caution: nothing was
-        // measured, so there is nothing to review.
-        Some(("not simulated".to_owned(), Role::Unknown))
-    } else {
-        None
-    }
+    Some(("Simulation current".to_owned(), Role::Ok))
 }

@@ -4154,6 +4154,98 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "description": "Stage 0 of the UI flow review (2026-12-11): read the widgets that the\nGUI recorded in its last painted frame. Pair it with `ui_input`, which\nclicks at the centre of a widget rect.",
+      "properties": {
+        "id_prefix": {
+          "description": "Report only the widgets whose id starts with this text, for example\n`menu.file`. Omit it for every id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "description": "The kind of a recorded GUI widget (`get_ui_widgets`).",
+              "oneOf": [
+                {
+                  "const": "menu",
+                  "description": "A button that opens a menu.",
+                  "type": "string"
+                },
+                {
+                  "const": "menu_item",
+                  "description": "An item of an open menu.",
+                  "type": "string"
+                },
+                {
+                  "const": "tab",
+                  "description": "A tab of a tab strip or of the workspace bar.",
+                  "type": "string"
+                },
+                {
+                  "const": "dropdown",
+                  "description": "A button that opens a drop-down list.",
+                  "type": "string"
+                },
+                {
+                  "const": "dropdown_item",
+                  "description": "An item of an open drop-down list.",
+                  "type": "string"
+                },
+                {
+                  "const": "drawer",
+                  "description": "A header that opens or closes a section.",
+                  "type": "string"
+                },
+                {
+                  "const": "button",
+                  "description": "A plain button.",
+                  "type": "string"
+                },
+                {
+                  "const": "row",
+                  "description": "A row of a rail list.",
+                  "type": "string"
+                },
+                {
+                  "const": "row_menu",
+                  "description": "The button of a row that opens the row menu.",
+                  "type": "string"
+                },
+                {
+                  "const": "segmented",
+                  "description": "A segmented control or one of its options.",
+                  "type": "string"
+                },
+                {
+                  "const": "field",
+                  "description": "A field row: the control area of the row.",
+                  "type": "string"
+                },
+                {
+                  "const": "modal",
+                  "description": "A modal window or a control of its frame.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Report only the widgets of this kind. Omit it for every kind."
+        }
+      },
+      "title": "GetUiWidgetsParam",
+      "type": "object"
+    },
+    "name": "get_ui_widgets"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "description": "GRBL `$$` settings dump to import onto the live machine profile.",
       "properties": {
         "dump": {

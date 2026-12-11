@@ -721,6 +721,14 @@ impl Details {
             state.toggle(ui);
         }
         *open = state.is_open();
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            "",
+            crate::ui::automation::WidgetKind::Drawer,
+            &header.response,
+            self.label,
+            Some(*open),
+        );
         let body = state
             .show_body_indented(&header.response, ui, add)
             .map(|r| r.inner);
@@ -758,6 +766,14 @@ impl Details {
         if response.header_response.clicked() {
             *open = !*open;
         }
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            "",
+            crate::ui::automation::WidgetKind::Drawer,
+            &response.header_response,
+            self.label,
+            Some(*open),
+        );
         if let Some(full) = full {
             response.header_response = response.header_response.on_hover_text(full);
         }
@@ -775,6 +791,14 @@ impl Details {
             .id_salt(self.id_salt)
             .default_open(false)
             .show(ui, add);
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            "",
+            crate::ui::automation::WidgetKind::Drawer,
+            &response.header_response,
+            self.label,
+            Some(response.body_returned.is_some()),
+        );
         if let Some(full) = full {
             response.header_response = response.header_response.on_hover_text(full);
         }

@@ -49,64 +49,61 @@ impl SimulationState {
     /// parts beside the report key, and the evidence fingerprint.
     ///
     /// A build reads its kinematic rows from the load report
-    /// ([`ProjectSession::verdict_and_triage_with_report`]), so it does not
+    /// ([`ProjectSession::simulation_triage_with_report`]), so it does not
     /// analyse the moves again. It still walks the cut trace for the
     /// diagnostics and the triage. The inspector's measurability strip asks
     /// for it on every frame the Diagnostics header is open, so a hit must
-    /// cost only the key compare. Returned by reference: the triage carries
-    /// several `Vec<Finding>`, so even a cache-hit clone would be per-frame
-    /// allocation.
+    /// cost only the key compare. The answer is an `Arc`: the triage
+    /// carries several `Vec<Finding>`, and a clone of it on each frame
+    /// allocates.
     pub fn cached_simulation_triage(
-        &mut self,
+        &self,
         session: &ProjectSession,
-    ) -> &rs_cam_core::stock::sim_triage::SimulationTriage {
-        self.refresh_triage_cache(session);
-        &self.debug.triage_cache.triage
+    ) -> Arc<rs_cam_core::stock::sim_triage::SimulationTriage> {
+        self.refresh_triage_cache(session).0
     }
 
-    /// The project verdict (F113) of the same diagnostics build as
-    /// [`Self::cached_simulation_triage`], on the same cache key. It is
-    /// core's [`rs_cam_core::session::ProjectDiagnostics::verdict`], the
-    /// answer the CLI summary and the MCP `get_diagnostics` reply give.
-    pub fn cached_project_verdict(
-        &mut self,
+    /// S1C: the verdict findings
+    /// ([`ProjectSession::verdict_findings`]) of the same build as
+    /// [`Self::cached_simulation_triage`], on the same cache key. This is
+    /// the costly half of the verdict report; every GUI surface reads it
+    /// through `state::freshness::verdict_report`. A build needs no cut
+    /// trace: the static findings of each op stand before a simulation.
+    pub fn cached_verdict_findings(
+        &self,
         session: &ProjectSession,
-    ) -> Option<rs_cam_core::session::ProjectVerdict> {
-        self.refresh_triage_cache(session);
-        self.debug.triage_cache.verdict
+    ) -> Arc<rs_cam_core::session::VerdictFindings> {
+        self.refresh_triage_cache(session).1
     }
 
-    /// Build the triage and the project verdict when the cache key moved.
+    /// Build the triage and the verdict findings when the cache key moved.
+    /// The build runs with the lock released.
     ///
     /// F187: the evidence is built once. Its fingerprint and the build read
     /// that same value, so the key cannot miss an evidence part the build
     /// reads.
-    fn refresh_triage_cache(&mut self, session: &ProjectSession) {
+    fn refresh_triage_cache(
+        &self,
+        session: &ProjectSession,
+    ) -> (
+        Arc<rs_cam_core::stock::sim_triage::SimulationTriage>,
+        Arc<rs_cam_core::session::VerdictFindings>,
+    ) {
         let report = self.cached_load_report(session);
+        let evidence_fp = Self::evidence_fingerprint(&self.project_evidence());
+        if let Some(entry) = self.debug.triage_cache.lock().as_ref()
+            && entry.matches(&report, session, evidence_fp)
+        {
+            return (Arc::clone(&entry.triage), Arc::clone(&entry.findings));
+        }
         let start = std::time::Instant::now();
-        // Scoped so the immutable `project_evidence` borrow of `self`
-        // ends before the cache write below.
-        let (evidence_fp, built) = {
-            let evidence = self.project_evidence();
-            let evidence_fp = Self::evidence_fingerprint(&evidence);
-            let built = (!self
-                .debug
-                .triage_cache
-                .matches(&report, session, evidence_fp))
-            .then(|| {
-                // P22-0c-5 (P22-0c-4 open Q2): the build reads the session
-                // door, so a fresh stock answer supersedes the mesh count.
-                // The fingerprint reads the raw evidence: the cache key
-                // (the load report stamp, the session key) moves with every
-                // input of the freshness rule.
-                let evidence = self.project_evidence_for(session);
-                session.verdict_and_triage_with_report(&evidence, &report)
-            });
-            (evidence_fp, built)
-        };
-        let Some((verdict, triage)) = built else {
-            return;
-        };
+        // P22-0c-5 (P22-0c-4 open Q2): the build reads the session door, so
+        // a fresh stock answer supersedes the mesh count. The fingerprint
+        // reads the raw evidence: the cache key (the load report stamp, the
+        // session key) moves with every input of the freshness rule.
+        let evidence = self.project_evidence_for(session);
+        let triage = Arc::new(session.simulation_triage_with_report(&evidence, &report));
+        let findings = Arc::new(session.verdict_findings(&evidence, self.cut_trace_arc()));
         let elapsed = start.elapsed();
         if elapsed > std::time::Duration::from_millis(8) {
             tracing::debug!(
@@ -114,13 +111,18 @@ impl SimulationState {
                 "slow simulation triage build"
             );
         }
-        let cache = &mut self.debug.triage_cache;
-        cache.report = Some(LoadReportStamp::of(&report));
-        cache.session = Some(TriageSessionKey::of(session));
-        cache.evidence_fp = evidence_fp;
-        cache.triage = triage;
-        cache.verdict = Some(verdict);
-        cache.builds += 1;
+        *self.debug.triage_cache.lock() = Some(super::TriageEntry {
+            report: LoadReportStamp::of(&report),
+            session: TriageSessionKey::of(session),
+            evidence_fp,
+            triage: Arc::clone(&triage),
+            findings: Arc::clone(&findings),
+        });
+        self.debug
+            .triage_cache
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (triage, findings)
     }
 
     /// Build the core [`ProjectEvidence`](rs_cam_core::session::ProjectEvidence) borrow view from viz state.

@@ -88,6 +88,7 @@ pub(in crate::ui::properties) fn draw_passes_tab(
             &entry.operation,
             envelope.as_deref(),
             refusal.as_deref(),
+            entry.feeds_memo.previews(),
             candidates,
             events,
         );

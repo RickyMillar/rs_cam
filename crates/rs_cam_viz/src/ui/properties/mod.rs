@@ -262,6 +262,9 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, events: &mut Vec<AppEvent>)
         state.gui.selection_ui.keep_only(None);
     }
 
+    // UI flow review Stage 0: the automation ids of the panel start with
+    // the focus kind ("stock.", "tool."); the toolpath tabs set their own.
+    let _scope = crate::ui::automation::Scope::enter(ui.ctx(), state.focus().wire_kind());
     match state.focus().clone() {
         Selection::None => draw_nothing_selected(ui, state, events),
         Selection::Stock => draw_stock_selection(ui, state),
@@ -1680,9 +1683,13 @@ fn model_choices(
 
 /// K2: the setup page's obstacle list. A row whose enabled obstacle does
 /// not pass the core validation shows the core text under it (D10).
+///
+/// M10: "+ Add Obstacle" writes nothing to the session. It opens the
+/// editor on a new default box with the next free id and selects that id;
+/// [`draw_obstacle_selection`] then draws the form for the new draft.
 fn draw_obstacle_list(
     ui: &mut egui::Ui,
-    state: &AppState,
+    state: &mut AppState,
     events: &mut Vec<AppEvent>,
     setup_id: SetupId,
     setup: &rs_cam_core::session::SetupData,
@@ -1725,7 +1732,19 @@ fn draw_obstacle_list(
         errors: &errors,
         selected,
     };
-    obstacles::draw_list(ui, &inputs, events);
+    if obstacles::draw_list(ui, &inputs, events) {
+        use rs_cam_core::compute::obstacle::{Obstacle, next_obstacle_id};
+        let obstacle_id = next_obstacle_id(&setup.obstacles);
+        state.panels.obstacle_editor = Some(crate::state::panels::ObstacleEditor {
+            setup_id,
+            obstacle_id,
+            draft: Obstacle::new_default_box(obstacle_id),
+            refusal: None,
+        });
+        events.push(AppEvent::Ui(crate::ui_command::UiCommand::Select(
+            Selection::Obstacle(setup_id, obstacle_id),
+        )));
+    }
 }
 
 /// S4: the setup panel's "Stock changes" section, after the obstacle
@@ -1764,6 +1783,11 @@ fn draw_stock_changes_section(
 /// The page hosts the ONE obstacle editor. It opens the editor on the
 /// selected obstacle, seeded from the stored record, and keeps the draft
 /// and a refusal across frames in `state.panels.obstacle_editor`.
+///
+/// M10: when the setup holds no record with this id but the editor is open
+/// on it, the draft is NEW ("+ Add Obstacle"). Apply adds it; Cancel closes
+/// the form, selects the setup and adds nothing. "New" is derived from the
+/// session each frame, not stored.
 fn draw_obstacle_selection(
     ui: &mut egui::Ui,
     state: &mut AppState,
@@ -1771,32 +1795,39 @@ fn draw_obstacle_selection(
     setup_id: SetupId,
     obstacle_id: ObstacleId,
 ) {
-    let stored = state
+    let Some((setup_index, setup)) = state
         .session()
         .find_setup_by_id(setup_id)
-        .and_then(|(index, setup_data)| {
-            setup_data
-                .obstacles
-                .iter()
-                .find(|obstacle| obstacle.id == obstacle_id)
-                .map(|obstacle| (index, obstacle.clone(), setup_data.clone()))
-        });
-    let Some((setup_index, stored, setup)) = stored else {
+        .map(|(index, setup_data)| (index, setup_data.clone()))
+    else {
         state.panels.obstacle_editor = None;
         return;
     };
+    let stored = setup
+        .obstacles
+        .iter()
+        .find(|obstacle| obstacle.id == obstacle_id)
+        .cloned();
     let open_here = state
         .panels
         .obstacle_editor
         .as_ref()
         .is_some_and(|e| e.setup_id == setup_id && e.obstacle_id == obstacle_id);
-    if !open_here {
-        state.panels.obstacle_editor = Some(crate::state::panels::ObstacleEditor {
-            setup_id,
-            obstacle_id,
-            draft: stored.clone(),
-            refusal: None,
-        });
+    match (&stored, open_here) {
+        (Some(_), true) | (None, true) => {}
+        (Some(record), false) => {
+            state.panels.obstacle_editor = Some(crate::state::panels::ObstacleEditor {
+                setup_id,
+                obstacle_id,
+                draft: record.clone(),
+                refusal: None,
+            });
+        }
+        // No record and no draft: nothing to edit.
+        (None, false) => {
+            state.panels.obstacle_editor = None;
+            return;
+        }
     }
     let models = model_choices(state.session());
     let frame =
@@ -1805,6 +1836,7 @@ fn draw_obstacle_selection(
     let inputs = obstacles::ObstacleEditorInputs {
         models: &models,
         stock_z: (frame.min.z, frame.max.z),
+        is_new: stored.is_none(),
     };
     let Some(mut editor) = state.panels.obstacle_editor.take() else {
         return;
@@ -1812,17 +1844,32 @@ fn draw_obstacle_selection(
     match obstacles::draw_editor(ui, &inputs, &mut editor) {
         obstacles::EditorAction::None => {}
         obstacles::EditorAction::Apply => {
-            match apply_obstacle_draft(state, setup_index, &stored, editor.draft.clone()) {
+            match apply_obstacle_draft(state, setup_index, stored.as_ref(), editor.draft.clone()) {
                 // The next frame re-seeds the draft from the new record.
-                Ok(()) => return,
+                Ok(applied_id) => {
+                    if applied_id != obstacle_id {
+                        events.push(AppEvent::Ui(crate::ui_command::UiCommand::Select(
+                            Selection::Obstacle(setup_id, applied_id),
+                        )));
+                    }
+                    return;
+                }
                 Err(text) => editor.refusal = Some(text),
             }
         }
-        obstacles::EditorAction::Cancel => {
-            editor.draft = stored;
-            editor.refusal = None;
-        }
-        obstacles::EditorAction::Remove => {
+        obstacles::EditorAction::Cancel => match stored {
+            Some(record) => {
+                editor.draft = record;
+                editor.refusal = None;
+            }
+            None => {
+                events.push(AppEvent::Ui(crate::ui_command::UiCommand::Select(
+                    Selection::Setup(setup_id),
+                )));
+                return;
+            }
+        },
+        obstacles::EditorAction::Delete => {
             events.push(AppEvent::RemoveObstacle(setup_id, obstacle_id));
         }
     }

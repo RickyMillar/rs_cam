@@ -199,9 +199,16 @@ impl<'a> ValueRow<'a> {
                 let hover = suggest_hover(self.label, self.suffix, &s, matches);
                 if ui
                     .add(
-                        SuggestButton::field(s.source)
-                            .enabled(!matches)
-                            .hover(hover),
+                        SuggestButton::field(
+                            s.source,
+                            format!(
+                                "Use {}{}",
+                                crate::ui::feeds::envelope::suggested_value_text(s.recommended),
+                                self.suffix
+                            ),
+                        )
+                        .enabled(!matches)
+                        .hover(hover),
                     )
                     .clicked()
                 {

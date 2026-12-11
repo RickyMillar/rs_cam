@@ -302,6 +302,9 @@ fn dock_bar(
         .inner_margin(egui::Margin::same(tokens::SPACE_2 as i8))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
+                // UI flow review Stage 0: the bar controls record as
+                // `dock.<row id>`; the `More` button as `dock.more`.
+                let _scope = automation::Scope::enter(ui.ctx(), "dock");
                 panel::draw_display_mode(ui, state);
                 ui.separator();
                 bar_toggle(ui, state, "grid");
@@ -330,6 +333,14 @@ fn dock_bar(
                     .on_hover_text(
                         "Every other viewport option, by section, and All viewport options.",
                     );
+                automation::record_as(
+                    ui,
+                    "dock.more",
+                    automation::WidgetKind::Menu,
+                    &response,
+                    "More",
+                    Some(open),
+                );
                 if response.clicked() {
                     state.overlays.toggle_more();
                 }
@@ -486,6 +497,7 @@ fn draw_more(
                         .id_salt("viewport_dock_popover_scroll")
                         .max_height(max_height)
                         .show(ui, |ui| {
+                            let _scope = automation::Scope::enter(ui.ctx(), "dock.more");
                             for section in DockSection::ALL {
                                 // R5c: a section with no row that can apply
                                 // in this workspace shows no title.

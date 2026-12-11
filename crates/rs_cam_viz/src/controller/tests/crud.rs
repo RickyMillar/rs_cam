@@ -827,6 +827,15 @@ mod obstacle_panel_k2 {
         ModelId::from_raw(id)
     }
 
+    /// M10: add a default box through the form's door, as Apply on a new
+    /// draft does. Return the stored record.
+    fn add_through_the_form(controller: &mut AppController<ScriptedBackend>) -> Obstacle {
+        let draft = Obstacle::new_default_box(ObstacleId::from_raw(0));
+        let id = apply_obstacle_draft(&mut controller.state, 0, None, draft)
+            .expect("a default box applies");
+        stored(controller, id).expect("the add applies")
+    }
+
     fn stored(controller: &AppController<ScriptedBackend>, id: ObstacleId) -> Option<Obstacle> {
         controller.state.session().list_setups()[0]
             .obstacles
@@ -842,22 +851,14 @@ mod obstacle_panel_k2 {
         let mesh = controller.state.session().models()[0].id;
         let outline = add_outline_model(&mut controller);
 
-        // Add: one default box, selected, editor open on it.
+        // Add (M10): Apply on a new draft is one command and one undo step.
         controller.state.gui.dirty = false;
-        controller.handle_internal_event(AppEvent::AddObstacle(setup));
-        let id = ObstacleId::from_raw(0);
-        let added = stored(&controller, id).expect("the add applies");
+        let undo_before = controller.state.history.undo_len();
+        let added = add_through_the_form(&mut controller);
+        let id = added.id;
+        assert_eq!(id, ObstacleId::from_raw(0));
         assert!(matches!(added.geometry, ObstacleGeometry::Box { .. }));
-        assert_eq!(*controller.state.focus(), Selection::Obstacle(setup, id));
-        assert!(
-            controller
-                .state
-                .panels
-                .obstacle_editor
-                .as_ref()
-                .is_some_and(|e| e.obstacle_id == id && e.draft == added),
-            "the editor opens on the new record"
-        );
+        assert_eq!(controller.state.history.undo_len(), undo_before + 1);
         assert!(controller.state.gui.dirty);
 
         // Apply an extrude on the outline model.
@@ -868,7 +869,7 @@ mod obstacle_panel_k2 {
             z_bottom: -5.0,
             z_top: 10.0,
         };
-        apply_obstacle_draft(&mut controller.state, 0, &added, draft.clone())
+        apply_obstacle_draft(&mut controller.state, 0, Some(&added), draft.clone())
             .expect("an extrude on a closed outline applies");
         assert_eq!(stored(&controller, id), Some(draft.clone()));
         assert!(controller.state.gui.dirty);
@@ -885,8 +886,13 @@ mod obstacle_panel_k2 {
         controller.state.gui.dirty = false;
         let mut model_draft = toggled.clone();
         model_draft.geometry = ObstacleGeometry::Model { model_id: mesh };
-        apply_obstacle_draft(&mut controller.state, 0, &toggled, model_draft.clone())
-            .expect("a model obstacle on a mesh applies");
+        apply_obstacle_draft(
+            &mut controller.state,
+            0,
+            Some(&toggled),
+            model_draft.clone(),
+        )
+        .expect("a model obstacle on a mesh applies");
         assert_eq!(
             stored(&controller, id).map(|o| o.geometry),
             Some(model_draft.geometry)
@@ -911,17 +917,15 @@ mod obstacle_panel_k2 {
     #[test]
     fn a_refusal_reaches_the_obstacle_editor_in_the_core_words_k2() {
         let mut controller = sample_controller();
-        let setup = controller.state.session().list_setups()[0].id;
         let outline = add_outline_model(&mut controller);
-        controller.handle_internal_event(AppEvent::AddObstacle(setup));
-        let id = ObstacleId::from_raw(0);
-        let before = stored(&controller, id).expect("added");
+        let before = add_through_the_form(&mut controller);
+        let id = before.id;
         controller.state.gui.dirty = false;
 
         // A model kind on the polygon-only model.
         let mut draft = before.clone();
         draft.geometry = ObstacleGeometry::Model { model_id: outline };
-        let refusal = apply_obstacle_draft(&mut controller.state, 0, &before, draft)
+        let refusal = apply_obstacle_draft(&mut controller.state, 0, Some(&before), draft)
             .expect_err("a model obstacle on a 2D model is refused");
         assert!(
             refusal.contains("a model obstacle needs a mesh"),
@@ -936,7 +940,7 @@ mod obstacle_panel_k2 {
             min: [5.0, 0.0, 0.0],
             max: [5.0, 10.0, 10.0],
         };
-        let refusal = apply_obstacle_draft(&mut controller.state, 0, &before, empty)
+        let refusal = apply_obstacle_draft(&mut controller.state, 0, Some(&before), empty)
             .expect_err("an empty box is refused");
         assert!(
             refusal.contains("min below max on the x axis"),
@@ -945,25 +949,62 @@ mod obstacle_panel_k2 {
         assert!(!controller.state.gui.dirty);
     }
 
+    /// M10: the new-draft door mints the id at apply time, so a record that
+    /// another surface added while the form was open keeps its id. A refused
+    /// new draft adds nothing and pushes no undo step.
+    #[test]
+    fn a_new_draft_takes_the_next_free_id_and_a_refusal_adds_nothing_m10() {
+        let mut controller = sample_controller();
+        let first = add_through_the_form(&mut controller);
+        // The form opened on id 0 before the first add landed.
+        let late = Obstacle::new_default_box(ObstacleId::from_raw(0));
+        let id = apply_obstacle_draft(&mut controller.state, 0, None, late)
+            .expect("a second default box applies");
+        assert_ne!(id, first.id, "the late draft takes a free id");
+        assert_eq!(stored(&controller, first.id), Some(first));
+        assert_eq!(
+            controller.state.session().list_setups()[0].obstacles.len(),
+            2
+        );
+
+        let undo_before = controller.state.history.undo_len();
+        controller.state.gui.dirty = false;
+        let mut empty = Obstacle::new_default_box(ObstacleId::from_raw(0));
+        empty.geometry = ObstacleGeometry::Box {
+            min: [5.0, 0.0, 0.0],
+            max: [5.0, 10.0, 10.0],
+        };
+        let refusal = apply_obstacle_draft(&mut controller.state, 0, None, empty)
+            .expect_err("an empty box is refused");
+        assert!(
+            refusal.contains("min below max on the x axis"),
+            "the core words: {refusal}"
+        );
+        assert_eq!(
+            controller.state.session().list_setups()[0].obstacles.len(),
+            2
+        );
+        assert_eq!(controller.state.history.undo_len(), undo_before);
+        assert!(!controller.state.gui.dirty);
+    }
+
     #[test]
     fn an_unchanged_draft_applies_nothing_k2() {
         let mut controller = sample_controller();
-        let setup = controller.state.session().list_setups()[0].id;
-        controller.handle_internal_event(AppEvent::AddObstacle(setup));
-        let before = stored(&controller, ObstacleId::from_raw(0)).expect("added");
+        let before = add_through_the_form(&mut controller);
         generate_all_for_test(&mut controller);
         let tp_id = controller.state.session().toolpath_configs()[0].id;
         // Drop the add's undo entry, so the history reads only this apply.
         while controller.state.history.undo().is_some() {}
         controller.state.gui.dirty = false;
 
-        apply_obstacle_draft(&mut controller.state, 0, &before, before.clone())
+        apply_obstacle_draft(&mut controller.state, 0, Some(&before), before.clone())
             .expect("an unchanged draft is not a refusal");
         // An editor draft with another enabled flag is still unchanged:
         // the row checkbox owns that field.
         let mut flipped = before.clone();
         flipped.enabled = !before.enabled;
-        apply_obstacle_draft(&mut controller.state, 0, &before, flipped)
+        apply_obstacle_draft(&mut controller.state, 0, Some(&before), flipped)
             .expect("the enabled flag is not the editor's field");
 
         assert!(!controller.state.gui.dirty);

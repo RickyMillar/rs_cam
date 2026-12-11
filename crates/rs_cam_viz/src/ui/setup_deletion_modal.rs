@@ -30,6 +30,7 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
             }
         });
     });
+    crate::ui::automation::modal(ctx, "remove_setup_confirm", &response.response);
     if response.should_close() {
         events.push(AppEvent::CancelRemoveSetup);
     }

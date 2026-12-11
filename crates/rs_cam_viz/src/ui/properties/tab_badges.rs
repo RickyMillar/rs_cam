@@ -166,9 +166,10 @@ pub(super) fn draw_toolpath_tabs(
     let strip = ToolpathTab::ALL
         .iter()
         .filter(|tab| tab.applies(operation))
-        .fold(TabStrip::new(active), |strip, &tab| {
-            strip.tab_badge(tab, tab.label(), badges.for_tab(tab).map(TabBadge::Dot))
-        });
+        .fold(
+            TabStrip::new(active).automation("inspector.tab"),
+            |strip, &tab| strip.tab_badge(tab, tab.label(), badges.for_tab(tab).map(TabBadge::Dot)),
+        );
     let _ = strip.show(ui);
 }
 
@@ -324,17 +325,26 @@ pub(super) fn draw_tool_row(
             (Some(text), _) | (None, Some(text)) => egui::RichText::new(text),
             (None, None) => egui::RichText::new(CHOOSE_A_TOOL).color(crate::ui::tokens::DANGER),
         };
-        egui::ComboBox::from_id_salt("tp_tool")
-            .truncate()
-            .width(ui.available_width())
-            .selected_text(selected)
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "",
+            egui::ComboBox::from_id_salt("tp_tool")
+                .truncate()
+                .width(ui.available_width())
+                .selected_text(selected),
+            |ui| {
                 for (id, name, _) in tools {
                     // R2 / 6.F4: a tool that the op refuses is grey, with
                     // the refusal of core `tool_fit` (the add's door).
                     let refusal = tool_refusal(inputs, *id);
                     let row = ui.add_enabled_ui(refusal.is_none(), |ui| {
-                        ui.selectable_value(&mut entry.tool_id, Some(*id), name.as_str())
+                        crate::ui::automation::selectable_value(
+                            ui,
+                            &mut entry.tool_id,
+                            Some(*id),
+                            name.as_str(),
+                        )
                     });
                     if let Some(text) = refusal {
                         row.response.on_disabled_hover_text(text);
@@ -343,8 +353,7 @@ pub(super) fn draw_tool_row(
                 if !tools.is_empty() {
                     ui.separator();
                 }
-                if ui
-                    .selectable_label(false, ADD_FROM_LIBRARY)
+                if crate::ui::automation::selectable_label(ui, false, ADD_FROM_LIBRARY)
                     .on_hover_text("Open the tool library and add a tool to the project.")
                     .clicked()
                 {
@@ -353,8 +362,7 @@ pub(super) fn draw_tool_row(
                     ));
                 }
                 if let Some(kind) = new_kind
-                    && ui
-                        .selectable_label(false, NEW_TOOL)
+                    && crate::ui::automation::selectable_label(ui, false, NEW_TOOL)
                         .on_hover_text(format!(
                             "Add a new {} to the project. This toolpath takes it while it \
                              has no tool.",
@@ -364,8 +372,9 @@ pub(super) fn draw_tool_row(
                 {
                     events.push(crate::ui::AppEvent::AddTool(kind));
                 }
-            })
-            .response
+            },
+        )
+        .response
     });
     let hover = match current.as_deref() {
         Some(name) => format!("{name}\n\n{}", out.hover),

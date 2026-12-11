@@ -253,11 +253,15 @@ fn draw_height_row(
                     .unit("mm"),
                 height_value_size(ui),
             );
-            let combo = egui::ComboBox::from_id_salt(("height_ref", row.key))
-                .truncate()
-                .width(ui.available_width())
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
+            let combo = crate::ui::automation::combo(
+                ui,
+                "",
+                "",
+                egui::ComboBox::from_id_salt(("height_ref", row.key))
+                    .truncate()
+                    .width(ui.available_width())
+                    .selected_text(selected),
+                |ui| {
                     if ui
                         .add(egui::Button::selectable(auto, "Auto"))
                         .on_hover_text(AUTO_HINT)
@@ -286,7 +290,8 @@ fn draw_height_row(
                             }));
                         }
                     }
-                });
+                },
+            );
             (value, combo.response)
         });
     let (value, combo) = out.inner;
@@ -803,11 +808,15 @@ fn draw_bottom_height(
                 .inner;
             let _ = ui
                 .add_enabled_ui(refs.is_some(), |ui| {
-                    egui::ComboBox::from_id_salt(("floor_from", op.name()))
-                        .truncate()
-                        .width(ui.available_width())
-                        .selected_text(floor_display_label(&current))
-                        .show_ui(ui, |ui| {
+                    crate::ui::automation::combo(
+                        ui,
+                        "",
+                        "",
+                        egui::ComboBox::from_id_salt(("floor_from", op.name()))
+                            .truncate()
+                            .width(ui.available_width())
+                            .selected_text(floor_display_label(&current)),
+                        |ui| {
                             // UX-8: "A picked face" is not offered here.
                             // "Use as floor" in the Geometry tab is its one
                             // door (L-R5); a change away from it is offered.
@@ -839,7 +848,8 @@ fn draw_bottom_height(
                                     picked = Some(re_expressed);
                                 }
                             }
-                        });
+                        },
+                    );
                 })
                 .response
                 .on_disabled_hover_text(

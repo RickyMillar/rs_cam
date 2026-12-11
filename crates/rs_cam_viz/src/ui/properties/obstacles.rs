@@ -7,10 +7,12 @@
 //! the obstacle is fixed to the table, not to the part.
 //!
 //! The list writes nothing. Each row action is an `AppEvent` that the
-//! controller turns into one core command. The editor edits a DRAFT held in
-//! `state.panels.obstacle_editor`; Apply goes through
-//! `panel_apply::apply_obstacle_draft`, and a refusal comes back into the
-//! editor in the core's words (the S4 contract).
+//! controller turns into one core command. "+ Add Obstacle" opens the
+//! editor on a NEW draft that the session does not hold (M10). The editor
+//! edits a DRAFT held in `state.panels.obstacle_editor`; Apply goes through
+//! `panel_apply::apply_obstacle_draft` (an add for a new draft, else a
+//! replace), and a refusal comes back into the editor in the core's words
+//! (the S4 contract). Cancel on a new draft adds nothing.
 
 use rs_cam_core::compute::obstacle::{DEFAULT_OBSTACLE_BOX_MM, Obstacle, ObstacleGeometry};
 use rs_cam_core::ids::{ModelId, ObstacleId};
@@ -74,6 +76,8 @@ const ENABLE_HOVER: &str = "On: every toolpath of this setup keeps out of this o
 
 const REMOVE_HOVER: &str = "Remove this obstacle from the setup. Undo puts it back.";
 
+const DELETE_HOVER: &str = "Delete this obstacle from the setup. Undo puts it back.";
+
 /// What the list reads. The caller builds it from the session.
 pub struct ObstacleListInputs<'a> {
     /// The setup.
@@ -94,6 +98,9 @@ pub struct ObstacleEditorInputs<'a> {
     pub models: &'a [ModelChoice],
     /// The stock Z range in this setup's frame, `(bottom, top)` in mm.
     pub stock_z: (f64, f64),
+    /// M10: the draft is new: the setup does not hold it yet. Apply adds
+    /// it, Cancel closes the form, and the form has no Delete button.
+    pub is_new: bool,
 }
 
 /// What the operator asked the editor to do this frame.
@@ -103,10 +110,11 @@ pub enum EditorAction {
     None,
     /// Write the draft to the setup.
     Apply,
-    /// Put the draft back to the stored record.
+    /// Put the draft back to the stored record. For a new draft: close the
+    /// form and add nothing.
     Cancel,
-    /// Remove the obstacle.
-    Remove,
+    /// Delete the obstacle. A new draft does not offer it.
+    Delete,
 }
 
 /// The text of one row's second line: the kind and its main facts.
@@ -187,9 +195,15 @@ pub fn set_obstacle_kind(
     };
 }
 
-/// Draw the setup page's obstacle list. Every write is an event.
-pub fn draw_list(ui: &mut egui::Ui, inputs: &ObstacleListInputs<'_>, events: &mut Vec<AppEvent>) {
-    let setup_id = inputs.setup_id;
+/// Draw the setup page's obstacle list. Every write is an event. The
+/// return is `true` when the operator clicks "+ Add Obstacle": the caller
+/// opens the editor on a new draft and writes nothing to the session (M10).
+#[must_use]
+pub fn draw_list(
+    ui: &mut egui::Ui,
+    inputs: &ObstacleListInputs<'_>,
+    events: &mut Vec<AppEvent>,
+) -> bool {
     ui.add_space(8.0);
     SectionHeader::new("Obstacles")
         .hover(SECTION_HOVER)
@@ -197,13 +211,9 @@ pub fn draw_list(ui: &mut egui::Ui, inputs: &ObstacleListInputs<'_>, events: &mu
     for obstacle in inputs.obstacles {
         draw_row(ui, inputs, obstacle, events);
     }
-    if ui
-        .small_button("+ Add Obstacle")
+    ui.small_button("+ Add Obstacle")
         .on_hover_text(SECTION_HOVER)
         .clicked()
-    {
-        events.push(AppEvent::AddObstacle(setup_id));
-    }
 }
 
 fn draw_row(
@@ -287,7 +297,11 @@ pub fn draw_editor(
     let mut action = EditorAction::None;
     let before = editor.draft.clone();
     let draft = &mut editor.draft;
-    ui.heading("Obstacle");
+    ui.heading(if inputs.is_new {
+        "New obstacle"
+    } else {
+        "Obstacle"
+    });
     ui.separator();
     ui.horizontal(|ui| {
         ui.label("Name:");
@@ -365,27 +379,40 @@ pub fn draw_editor(
     if let Some(refusal) = &editor.refusal {
         let _ = Banner::new(Role::Danger, refusal.clone()).show(ui);
     }
+    let (apply_hover, cancel_hover) = if inputs.is_new {
+        (
+            "Add this obstacle to the setup.",
+            "Close the form. The setup gets no obstacle.",
+        )
+    } else {
+        (
+            "Write this obstacle to the setup.",
+            "Put the editor back to the obstacle that the setup holds.",
+        )
+    };
     ui.horizontal(|ui| {
         if ui
             .add(Button::primary("Apply"))
-            .on_hover_text("Write this obstacle to the setup.")
+            .on_hover_text(apply_hover)
             .clicked()
         {
             action = EditorAction::Apply;
         }
         if ui
             .add(Button::quiet("Cancel"))
-            .on_hover_text("Put the editor back to the obstacle that the setup holds.")
+            .on_hover_text(cancel_hover)
             .clicked()
         {
             action = EditorAction::Cancel;
         }
-        if ui
-            .add(Button::danger("Remove"))
-            .on_hover_text(REMOVE_HOVER)
-            .clicked()
+        // M10: only a stored obstacle can be deleted.
+        if !inputs.is_new
+            && ui
+                .add(Button::danger("Delete"))
+                .on_hover_text(DELETE_HOVER)
+                .clicked()
         {
-            action = EditorAction::Remove;
+            action = EditorAction::Delete;
         }
     });
     action

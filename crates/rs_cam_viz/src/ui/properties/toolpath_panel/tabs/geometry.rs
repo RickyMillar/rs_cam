@@ -87,16 +87,26 @@ fn draw_input_row(
             "BREP topology not loaded: the face picker is unavailable. Reload the model.",
         ))
         .show(ui, |ui| {
-            egui::ComboBox::from_id_salt("tp_model")
-                .truncate()
-                .width(ui.available_width())
-                .selected_text(model_label)
-                .show_ui(ui, |ui| {
+            crate::ui::automation::combo(
+                ui,
+                "",
+                "",
+                egui::ComboBox::from_id_salt("tp_model")
+                    .truncate()
+                    .width(ui.available_width())
+                    .selected_text(model_label),
+                |ui| {
                     for (id, name) in models {
-                        ui.selectable_value(&mut entry.model_id, *id, name.as_str());
+                        crate::ui::automation::selectable_value(
+                            ui,
+                            &mut entry.model_id,
+                            *id,
+                            name.as_str(),
+                        );
                     }
-                })
-                .response
+                },
+            )
+            .response
         });
     let _ = out.inner.on_hover_text(&out.hover);
 }
@@ -193,20 +203,27 @@ fn draw_machining_boundary(
                 "The source toolpath is not in the project. Pick another.",
             ))
             .show(ui, |ui| {
-                egui::ComboBox::from_id_salt("boundary_rest_source")
-                    .truncate()
-                    .width(ui.available_width())
-                    .selected_text(current_label)
-                    .show_ui(ui, |ui| {
+                crate::ui::automation::combo(
+                    ui,
+                    "",
+                    "",
+                    egui::ComboBox::from_id_salt("boundary_rest_source")
+                        .truncate()
+                        .width(ui.available_width())
+                        .selected_text(current_label),
+                    |ui| {
                         for (candidate_id, name, _, regions, _, _) in &sorted {
                             let label = rest_source_label(name, regions.as_deref());
                             let selected = *source_toolpath_id == *candidate_id;
-                            if ui.selectable_label(selected, label).clicked() {
+                            if crate::ui::automation::selectable_label(ui, selected, label)
+                                .clicked()
+                            {
                                 *source_toolpath_id = *candidate_id;
                             }
                         }
-                    })
-                    .response
+                    },
+                )
+                .response
             });
         let _ = out.inner.on_hover_text(&out.hover);
 
@@ -291,13 +308,16 @@ fn draw_boundary_row(
         BOUNDARY_HOVER.to_owned()
     };
     let out = PropRow::new("Boundary").hover(Some(&hover)).show(ui, |ui| {
-        egui::ComboBox::from_id_salt("boundary_source")
-            .truncate()
-            .width(ui.available_width())
-            .selected_text(selected_text)
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(!enabled, BOUNDARY_OFF)
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "",
+            egui::ComboBox::from_id_salt("boundary_source")
+                .truncate()
+                .width(ui.available_width())
+                .selected_text(selected_text),
+            |ui| {
+                if crate::ui::automation::selectable_label(ui, !enabled, BOUNDARY_OFF)
                     .on_hover_text("No boundary: the operation cuts its whole territory.")
                     .clicked()
                 {
@@ -306,31 +326,31 @@ fn draw_boundary_row(
                 let on = |source: &BoundarySource, want: fn(&BoundarySource) -> bool| {
                     enabled && want(source)
                 };
-                if ui
-                    .selectable_label(
-                        on(&entry.boundary.source, |s| {
-                            matches!(s, BoundarySource::Stock)
-                        }),
-                        "Stock",
-                    )
-                    .on_hover_text("Use the stock bounding rectangle")
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    on(&entry.boundary.source, |s| {
+                        matches!(s, BoundarySource::Stock)
+                    }),
+                    "Stock",
+                )
+                .on_hover_text("Use the stock bounding rectangle")
+                .clicked()
                 {
                     entry.boundary.enabled = true;
                     entry.boundary.source = BoundarySource::Stock;
                 }
-                if ui
-                    .selectable_label(
-                        on(&entry.boundary.source, |s| {
-                            matches!(s, BoundarySource::ModelSilhouette)
-                        }),
-                        "Model silhouette",
-                    )
-                    .on_hover_text(
-                        "XY projection of the 3D model. Only machines where the model \
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    on(&entry.boundary.source, |s| {
+                        matches!(s, BoundarySource::ModelSilhouette)
+                    }),
+                    "Model silhouette",
+                )
+                .on_hover_text(
+                    "XY projection of the 3D model. Only machines where the model \
                          actually is.",
-                    )
-                    .clicked()
+                )
+                .clicked()
                 {
                     entry.boundary.enabled = true;
                     if !matches!(entry.boundary.source, BoundarySource::ModelSilhouette) {
@@ -423,8 +443,9 @@ fn draw_boundary_row(
                         );
                     }
                 }
-            })
-            .response
+            },
+        )
+        .response
     });
     let _ = out.inner.on_hover_text(&out.hover);
 }
@@ -475,15 +496,19 @@ fn draw_containment_row(
         } else {
             0.0
         };
-        let response = egui::ComboBox::from_id_salt("boundary_contain")
-            .truncate()
-            .width((ui.available_width() - badge_w).max(0.0))
-            .selected_text(match entry.boundary.containment {
-                BoundaryContainment::Center => "Center",
-                BoundaryContainment::Inside => "Inside",
-                BoundaryContainment::Outside => "Outside",
-            })
-            .show_ui(ui, |ui| {
+        let response = crate::ui::automation::combo(
+            ui,
+            "",
+            "",
+            egui::ComboBox::from_id_salt("boundary_contain")
+                .truncate()
+                .width((ui.available_width() - badge_w).max(0.0))
+                .selected_text(match entry.boundary.containment {
+                    BoundaryContainment::Center => "Center",
+                    BoundaryContainment::Inside => "Inside",
+                    BoundaryContainment::Outside => "Outside",
+                }),
+            |ui| {
                 let mut option = |ui: &mut egui::Ui,
                                   value: BoundaryContainment,
                                   label: &str,
@@ -521,8 +546,9 @@ fn draw_containment_row(
                     "Outside",
                     "Tool edge can extend outside boundary",
                 );
-            })
-            .response;
+            },
+        )
+        .response;
         if let Some(hover) = &autocorrect_hover {
             ui.add(
                 crate::ui::components::ProvenanceBadge::new(

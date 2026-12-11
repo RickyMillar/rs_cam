@@ -3,7 +3,7 @@ use crate::ui::components::UiExt as _;
 /// (B3): the "Viewport mouse" section prints its rows
 /// (`interaction::input::rows`, the table `classify` reads).
 pub fn draw(ctx: &egui::Context, show: &mut bool, scheme: rs_cam_core::settings::MouseScheme) {
-    egui::Window::new("Keyboard Shortcuts")
+    let automation_window = egui::Window::new("Keyboard Shortcuts")
         .open(show)
         .resizable(false)
         .default_width(380.0)
@@ -108,6 +108,9 @@ pub fn draw(ctx: &egui::Context, show: &mut bool, scheme: rs_cam_core::settings:
                 ],
             );
         });
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Keyboard Shortcuts", &window.response);
+    }
 }
 
 fn draw_shortcut_grid(ui: &mut egui::Ui, shortcuts: &[(&str, &str)]) {

@@ -1009,3 +1009,405 @@ fn the_raw_drag_value_allowance_is_not_vacuous_ui10() {
          the {MIN_VALUE_ROWS} it had after UI-10."
     );
 }
+
+// ---------------------------------------------------------------------------
+// UI flow review Stage 2 (P1): `DropDown`, the choice rule and `RowMenu`
+// ---------------------------------------------------------------------------
+
+use rs_cam_viz::ui::automation::{self, WidgetKind};
+
+/// Run one frame with `events`. The automation record starts empty, so
+/// the snapshot after the frame holds this frame only.
+fn frame(
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+    draw: &mut impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let input = egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        automation::begin_frame(ui.ctx());
+        draw(ui);
+    });
+    output.textures_delta.clear();
+    output
+}
+
+/// A primary (or secondary) click at `pos`, over two frames.
+fn click(
+    ctx: &egui::Context,
+    pos: egui::Pos2,
+    button: egui::PointerButton,
+    draw: &mut impl FnMut(&mut egui::Ui),
+) {
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = frame(ctx, vec![egui::Event::PointerMoved(pos), press(true)], draw);
+    let _ = frame(ctx, vec![press(false)], draw);
+}
+
+/// The rect of the recorded widget `id` in the last frame.
+fn recorded_rect(ctx: &egui::Context, id: &str) -> egui::Rect {
+    let snapshot = automation::snapshot(ctx);
+    snapshot
+        .widgets
+        .get(id)
+        .unwrap_or_else(|| {
+            panic!(
+                "no widget {id} recorded; the frame holds {:?}",
+                snapshot.widgets.keys().collect::<Vec<_>>()
+            )
+        })
+        .rect
+}
+
+/// The painted text runs of a frame: the text, the rect, the colours of
+/// its sections.
+fn painted_texts(output: &egui::FullOutput) -> Vec<(String, egui::Rect, Vec<egui::Color32>)> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((
+                text.galley.text().to_owned(),
+                clipped.shape.visual_bounding_rect(),
+                text.galley
+                    .job
+                    .sections
+                    .iter()
+                    .map(|s| s.format.color)
+                    .collect(),
+            )),
+            egui::Shape::Noop
+            | egui::Shape::Vec(_)
+            | egui::Shape::Circle(_)
+            | egui::Shape::Ellipse(_)
+            | egui::Shape::LineSegment { .. }
+            | egui::Shape::Path(_)
+            | egui::Shape::Rect(_)
+            | egui::Shape::Mesh(_)
+            | egui::Shape::QuadraticBezier(_)
+            | egui::Shape::CubicBezier(_)
+            | egui::Shape::Callback(_) => None,
+        })
+        .collect()
+}
+
+/// The arrow glyphs that the drop-down rule forbids, typed here as char
+/// escapes so that the test does not read the list of the component.
+const FORBIDDEN_ARROWS: [char; 4] = ['\u{25BC}', '\u{25BE}', '\u{25B6}', '\u{25B8}'];
+
+const PATTERNS: [(u8, &str); 4] = [
+    (0, "Contour"),
+    (1, "Raster"),
+    (2, "Spiral"),
+    (3, "Adaptive"),
+];
+
+/// Rule: the closed box takes the whole control column of its row, at the
+/// wide inspector and at the 240-point rail, and the box records under the
+/// slug of the row label.
+#[test]
+fn a_drop_down_fills_the_control_column_s2() {
+    use components::{DropDown, PropRow};
+
+    for width in [340.0_f32, 240.0] {
+        let ctx = ctx();
+        let mut value = 0_u8;
+        let mut got = None;
+        let _ = frame(&ctx, Vec::new(), &mut |ui| {
+            ui.set_max_width(width);
+            let out = DropDown::new("pattern_dd", "Contour")
+                .in_row(PropRow::new("Pattern"))
+                .items(ui, &mut value, &PATTERNS);
+            got = Some((
+                out.rects.expect("a row drop-down gives its rects"),
+                out.response.rect,
+            ));
+        });
+        let (rects, button) = got.expect("the pass ran");
+        assert!(
+            (button.left() - rects.control.left()).abs() < 1.0
+                && (button.right() - rects.control.right()).abs() < 1.0,
+            "at {width} pt the box spans {button:?}, and the control column is {:?}",
+            rects.control
+        );
+        let record = automation::snapshot(&ctx);
+        let pattern = record.widgets.get("pattern").expect("the box records");
+        assert_eq!(pattern.kind, WidgetKind::Dropdown);
+        assert_eq!(pattern.open, Some(false));
+
+        // Outside a row the box takes the whole width of its column.
+        let ctx = ctx_free();
+        let mut free = None;
+        let _ = frame(&ctx, Vec::new(), &mut |ui| {
+            ui.set_max_width(width);
+            let column = ui.available_width();
+            let out = DropDown::new("free_dd", "Contour")
+                .label("Pattern")
+                .items(ui, &mut value, &PATTERNS);
+            free = Some((column, out.response.rect.width()));
+        });
+        let (column, drawn) = free.expect("the pass ran");
+        assert!(
+            (column - drawn).abs() < 1.0,
+            "at {width} pt a free box is {drawn} wide in a column of {column}"
+        );
+    }
+}
+
+/// A second fresh context (the name says what it is for).
+fn ctx_free() -> egui::Context {
+    ctx()
+}
+
+/// Rule: egui draws the one arrow of the box. No painted text of a closed
+/// or an open drop-down (the selected text, an item, a group header) holds
+/// an arrow glyph. Non-vacuity: the selected text, each item and each group
+/// header must paint.
+#[test]
+fn a_drop_down_text_has_no_arrow_glyph_s2() {
+    use components::{DropDown, PropRow};
+
+    const SOFTWOOD: [(u8, &str); 2] = [(0, "Pine"), (1, "Spruce")];
+    const HARDWOOD: [(u8, &str); 2] = [(2, "Maple"), (3, "Oak")];
+    let groups: [(&str, &[(u8, &str)]); 2] = [("Softwood", &SOFTWOOD), ("Hardwood", &HARDWOOD)];
+
+    // A fixed list in a row, and a grouped list with a filter.
+    let ctx = ctx();
+    let mut pattern = 1_u8;
+    let mut wood = 3_u8;
+    let mut draw = |ui: &mut egui::Ui| {
+        ui.set_max_width(340.0);
+        let _ = DropDown::new("pattern_dd", "Raster")
+            .in_row(PropRow::new("Pattern"))
+            .items(ui, &mut pattern, &PATTERNS);
+        let _ = DropDown::new("wood_dd", "Oak")
+            .in_row(PropRow::new("Material"))
+            .filter("wood_filter")
+            .groups(ui, &mut wood, &groups);
+    };
+    let closed = frame(&ctx, Vec::new(), &mut draw);
+    let closed_texts = painted_texts(&closed);
+    for selected in ["Raster", "Oak"] {
+        assert!(
+            closed_texts.iter().any(|(t, _, _)| t.starts_with(selected)),
+            "non-vacuity: the closed text {selected} did not paint: {closed_texts:?}"
+        );
+    }
+
+    let mut open_texts = Vec::new();
+    for id in ["pattern", "material"] {
+        // A fresh context for each list: an open popup covers the row under
+        // it.
+        let ctx = ctx_free();
+        let _ = frame(&ctx, Vec::new(), &mut draw);
+        let center = recorded_rect(&ctx, id).center();
+        click(&ctx, center, egui::PointerButton::Primary, &mut draw);
+        let open = frame(&ctx, Vec::new(), &mut draw);
+        assert_eq!(
+            automation::snapshot(&ctx)
+                .widgets
+                .get(id)
+                .and_then(|w| w.open),
+            Some(true),
+            "the click did not open {id}"
+        );
+        open_texts.extend(painted_texts(&open));
+    }
+    for want in [
+        "Contour", "Spiral", "Adaptive", "Softwood", "Hardwood", "Pine", "Maple",
+    ] {
+        assert!(
+            open_texts.iter().any(|(t, _, _)| t == want),
+            "non-vacuity: the open list did not paint {want}: {open_texts:?}"
+        );
+    }
+    for (text, _, _) in closed_texts.iter().chain(&open_texts) {
+        assert!(
+            !text.chars().any(|c| FORBIDDEN_ARROWS.contains(&c)),
+            "a drop-down painted the arrow glyph in {text:?}; egui draws the one arrow"
+        );
+    }
+}
+
+/// Rule: `choice::pick` alone selects the kind. Three values paint three
+/// segmented buttons and no box; four values paint one box and no button.
+#[test]
+fn the_choice_rule_switches_at_four_s2() {
+    use components::{PropRow, choice};
+
+    let kinds = |options: &[(u8, &str)]| {
+        let ctx = ctx();
+        let mut value = 0_u8;
+        let _ = frame(&ctx, Vec::new(), &mut |ui| {
+            ui.set_max_width(340.0);
+            let _ = choice::pick(
+                ui,
+                PropRow::new("Pattern"),
+                "pattern_pick",
+                &mut value,
+                options,
+            );
+        });
+        let snapshot = automation::snapshot(&ctx);
+        let count = |kind| snapshot.widgets.values().filter(|w| w.kind == kind).count();
+        let options_segmented = snapshot
+            .widgets
+            .iter()
+            .filter(|(id, w)| w.kind == WidgetKind::Segmented && id.starts_with("pattern."))
+            .count();
+        (
+            options_segmented,
+            count(WidgetKind::Dropdown),
+            count(WidgetKind::Segmented),
+        )
+    };
+
+    let (buttons, boxes, _) = kinds(&PATTERNS[..3]);
+    assert_eq!(
+        (buttons, boxes),
+        (3, 0),
+        "three values must paint three segmented buttons and no box"
+    );
+    let (buttons, boxes, segmented) = kinds(&PATTERNS);
+    assert_eq!(
+        (buttons, boxes, segmented),
+        (0, 1, 0),
+        "four values must paint one box and no segmented button"
+    );
+}
+
+/// Rule: Delete is the last item of a row menu, after a separator, in the
+/// danger colour, whatever order the caller builds it in. The right-click
+/// menu holds the same items in the same order, and a click on Delete
+/// sends the Delete door.
+#[test]
+fn delete_is_last_after_a_separator_s2() {
+    use components::{RowMenu, RowMenuItem};
+    use rs_cam_viz::ui::AppEvent;
+
+    const SCOPE: &str = "test.row";
+    let ctx = ctx();
+    let row_rect = std::cell::Cell::new(egui::Rect::NOTHING);
+    let events: std::cell::RefCell<Vec<AppEvent>> = std::cell::RefCell::new(Vec::new());
+    let mut draw = |ui: &mut egui::Ui| {
+        let (rect, row) =
+            ui.allocate_exact_size(egui::vec2(300.0, tokens::ROW_ACTION), egui::Sense::click());
+        row_rect.set(rect);
+        // The caller names Delete FIRST; the builder still draws it last.
+        RowMenu::new(SCOPE.to_owned())
+            .delete("Delete", AppEvent::ExportSvgPreview)
+            .duplicate(Some(AppEvent::ExportSetupSheet))
+            .rename(Some(AppEvent::OpenPreferences))
+            .section(vec![RowMenuItem::new("Generate", AppEvent::SaveJob)])
+            .section(vec![RowMenuItem::toggle(
+                "Cutting moves",
+                true,
+                AppEvent::OpenJob,
+            )])
+            .attach(ui, &row, &mut events.borrow_mut());
+    };
+    let _ = frame(&ctx, Vec::new(), &mut draw);
+    let button = recorded_rect(&ctx, &format!("{SCOPE}.more"));
+    click(
+        &ctx,
+        button.center(),
+        egui::PointerButton::Primary,
+        &mut draw,
+    );
+    let open = frame(&ctx, Vec::new(), &mut draw);
+
+    let items = |ctx: &egui::Context| {
+        automation::snapshot(ctx)
+            .in_record_order()
+            .into_iter()
+            .filter(|(_, w)| w.kind == WidgetKind::MenuItem)
+            .map(|(id, w)| (id.clone(), w.rect))
+            .collect::<Vec<_>>()
+    };
+    let menu = items(&ctx);
+    let ids: Vec<&str> = menu.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "test.row.more.generate",
+            "test.row.more.cutting_moves",
+            "test.row.more.rename",
+            "test.row.more.duplicate",
+            "test.row.more.delete",
+        ],
+        "the row menu order"
+    );
+    let (_, before) = menu[menu.len() - 2];
+    let (_, delete) = menu[menu.len() - 1];
+    let separators = open
+        .shapes
+        .iter()
+        .filter(|clipped| match &clipped.shape {
+            egui::Shape::LineSegment { points, .. } => {
+                let y = points[0].y;
+                (points[0].y - points[1].y).abs() < 0.01
+                    && y >= before.bottom() - 0.5
+                    && y <= delete.top() + 0.5
+            }
+            egui::Shape::Noop
+            | egui::Shape::Vec(_)
+            | egui::Shape::Circle(_)
+            | egui::Shape::Ellipse(_)
+            | egui::Shape::Path(_)
+            | egui::Shape::Rect(_)
+            | egui::Shape::Text(_)
+            | egui::Shape::Mesh(_)
+            | egui::Shape::QuadraticBezier(_)
+            | egui::Shape::CubicBezier(_)
+            | egui::Shape::Callback(_) => false,
+        })
+        .count();
+    assert_eq!(separators, 1, "one separator between Duplicate and Delete");
+    let texts = painted_texts(&open);
+    let (_, _, colors) = texts
+        .iter()
+        .find(|(t, _, _)| t == "Delete")
+        .expect("Delete painted");
+    assert!(
+        colors.contains(&tokens::DANGER),
+        "Delete paints in tokens::DANGER, not {colors:?}"
+    );
+
+    // A click on Delete sends the Delete door, and only that door.
+    click(
+        &ctx,
+        delete.center(),
+        egui::PointerButton::Primary,
+        &mut draw,
+    );
+    assert!(
+        matches!(events.borrow().as_slice(), [AppEvent::ExportSvgPreview]),
+        "a click on Delete sent {:?}",
+        events.borrow()
+    );
+
+    // The right-click menu of the row: the same items, the same order.
+    events.borrow_mut().clear();
+    let _ = frame(&ctx, Vec::new(), &mut draw);
+    let _ = frame(&ctx, Vec::new(), &mut draw);
+    click(
+        &ctx,
+        row_rect.get().center(),
+        egui::PointerButton::Secondary,
+        &mut draw,
+    );
+    let _ = frame(&ctx, Vec::new(), &mut draw);
+    let context: Vec<String> = items(&ctx).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(
+        context, ids,
+        "the right-click menu equals the \u{2026} menu"
+    );
+}

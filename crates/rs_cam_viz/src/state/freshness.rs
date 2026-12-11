@@ -125,6 +125,32 @@ pub fn run_state_of(
     rs_cam_core::session::toolpath_run_state(session, id, in_flight)
 }
 
+/// S1C: THE verdict report of the GUI. Every GUI surface prints this one
+/// value (`planning/ui_flow_review_2026-12-11/STAGE1C_DESIGN.md` 2.3).
+///
+/// - The findings come from the triage cache
+///   ([`super::simulation::SimulationState::cached_verdict_findings`]), so
+///   a frame that hits the cache builds no diagnostics.
+/// - The export rows are [`crate::io::export::preflight_warnings`], the
+///   rows that the export names.
+/// - The ops in flight are the `ToolpathRun::Computing` entries, as
+///   [`run_state_of`] reads them.
+pub fn verdict_report(
+    session: &ProjectSession,
+    gui: &GuiState,
+    sim: &super::simulation::SimulationState,
+) -> rs_cam_core::session::VerdictReport {
+    let findings = sim.cached_verdict_findings(session);
+    let export = crate::io::export::preflight_warnings(session, gui, sim);
+    let in_flight = gui
+        .toolpath_rt
+        .iter()
+        .filter(|(_, rt)| matches!(rt.run, ToolpathRun::Computing))
+        .map(|(id, _)| *id)
+        .collect();
+    session.verdict_report(&findings, &export, &in_flight)
+}
+
 /// Where the SIMULATION stands, as every surface should read it.
 ///
 /// The toolpath sibling of [`FreshnessState`], and derived the same way:
@@ -217,7 +243,8 @@ impl SimFreshness {
     ///
     /// Every stale label reads this, so a machine import does not read as
     /// "parameters changed". Examples: "machine settings changed after
-    /// this run", "previous result released", "regenerate Rough first".
+    /// this run", "previous result released", and for an op with no
+    /// result its `OpReport::line`: "Rough: Out of date: regenerate".
     pub fn stale_reason(self, session: &ProjectSession) -> Option<String> {
         match self {
             Self::NoRun | Self::Running | Self::Current => None,
@@ -228,12 +255,22 @@ impl SimFreshness {
                     .short_label()
                     .unwrap_or_else(|| "the project changed".to_owned())
             )),
-            Self::Ungenerated(id) => Some(format!(
-                "regenerate {} first",
+            // S1C: the op line of the core verdict ("Out of date:
+            // regenerate", "Not generated"). The run state alone decides
+            // it, so the report reads no findings.
+            Self::Ungenerated(id) => Some(
                 session
-                    .find_toolpath_config_by_id(id)
-                    .map_or("an operation", |(_, tc)| tc.name.as_str())
-            )),
+                    .verdict_report(
+                        &rs_cam_core::session::VerdictFindings::default(),
+                        &[],
+                        &std::collections::HashSet::new(),
+                    )
+                    .op(id)
+                    .map_or_else(
+                        || "an operation is not generated".to_owned(),
+                        |op| format!("{}: {}", op.name, op.line()),
+                    ),
+            ),
         }
     }
 

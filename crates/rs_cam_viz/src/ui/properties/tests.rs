@@ -1687,8 +1687,9 @@ fn the_tool_picker_greys_refused_tools_r2() {
     );
 }
 
-/// G-D (§3): the Suggest advice to use Geodesic Adaptive is one ⚡ chip in
-/// the Strategy row, not a text row. A click writes the strategy to the
+/// G-D (§3): the Suggest advice to use Geodesic Adaptive is one button in
+/// the Strategy row, not a text row (M14: the button reads "Use Geodesic
+/// Adaptive"). A click writes the strategy to the
 /// draft (the panel commits it as one `ReplaceToolpathConfig`). With no
 /// advice, or when the draft already holds it, there is no chip.
 #[test]
@@ -1750,7 +1751,7 @@ fn the_strategy_row_carries_the_suggest_chip_g_d() {
             if pass == 2 {
                 for clipped in &out.shapes {
                     if let egui::epaint::Shape::Text(text) = &clipped.shape
-                        && text.galley.job.text == "\u{26A1}"
+                        && text.galley.job.text == "Use Geodesic Adaptive"
                     {
                         chips += 1;
                         chip_at = Some(clipped.shape.visual_bounding_rect().center());
@@ -1763,8 +1764,8 @@ fn the_strategy_row_carries_the_suggest_chip_g_d() {
     };
     let cp = ClearingStrategy::ContourParallel;
     let ga = ClearingStrategy::GeodesicAdaptive;
-    // The two ⚡ pills of Stepover and Depth/Pass need pill data; with
-    // `pills: None` the only ⚡ is the Strategy chip.
+    // M14: the Strategy action is a text button, "Use Geodesic Adaptive".
+    // With `pills: None` no other row draws a "Use …" button.
     assert_eq!(run(cp, None, false), (0, cp), "no advice, no chip");
     assert_eq!(
         run(ga, Some(ga), false),

@@ -352,6 +352,15 @@ pub struct GetNotificationsArgs {
     pub limit: Option<usize>,
 }
 
+/// Which recorded widgets to report (`get_ui_widgets`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetUiWidgetsArgs {
+    /// Report only the widgets of this kind.
+    pub kind: Option<crate::ui::automation::WidgetKind>,
+    /// Report only the widgets whose id starts with this text.
+    pub id_prefix: Option<String>,
+}
+
 /// Which tool catalog to list.
 pub(crate) type ListToolCatalogArgs = String;
 
@@ -799,6 +808,14 @@ macro_rules! for_each_ui_command {
                  ),
                  mcp: Reach::Reached,
                  cli: Reach::Skip("the batch CLI draws no view"),
+             }),
+            (UiQuery, GetUiWidgets, "get_ui_widgets", GetUiWidgetsArgs, String,
+             Surfaces {
+                 gui: Reach::Skip(
+                     "the operator sees each widget on screen; no panel reads the snapshot",
+                 ),
+                 mcp: Reach::Reached,
+                 cli: Reach::Skip("the batch CLI draws no window"),
              }),
             (UiQuery, GetDiagnostics, "get_diagnostics", NoArgs, String,
              Surfaces {

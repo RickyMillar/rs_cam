@@ -86,17 +86,24 @@ pub fn units_row(
     let mut chosen = None;
     ui.horizontal(|ui| {
         crate::ui::components::value_row::label_cell(ui, "Scale");
-        egui::ComboBox::from_id_salt(id.with("preset"))
-            .truncate()
-            .selected_text(current.label())
-            .show_ui(ui, |ui| {
+        crate::ui::automation::combo(
+            ui,
+            "",
+            "Scale",
+            egui::ComboBox::from_id_salt(id.with("preset"))
+                .truncate()
+                .selected_text(current.label()),
+            |ui| {
                 for &(units, label) in ModelUnits::PRESETS {
                     let selected = units == current;
-                    if ui.selectable_label(selected, label).clicked() && !selected {
+                    if crate::ui::automation::selectable_label(ui, selected, label).clicked()
+                        && !selected
+                    {
                         chosen = Some(units);
                     }
                 }
-            });
+            },
+        );
     });
     if let Some(scale) = committed_number(
         ui,
@@ -176,10 +183,12 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
         return;
     };
     let drafts = &mut panels.number_drafts;
+    let _scope = crate::ui::automation::Scope::enter(ctx, "import");
     let response = egui::Modal::new(egui::Id::new("import_drawing_dialog")).show(ctx, |ui| {
         ui.set_max_width(460.0);
         draw_body(ui, dialog, drafts, events);
     });
+    crate::ui::automation::modal(ctx, "import_drawing_dialog", &response.response);
     if response.should_close() {
         events.push(AppEvent::ImportDialogCancel);
     }

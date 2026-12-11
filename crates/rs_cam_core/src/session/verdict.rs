@@ -191,7 +191,7 @@ impl OpReport {
                 None => "Not generated".to_owned(),
             },
             OpVerdict::Working => "Generating".to_owned(),
-            OpVerdict::Notes => format!("Done · {} notes", self.notes),
+            OpVerdict::Notes => format!("Done · {}", notes_text(self.notes)),
             OpVerdict::Clear => "Done · nothing to act on".to_owned(),
             OpVerdict::Off => "Off".to_owned(),
         }
@@ -227,10 +227,29 @@ impl VerdictCounts {
         format!("Ops {}/{} current", self.ops_current, self.ops_enabled)
     }
 
-    /// "{to act on} to act on · {notes} notes".
+    /// "{to act on} to act on · {notes} notes" ("1 note" for one).
     #[must_use]
     pub fn act_line(&self) -> String {
-        format!("{} to act on · {} notes", self.to_act_on, self.notes)
+        format!("{} to act on · {}", self.to_act_on, notes_text(self.notes))
+    }
+}
+
+/// "1 note" or "{n} notes".
+fn notes_text(n: usize) -> String {
+    if n == 1 {
+        "1 note".to_owned()
+    } else {
+        format!("{n} notes")
+    }
+}
+
+/// THE count rule (F04): a finding counts when it is a project finding
+/// (`op` is `None`) or when its op has run state `Done`. A finding of a
+/// stale, unbuilt or blocked op shows under that op and does not count.
+fn is_counted(finding: &VerdictFinding, ops: &[OpReport]) -> bool {
+    match finding.op {
+        None => true,
+        Some(id) => ops.iter().any(|op| op.id == id && op.run == RunState::Done),
     }
 }
 
@@ -287,6 +306,25 @@ impl VerdictReport {
     #[must_use]
     pub fn op(&self, id: ToolpathId) -> Option<&OpReport> {
         self.ops.iter().find(|op| op.id == id)
+    }
+
+    /// The to-act-on findings that the count rule counts, in list order.
+    /// Their number is `counts.to_act_on`. A surface that lists the
+    /// counted findings (the Readiness rows) reads this iterator.
+    pub fn counted_to_act_on(&self) -> impl Iterator<Item = &VerdictFinding> {
+        self.findings
+            .to_act_on
+            .iter()
+            .filter(|f| is_counted(f, &self.ops))
+    }
+
+    /// The notes that the count rule counts, in list order. Their number
+    /// is `counts.notes`.
+    pub fn counted_notes(&self) -> impl Iterator<Item = &VerdictFinding> {
+        self.findings
+            .notes
+            .iter()
+            .filter(|f| is_counted(f, &self.ops))
     }
 }
 
@@ -512,15 +550,8 @@ fn assemble(
         }
     }
 
-    // The count rule (F04): only the findings of `Done` ops and the
-    // project findings count. A finding of a stale, unbuilt or blocked op
-    // shows under that op and is not counted.
-    let counted = |f: &&VerdictFinding| match f.op {
-        None => true,
-        Some(id) => reports
-            .iter()
-            .any(|op| op.id == id && op.run == RunState::Done),
-    };
+    // The count rule (F04): `is_counted` is the one predicate.
+    let counted = |f: &&VerdictFinding| is_counted(f, &reports);
     let mut counts = VerdictCounts::default();
     for report in &reports {
         let run = &report.run;
@@ -998,6 +1029,28 @@ mod tests {
         // The count lines.
         assert_eq!(report.counts.ops_line(), "Ops 3/9 current");
         assert_eq!(report.counts.act_line(), "1 to act on · 2 notes");
+        // One note reads in the singular.
+        let one = VerdictCounts {
+            to_act_on: 0,
+            notes: 1,
+            ..VerdictCounts::default()
+        };
+        assert_eq!(one.act_line(), "0 to act on · 1 note");
+        let one_note = assemble(
+            vec![op(1, RunState::Done)],
+            &VerdictFindings {
+                to_act_on: vec![],
+                notes: vec![finding(ids::LOAD_CHIPLOAD_WITHIN, Some(1), None)],
+            },
+            &[],
+        );
+        assert_eq!(one_note.op(tp(1)).unwrap().line(), "Done · 1 note");
+        assert_eq!(one_note.counted_notes().count(), one_note.counts.notes);
+        assert_eq!(
+            report.counted_to_act_on().count(),
+            report.counts.to_act_on,
+            "the iterator and the count read one rule"
+        );
         // The headline: the project word, then the worst op line.
         assert_eq!(
             report.headline(),

@@ -196,15 +196,20 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
             );
         }
     }
-    // G-D (§3): the Suggest advice is a ⚡ inside the Strategy well, not
-    // a row. It goes when the draft already holds the recommendation.
+    // G-D (§3): the Suggest advice is a "Use <strategy>" button inside the
+    // Strategy well, not a row. It goes when the draft already holds the recommendation.
     let suggestion = strategy_suggestion.filter(|s| *s != cfg.clearing_strategy);
     let state = fields.state("clearing_strategy");
     let out =
         keyed_row("Strategy", "The clearing strategy of each slice.", &state).show(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(recommended) = suggestion {
-                    let chip = SuggestButton::field(ProvKind::RepoRule).hover(format!(
+                    // M14: the button states the strategy it writes.
+                    let chip = SuggestButton::field(
+                        ProvKind::RepoRule,
+                        format!("Use {}", strategy_label(recommended)),
+                    )
+                    .hover(format!(
                         "Suggest: {} for this terrain (mixed-terrain classifier). Click to switch.",
                         strategy_label(recommended)
                     ));

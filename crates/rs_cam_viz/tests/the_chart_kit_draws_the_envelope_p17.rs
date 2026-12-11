@@ -297,6 +297,7 @@ fn every_chart_text_stays_inside_the_rail_p17() {
                         &config,
                         Some(&env),
                         None,
+                        None,
                         &mut candidates,
                         &mut sent,
                     );

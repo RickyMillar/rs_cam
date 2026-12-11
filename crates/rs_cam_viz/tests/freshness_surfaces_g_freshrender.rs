@@ -220,18 +220,28 @@ fn the_viewport_dims_a_stale_path() {
 ///
 /// An operation edited after generation WAS computed; what it is not is the
 /// answer to the configuration now in the project.
+///
+/// S1C: the count line is the core `VerdictCounts::ops_line`
+/// ("Ops {current}/{enabled} current"), and the row adds the core
+/// `ops_stale` count in the word "out of date" (one word for an edit).
 #[test]
 fn readiness_says_current_and_names_the_edited_ones() {
+    let core_src = include_str!("../../rs_cam_core/src/session/verdict.rs");
     assert!(
-        READINESS_PANEL_SRC.contains("{computed}/{enabled} current"),
-        "the row must not go on calling an edited operation computed"
+        core_src.contains("\"Ops {}/{} current\""),
+        "the core ops line must go on calling the count current"
+    );
+    assert!(
+        READINESS_PANEL_SRC.contains("page.ops_line"),
+        "the Readiness row must print the core ops line, not its own count"
     );
     assert!(
         !READINESS_PANEL_SRC.contains("{computed}/{enabled} computed"),
         "the old wording must be replaced, not kept beside the new one"
     );
     assert!(
-        READINESS_PANEL_SRC.contains("edited since generation"),
+        READINESS_PANEL_SRC.contains("page.ops_stale")
+            && READINESS_PANEL_SRC.contains("out of date"),
         "and it must name the edited ones, which is the distinction \
          'uncomputed' could not draw"
     );

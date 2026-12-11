@@ -156,9 +156,11 @@ fn readiness_is_in_the_list() {
 
 // ── the surfaces ───────────────────────────────────────────────────────────
 
-/// Extract the body of one `ui.menu_button("<name>", |ui| { … })` block.
+/// Extract the body of one `automation::menu_button(ui, "", WidgetKind::Menu,
+/// "<name>", |ui| { … })` block (the menu bar records each menu since Stage 0
+/// of the GUI fix plan).
 fn menu_block<'a>(src: &'a str, name: &str) -> &'a str {
-    let needle = format!("ui.menu_button(\"{name}\"");
+    let needle = format!("automation::menu_button(ui, \"\", WidgetKind::Menu, \"{name}\"");
     let start = src
         .find(&needle)
         .unwrap_or_else(|| panic!("no {name} menu in menu_bar.rs"));
@@ -166,7 +168,7 @@ fn menu_block<'a>(src: &'a str, name: &str) -> &'a str {
     // Generously bounded: the Workspace menu is a handful of lines and the
     // next `menu_button` ends it.
     let end = rest[needle.len()..]
-        .find("ui.menu_button(")
+        .find("automation::menu_button(")
         .map_or(rest.len(), |at| at + needle.len());
     &rest[..end]
 }

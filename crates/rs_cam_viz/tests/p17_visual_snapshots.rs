@@ -149,6 +149,7 @@ fn snapshot(
                         &config,
                         Some(&env),
                         None,
+                        None,
                         &mut candidates,
                         &mut events,
                     );

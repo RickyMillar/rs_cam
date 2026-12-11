@@ -49,6 +49,18 @@ use serde_json::{Map, Value};
 /// **7.2×** below the 60,517,035-byte frame a real client did not survive.
 pub const MAX_RESPONSE_BYTES: usize = 8_388_608;
 
+/// The budget of one `get_ui_widgets` row, in bytes: an id and a label of
+/// up to 80 characters each, the kind token, four rect numbers and two
+/// flags, with the JSON keys, fit in 256 bytes.
+pub const UI_WIDGET_ROW_BYTES: usize = 256;
+
+/// The cap on the `widgets` array of `get_ui_widgets` (UI flow review
+/// Stage 0). The capped reply is at most 1/32 of [`MAX_RESPONSE_BYTES`]
+/// at [`UI_WIDGET_ROW_BYTES`] per row: 8,388,608 / 32 / 256 = 1,024 rows.
+/// A reply over the cap carries `truncated: true`; a filter
+/// (`kind`, `id_prefix`) gives the rest.
+pub const MAX_UI_WIDGETS: usize = MAX_RESPONSE_BYTES / 32 / UI_WIDGET_ROW_BYTES;
+
 /// Default cap on `get_cut_trace`'s `span_summaries` (Checkpoint L-3).
 ///
 /// 200 keeps a whole-project response in the same order as the largest

@@ -115,17 +115,20 @@ struct NumOut {
     response: egui::Response,
     /// The response of the whole row.
     row: egui::Response,
-    /// The ⚡ of the row wrote its value this frame.
+    /// The suggest action of the row wrote its value this frame.
     suggested: bool,
 }
 
 /// One numeric row: a `DragValue` in the bounded numeric well (W3g), the
 /// unit in the unit slot, and a suggestion as the quiet action of the row:
-/// "⚡ 0.83" (W3g, operator 2026-10-30: the cut half of the recommendation
-/// sits on the field it changes).
+/// "Use 0.83 mm" (W3g, operator 2026-10-30: the cut half of the
+/// recommendation sits on the field it changes; M14: the action states the
+/// value it writes in text).
 ///
-/// G-PILLCLAMP: the ⚡ writes `Suggestion::recommended` verbatim. The row
-/// shows no action when the value already matches it (`near_match`).
+/// G-PILLCLAMP: the action writes `Suggestion::recommended` verbatim. The
+/// row shows no action when the value already matches it (`near_match`).
+/// When `Suggestion::writes` is set, the click applies the whole proposal,
+/// and the hover lists each field and value of that apply.
 #[expect(
     clippy::too_many_arguments,
     reason = "the row, the value and its unit, speed and range, and the suggestion"
@@ -144,10 +147,17 @@ fn num_row(
     use crate::ui::components::{NumberSpec, number_field};
     let spec = NumberSpec::new(speed).range(range);
     let offer = suggestion.filter(|s| !near_match(*val, s.recommended));
-    let action = offer.as_ref().map(|s| suggest_action(s.recommended));
-    let hover = offer
+    let action = offer
         .as_ref()
-        .map(|s| suggest_hover(label, suffix, s, false));
+        .map(|s| suggest_action(s.recommended, suffix));
+    let hover = offer.as_ref().map(|s| match &s.writes {
+        // M14: the click applies the whole proposal; the hover lists it.
+        Some(writes) => format!(
+            "Use the suggested cut (source: {}). {writes}",
+            s.source.label_with_reference(s.reference)
+        ),
+        None => suggest_hover(label, suffix, s, false),
+    });
     let mut row = row.numeric().unit(suffix.trim());
     if let (Some(action), Some(hover)) = (action.as_deref(), hover.as_deref()) {
         row = row.action(action).action_hover(hover);
@@ -165,13 +175,14 @@ fn num_row(
     }
 }
 
-/// The quiet action of a suggestion (W3g): "⚡ 0.83". A value of 100 or
-/// more prints no decimals.
-pub(super) fn suggest_action(recommended: f64) -> String {
-    if recommended.abs() >= 100.0 {
-        format!("\u{26A1} {recommended:.0}")
-    } else {
-        format!("\u{26A1} {recommended:.2}")
+/// The quiet action of a suggestion (W3g, M14): "Use 0.83 mm". The text
+/// states the value the click writes, with the unit of the row. A value of
+/// 100 or more prints no decimals.
+pub(super) fn suggest_action(recommended: f64, suffix: &str) -> String {
+    let value = crate::ui::feeds::envelope::suggested_value_text(recommended);
+    match suffix.trim() {
+        "" => format!("Use {value}"),
+        unit => format!("Use {value} {unit}"),
     }
 }
 
@@ -274,12 +285,17 @@ pub(super) fn combo_control<R>(
     selected: impl Into<egui::WidgetText>,
     menu: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::Response {
-    egui::ComboBox::from_id_salt(id_salt)
-        .width(ui.available_width())
-        .truncate()
-        .selected_text(selected)
-        .show_ui(ui, menu)
-        .response
+    crate::ui::automation::combo(
+        ui,
+        "",
+        "",
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(ui.available_width())
+            .truncate()
+            .selected_text(selected),
+        menu,
+    )
+    .response
 }
 
 /// The `PropRow` of a parameter whose registry entry states no help: the
@@ -634,9 +650,9 @@ fn record_stock_to_leave(ui: &mut egui::Ui, param: &'static str, out: &NumOut) {
 }
 
 /// Same as [`dv`] (the clamp range is [`schema_range`]) but with an optional
-/// ⚡ inside the field that writes the recommended value on click. The
-/// suggestion is the one a [`pills::PillSuggestions`] built for this field;
-/// the ⚡ takes the colour of its `ProvKind` source.
+/// "Use <value> <unit>" action that writes the recommended value on click.
+/// The suggestion is the one a [`pills::PillSuggestions`] built for this
+/// field.
 ///
 /// G-PILLCLAMP (2026-09-10): the suggestion is the apply funnel's as-applied
 /// value for the field (or a labelled raw fallback when the funnel does not
@@ -868,15 +884,20 @@ fn max_depth_row(
             })
             .fold(0.0_f32, f32::max);
         let width = widest + ui.spacing().icon_width + 2.0 * ui.spacing().button_padding.x;
-        let combo = egui::ComboBox::from_id_salt(FIELD)
-            .width(width)
-            .selected_text(mode.text())
-            .show_ui(ui, |ui| {
+        let combo = crate::ui::automation::combo(
+            ui,
+            "",
+            "",
+            egui::ComboBox::from_id_salt(FIELD)
+                .width(width)
+                .selected_text(mode.text()),
+            |ui| {
                 for (value, text) in MaxDepthMode::ALL {
-                    let _ = ui.selectable_value(&mut mode, value, text);
+                    let _ = crate::ui::automation::selectable_value(ui, &mut mode, value, text);
                 }
-            })
-            .response;
+            },
+        )
+        .response;
         match *setting {
             MaxDepthOfCut::Off => combo,
             MaxDepthOfCut::Auto => {

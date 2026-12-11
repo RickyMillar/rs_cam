@@ -24,7 +24,10 @@ fn no_viz_surface_divides_air_cut_by_a_runtime_without_naming_it_lh1() {
     let surfaces: [(&str, &[&str]); 3] = [
         (
             "src/ui/sim_diagnostics.rs",
-            &["% of total runtime)", "{pct:.0}% of total runtime"],
+            &[
+                "{air_pct:.0}% of total runtime",
+                "{pct:.0}% of total runtime",
+            ],
         ),
         // F181: the MCP `get_diagnostics` reply is the serialized core
         // report, so its denominators are the names of the core fields

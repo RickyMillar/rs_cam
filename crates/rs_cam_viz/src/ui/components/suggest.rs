@@ -7,16 +7,18 @@
 //!
 //! `SuggestButton` is the single apply affordance. The provenance signal is a
 //! separate type ([`super::provenance::ProvenanceBadge`]), so "where from" can
-//! never be mistaken for "apply" again. A [`SuggestScope::Field`] renders one
-//! ⚡ in the source colour (apply this one field); a [`SuggestScope::Recipe`]
-//! renders a doubled-glyph labelled button (apply a whole recipe).
+//! never be mistaken for "apply" again. A [`SuggestScope::Field`] renders a
+//! small button whose text states the value it writes ("Use 2.73 mm"), in
+//! the source colour (M14: no glyph-only button writes a value); a
+//! [`SuggestScope::Recipe`] renders a doubled-glyph labelled button (apply a
+//! whole recipe).
 
 use super::provenance::ProvKind;
 
 /// What a suggest action applies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SuggestScope {
-    /// A single field — rendered as one ⚡ chip.
+    /// A single field — rendered as a small button that states the value.
     Field,
     /// A whole recipe — rendered as `⚡⚡ <label>`.
     Recipe,
@@ -41,6 +43,11 @@ pub struct Suggestion<'a> {
     pub clamped: bool,
     /// The raw calculator value behind `recommended`, when known.
     pub calculator: Option<f64>,
+    /// M14: a click writes more than this field (a geometry pill applies
+    /// the whole proposal). The text lists each field and value it writes
+    /// (`feeds::envelope::proposal_writes`); `None` when the click writes
+    /// this field only.
+    pub writes: Option<String>,
 }
 
 /// The suggest action widget. `enabled = false` greys it (e.g. the current
@@ -48,17 +55,19 @@ pub struct Suggestion<'a> {
 pub struct SuggestButton<'a> {
     scope: SuggestScope,
     source: ProvKind,
-    label: Option<&'a str>,
+    label: std::borrow::Cow<'a, str>,
     hover: Option<String>,
     enabled: bool,
 }
 
 impl<'a> SuggestButton<'a> {
-    pub fn field(source: ProvKind) -> Self {
+    /// One field. `label` states the value the click writes ("Use 2.73
+    /// mm", "Use Contour Parallel").
+    pub fn field(source: ProvKind, label: impl Into<std::borrow::Cow<'a, str>>) -> Self {
         Self {
             scope: SuggestScope::Field,
             source,
-            label: None,
+            label: label.into(),
             hover: None,
             enabled: true,
         }
@@ -68,7 +77,7 @@ impl<'a> SuggestButton<'a> {
         Self {
             scope: SuggestScope::Recipe,
             source,
-            label: Some(label),
+            label: std::borrow::Cow::Borrowed(label),
             hover: None,
             enabled: true,
         }
@@ -90,15 +99,12 @@ impl egui::Widget for SuggestButton<'_> {
         let color = self.source.color();
         let btn = match self.scope {
             SuggestScope::Field => {
-                egui::Button::new(egui::RichText::new("\u{26A1}").color(color)).small()
+                egui::Button::new(egui::RichText::new(self.label.as_ref()).color(color)).small()
             }
-            SuggestScope::Recipe => {
-                let label = self.label.unwrap_or("Apply recommended");
-                egui::Button::new(
-                    egui::RichText::new(format!("\u{26A1}\u{26A1} {label}")).color(color),
-                )
-                .small()
-            }
+            SuggestScope::Recipe => egui::Button::new(
+                egui::RichText::new(format!("\u{26A1}\u{26A1} {}", self.label)).color(color),
+            )
+            .small(),
         };
         let resp = ui.add_enabled(self.enabled, btn);
         match self.hover {

@@ -59,6 +59,7 @@ pub(super) fn suggestion_for<'a>(
             reference: p.provenance.reference.as_deref(),
             clamped: true,
             calculator: Some(calculator),
+            writes: None,
         },
         None => Suggestion {
             recommended: round(calculator, step),
@@ -66,6 +67,7 @@ pub(super) fn suggestion_for<'a>(
             reference: raw_source.1,
             clamped: false,
             calculator: Some(calculator),
+            writes: None,
         },
     }
 }
@@ -203,14 +205,21 @@ impl<'a> PillSuggestions<'a> {
         round: fn(f64, f64) -> f64,
     ) -> PillSuggestion<'_> {
         let preview = self.previews.get(field);
+        let mut suggestion = suggestion_for(
+            preview,
+            calculator,
+            step,
+            round,
+            super::prov_from_chipload(&self.result.chipload_source),
+        );
+        // M14: a funnel pill applies the whole proposal (`passes.rs` sends
+        // `PickRequest::Proposal` on its click), so its hover lists every
+        // field and value of that apply.
+        if preview.is_some() {
+            suggestion.writes = crate::ui::feeds::envelope::proposal_writes(&self.previews);
+        }
         PillSuggestion {
-            suggestion: suggestion_for(
-                preview,
-                calculator,
-                step,
-                round,
-                super::prov_from_chipload(&self.result.chipload_source),
-            ),
+            suggestion,
             field: preview.map(|p| p.field),
             clicked: &self.clicked,
         }

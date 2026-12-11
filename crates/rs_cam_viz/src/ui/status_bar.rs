@@ -9,9 +9,10 @@
 //! its value, and the prose half of a lane chip (the job name, the phase, the
 //! lane's full name) moved to hover.
 //!
-//! Safety is the one exception. The collision indicator keeps its colour and
-//! keeps its stale-run qualifier, because a collision count is the one thing
-//! on this bar that changes what the operator does next.
+//! Safety is the one exception. The verdict indicator (S1C) states the ops
+//! line and the to-act-on line of `ProjectSession::verdict_report`, and it
+//! takes the danger colour while a finding to act on stands. The old
+//! "Collisions N" label is gone: a collision is a finding to act on.
 //!
 //! # DC7 — the warnings count lives here
 //!
@@ -39,7 +40,7 @@ use crate::ui::tokens;
 pub fn draw(
     ui: &mut egui::Ui,
     state: &AppState,
-    collision_count: usize,
+    _collision_count: usize,
     lanes: &[LaneSnapshot; 4],
     load_warnings: &[String],
 ) -> bool {
@@ -63,16 +64,21 @@ pub fn draw(
             ui.label(text::caption("Ready"));
         }
 
-        let tp_done = state
-            .gui
-            .toolpath_rt
-            .values()
-            .filter(|rt| rt.run.is_done())
-            .count();
-        let tp_total = state.session().toolpath_configs().len();
-        if tp_done > 0 {
+        if let Some(verdict) = toolpath_label(state) {
             ui.separator();
-            indicator(ui, "Toolpaths", format!("{tp_done}/{tp_total}"));
+            let color = if verdict.to_act_on > 0 {
+                tokens::DANGER
+            } else {
+                tokens::TEXT_MUTED
+            };
+            let response = ui
+                .label(
+                    egui::RichText::new(&verdict.text)
+                        .size(tokens::SIZE_CAPTION)
+                        .color(color),
+                )
+                .on_hover_text(&verdict.hover);
+            automation::record(ui, "status_verdict", &response, &verdict.text);
         }
 
         for lane in lanes {
@@ -116,40 +122,6 @@ pub fn draw(
             .on_hover_text("Simulation results available");
         }
 
-        if collision_count > 0 {
-            ui.separator();
-            // SHE-002 — the value is the shared `total_collision_count()`
-            // (holder + rapid), and it matches the workspace bar. Provenance
-            // lives on hover, and the value greys when the count comes from a
-            // simulation that is now stale, instead of asserting a fresh red
-            // count.
-            //
-            // This is the one indicator on the bar that carries a colour.
-            // Safety keeps its voice.
-            let holder = state.simulation.checks.holder_collision_count;
-            let rapid = state.simulation.checks.rapid_collisions.len();
-            let stale = state.simulation_is_stale();
-            let color = if stale {
-                tokens::TEXT_MUTED
-            } else {
-                tokens::DANGER
-            };
-            let stale_suffix = if stale { " (from a stale run)" } else { "" };
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = tokens::SPACE_1;
-                ui.label(text::caption("Collisions"));
-                ui.label(
-                    egui::RichText::new(collision_count.to_string())
-                        .font(tokens::font_numeric())
-                        .color(color),
-                );
-            })
-            .response
-            .on_hover_text(format!(
-                "{collision_count} collisions — {holder} holder, {rapid} rapid{stale_suffix}"
-            ));
-        }
-
         if !load_warnings.is_empty() {
             ui.separator();
             let label = warnings_label(load_warnings.len());
@@ -184,6 +156,35 @@ pub fn draw(
     });
 
     open_warnings
+}
+
+/// The verdict indicator of the status bar (S1C): the text, its hover and
+/// the to-act-on count, all from the one `VerdictReport`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusVerdict {
+    /// `ops_line() · act_line()`, for example "Ops 3/4 current · 1 to act
+    /// on · 2 notes".
+    pub text: String,
+    /// The project headline.
+    pub hover: String,
+    /// `counts.to_act_on`.
+    pub to_act_on: usize,
+}
+
+/// The verdict indicator, or `None` while the project has no enabled op.
+#[must_use]
+pub fn toolpath_label(state: &AppState) -> Option<StatusVerdict> {
+    let report =
+        crate::state::freshness::verdict_report(state.session(), &state.gui, &state.simulation);
+    (report.counts.ops_enabled > 0).then(|| StatusVerdict {
+        text: format!(
+            "{} \u{00B7} {}",
+            report.counts.ops_line(),
+            report.counts.act_line()
+        ),
+        hover: report.headline(),
+        to_act_on: report.counts.to_act_on,
+    })
 }
 
 /// The warnings count, as the status bar states it.

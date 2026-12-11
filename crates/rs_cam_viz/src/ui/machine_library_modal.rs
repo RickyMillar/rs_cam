@@ -29,7 +29,7 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
         return;
     }
     let mut still_open = true;
-    egui::Window::new("Machine Library")
+    let automation_window = egui::Window::new("Machine Library")
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -37,6 +37,9 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
         .default_height(460.0)
         .open(&mut still_open)
         .show(ctx, |ui| draw_content(ui, state, events));
+    if let Some(window) = &automation_window {
+        crate::ui::automation::modal(ctx, "Machine Library", &window.response);
+    }
     if !still_open {
         events.push(AppEvent::Ui(UiCommand::CloseMachineLibrary(NoArgs)));
     }

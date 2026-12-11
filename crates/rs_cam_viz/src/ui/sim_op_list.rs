@@ -5,13 +5,12 @@ use crate::state::freshness::{SimFreshness, simulation_freshness};
 use crate::state::job::SetupId;
 use crate::state::runtime::GuiState;
 use crate::state::selection::Selection;
-use crate::state::simulation::{SimulationIssue, SimulationIssueKind, SimulationState};
+use crate::state::simulation::SimulationState;
 use crate::state::toolpath::ToolpathId;
 use crate::state::viewport::ViewportState;
 use crate::ui::theme;
 use crate::ui_command::{SimJumpToMoveArgs, SimJumpToOpStartArgs, UiCommand};
-use rs_cam_core::limits::CheckRow;
-use rs_cam_core::session::ProjectSession;
+use rs_cam_core::session::{OpVerdict, ProjectSession, VerdictReport};
 use rs_cam_core::tool_load::verdict::ToolpathLoadVerdict;
 use rs_cam_core::trace::toolpath_spans::{Span, SpanKind};
 
@@ -93,7 +92,7 @@ fn draw_run_controls(
         // Recording settings are set-once: open until the first sim run,
         // collapsed afterwards (density pass 2026-06-11). The Run button
         // stays outside the collapse.
-        egui::CollapsingHeader::new(
+        let setup_run = egui::CollapsingHeader::new(
             egui::RichText::new("Setup & run")
                 .small()
                 .strong()
@@ -179,6 +178,14 @@ fn draw_run_controls(
             // hover sentence.
             feed_modulation_control(ui, session.feed_modulation(), events);
         });
+        crate::ui::automation::record_as(
+            ui,
+            "rail.sim.setup_run",
+            crate::ui::automation::WidgetKind::Drawer,
+            &setup_run.header_response,
+            "Setup & run",
+            Some(setup_run.body_returned.is_some()),
+        );
 
         ui.add_space(4.0);
         ui.separator();
@@ -335,12 +342,11 @@ fn draw_toolpath_rows(
     viewport: &mut ViewportState,
     events: &mut Vec<AppEvent>,
 ) {
-    let max_feed = session.machine().max_feed_mm_min;
     let boundaries = sim.boundaries().to_vec();
     let setup_boundaries = sim.setup_boundaries().to_vec();
-    let issues = sim.issues(gui, max_feed);
     let load_report = sim.cached_load_report(session);
-    let row_set = sim.cached_limit_rows(session);
+    // S1C: the row word is the op verdict of the one report.
+    let report = crate::state::freshness::verdict_report(session, gui, sim);
     sim.sync_debug_state(gui);
     let active_item = sim.active_semantic_item(gui);
     let active_item_id = active_item
@@ -386,6 +392,9 @@ fn draw_toolpath_rows(
             egui::Frame::default().inner_margin(4.0)
         };
 
+        // UI flow review Stage 0: the row records as `rail.sim.<index>` and
+        // its menu as `rail.sim.<index>.more`.
+        let _row_scope = crate::ui::automation::Scope::enter(ui.ctx(), &format!("rail.sim.{i}"));
         frame.show(ui, |ui| {
             // DC1's compact card kit: swatch · state dot · name · tool ·
             // verdict. The overflow carries the per-toolpath C/R filters.
@@ -408,12 +417,20 @@ fn draw_toolpath_rows(
                 } else {
                     egui::RichText::new(&boundary.name).small()
                 };
-                if ui
-                    .add(
-                        egui::Label::new(name_text)
-                            .truncate()
-                            .sense(egui::Sense::click()),
-                    )
+                let name = ui.add(
+                    egui::Label::new(name_text)
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                );
+                crate::ui::automation::record_as(
+                    ui,
+                    &format!("rail.sim.{i}"),
+                    crate::ui::automation::WidgetKind::Row,
+                    &name,
+                    &boundary.name,
+                    None,
+                );
+                if name
                     .on_hover_text("Click to jump playback to this toolpath's start.")
                     .clicked()
                 {
@@ -437,11 +454,7 @@ fn draw_toolpath_rows(
                     .per_toolpath
                     .iter()
                     .find(|verdict| verdict.toolpath_id == boundary.id);
-                let rows = row_set
-                    .iter()
-                    .find(|t| t.toolpath_id == boundary.id)
-                    .map(|t| t.rows.as_slice());
-                draw_toolpath_status_flags(ui, boundary.id, &issues, load_verdict, rows);
+                draw_verdict_chip(ui, &report, boundary.id, load_verdict);
                 if viewport.show_all_toolpaths {
                     let visible = gui
                         .toolpath_rt
@@ -463,13 +476,19 @@ fn draw_toolpath_rows(
                         )));
                     }
                 }
-                ui.menu_button("…", |ui| {
-                    crate::ui::toolpath_panel::draw_move_visibility_items(
-                        ui,
-                        boundary.id,
-                        viewport,
-                    );
-                });
+                crate::ui::automation::menu_button(
+                    ui,
+                    "more",
+                    crate::ui::automation::WidgetKind::RowMenu,
+                    "…",
+                    |ui| {
+                        crate::ui::toolpath_panel::draw_move_visibility_items(
+                            ui,
+                            boundary.id,
+                            viewport,
+                        );
+                    },
+                );
             });
 
             if sim.debug.enabled {
@@ -537,6 +556,53 @@ fn draw_toolpath_rows(
             ui.add_space(2.0);
         }
     }
+    draw_unsimulated_rows(ui, &report, &boundaries);
+}
+
+/// F13: the enabled ops that the run did not carve (blocked, not generated,
+/// out of date with no result) get a row with their verdict word, so a
+/// blocked op does not disappear from the list.
+fn draw_unsimulated_rows(
+    ui: &mut egui::Ui,
+    report: &VerdictReport,
+    boundaries: &[crate::state::simulation::ToolpathBoundary],
+) {
+    let missing: Vec<_> = report
+        .ops
+        .iter()
+        .filter(|op| !boundaries.iter().any(|b| b.id == op.id))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.separator();
+    for op in missing {
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(&op.name).small()).truncate());
+            ui.label(
+                egui::RichText::new(op.word())
+                    .small()
+                    .color(crate::ui::verdict::tone_color(op.verdict.tone())),
+            )
+            .on_hover_text(op.line());
+        });
+    }
+}
+
+/// The op verdict that the Simulation row of `id` shows, from the one
+/// report (`ProjectSession::verdict_report`). `None` for an op that is not
+/// enabled.
+#[must_use]
+pub fn op_row_word(
+    session: &ProjectSession,
+    gui: &GuiState,
+    sim: &SimulationState,
+    id: ToolpathId,
+) -> Option<OpVerdict> {
+    crate::state::freshness::verdict_report(session, gui, sim)
+        .op(id)
+        .map(|op| op.verdict)
 }
 
 // UI-12: these items were declared INSIDE `draw`. Nesting them made
@@ -982,77 +1048,25 @@ fn draw_semantic_item_row(
     }
 }
 
-struct ToolpathStatusFlag {
-    label: String,
-    detail: String,
-    color: egui::Color32,
-    /// Worst-of ordering for the row rollup — lower is worse.
-    /// 0 = collisions / exceeds, 1 = hotspot, 2 = notes / vacuous,
-    /// 4 = unmodeled.
-    ///
-    /// Rank 3 was `approximate-within`, and nothing produces it now: V1
-    /// (2026-09-18) stopped a criterion inside its bound raising a flag at
-    /// all. The number is left in the gap rather than renumbered, because
-    /// the ranks are only compared, never counted.
-    rank: u8,
-}
-
-impl ToolpathStatusFlag {
-    fn new(label: String, detail: String, color: egui::Color32, rank: u8) -> Self {
-        Self {
-            label,
-            detail,
-            color,
-            rank,
-        }
-    }
-}
-
-/// Density pass Batch 2 — worst-of rollup. A healthy-but-approximate op
-/// used to stack 4+ glyphs ("⚠ air×24800 ≈ chip ? load …"); the row now
-/// shows the single worst flag plus a "+N" whose hover carries the full
-/// stack. Air-cut / low-engagement tallies are suppressed at row level
-/// entirely (documented emission noise — the Inspector's Informational
-/// partition reports them as % of runtime).
-fn draw_toolpath_status_flags(
+/// The row verdict chip: the core word in the tone colour, the op line on
+/// hover (S1C). The kinematic pill sits beside it.
+fn draw_verdict_chip(
     ui: &mut egui::Ui,
+    report: &VerdictReport,
     toolpath_id: ToolpathId,
-    issues: &[SimulationIssue],
     verdict: Option<&ToolpathLoadVerdict>,
-    rows: Option<&[CheckRow]>,
 ) {
-    let flags = toolpath_status_flags(toolpath_id, issues, rows);
     ui.horizontal(|ui| {
-        let Some(worst) = flags.first() else {
+        if let Some(op) = report.op(toolpath_id) {
             ui.label(
-                egui::RichText::new("✓ all clear")
+                egui::RichText::new(op.word())
                     .small()
-                    .color(theme::SUCCESS),
+                    .color(crate::ui::verdict::tone_color(op.verdict.tone())),
             )
-            .on_hover_text(
-                "No simulation issues and all modeled tool-load criteria are within bounds.",
-            );
-            return;
-        };
-        ui.label(egui::RichText::new(&worst.label).small().color(worst.color))
-            .on_hover_text(&worst.detail);
-        if flags.len() > 1 {
-            let stack = flags
-                .iter()
-                .map(|f| format!("{} — {}", f.label, f.detail))
-                .collect::<Vec<_>>()
-                .join("\n");
-            ui.label(
-                egui::RichText::new(format!("+{}", flags.len() - 1))
-                    .small()
-                    .color(theme::TEXT_DIM),
-            )
-            .on_hover_text(stack);
+            .on_hover_text(op.line());
         }
-        // Phase 4 — the kinematic pill, beside the verdict pills rather
-        // than inside the worst-of rollup: it is INFORMATIONAL, it carries
-        // no threshold, and it must not compete with a safety flag for the
-        // single worst slot.
+        // Phase 4 — the kinematic pill. It is INFORMATIONAL and carries no
+        // threshold, so it does not take part in the verdict.
         if let Some(util) = verdict.and_then(|v| v.kinematic_utilization.as_ref())
             && let Some((label, detail)) = kinematics_pill(util)
         {
@@ -1122,203 +1136,4 @@ fn kinematics_pill(
         None => format!("⚙ —{suffix}"),
     };
     Some((label, lines.join("\n")))
-}
-
-/// Per-toolpath status flags, sorted worst-first (see
-/// [`ToolpathStatusFlag::rank`]).
-///
-/// P29-10 10e: the load flags read the core rows of the default view
-/// (`CheckRow`, `ProjectSession::limit_rows`): a row that exceeds, a row
-/// whose gate read no sample (X-VAC), and a row with no number for a reason
-/// a run or a datum can fill (`CheckRow::is_open`). A known absence (the
-/// gantry push, no bound on this cut) raises no flag. The label is the core
-/// short name (`LimitId::text`), the hover the core face and detail, the
-/// colour the one tone map (`role_of_tone`).
-fn toolpath_status_flags(
-    toolpath_id: ToolpathId,
-    issues: &[SimulationIssue],
-    rows: Option<&[CheckRow]>,
-) -> Vec<ToolpathStatusFlag> {
-    let mut flags = Vec::new();
-    // AirCut / LowEngagement deliberately absent: per-sample emission
-    // tallies, not row-level signal (CLAUDE.md metric caveats).
-    for (kind, rank) in [
-        (SimulationIssueKind::RapidCollision, 0),
-        (SimulationIssueKind::HolderCollision, 0),
-        (SimulationIssueKind::Hotspot, 1),
-        (SimulationIssueKind::Annotation, 2),
-    ] {
-        let count = issues
-            .iter()
-            .filter(|issue| issue.toolpath_id == Some(toolpath_id) && issue.kind == kind)
-            .count();
-        if count > 0 {
-            flags.push(ToolpathStatusFlag::new(
-                format!("⚠ {}×{count}", issue_kind_short_label(kind)),
-                issue_kind_detail(toolpath_id, issues, kind, count),
-                issue_kind_color(kind),
-                rank,
-            ));
-        }
-    }
-
-    if let Some(rows) = rows {
-        for row in crate::ui::sim_diagnostics::default_view_rows(rows) {
-            let short = row.check().limit.text().short;
-            let detail = format!(
-                "{}\n{}",
-                row.face(),
-                crate::ui::sim_diagnostics::row_hover(row)
-            );
-            if row.tone().exceeds() {
-                flags.push(ToolpathStatusFlag::new(
-                    format!("⚠ {short}"),
-                    detail,
-                    crate::ui::components::tone_color(
-                        row.tone(),
-                        crate::ui::components::ToneSurface::Row,
-                    ),
-                    0,
-                ));
-            } else if row.is_vacuous() {
-                // X-VAC (2026-08-14): a gate that measured nothing is named,
-                // so an op whose gates read no sample does not look clean.
-                flags.push(ToolpathStatusFlag::new(
-                    format!("\u{2205} {short}"),
-                    detail,
-                    theme::WARNING_MILD,
-                    2,
-                ));
-            } else if row.is_open() {
-                flags.push(ToolpathStatusFlag::new(
-                    format!("? {short}"),
-                    detail,
-                    theme::TEXT_DIM,
-                    4,
-                ));
-            }
-        }
-    } else {
-        flags.push(ToolpathStatusFlag::new(
-            "? load".to_owned(),
-            "Tool-load report did not include this toolpath.".to_owned(),
-            theme::TEXT_DIM,
-            4,
-        ));
-    }
-
-    flags.sort_by_key(|f| f.rank);
-    flags
-}
-
-fn issue_kind_short_label(kind: SimulationIssueKind) -> &'static str {
-    match kind {
-        SimulationIssueKind::Hotspot => "hotspot",
-        SimulationIssueKind::Annotation => "note",
-        SimulationIssueKind::AirCut => "air",
-        SimulationIssueKind::LowEngagement => "low-eng",
-        SimulationIssueKind::RapidCollision => "rapid",
-        SimulationIssueKind::HolderCollision => "holder",
-    }
-}
-
-fn issue_kind_color(kind: SimulationIssueKind) -> egui::Color32 {
-    match kind {
-        SimulationIssueKind::RapidCollision | SimulationIssueKind::HolderCollision => theme::ERROR,
-        SimulationIssueKind::Hotspot
-        | SimulationIssueKind::Annotation
-        | SimulationIssueKind::AirCut
-        | SimulationIssueKind::LowEngagement => theme::WARNING,
-    }
-}
-
-fn issue_kind_detail(
-    toolpath_id: ToolpathId,
-    issues: &[SimulationIssue],
-    kind: SimulationIssueKind,
-    count: usize,
-) -> String {
-    let examples = issues
-        .iter()
-        .filter(|issue| issue.toolpath_id == Some(toolpath_id) && issue.kind == kind)
-        .take(3)
-        .map(|issue| format!("move {}: {}", issue.move_index, issue.label))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let more = count.saturating_sub(3);
-    if more > 0 {
-        format!(
-            "{} issue(s): {count}\n{examples}\n…and {more} more",
-            issue_kind_short_label(kind)
-        )
-    } else {
-        format!(
-            "{} issue(s): {count}\n{examples}",
-            issue_kind_short_label(kind)
-        )
-    }
-}
-
-#[cfg(test)]
-#[expect(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "test code: a panic is how a test reports a failure"
-)]
-mod tests {
-    use super::*;
-
-    fn issue(kind: SimulationIssueKind, tp: ToolpathId) -> SimulationIssue {
-        SimulationIssue {
-            kind,
-            toolpath_id: Some(tp),
-            move_index: 0,
-            label: String::new(),
-            semantic_item_id: None,
-            debug_span_id: None,
-            hotspot_index: None,
-            annotation_index: None,
-        }
-    }
-
-    /// Density pass Batch 2 — row flags roll up worst-first, and the
-    /// air-cut / low-engagement emission tallies never reach the row.
-    #[test]
-    fn toolpath_status_flags_sort_worst_first_and_suppress_emission_noise() {
-        let tp = ToolpathId::from_raw(7);
-        let issues = vec![
-            issue(SimulationIssueKind::AirCut, tp),
-            issue(SimulationIssueKind::Hotspot, tp),
-            issue(SimulationIssueKind::LowEngagement, tp),
-            issue(SimulationIssueKind::RapidCollision, tp),
-        ];
-
-        let flags = toolpath_status_flags(tp, &issues, None);
-
-        assert!(
-            flags[0].label.contains("rapid"),
-            "collision outranks everything: {}",
-            flags[0].label
-        );
-        assert!(
-            !flags
-                .iter()
-                .any(|f| f.label.contains("air") || f.label.contains("low-eng")),
-            "emission-noise tallies must not appear as row flags"
-        );
-        // No verdict supplied -> trailing "? load" marker, ranked last.
-        assert!(flags.last().unwrap().label.contains("load"));
-        assert!(flags.windows(2).all(|w| w[0].rank <= w[1].rank));
-    }
-
-    /// Issues scoped to another toolpath must not leak into this row.
-    #[test]
-    fn toolpath_status_flags_scope_to_toolpath() {
-        let issues = vec![issue(
-            SimulationIssueKind::RapidCollision,
-            ToolpathId::from_raw(1),
-        )];
-        let flags = toolpath_status_flags(ToolpathId::from_raw(2), &issues, None);
-        assert!(!flags.iter().any(|f| f.label.contains("rapid")));
-    }
 }

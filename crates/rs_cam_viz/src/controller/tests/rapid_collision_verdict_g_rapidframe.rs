@@ -479,7 +479,14 @@ fn every_surface_reads_one_project_verdict_f113() {
         "MCP must publish core's verdict"
     );
 
+    // S1C: the GUI reads the cached findings of the one verdict door. The
+    // holder collision is a finding to act on there.
     let parts = controller.state.split_mut();
-    let gui = parts.simulation.cached_project_verdict(parts.session);
-    assert_eq!(gui, Some(core), "the GUI header must read core's verdict");
+    let gui = parts.simulation.cached_verdict_findings(parts.session);
+    assert!(
+        gui.to_act_on
+            .iter()
+            .any(|f| f.id.as_str() == rs_cam_core::diagnostics::ids::PROJECT_HOLDER_COLLISION),
+        "the GUI findings must carry the holder collision: {gui:?}"
+    );
 }

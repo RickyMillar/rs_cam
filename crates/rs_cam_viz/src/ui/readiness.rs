@@ -63,6 +63,80 @@ impl CheckStatus {
     }
 }
 
+/// One finding row of the Readiness page (S1C).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadinessRow {
+    /// The name of the op that the finding is about; `None` for a project
+    /// finding.
+    pub op_name: Option<String>,
+    /// The finding, as the core report gives it.
+    pub finding: rs_cam_core::session::VerdictFinding,
+}
+
+impl ReadinessRow {
+    /// The row text: the op name (if any), then the finding face.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match &self.op_name {
+            Some(name) => format!("{name}: {}", self.finding.face),
+            None => self.finding.face.clone(),
+        }
+    }
+}
+
+/// The verdict part of the Readiness page (S1C), all from the one
+/// `ProjectSession::verdict_report`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadinessPage {
+    /// `VerdictReport::headline`.
+    pub headline: String,
+    /// The tone of the project verdict.
+    pub tone: rs_cam_core::session::VerdictTone,
+    /// `VerdictCounts::ops_line`, for the "Ops" row.
+    pub ops_line: String,
+    /// `VerdictCounts::ops_stale`: the ops edited since their run.
+    pub ops_stale: usize,
+    /// One row per counted to-act-on finding, in the report order
+    /// (`Danger::ALL`: a Machine finding first, ruling R-A).
+    pub to_act_on: Vec<ReadinessRow>,
+    /// One row per counted note, for the folded "Notes" drawer.
+    pub notes: Vec<ReadinessRow>,
+    /// True when every enabled op has a current result (no op is blocked,
+    /// out of date, not generated or generating).
+    pub ops_ready: bool,
+}
+
+/// The verdict part of the Readiness page. `readiness_panel::draw` calls
+/// it, and so does the S1C sentry.
+#[must_use]
+pub fn rows(state: &AppState) -> ReadinessPage {
+    use rs_cam_core::session::OpVerdict;
+    let report =
+        crate::state::freshness::verdict_report(state.session(), &state.gui, &state.simulation);
+    let row = |finding: &rs_cam_core::session::VerdictFinding| ReadinessRow {
+        op_name: finding
+            .op
+            .and_then(|id| report.op(id))
+            .map(|op| op.name.clone()),
+        finding: finding.clone(),
+    };
+    let ops_ready = report.ops.iter().all(|op| match op.verdict {
+        OpVerdict::ActOn | OpVerdict::Notes | OpVerdict::Clear | OpVerdict::Off => true,
+        OpVerdict::Blocked | OpVerdict::Stale | OpVerdict::NotGenerated | OpVerdict::Working => {
+            false
+        }
+    });
+    ReadinessPage {
+        headline: report.headline(),
+        tone: report.project.tone(),
+        ops_line: report.counts.ops_line(),
+        ops_stale: report.counts.ops_stale,
+        to_act_on: report.counted_to_act_on().map(row).collect(),
+        notes: report.counted_notes().map(row).collect(),
+        ops_ready,
+    }
+}
+
 /// `(stale, pending)` over every toolpath, from the one freshness model.
 ///
 /// Shared by the two workspace chips and the Readiness operations row so the

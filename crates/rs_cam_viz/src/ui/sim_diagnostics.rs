@@ -20,7 +20,7 @@ use crate::ui::theme;
 use crate::ui::tokens;
 use crate::ui_command::{SimJumpToMoveArgs, UiCommand};
 use rs_cam_core::limits::CheckRow;
-use rs_cam_core::session::{ProjectSession, ProjectVerdict};
+use rs_cam_core::session::ProjectSession;
 use rs_cam_core::tool_load::cut_force::{RULE_FORCE_BUDGET, RULE_NO_LIMIT};
 use rs_cam_core::tool_load::{
     DistributionMetric, DistributionOutcome, MetricDistribution, NotMeasuredReason, ToolLoadReport,
@@ -44,7 +44,7 @@ pub fn draw(
     // DC6 — ONE verdict line opens the page. It also carries freshness, so
     // the stale signal is on every tab and above a focused card
     // (INS-001/005).
-    draw_status_header(ui, sim, session);
+    draw_status_header(ui, sim, session, gui);
 
     if sim.results.is_none() {
         ui.label(
@@ -74,9 +74,10 @@ pub fn draw(
     // 2026-10-13: "can we de-clutter by moving the sections into tabs.
     // default to showing cut metric graphs." The tab lives in
     // `SimulationState`, so it lasts while the app runs.
-    let badge = warnings_badge_for(sim.cached_simulation_triage(session));
+    let badge = warnings_badge(session, gui, sim);
     let mut tab = sim.inspector_tab;
     let _ = TabStrip::new(&mut tab)
+        .automation("sim.inspector.tab")
         .tab(SimInspectorTab::Metrics, SimInspectorTab::Metrics.label())
         .tab_badge(
             SimInspectorTab::Warnings,
@@ -93,7 +94,7 @@ pub fn draw(
         SimInspectorTab::Metrics => draw_metrics_tab(ui, sim, session, events),
         SimInspectorTab::Warnings => {
             let issues = sim.issues(gui, max_feed);
-            draw_warnings_tab(ui, sim, session, &issues, &load_report, events);
+            draw_warnings_tab(ui, sim, session, gui, &issues, &load_report, events);
         }
         SimInspectorTab::Navigate => {
             draw_now_playing(ui, sim, events);
@@ -116,45 +117,35 @@ pub fn draw(
     // explains where a control lives survives.
 }
 
-/// The Warnings badge of `triage` (F189): the count of each class, from one
-/// exhaustive match, so a new class does not compile until it says whether
-/// the badge counts it.
+/// S1C: the badge of the Warnings tab. It is `counts.to_act_on` of THE
+/// verdict report (`state::freshness::verdict_report`): the same number as
+/// the Readiness rows and the status bar.
 #[must_use]
-pub fn warnings_badge_for(
-    triage: &rs_cam_core::stock::sim_triage::SimulationTriage,
+pub fn warnings_badge(
+    session: &ProjectSession,
+    gui: &GuiState,
+    sim: &SimulationState,
 ) -> Option<TabBadge> {
-    use rs_cam_core::stock::sim_triage::TriageClass;
-    let (mut safety, mut actions) = (0, 0);
-    for finding in triage.findings() {
-        match finding.class {
-            TriageClass::Safety => safety += 1,
-            TriageClass::Action => actions += 1,
-            // The badge counts what to act on. An advisory is listed on the
-            // tab, not counted on its label.
-            TriageClass::Advisory => {}
-        }
-    }
-    warnings_badge(safety, actions)
+    badge_of(
+        crate::state::freshness::verdict_report(session, gui, sim)
+            .counts
+            .to_act_on,
+    )
 }
 
-/// The badge of the Warnings tab: the number of safety and action items of
-/// the shared triage. The danger role when any item is a safety item, the
-/// caution role otherwise, and no badge at 0.
-///
-/// The count is the triage's, never `issue_count`: that field counts
-/// air-cut emission runs, thousands on a healthy cut (DC6).
+/// The badge for `to_act_on` findings: the danger role (the tone of
+/// `OpVerdict::ActOn`), and no badge at 0.
 #[must_use]
-pub fn warnings_badge(safety: usize, actions: usize) -> Option<TabBadge> {
-    let count = safety + actions;
-    if count == 0 {
-        return None;
-    }
-    let role = if safety > 0 {
-        Role::Danger
-    } else {
-        Role::Caution
-    };
-    Some(TabBadge::Count(count, role))
+pub fn badge_of(to_act_on: usize) -> Option<TabBadge> {
+    (to_act_on > 0).then_some(TabBadge::Count(to_act_on, Role::Danger))
+}
+
+/// S1C: the header line of the Simulation inspector. It is `headline()`
+/// of THE verdict report, the line that Readiness and the status bar
+/// hover print.
+#[must_use]
+pub fn header_line(session: &ProjectSession, gui: &GuiState, sim: &SimulationState) -> String {
+    crate::state::freshness::verdict_report(session, gui, sim).headline()
 }
 
 /// The Metrics tab (the default): the cut-metric charts of the operation
@@ -200,96 +191,60 @@ struct VerdictLine {
     hover: String,
 }
 
-/// Build the verdict line from the triage answer (DC6).
+/// Build the verdict line (DC6) from the core headline (S1C).
 ///
-/// The order is the triage contract's own — `safety`, then `actions`, then
-/// `advisories`. Nothing here reads `SimulationCutSummary::issue_count`: that
-/// tally counts air-cut emission runs, not defects, and a project reads
-/// thousands of them on a healthy cut.
+/// `headline` is [`header_line`]: the verdict word and its cause, the line
+/// that every surface prints. This function only adds the abstention.
+/// Nothing here reads `SimulationCutSummary::issue_count`: that tally
+/// counts air-cut emission runs, not defects.
 ///
 /// `not_measured` is the count of metrics that ABSTAINED. An abstention never
-/// reads as a clean pass, so a clear triage with an abstaining metric takes
-/// the UNKNOWN voice and says so.
+/// reads as a clean pass, so a good verdict with an abstaining metric, or
+/// with no cut trace, takes the UNKNOWN voice and says so.
 fn verdict_line(
-    triage: &rs_cam_core::stock::sim_triage::SimulationTriage,
+    headline: String,
+    tone: rs_cam_core::session::VerdictTone,
     not_measured: usize,
     trace_present: bool,
 ) -> VerdictLine {
-    // No cut trace means no measurement at all, and the default triage is
-    // empty. An empty triage is not an all-clear, so the line abstains.
+    let provenance = "From ProjectSession::verdict_report \u{2014} the same answer as \
+                      Readiness and the status bar. Open the Warnings tab for the detail."
+        .to_owned();
+    let color = super::verdict::tone_color(tone);
+    // No cut trace means no measurement of the cut. The static findings
+    // still stand, so the line keeps the headline and adds the abstention.
     if !trace_present {
         return VerdictLine {
-            text: format!(
-                "{} Not measured \u{2014} this run captured no cutting metrics",
-                tokens::GLYPH_UNKNOWN
-            ),
-            color: tokens::UNKNOWN,
+            text: format!("{headline} \u{00B7} this run captured no cutting metrics"),
+            color: abstain_color(tone, color),
             // U2: the hover names the cause and the step that removes it.
             hover: MissingInput::NoCutTrace.remedy().to_owned(),
         };
     }
-
-    let caveat = if not_measured > 0 {
-        format!(" \u{00B7} {not_measured} not measured")
-    } else {
-        String::new()
-    };
-    let provenance = "From ProjectSession::simulation_triage \u{2014} the same answer the \
-                      CLI report, the MCP get_diagnostics block and narration read. \
-                      Open the Warnings tab for the detail."
-        .to_owned();
-
-    if let Some(first) = triage.safety.first() {
-        let n = triage.safety.len();
-        return VerdictLine {
-            text: format!(
-                "{} {n} safety \u{2014} {}{caveat}",
-                tokens::GLYPH_DANGER,
-                first.diagnostic.message
-            ),
-            color: tokens::DANGER,
-            hover: provenance,
-        };
-    }
-    if let Some(first) = triage.actions.first() {
-        let n = triage.actions.len();
-        return VerdictLine {
-            text: format!(
-                "{} {n} to act on \u{2014} {}{caveat}",
-                tokens::GLYPH_CAUTION,
-                first.diagnostic.message
-            ),
-            color: tokens::CAUTION,
-            hover: provenance,
-        };
-    }
-    if let Some(first) = triage.advisories.items.first() {
-        let n = triage.advisories.total_matching;
-        return VerdictLine {
-            text: format!(
-                "Advisories: {n} \u{2014} {}{caveat}",
-                first.diagnostic.message
-            ),
-            color: tokens::INFO,
-            hover: provenance,
-        };
-    }
     if not_measured > 0 {
         return VerdictLine {
-            text: format!(
-                "{} Nothing to act on, and {not_measured} metric(s) abstained",
-                tokens::GLYPH_UNKNOWN
-            ),
-            color: tokens::UNKNOWN,
+            text: format!("{headline} \u{00B7} {not_measured} not measured"),
+            color: abstain_color(tone, color),
             hover: "A metric that could not be measured returns no verdict. \
                     Collision detection is never disabled."
                 .to_owned(),
         };
     }
     VerdictLine {
-        text: format!("{} Nothing to act on", tokens::GLYPH_OK),
-        color: tokens::OK,
+        text: headline,
+        color,
         hover: provenance,
+    }
+}
+
+/// An abstention never reads as a clean pass: a good tone takes the
+/// UNKNOWN voice; a worse tone keeps its own colour.
+fn abstain_color(tone: rs_cam_core::session::VerdictTone, color: egui::Color32) -> egui::Color32 {
+    match tone {
+        rs_cam_core::session::VerdictTone::Good => tokens::UNKNOWN,
+        rs_cam_core::session::VerdictTone::Danger
+        | rs_cam_core::session::VerdictTone::Caution
+        | rs_cam_core::session::VerdictTone::Neutral => color,
     }
 }
 
@@ -301,12 +256,16 @@ fn verdict_line(
 /// The panel used to hand-roll its own verdict here (collision count, then a
 /// 40 % air-cut bar). It reads the shared triage instead, so the GUI cannot
 /// rank a finding differently from the CLI and the MCP for one project.
-fn draw_status_header(ui: &mut egui::Ui, sim: &mut SimulationState, session: &ProjectSession) {
+fn draw_status_header(
+    ui: &mut egui::Ui,
+    sim: &mut SimulationState,
+    session: &ProjectSession,
+    gui: &GuiState,
+) {
     if sim.results.is_none() {
         return;
     }
     let trace_present = sim.results.as_ref().is_some_and(|r| r.cut_trace.is_some());
-    // Scoped so the triage borrow ends before the freshness read below.
     let verdict = {
         use rs_cam_core::stock::sim_measurability::Measurability;
         let triage = sim.cached_simulation_triage(session);
@@ -316,7 +275,13 @@ fn draw_status_header(ui: &mut egui::Ui, sim: &mut SimulationState, session: &Pr
             .iter()
             .filter(|e| matches!(e.measurability, Measurability::NotMeasurable(_)))
             .count();
-        verdict_line(triage, not_measured, trace_present)
+        let report = crate::state::freshness::verdict_report(session, gui, sim);
+        verdict_line(
+            report.headline(),
+            report.project.tone(),
+            not_measured,
+            trace_present,
+        )
     };
     ui.label(
         egui::RichText::new(verdict.text)
@@ -324,7 +289,6 @@ fn draw_status_header(ui: &mut egui::Ui, sim: &mut SimulationState, session: &Pr
             .strong(),
     )
     .on_hover_text(verdict.hover);
-    draw_project_verdict_caption(ui, sim.cached_project_verdict(session));
     // Freshness chip — rendered here (not in the overview body) so it covers
     // the focused-card paths too (INS-005).
     // W4, G-FRESHNESSDISAGREE: this chip asks the core, so it cannot read
@@ -375,56 +339,6 @@ pub(crate) fn air_skin_note(air_pct: f64, skin_share: f64) -> String {
         )
     } else {
         String::new()
-    }
-}
-
-/// The project verdict caption, on the page (F113).
-///
-/// # Why the high-air-cutting caution is here
-///
-/// The declutter of 2026-09-14 deleted it, on the assumption that the
-/// triage-driven verdict line above had absorbed it. It had not. Air cut
-/// lands in [`ChannelCounts`] — the triage's Class D tallies — and never in
-/// `safety`, `actions` or `advisories`, so no verdict is ever formed from
-/// it. The page kept the percentage as an informational row and lost the
-/// judgement, which is the half an operator acts on.
-///
-/// Caught by `air_cut_denominators_lh1`, a CORE test that scans this file.
-///
-/// # Why the band is not here
-///
-/// The caption reads core's [`ProjectVerdict`], the ladder the CLI summary
-/// and the MCP `get_diagnostics` reply read. This file held a copy of the
-/// 40 % band, and MCP held another with no holder-collision arm (F113).
-/// The match is exhaustive, so a new arm does not compile here until this
-/// page says how it shows it.
-fn draw_project_verdict_caption(ui: &mut egui::Ui, verdict: Option<ProjectVerdict>) {
-    let Some(verdict) = verdict else {
-        return;
-    };
-    match verdict {
-        // The triage line above names each collision and each failed check
-        // as a safety finding. A second line for the same finding is noise.
-        ProjectVerdict::Unknown { .. }
-        | ProjectVerdict::Collisions { .. }
-        | ProjectVerdict::RapidCollisions { .. }
-        | ProjectVerdict::Ok => {}
-        ProjectVerdict::HighAirCut {
-            pct_of_total_runtime: pct,
-        } => {
-            ui.label(
-                egui::RichText::new(format!(
-                    "\u{26A0} High air cutting ({pct:.0}% of total runtime)"
-                ))
-                .small()
-                .color(theme::WARNING_MILD),
-            )
-            .on_hover_text(
-                "More than two fifths of the run is spent moving at cutting feed \
-                 without removing material. The toolpath may be crossing cleared \
-                 ground; check the linking strategy and the stock model.",
-            );
-        }
     }
 }
 
@@ -578,6 +492,7 @@ fn draw_warnings_tab(
     ui: &mut egui::Ui,
     sim: &mut SimulationState,
     session: &ProjectSession,
+    gui: &GuiState,
     issues: &[crate::state::simulation::SimulationIssue],
     load_report: &ToolLoadReport,
     events: &mut Vec<AppEvent>,
@@ -599,6 +514,18 @@ fn draw_warnings_tab(
         summary.total_toolpaths,
     );
     let collision_count = sim.checks.total_collision_count();
+
+    // S1C: the findings to act on that the tab badge counts, first.
+    let report = crate::state::freshness::verdict_report(session, gui, sim);
+    DataTable::new("inspector_to_act_on")
+        .rows(report.counted_to_act_on().map(|finding| {
+            let op = finding
+                .op
+                .and_then(|id| report.op(id))
+                .map_or_else(String::new, |op| format!("{}: ", op.name));
+            DataRow::note(Role::Danger, format!("{op}{}", finding.face)).hover(&finding.detail)
+        }))
+        .show(ui);
 
     draw_triage_rows(ui, sim, session, events);
 
@@ -1352,41 +1279,6 @@ fn not_measured_text(reason: &NotMeasuredReason) -> String {
     }
 }
 
-/// The section's summary: the header states it, so the body can start closed.
-struct CutMetricsSummary {
-    exceeded: usize,
-    not_measured: usize,
-}
-
-impl CutMetricsSummary {
-    /// The rows of the default view that exceed (core tone), and the cards
-    /// core could not measure.
-    fn of(set: &CutMetricSet, rows: &[CheckRow]) -> Self {
-        Self {
-            exceeded: default_view_rows(rows)
-                .iter()
-                .filter(|row| row.tone().exceeds())
-                .count(),
-            not_measured: set
-                .cards
-                .iter()
-                .filter(|card| matches!(card.outcome, DistributionOutcome::NotMeasured(_)))
-                .count(),
-        }
-    }
-
-    /// The word at the right end of the section header.
-    fn word(&self) -> String {
-        if self.exceeded > 0 {
-            format!("{} outside limit", self.exceeded)
-        } else if self.not_measured > 0 {
-            format!("{} not measured", self.not_measured)
-        } else {
-            "within limits".to_owned()
-        }
-    }
-}
-
 /// What the "Cut metrics" section shows for the focused toolpath.
 enum CutMetricsView {
     /// Nothing is measured, for this reason.
@@ -1492,10 +1384,9 @@ fn draw_cut_metrics_section(
     // section used to start closed unless a metric exceeded its limit, and
     // its open state was one id for every toolpath, so an operation within
     // its limits showed one header line and no chart.
-    let summary = CutMetricsSummary::of(set, rows);
-    SectionHeader::new("Cut metrics")
-        .trailing(summary.word())
-        .show(ui);
+    // S1C: the header states no verdict word ("within limits" is gone).
+    // The op verdict is the row word of the op list and the headline above.
+    SectionHeader::new("Cut metrics").show(ui);
     let operation = session
         .find_toolpath_config_by_id(toolpath_id)
         .map_or_else(|| "\u{2014}".to_owned(), |(_, tc)| tc.name.clone());
@@ -1902,7 +1793,8 @@ fn measurability_rows(
     toolpath_id: ToolpathId,
 ) -> Vec<DataRow> {
     use rs_cam_core::stock::sim_measurability::{Measurability, MeasurabilityReason, SimMetric};
-    let report = &sim.cached_simulation_triage(session).measurability;
+    let triage = sim.cached_simulation_triage(session);
+    let report = &triage.measurability;
     [
         SimMetric::RadialEngagement,
         SimMetric::ChipEngagement,
@@ -2512,7 +2404,7 @@ fn draw_span_body(
 fn draw_generator_item_disclosure(ui: &mut egui::Ui, sim: &mut SimulationState, gui: &GuiState) {
     let active_semantic = sim.active_semantic_item(gui);
     let pinned = sim.debug.pinned_semantic_item;
-    egui::CollapsingHeader::new("Generator item")
+    let section = egui::CollapsingHeader::new("Generator item")
         .id_salt("inspector_generator_item")
         .default_open(false)
         .show(ui, |ui| {
@@ -2576,6 +2468,7 @@ fn draw_generator_item_disclosure(ui: &mut egui::Ui, sim: &mut SimulationState, 
                 );
             }
         });
+    crate::ui::automation::drawer(ui, "Generator item", &section);
 }
 
 /// "Generation trace" drill-down (pass2 inspector §2.4) — generator-internal
@@ -2586,7 +2479,7 @@ fn draw_generation_trace_disclosure(ui: &mut egui::Ui, sim: &mut SimulationState
     let linked_span = sim.active_debug_span(gui);
     let current_boundary_id = sim.current_boundary().map(|b| b.id);
     let annotation = sim.current_debug_annotation(gui).map(|(_, a)| a.label);
-    egui::CollapsingHeader::new("Generation trace")
+    let section = egui::CollapsingHeader::new("Generation trace")
         .id_salt("inspector_generation_trace")
         .default_open(false)
         .show(ui, |ui| {
@@ -2655,6 +2548,7 @@ fn draw_generation_trace_disclosure(ui: &mut egui::Ui, sim: &mut SimulationState
                 }))
                 .show(ui);
         });
+    crate::ui::automation::drawer(ui, "Generation trace", &section);
 }
 
 #[cfg(test)]

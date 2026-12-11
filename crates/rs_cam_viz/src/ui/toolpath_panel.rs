@@ -11,6 +11,7 @@ use crate::state::job::SetupId;
 use crate::state::selection::Selection;
 use crate::state::toolpath::{OperationType, ToolpathId};
 use crate::state::viewport::ViewportState;
+use crate::ui::automation::{self, Recorded, WidgetKind};
 use crate::ui::components::Role;
 use crate::ui::theme;
 use crate::ui::tokens;
@@ -309,6 +310,10 @@ pub fn draw(
                 // indicator instead.
 
                 // Per-setup add menu, then the setup's own actions.
+                let _scope = automation::Scope::enter(
+                    ui.ctx(),
+                    &format!("rail.toolpaths.setup.{setup_position}"),
+                );
                 add_toolpath_menu(ui, setup_id, state, events);
                 setup_menu(ui, setup_id, ctx, events);
             });
@@ -433,6 +438,7 @@ pub fn draw(
     {
         let sid = setup.id;
         ui.add_space(tokens::SPACE_2);
+        let _scope = automation::Scope::enter(ui.ctx(), "rail.toolpaths");
         add_toolpath_menu(ui, sid, state, events);
     }
 
@@ -537,6 +543,10 @@ fn draw_toolpath_card(
     _local_idx: usize,
 ) -> RowGeometry {
     let tp_id = tc.id;
+    // UI flow review Stage 0: the row records as `rail.toolpaths.<index>`
+    // and its menu as `rail.toolpaths.<index>.more`.
+    let row_id = format!("rail.toolpaths.{global_idx}");
+    let _row_scope = automation::Scope::enter(ui.ctx(), &row_id);
     let selected = *state.focus() == Selection::Toolpath(tp_id);
     let visible = rt.visible;
     // F2.2 — the one state the dot reads. It replaces the
@@ -620,6 +630,7 @@ fn draw_toolpath_card(
                 egui::Id::new("tp_card_click").with(tc.id),
                 egui::Sense::click(),
             );
+            automation::record_as(ui, &row_id, WidgetKind::Row, &card_resp, &tc.name, None);
             if card_resp.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Toolpath(tp_id))));
             }
@@ -633,17 +644,23 @@ fn draw_toolpath_card(
                     draw_state_dot(ui, rt, tp_id, &tc.name, has_stock_edge, events);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("\u{2026}", |ui| {
-                            card_menu(
-                                ui,
-                                tp_id,
-                                visible,
-                                tc.enabled,
-                                has_result,
-                                &mut state.viewport,
-                                events,
-                            );
-                        });
+                        automation::menu_button(
+                            ui,
+                            "more",
+                            WidgetKind::RowMenu,
+                            "\u{2026}",
+                            |ui| {
+                                card_menu(
+                                    ui,
+                                    tp_id,
+                                    visible,
+                                    tc.enabled,
+                                    has_result,
+                                    &mut state.viewport,
+                                    events,
+                                );
+                            },
+                        );
                         if state.viewport.show_all_toolpaths {
                             draw_eye(ui, tp_id, visible, events);
                         }
@@ -944,11 +961,20 @@ fn card_menu(
     viewport: &mut ViewportState,
     events: &mut Vec<AppEvent>,
 ) {
-    if ui.button("Generate").clicked() {
+    if ui
+        .button("Generate")
+        .recorded(WidgetKind::MenuItem, "Generate")
+        .clicked()
+    {
         events.push(AppEvent::GenerateToolpath(tp_id));
         ui.close();
     }
-    if has_result && ui.button("Inspect in Simulation").clicked() {
+    if has_result
+        && ui
+            .button("Inspect in Simulation")
+            .recorded(WidgetKind::MenuItem, "Inspect in Simulation")
+            .clicked()
+    {
         events.push(AppEvent::Ui(UiCommand::InspectToolpathInSimulation(tp_id)));
         ui.close();
     }
@@ -957,7 +983,11 @@ fn card_menu(
 
     if viewport.show_all_toolpaths {
         let vis_label = if visible { "Hide" } else { "Show" };
-        if ui.button(vis_label).clicked() {
+        if ui
+            .button(vis_label)
+            .recorded(WidgetKind::MenuItem, vis_label)
+            .clicked()
+        {
             events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)));
             ui.close();
         }
@@ -976,29 +1006,50 @@ fn card_menu(
     } else {
         "Enable this operation."
     };
-    if ui.button(en_label).on_hover_text(en_hover).clicked() {
+    if ui
+        .button(en_label)
+        .recorded(WidgetKind::MenuItem, en_label)
+        .on_hover_text(en_hover)
+        .clicked()
+    {
         events.push(AppEvent::ToggleToolpathEnabled(tp_id));
         ui.close();
     }
-    if ui.button("Duplicate").clicked() {
+    if ui
+        .button("Duplicate")
+        .recorded(WidgetKind::MenuItem, "Duplicate")
+        .clicked()
+    {
         events.push(AppEvent::DuplicateToolpath(tp_id));
         ui.close();
     }
 
     ui.separator();
 
-    if ui.button("Move Up").clicked() {
+    if ui
+        .button("Move Up")
+        .recorded(WidgetKind::MenuItem, "Move Up")
+        .clicked()
+    {
         events.push(AppEvent::MoveToolpathUp(tp_id));
         ui.close();
     }
-    if ui.button("Move Down").clicked() {
+    if ui
+        .button("Move Down")
+        .recorded(WidgetKind::MenuItem, "Move Down")
+        .clicked()
+    {
         events.push(AppEvent::MoveToolpathDown(tp_id));
         ui.close();
     }
 
     ui.separator();
 
-    if ui.button("Delete").clicked() {
+    if ui
+        .button("Delete")
+        .recorded(WidgetKind::MenuItem, "Delete")
+        .clicked()
+    {
         events.push(AppEvent::RemoveToolpath(tp_id));
         ui.close();
     }
@@ -1028,6 +1079,14 @@ pub(crate) fn draw_move_visibility_items(
         global_cutting,
         egui::Checkbox::new(&mut entry.show_cutting, "Cutting moves"),
     );
+    automation::record_in(
+        ui.ctx(),
+        "",
+        WidgetKind::MenuItem,
+        &cut,
+        "Cutting moves",
+        None,
+    );
     if !global_cutting {
         cut.on_disabled_hover_text(
             "Cutting moves are hidden globally (Overlays \u{25B8} Toolpath \u{25B8} \
@@ -1038,6 +1097,14 @@ pub(crate) fn draw_move_visibility_items(
     let rapid = ui.add_enabled(
         global_rapids,
         egui::Checkbox::new(&mut entry.show_rapids, "Rapid moves"),
+    );
+    automation::record_in(
+        ui.ctx(),
+        "",
+        WidgetKind::MenuItem,
+        &rapid,
+        "Rapid moves",
+        None,
     );
     if !global_rapids {
         rapid.on_disabled_hover_text(
@@ -1195,8 +1262,10 @@ fn setup_menu(
     // agreed to. The controller refuses either way; the control says so
     // first.
     let busy = ctx.plan.is_some() || ctx.pending_confirm.is_some();
-    ui.menu_button("\u{2026}", |ui| {
-        let item = ui.add_enabled(!busy, egui::Button::new("Regenerate setup only"));
+    automation::menu_button(ui, "more", WidgetKind::RowMenu, "\u{2026}", |ui| {
+        let item = ui
+            .add_enabled(!busy, egui::Button::new("Regenerate setup only"))
+            .recorded(WidgetKind::MenuItem, "Regenerate setup only");
         if busy {
             item.on_disabled_hover_text(
                 "A generation plan is already running. Stop it from the \
@@ -1227,7 +1296,7 @@ fn add_toolpath_menu(
 ) {
     // DC2 — the label is one character. The menu's own items say what
     // each one adds, so the word "Add" repeated it.
-    ui.menu_button("+", |ui| {
+    automation::menu_button(ui, "add", WidgetKind::Menu, "+", |ui| {
         add_menu_items(ui, setup_id, state, events);
     });
 }
@@ -1241,9 +1310,19 @@ fn add_toolpath_empty_action(
     events: &mut Vec<AppEvent>,
 ) {
     let response = ui.add(crate::ui::components::Button::primary("Add toolpath"));
-    egui::Popup::menu(&response).show(|ui| {
+    let _scope = automation::Scope::enter(ui.ctx(), "rail.toolpaths");
+    let shown = egui::Popup::menu(&response).show(|ui| {
+        let _items = automation::Scope::child(ui.ctx(), "add");
         add_menu_items(ui, setup_id, state, events);
     });
+    automation::record_in(
+        ui.ctx(),
+        "add",
+        WidgetKind::Menu,
+        &response,
+        "Add toolpath",
+        Some(shown.is_some()),
+    );
 }
 
 /// The header of the 2.5D group of the add menu. A 2D op reads a drawing
@@ -1302,6 +1381,7 @@ fn add_geodesic_pair_menu_item(
         }
     } else {
         ui.add_enabled(false, egui::Button::new(MENU_GEODESIC_PAIR))
+            .recorded(WidgetKind::MenuItem, MENU_GEODESIC_PAIR)
             .on_disabled_hover_text(format!(
                 "{MENU_GEODESIC_PAIR_HOVER}\nRequires 3D mesh (STL/STEP)"
             ));
@@ -1346,6 +1426,7 @@ fn add_op_menu_item(
             GeometryRequirement::ItemsAndMesh => "Requires both 2D curves and 3D mesh",
         };
         ui.add_enabled(false, egui::Button::new(spec.label))
+            .recorded(WidgetKind::MenuItem, spec.label)
             .on_disabled_hover_text(format!("{}\n{}", spec.description, reason));
     }
 }

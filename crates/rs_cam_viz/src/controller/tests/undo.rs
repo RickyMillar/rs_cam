@@ -1505,8 +1505,14 @@ fn an_obstacle_add_edit_remove_each_undo_and_redo_k2() {
         c.state.gui.toolpath_rt[&tp_id].stale_since.is_some()
     };
 
-    // Add.
-    controller.handle_internal_event(AppEvent::AddObstacle(setup));
+    // Add (M10): Apply on the new draft of "+ Add Obstacle".
+    let _ = crate::ui::properties::apply_obstacle_draft(
+        &mut controller.state,
+        0,
+        None,
+        Obstacle::new_default_box(id),
+    )
+    .expect("the add applies");
     let added = stored(&controller).expect("added");
     reset(&mut controller);
     controller.handle_internal_event(AppEvent::Undo);
@@ -1522,7 +1528,7 @@ fn an_obstacle_add_edit_remove_each_undo_and_redo_k2() {
     // Edit the clearance 3 to 5.
     let mut edited = added.clone();
     edited.clearance = 5.0;
-    crate::ui::properties::apply_obstacle_draft(&mut controller.state, 0, &added, edited)
+    crate::ui::properties::apply_obstacle_draft(&mut controller.state, 0, Some(&added), edited)
         .expect("the edit applies");
     reset(&mut controller);
     controller.handle_internal_event(AppEvent::Undo);
