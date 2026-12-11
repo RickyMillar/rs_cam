@@ -602,3 +602,22 @@ ray cast `point_in_polygon` (2.9 s on one thread), not the drop cutter (its samp
 
 Benchmark over the campaign: wall 1:45.9 to 0:45.2; generation 45.1 s to 21.6 s; simulation work 55.7 s to 15.6 s; RSS 1.53 to 0.95 GB.
 Not started: stage 2 (a floor for the flat end mill, about 0.9 s) and a skip per index cell; both wait for a profile with call chains.
+
+## A floor for the flat end mill and a top z per index cell (2026-12-12)
+
+`GEN_DROPCUTTER3_DESIGN.md`, `GEN_DROPCUTTER3_REPORT.md`. A profile of wanaka (`wanaka_prof`, HEAD fb1fd743b) showed about
+32 % of the samples in the drop cutter path, mostly the flat end mill (no floor) on the rest heightmap mesh (96 % level triangles).
+
+- `ProfileFloor::Zero` for `FlatEndmill`; `Triangle::is_level`; `CellTop` per `SpatialIndex` cell (`walk_rect` is the one walk).
+- Sentry `the_drop_floor_changes_no_bit_g_dropfloor` 13 passed; 8 injections red.
+- Lead gates: core `--lib` 2980 passed, the same 8 red; viz 735; mcp 41; cli; f140; clippy clean.
+- Lead runs: benchmark `IDENTICAL`, `job.nc` byte-equal, `generate_s` 20.76 (before 21.56), wall 0:44.1. Wanaka 0.1 mm
+  (`wanaka_k`): `summary.json` equal to `wanaka_i`; wall 6:27 (the implementer's run 6:19; before 7:10); peak 9.40 GiB.
+- The design's stop line was missed (the i2 heightmap stage fell 30.8 %, 52.2 s to 36.1 s; the line was 50 %). Lead ruling:
+  kept; the line was an estimate, the change is exact and saves about 45 s on wanaka. No skip count exists for that mesh.
+- OPEN, older than this stage: `DROP_CONTACT_SLACK_MM` (1e-4 mm) has no derivation. The claim "a facet value of a
+  well-conditioned triangle is below `bbox.max.z` + slack" holds in a search (largest overshoot 4.4e-6 mm). The early-out
+  that was in the code before the campaign (G3), the tapered ball skip (2274ddea4) and this stage read it. A derivation
+  or a counter case is owed.
+- Operator question from the design: the i2 rest heightmap uses the 0.1 mm stock cell, not a cell from the tool (25 times
+  more cells); a change moves the output.

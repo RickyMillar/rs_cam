@@ -29,6 +29,7 @@ pub(crate) use vbit::{warn_bevel_inside_the_tip, warn_outline_inside_the_tip};
 
 use crate::compute::tool_config::{BitCutDirection, ToolMaterial};
 use crate::geo::{P3, Triangle};
+use crate::mesh::CellTop;
 
 /// Contact point from a drop-cutter test.
 #[derive(Debug, Clone, Copy)]
@@ -202,11 +203,16 @@ pub fn drop_cutter_can_contact(cl: &CLPoint, tri: &Triangle, envelope_radius: f6
 /// axis point). [`MillingCutter::profile_floor`] states it per shape.
 ///
 /// `Off`: no bound; [`DropEnvelope::can_raise`] uses the G3 early-out only.
-/// Only a shape with a proof returns a floor (`TaperedBallEndmill`; the
-/// proof is on [`DropEnvelope::can_raise`]).
+/// Only a shape with a proof returns a floor (`TaperedBallEndmill` gives
+/// `Line`, `FlatEndmill` gives `Zero`; the proof is on
+/// [`DropEnvelope::can_raise`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ProfileFloor {
     Off,
+    /// `h(rho) = 0.0` on the whole disc, with `normal_length` 0 and
+    /// `center_height` 0 (the flat end mill). The floor is 0, and a level
+    /// triangle (`Triangle::is_level`) gives only values equal to its z.
+    Zero,
     /// `L(rho) = rho / tan_alpha + offset`. Linear and increasing; negative
     /// near the axis (then the floor reads 0, the G3 bound).
     Line {
@@ -222,6 +228,7 @@ impl ProfileFloor {
     pub fn at(self, rho: f64) -> Option<f64> {
         match self {
             Self::Off => None,
+            Self::Zero => Some(0.0),
             Self::Line { tan_alpha, offset } => Some(rho / tan_alpha + offset),
         }
     }
@@ -234,6 +241,46 @@ impl ProfileFloor {
 pub struct DropEnvelope {
     radius: f64,
     floor: ProfileFloor,
+}
+
+/// THE per-cell skip rule of the drop cut (G-DROPCUTTER3). Made by
+/// [`DropEnvelope::cell_cut`]; `surface::dropcutter::point_drop_cutter`
+/// gives [`Self::skips`] to `SpatialIndex::with_query_cut`, which never
+/// skips the axis cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellCut {
+    /// The skip threshold of the drop (at most its final `z`).
+    bar: f64,
+    /// The floor is `Zero`: a cell of level triangles can be skipped.
+    level: bool,
+}
+
+impl CellCut {
+    /// `true` proves that no triangle of `cell` can change a bit of the
+    /// drop, read per triangle through [`DropEnvelope::can_raise`]:
+    ///
+    /// - `strict`: each item is `Within`, so each value is
+    ///   `< bbox.max.z + DROP_CONTACT_SLACK_MM <= top + SLACK <= bar`
+    ///   (items 1-4 of `can_raise`, with any floor `>= 0`).
+    /// - `level` (`Zero` only): each item is `Within` and level, with a
+    ///   level `<= top` (P1 of `can_raise`). `top < bar`: each value is
+    ///   strictly below `bar`. `top == bar != 0.0`: a value can equal the
+    ///   final `z`, but equal nonzero values have equal bits, and the
+    ///   witness of `bar` is in the axis cell, which is never skipped. At
+    ///   `bar == 0.0` the sign of a zero can differ: no skip.
+    ///
+    /// A NaN `top` (an empty cell, a NaN item) makes each comparison
+    /// false: no skip.
+    #[must_use]
+    #[inline]
+    pub fn skips(&self, cell: CellTop) -> bool {
+        let strict = cell.all_within && cell.top + DROP_CONTACT_SLACK_MM <= self.bar;
+        let level = self.level
+            && cell.all_within
+            && cell.all_level
+            && (cell.top < self.bar || (cell.top <= self.bar && self.bar != 0.0));
+        strict || level
+    }
 }
 
 impl DropEnvelope {
@@ -254,6 +301,24 @@ impl DropEnvelope {
     #[must_use]
     pub fn floor(&self) -> ProfileFloor {
         self.floor
+    }
+
+    /// The cell cut of a drop with the skip threshold `threshold`
+    /// (G-DROPCUTTER3, `planning/sim_perf_2026-12-09/GEN_DROPCUTTER3_DESIGN.md`
+    /// §2.2). `None` for the floor `Off`, or for a threshold that is not
+    /// finite (no seed value: nothing to compare with). `Line` cuts by the
+    /// cell top only; `Zero` also cuts a cell of level triangles.
+    #[must_use]
+    pub fn cell_cut(&self, threshold: f64) -> Option<CellCut> {
+        let level = match self.floor {
+            ProfileFloor::Off => return None,
+            ProfileFloor::Line { .. } => false,
+            ProfileFloor::Zero => true,
+        };
+        threshold.is_finite().then_some(CellCut {
+            bar: threshold,
+            level,
+        })
     }
 
     /// Can `tri` raise the drop at `cl`? `false` proves that every value
@@ -303,14 +368,33 @@ impl DropEnvelope {
     /// `facet_drop` writes nothing (`|n.z| < 1e-12`), and its vertex and
     /// edge values satisfy items 1-3. A NaN anywhere in the comparison
     /// makes it false: evaluate.
+    ///
+    /// `Zero` (the flat end mill, G-DROPCUTTER3,
+    /// `planning/sim_perf_2026-12-09/GEN_DROPCUTTER3_DESIGN.md` §2.4) runs
+    /// the same body with the floor 0 (items 1-4 hold with `max(L, 0) = 0`),
+    /// after the same `point_acceptance` guard. A level triangle
+    /// (`Triangle::is_level`, level `z0`) has two more exact skips:
+    ///
+    /// - P1. Every value of a flat drop of a level triangle compares equal
+    ///   to `z0`, or it is NaN, or the drop writes nothing: a vertex gives
+    ///   `v.z - 0.0`; an edge gives `p1.z + t * 0.0`; the facet point is
+    ///   `cc = cl` (a zero XY normal), and `z_at_xy` with the normal
+    ///   `(±0, ±0, ±1)` gives `z0` exactly. Only the sign of a zero can
+    ///   differ.
+    /// - P2. `z0 <= cl.z`: by P1 no value is `> cl.z`, so `update_z` writes
+    ///   nothing now, and `cl.z` only rises. `z0 < threshold`: every value
+    ///   is strictly below the final `z`. The test against `threshold`
+    ///   stays strict: the triangle that gave `threshold` must be evaluated.
     #[inline]
     #[must_use]
     pub fn can_raise(&self, cl: &CLPoint, threshold: f64, tri: &Triangle) -> bool {
         if !drop_cutter_can_contact(cl, tri, self.radius) {
             return false;
         }
-        let ProfileFloor::Line { tan_alpha, offset } = self.floor else {
-            return true;
+        let line = match self.floor {
+            ProfileFloor::Off => return true,
+            ProfileFloor::Zero => None,
+            ProfileFloor::Line { tan_alpha, offset } => Some((tan_alpha, offset)),
         };
         let bar = if threshold > cl.z { threshold } else { cl.z };
         if !bar.is_finite() {
@@ -322,14 +406,27 @@ impl DropEnvelope {
             | crate::mesh::PointAcceptance::Never
             | crate::mesh::PointAcceptance::Ill => return true,
         };
-        let dx = (tri.bbox.min.x - margin - cl.x)
-            .max(cl.x - (tri.bbox.max.x + margin))
-            .max(0.0);
-        let dy = (tri.bbox.min.y - margin - cl.y)
-            .max(cl.y - (tri.bbox.max.y + margin))
-            .max(0.0);
-        let delta = (dx * dx + dy * dy).sqrt();
-        let floor = (delta / tan_alpha + offset).max(0.0);
+        let floor = match line {
+            None => {
+                if tri.is_level() {
+                    let z0 = tri.bbox.max.z;
+                    // P2. A NaN in `cl.z` or `threshold`: both tests are
+                    // false, evaluate.
+                    return !(z0 <= cl.z || z0 < threshold);
+                }
+                0.0
+            }
+            Some((tan_alpha, offset)) => {
+                let dx = (tri.bbox.min.x - margin - cl.x)
+                    .max(cl.x - (tri.bbox.max.x + margin))
+                    .max(0.0);
+                let dy = (tri.bbox.min.y - margin - cl.y)
+                    .max(cl.y - (tri.bbox.max.y + margin))
+                    .max(0.0);
+                let delta = (dx * dx + dy * dy).sqrt();
+                (delta / tan_alpha + offset).max(0.0)
+            }
+        };
         // A NaN anywhere: the comparison is false, nothing is skipped.
         let below_bar = tri.bbox.max.z + DROP_CONTACT_SLACK_MM - floor <= bar;
         !below_bar

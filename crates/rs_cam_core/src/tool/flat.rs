@@ -31,8 +31,10 @@ impl FlatEndmill {
 }
 
 impl MillingCutter for FlatEndmill {
+    /// `Zero`: `height_at_radius` is `0.0` on the whole disc, and
+    /// `normal_length` and `center_height` are 0 (G-DROPCUTTER3).
     fn profile_floor(&self) -> super::ProfileFloor {
-        super::ProfileFloor::Off
+        super::ProfileFloor::Zero
     }
     fn diameter(&self) -> f64 {
         self.diameter

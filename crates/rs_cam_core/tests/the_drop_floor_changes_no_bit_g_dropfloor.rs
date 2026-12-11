@@ -29,7 +29,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 
 use rs_cam_core::compute::tool_config::ToolMaterial;
 use rs_cam_core::geo::P3;
-use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
+use rs_cam_core::mesh::{QueryScratch, SpatialIndex, TriangleMesh};
 use rs_cam_core::surface::dropcutter::point_drop_cutter;
 use rs_cam_core::tool::{
     BallEndmill, BullNoseEndmill, CLPoint, DropEnvelope, FlatEndmill, MillingCutter, ProfileFloor,
@@ -145,7 +145,12 @@ fn oracle(
 ) -> CLPoint {
     let radius = cutter.radius();
     let mut cl = CLPoint::new(x, y);
-    for idx in index.query(x, y, radius) {
+    // A fresh dedup scratch: the oracle shares no thread-local state with
+    // `point_drop_cutter`, so a defect that leaves bits set in the shared
+    // scratch (injection I4) cannot hide in both sides.
+    let mut candidates = Vec::new();
+    index.query_into(x, y, radius, &mut QueryScratch::new(), &mut candidates);
+    for idx in candidates {
         let tri = &mesh.faces[idx];
         if drop_cutter_can_contact(&cl, tri, radius) {
             cutter.drop_cutter(&mut cl, tri);
@@ -183,6 +188,11 @@ fn seed_first(
 }
 
 fn assert_same(name: &str, x: f64, y: f64, got: &CLPoint, want: &CLPoint) {
+    assert_eq!(
+        (got.x.to_bits(), got.y.to_bits()),
+        (want.x.to_bits(), want.y.to_bits()),
+        "{name}: x, y at ({x}, {y})"
+    );
     assert_eq!(
         got.z.to_bits(),
         want.z.to_bits(),
@@ -400,8 +410,27 @@ fn the_floor_fires_through_the_production_wrapper() {
             "{geom:?}: the floor skips {share} of the G3-pass triangles"
         );
     }
-    for (name, c) in bare_cutters().into_iter().take(5) {
-        assert_eq!(c.profile_floor(), ProfileFloor::Off, "{name}: no floor");
+    // G-DROPCUTTER3: the flat end mill (first in the list) has the floor
+    // `Zero`; the ball, the bull nose and the two V-bits have no floor.
+    for (k, (name, c)) in bare_cutters().into_iter().take(5).enumerate() {
+        let want = if k == 0 {
+            ProfileFloor::Zero
+        } else {
+            ProfileFloor::Off
+        };
+        assert_eq!(c.profile_floor(), want, "{name}: the floor");
+    }
+    // The zero floor fires on the terraces, read through a `ToolDefinition`.
+    let mesh = terraces();
+    let index = SpatialIndex::build(&mesh, CELL);
+    for d in [0.8, 3.0] {
+        let td = wrapped(Box::new(FlatEndmill::new(d, 25.0)));
+        assert_eq!(DropEnvelope::of(&td).floor(), ProfileFloor::Zero);
+        let share = floor_skip_share(&td, &mesh, &index);
+        assert!(
+            share > 0.0,
+            "flat({d}): the floor skips {share} of the G3-pass triangles"
+        );
     }
 }
 
@@ -420,4 +449,507 @@ fn the_seed_is_a_subset_of_the_query() {
             }
         }
     }
+}
+
+// ── G-DROPCUTTER3: the zero floor of the flat end mill and the cell cut ──
+//
+// `planning/sim_perf_2026-12-09/GEN_DROPCUTTER3_DESIGN.md` §4. Each case
+// below compares `point_drop_cutter` with the oracle bit for bit. The
+// targeted cases put an anchor triangle at the origin, so the index cells
+// of `CELL` mm start at `(0, 0)`, and they assert the geometry that makes
+// one injection of the design go red.
+
+/// The cell size of the targeted cases.
+const CELL: f64 = 0.5;
+
+/// The flat end mills: three diameters (one radius below the cell, two
+/// above it), bare and in a `ToolDefinition`.
+fn flat_cutters() -> Vec<(String, Box<dyn MillingCutter>)> {
+    let mut v: Vec<(String, Box<dyn MillingCutter>)> = Vec::new();
+    for d in [0.8, 3.0, 8.0] {
+        v.push((format!("flat({d})"), Box::new(FlatEndmill::new(d, 25.0))));
+        v.push((
+            format!("td:flat({d})"),
+            Box::new(wrapped(Box::new(FlatEndmill::new(d, 25.0)))),
+        ));
+    }
+    v
+}
+
+/// A triangle soup: each triangle has its own three vertices.
+fn soup(tris: &[[P3; 3]]) -> TriangleMesh {
+    let mut verts = Vec::new();
+    let mut ids = Vec::new();
+    for t in tris {
+        let base = verts.len() as u32;
+        verts.extend_from_slice(t);
+        ids.push([base, base + 1, base + 2]);
+    }
+    TriangleMesh::from_raw(verts, ids)
+}
+
+/// The anchor: a small triangle at the origin, low and away from the cases.
+fn anchor() -> [P3; 3] {
+    [
+        P3::new(0.0, 0.0, -5.0),
+        P3::new(0.3, 0.0, -5.0),
+        P3::new(0.0, 0.3, -5.0),
+    ]
+}
+
+/// A level triangle at `z`, counter-clockwise (`ccw`) or clockwise.
+fn level(a: (f64, f64), b: (f64, f64), c: (f64, f64), z: f64, ccw: bool) -> [P3; 3] {
+    let (pa, pb, pc) = (
+        P3::new(a.0, a.1, z),
+        P3::new(b.0, b.1, z),
+        P3::new(c.0, c.1, z),
+    );
+    if ccw { [pa, pb, pc] } else { [pa, pc, pb] }
+}
+
+/// A lattice of `step` over the square of half side `half` around `(x, y)`,
+/// and the centre.
+fn local(x: f64, y: f64, half: f64, step: f64) -> Vec<(f64, f64)> {
+    let mut pts = vec![(x, y)];
+    let n = (2.0 * half / step).round() as i32;
+    for j in 0..=n {
+        for i in 0..=n {
+            pts.push((
+                x - half + f64::from(i) * step,
+                y - half + f64::from(j) * step,
+            ));
+        }
+    }
+    pts
+}
+
+fn check_points(
+    name: &str,
+    mesh: &TriangleMesh,
+    index: &SpatialIndex,
+    cutters: &[(String, Box<dyn MillingCutter>)],
+    pts: &[(f64, f64)],
+) {
+    for &(x, y) in pts {
+        for (cname, cutter) in cutters {
+            let got = point_drop_cutter(x, y, mesh, index, cutter.as_ref());
+            let want = oracle(x, y, mesh, index, cutter.as_ref());
+            assert_same(&format!("{name}/{cname}"), x, y, &got, &want);
+        }
+    }
+}
+
+/// The drop over the triangles of one list only, in order (the HEAD loop).
+fn drop_over(
+    x: f64,
+    y: f64,
+    mesh: &TriangleMesh,
+    tris: &[usize],
+    cutter: &dyn MillingCutter,
+) -> CLPoint {
+    let mut cl = CLPoint::new(x, y);
+    for &idx in tris {
+        let tri = &mesh.faces[idx];
+        if drop_cutter_can_contact(&cl, tri, cutter.radius()) {
+            cutter.drop_cutter(&mut cl, tri);
+        }
+    }
+    cl
+}
+
+/// Terraces: a 24 x 24 mm grid at a 1 mm pitch. Each 3 x 3 block of
+/// vertices has one level (`+0.0`, `-0.0` and nonzero heights), so the
+/// plateau triangles span index cells and the risers between blocks are
+/// steep. One vertex is `1e-12` mm higher than its block (not level).
+fn terraces() -> TriangleMesh {
+    const LEVELS: [f64; 8] = [0.0, -0.0, 1.0, 2.5, -1.25, 2.5, 0.0, 1.0];
+    let mut mesh = grid_mesh(24, 24, (0.0, 0.0, 24.0, 24.0), |x, y| {
+        let (bi, bj) = ((x / 3.0).floor() as usize, (y / 3.0).floor() as usize);
+        LEVELS[(bi * 7 + bj * 3) % 8]
+    });
+    let near = mesh
+        .vertices
+        .iter()
+        .position(|v| v.x == 7.0 && v.y == 7.0)
+        .unwrap();
+    mesh.vertices[near].z += 1e-12;
+    let (verts, tris) = (mesh.vertices.clone(), mesh.triangles.clone());
+    TriangleMesh::from_raw(verts, tris)
+}
+
+#[test]
+fn the_cut_keeps_every_bit_on_terraces() {
+    let mesh = terraces();
+    let near = mesh
+        .faces
+        .iter()
+        .filter(|t| t.bbox.min.z != t.bbox.max.z)
+        .count();
+    assert!(near > 0, "terraces: risers exist");
+    let mut cutters = all_cutters();
+    cutters.extend(flat_cutters());
+    for (label, index) in [
+        ("terraces/0.5", SpatialIndex::build(&mesh, CELL)),
+        ("terraces/auto", SpatialIndex::build_auto(&mesh)),
+    ] {
+        check_points(
+            label,
+            &mesh,
+            &index,
+            &cutters,
+            &points(&mesh, 0.37, &[0.4, 1.5]),
+        );
+    }
+}
+
+/// G-DROPCUTTER3 fires on the terraces, for the flat cutters: the cell cut
+/// skips cells (and level cells among them), and `can_raise` skips level
+/// triangles that the bbox test alone keeps (`top + SLACK > threshold`).
+#[test]
+fn the_cut_fires_on_terraces() {
+    let mesh = terraces();
+    let index = SpatialIndex::build(&mesh, CELL);
+    let (ox, oy) = (mesh.bbox.min.x, mesh.bbox.min.y);
+    for (name, c) in flat_cutters() {
+        let env = DropEnvelope::of(&*c);
+        let r = c.radius();
+        let (mut cells, mut cut, mut level_cut, mut level_skip) = (0u64, 0u64, 0u64, 0u64);
+        for (x, y) in points(&mesh, 0.37, &[]) {
+            let mut probe = CLPoint::new(x, y);
+            for &idx in index.cell_triangles_at(x, y) {
+                if env.can_raise(&probe, f64::NEG_INFINITY, &mesh.faces[idx]) {
+                    c.drop_cutter(&mut probe, &mesh.faces[idx]);
+                }
+            }
+            let Some(rule) = env.cell_cut(probe.z) else {
+                continue;
+            };
+            // The cell centres of the query rectangle (the grid origin is
+            // the mesh bbox minimum).
+            let (i0, i1) = (((x - r - ox) / CELL).floor(), ((x + r - ox) / CELL).floor());
+            let (j0, j1) = (((y - r - oy) / CELL).floor(), ((y + r - oy) / CELL).floor());
+            let axis = (((x - ox) / CELL).floor(), ((y - oy) / CELL).floor());
+            let mut j = j0;
+            while j <= j1 {
+                let mut i = i0;
+                while i <= i1 {
+                    let centre = (ox + (i + 0.5) * CELL, oy + (j + 0.5) * CELL);
+                    if let Some(top) = index.cell_top_at(centre.0, centre.1)
+                        && (i, j) != axis
+                    {
+                        cells += 1;
+                        if rule.skips(top) {
+                            cut += 1;
+                            if top.all_level && top.top + 1e-4 > probe.z {
+                                level_cut += 1;
+                            }
+                        }
+                    }
+                    i += 1.0;
+                }
+                j += 1.0;
+            }
+            let cl = CLPoint::new(x, y);
+            for idx in index.query(x, y, r) {
+                let tri = &mesh.faces[idx];
+                if tri.is_level()
+                    && drop_cutter_can_contact(&cl, tri, r)
+                    && tri.bbox.max.z + 1e-4 > probe.z
+                    && !env.can_raise(&cl, probe.z, tri)
+                {
+                    level_skip += 1;
+                }
+            }
+        }
+        assert!(
+            cut > 0 && cut < cells,
+            "{name}: the cut skips {cut} of {cells} cells"
+        );
+        assert!(
+            level_cut > 0,
+            "{name}: {level_cut} cells skipped by the level rule only"
+        );
+        assert!(
+            level_skip > 0,
+            "{name}: {level_skip} level triangles skipped by P2 only"
+        );
+    }
+}
+
+/// The level tie (I1, I3, I4). The witness `W` is level at `z = 2`, it is
+/// the only triangle at that height, it covers `P` and it lies in the axis
+/// cell of `P` and in the cell below it (earlier in the cell-major order).
+/// Level triangles at `z = 1` fill the cells around.
+fn level_tie() -> (TriangleMesh, (f64, f64)) {
+    let p = (40.25, 40.25);
+    let mesh = soup(&[
+        anchor(),
+        level((38.6, 38.6), (39.9, 38.6), (38.6, 39.9), 1.0, true),
+        level((40.05, 39.8), (40.45, 39.8), (40.25, 40.45), 2.0, true),
+        level((40.6, 40.6), (41.9, 40.6), (41.9, 41.9), 1.0, true),
+        level((40.6, 39.1), (41.9, 39.1), (41.9, 39.9), 1.0, false),
+    ]);
+    (mesh, p)
+}
+
+#[test]
+fn a_level_tie_keeps_its_witness() {
+    let (mesh, (px, py)) = level_tie();
+    let index = SpatialIndex::build(&mesh, CELL);
+    assert!(
+        index.cell_triangles_at(px, py).contains(&2),
+        "W in the axis cell"
+    );
+    assert!(
+        index.cell_triangles_at(px, py - CELL).contains(&2),
+        "W in the cell below the axis cell"
+    );
+    for (cname, cutter) in flat_cutters().iter().take(4) {
+        let want = oracle(px, py, &mesh, &index, cutter.as_ref());
+        assert_eq!(want.z, 2.0, "{cname}: W gives the final z");
+    }
+    check_points(
+        "level_tie",
+        &mesh,
+        &index,
+        &flat_cutters(),
+        &local(px, py, 1.0, 0.1),
+    );
+}
+
+/// The zero tie (I2). The axis cell of `P` holds a level triangle `A` at
+/// `+0.0` that covers `P`; the cell below holds a level triangle `B` at
+/// `-0.0` within the reach of the tool. `B` writes first in the oracle.
+/// The case runs for both orientations of `A`; at least one of them gives
+/// a zero of the other sign over the axis cell alone.
+fn zero_tie(ccw: bool) -> (TriangleMesh, (f64, f64)) {
+    let p = (20.25, 20.25);
+    let mesh = soup(&[
+        anchor(),
+        level((19.9, 19.6), (20.6, 19.6), (20.25, 19.9), -0.0, true),
+        level((20.05, 20.05), (20.45, 20.05), (20.25, 20.45), 0.0, ccw),
+    ]);
+    (mesh, p)
+}
+
+#[test]
+fn a_zero_tie_keeps_the_sign_of_the_first_writer() {
+    let mut told_apart = 0;
+    for ccw in [true, false] {
+        let (mesh, (px, py)) = zero_tie(ccw);
+        let index = SpatialIndex::build(&mesh, CELL);
+        for (cname, cutter) in flat_cutters().iter().take(4) {
+            let want = oracle(px, py, &mesh, &index, cutter.as_ref());
+            assert_eq!(want.z, 0.0, "{cname}: the oracle value");
+            let axis = drop_over(
+                px,
+                py,
+                &mesh,
+                index.cell_triangles_at(px, py),
+                cutter.as_ref(),
+            );
+            assert_eq!(axis.z, 0.0, "{cname}: the axis cell value");
+            if axis.z.to_bits() != want.z.to_bits() {
+                told_apart += 1;
+            }
+        }
+        check_points(
+            &format!("zero_tie/{ccw}"),
+            &mesh,
+            &index,
+            &flat_cutters(),
+            &local(px, py, 1.0, 0.1),
+        );
+    }
+    assert!(told_apart > 0, "the case must tell the signs apart");
+}
+
+/// A riser (I6). The axis cell of `P` holds a level plateau at `z = 1`; a
+/// steep triangle from `z = 0` to `z = 3` lies alone in other cells, and
+/// its top vertex is within the reach of the tool.
+fn riser() -> (TriangleMesh, (f64, f64)) {
+    let p = (30.25, 30.25);
+    let mesh = soup(&[
+        anchor(),
+        level((30.05, 30.05), (30.45, 30.05), (30.25, 30.45), 1.0, true),
+        [
+            P3::new(31.2, 30.0, 0.0),
+            P3::new(31.2, 30.45, 0.0),
+            P3::new(31.45, 30.25, 3.0),
+        ],
+    ]);
+    (mesh, p)
+}
+
+#[test]
+fn a_riser_keeps_its_top() {
+    let (mesh, (px, py)) = riser();
+    let index = SpatialIndex::build(&mesh, CELL);
+    for (cname, cutter) in flat_cutters().iter().skip(2).take(2) {
+        let want = oracle(px, py, &mesh, &index, cutter.as_ref());
+        assert_eq!(want.z, 3.0, "{cname}: the riser top gives the final z");
+    }
+    check_points(
+        "riser",
+        &mesh,
+        &index,
+        &flat_cutters(),
+        &local(px, py, 1.0, 0.1),
+    );
+}
+
+/// Bad level triangles (I5): a hand-built triangle with level vertices at
+/// `z = 1.5` and a normal tilted by `5e-5` (its facet value is above 1.5,
+/// by less than `DROP_CONTACT_SLACK_MM`), alone in cells left of `P`; a
+/// level plateau at `z = 1.5` in the axis cell of `P`; and away from them,
+/// level triangles with a NaN, an `inf` and a `-inf` z.
+fn bad_level() -> (TriangleMesh, (f64, f64)) {
+    let p = (10.1, 10.1);
+    let nan = f64::NAN;
+    let mut mesh = soup(&[
+        anchor(),
+        level((9.8, 9.8), (10.4, 9.8), (10.1, 10.45), 1.5, true),
+        level((9.4, 10.1), (8.0, 9.6), (8.0, 10.6), 1.5, true),
+        [
+            P3::new(15.0, 15.0, nan),
+            P3::new(15.4, 15.0, 2.0),
+            P3::new(15.0, 15.4, 2.0),
+        ],
+        level(
+            (25.0, 25.0),
+            (25.4, 25.0),
+            (25.0, 25.4),
+            f64::INFINITY,
+            true,
+        ),
+        level(
+            (20.0, 25.0),
+            (20.4, 25.0),
+            (20.0, 25.4),
+            f64::NEG_INFINITY,
+            true,
+        ),
+    ]);
+    let s = 5e-5_f64;
+    mesh.faces[2].normal = rs_cam_core::geo::V3::new(s, 0.0, (1.0 - s * s).sqrt());
+    (mesh, p)
+}
+
+#[test]
+fn a_bad_level_triangle_is_evaluated() {
+    let (mesh, (px, py)) = bad_level();
+    let index = SpatialIndex::build(&mesh, CELL);
+    assert!(
+        !index.cell_triangles_at(px, py).contains(&2),
+        "the tilted triangle is off the axis"
+    );
+    for (cname, cutter) in flat_cutters().iter().skip(2).take(2) {
+        let want = oracle(px, py, &mesh, &index, cutter.as_ref());
+        assert!(
+            want.z > 1.5 && want.z < 1.5 + 1e-4,
+            "{cname}: the tilted facet gives the final z, got {}",
+            want.z
+        );
+    }
+    let mut pts = local(px, py, 1.0, 0.1);
+    pts.extend(local(15.1, 15.1, 1.0, 0.1));
+    pts.extend(local(22.6, 25.2, 3.0, 0.3));
+    check_points("bad_level", &mesh, &index, &flat_cutters(), &pts);
+}
+
+/// The ill-conditioned sliver of the W1 sentry
+/// (`an_off_grid_query_reads_no_band_perf5.rs`), sloped:
+/// `z = 1 + 0.001 (x - x0)`. Its computed plane extrapolates above its own
+/// `bbox.max.z + DROP_CONTACT_SLACK_MM` past its high end, where
+/// `contains_point_xy` still accepts a point. A level plateau at
+/// `z = 1.22` (above the sliver top, below the extrapolated value) covers
+/// the CL points, in index rows above the sliver (I7, I8).
+const SLIVER_XY: [(f64, f64); 3] = [
+    (0.590_660_442_595_780_2, 0.378_407_641_407_748_3),
+    (192.838_743_350_394_05, 25.898_516_419_502_183),
+    (61.407_613_879_456_15, 8.451_597_468_769_219),
+];
+const SLIVER_PLATEAU: f64 = 1.22;
+const SLIVER_CELL: f64 = 0.25;
+
+fn sliver() -> TriangleMesh {
+    let x0 = SLIVER_XY[0].0;
+    let v = SLIVER_XY.map(|(x, y)| P3::new(x, y, 1.0 + 0.001 * (x - x0)));
+    soup(&[
+        v,
+        level(
+            (191.6, 26.26),
+            (192.2, 26.26),
+            (192.2, 26.37),
+            SLIVER_PLATEAU,
+            true,
+        ),
+        level(
+            (191.6, 26.26),
+            (192.2, 26.37),
+            (191.6, 26.37),
+            SLIVER_PLATEAU,
+            true,
+        ),
+    ])
+}
+
+/// The CL points of a flat end mill of radius `r` whose facet contact point
+/// lies on the line of the sliver past its high end, over the plateau.
+fn sliver_points(mesh: &TriangleMesh, r: f64) -> Vec<(f64, f64)> {
+    let t = &mesh.faces[0];
+    let nxy = (t.normal.x * t.normal.x + t.normal.y * t.normal.y).sqrt();
+    let (ux, uy) = (t.normal.x / nxy, t.normal.y / nxy);
+    let [a, b, _] = SLIVER_XY;
+    let mut pts = Vec::new();
+    for i in 0..40_000 {
+        let tt = 1.0 + 0.04 * (f64::from(i) + 0.5) / 40_000.0;
+        let (ccx, ccy) = (a.0 + tt * (b.0 - a.0), a.1 + tt * (b.1 - a.1));
+        let (x, y) = (ccx + r * ux, ccy + r * uy);
+        if (191.65..192.15).contains(&x) && (26.28..26.35).contains(&y) {
+            pts.push((x, y));
+        }
+    }
+    pts
+}
+
+#[test]
+fn an_ill_sliver_is_evaluated_above_the_threshold() {
+    let mesh = sliver();
+    let t = &mesh.faces[0];
+    let [p0, p1, p2] = t.v;
+    let d = (p1.y - p2.y) * (p0.x - p2.x) + (p2.x - p1.x) * (p0.y - p2.y);
+    let w = (p1.y - p2.y).abs() + (p2.x - p1.x).abs() + (p2.y - p0.y).abs() + (p0.x - p2.x).abs();
+    assert!(
+        d.abs() >= 1e-15 && 1e-9 * w * w > d.abs(),
+        "the sliver is Ill"
+    );
+    assert!(
+        t.bbox.max.z + 1e-4 < SLIVER_PLATEAU,
+        "the sliver top is below the plateau"
+    );
+    let index = SpatialIndex::build(&mesh, SLIVER_CELL);
+    let cutters: Vec<(String, Box<dyn MillingCutter>)> = flat_cutters()
+        .into_iter()
+        .filter(|(n, _)| n.ends_with("(8)"))
+        .collect();
+    assert_eq!(cutters.len(), 2);
+    let pts = sliver_points(&mesh, 4.0);
+    let mut above = 0;
+    for &(x, y) in &pts {
+        assert!(
+            !index.cell_triangles_at(x, y).contains(&0),
+            "the sliver is off the axis"
+        );
+        let want = oracle(x, y, &mesh, &index, cutters[0].1.as_ref());
+        if want.z > SLIVER_PLATEAU {
+            above += 1;
+        }
+    }
+    assert!(
+        above > 0,
+        "the sliver must raise the tool above the plateau ({} points)",
+        pts.len()
+    );
+    check_points("sliver", &mesh, &index, &cutters, &pts);
 }

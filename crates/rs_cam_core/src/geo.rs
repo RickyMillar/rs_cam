@@ -179,6 +179,30 @@ impl Triangle {
         }
     }
 
+    /// THE level rule (G-DROPCUTTER3,
+    /// `planning/sim_perf_2026-12-09/GEN_DROPCUTTER3_DESIGN.md` §2.2): the
+    /// three vertex z values are equal and finite, and the normal is
+    /// `(±0, ±0, ±1)`.
+    ///
+    /// The test reads the vertex z values, not the box: `BoundingBox3`
+    /// ignores a NaN, so a NaN z and two equal z values give a level box.
+    /// The normal test guards a triangle built without [`Self::new`] (the
+    /// fields are public). For a triangle from `new` with equal finite z
+    /// values the normal is exactly `(±0, ±0, ±1)`: the cross product has
+    /// exact zero x and y, and `sqrt(c * c) = |c|`. A false `false` only
+    /// costs speed: the drop cutter evaluates the triangle.
+    #[inline]
+    #[must_use]
+    pub fn is_level(&self) -> bool {
+        let [a, b, c] = &self.v;
+        a.z == b.z
+            && b.z == c.z
+            && a.z.is_finite()
+            && self.normal.x == 0.0
+            && self.normal.y == 0.0
+            && self.normal.z.abs() == 1.0
+    }
+
     /// Check if point (x,y) projected onto the triangle plane lands inside the triangle.
     /// Uses barycentric coordinates.
     #[inline]
@@ -670,5 +694,67 @@ mod tests {
             t.unwrap(),
             expected
         );
+    }
+
+    /// G-DROPCUTTER3: `Triangle::is_level` is true for every level triangle
+    /// from `Triangle::new`, and false for a raised vertex, a NaN or an
+    /// infinite z, and a tilted normal.
+    #[test]
+    fn is_level_follows_the_vertex_z_values_and_the_normal() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut level = 0;
+        for _ in 0..20_000 {
+            let s = 10f64.powf(-3.0 + 6.0 * next());
+            let z = (next() - 0.5) * s;
+            let p = |u: f64, v: f64| P3::new((u - 0.5) * s * 4.0, (v - 0.5) * s * 4.0, z);
+            let t = Triangle::new(p(next(), next()), p(next(), next()), p(next(), next()));
+            let cross = (t.v[1] - t.v[0]).cross(&(t.v[2] - t.v[0])).norm();
+            if cross > 1e-15 {
+                assert!(t.is_level(), "a level triangle: {t:?}");
+                level += 1;
+            }
+        }
+        assert!(level > 19_000, "level cases: {level}");
+        for z in [0.0, -0.0] {
+            let t = Triangle::new(
+                P3::new(0.0, 0.0, z),
+                P3::new(1.0, 0.0, z),
+                P3::new(0.0, 1.0, z),
+            );
+            assert!(t.is_level(), "z = {z}");
+        }
+        let raised = Triangle::new(
+            P3::new(0.0, 0.0, 2.0),
+            P3::new(1.0, 0.0, 2.0),
+            P3::new(0.0, 1.0, 2.0 + 1e-12),
+        );
+        assert!(!raised.is_level());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let all = Triangle::new(
+                P3::new(0.0, 0.0, bad),
+                P3::new(1.0, 0.0, bad),
+                P3::new(0.0, 1.0, bad),
+            );
+            assert!(!all.is_level(), "all z = {bad}");
+            let one = Triangle::new(
+                P3::new(0.0, 0.0, bad),
+                P3::new(1.0, 0.0, 2.0),
+                P3::new(0.0, 1.0, 2.0),
+            );
+            assert!(!one.is_level(), "one z = {bad}");
+        }
+        let mut tilted = Triangle::new(
+            P3::new(0.0, 0.0, 1.5),
+            P3::new(1.0, 0.0, 1.5),
+            P3::new(0.0, 1.0, 1.5),
+        );
+        tilted.normal = V3::new(5e-5, 0.0, (1.0 - 25e-10_f64).sqrt());
+        assert!(!tilted.is_level());
     }
 }

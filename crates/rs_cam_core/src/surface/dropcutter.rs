@@ -20,18 +20,24 @@ pub fn point_drop_cutter<C: MillingCutter + ?Sized>(
     index: &SpatialIndex,
     cutter: &C,
 ) -> CLPoint {
-    // `with_query` lends the candidate list from a thread-local buffer, so a
-    // CL point allocates nothing in steady state (P1).
-    index.with_query(x, y, cutter.radius(), |candidates| {
-        drop_over_candidates(
-            x,
-            y,
-            mesh,
-            index.cell_triangles_at(x, y),
-            candidates,
-            cutter,
-        )
-    })
+    // G-DROPCUTTER3: the seed pass gives the threshold, then the cell cut
+    // (`DropEnvelope::cell_cut`) drops the cells that cannot change a bit.
+    // The proof is on `drop_over_candidates` and on `tool::CellCut::skips`.
+    // `with_query` / `with_query_cut` lend the candidate list from a
+    // thread-local buffer, so a CL point allocates nothing in steady state
+    // (P1).
+    let envelope = DropEnvelope::of(cutter);
+    let seed = index.cell_triangles_at(x, y);
+    let threshold = seed_threshold(x, y, mesh, seed, cutter, &envelope);
+    let run = |candidates: &[usize]| {
+        let mut cl = CLPoint::new(x, y);
+        drop_pass(&mut cl, threshold, mesh, candidates, cutter, &envelope);
+        cl
+    };
+    match envelope.cell_cut(threshold) {
+        Some(cut) => index.with_query_cut(x, y, cutter.radius(), |c| cut.skips(c), run),
+        None => index.with_query(x, y, cutter.radius(), run),
+    }
 }
 
 /// THE drop loop: the drop of `cutter` at `(x, y)` over the triangles
@@ -59,7 +65,8 @@ pub fn point_drop_cutter<C: MillingCutter + ?Sized>(
 /// sign, so a reorder changes a bit. A skipped triangle has every value
 /// strictly below the threshold (`can_raise`), so it is never a first
 /// writer of the final `z`. With the floor `Off` the first pass does not
-/// run and the threshold is `NEG_INFINITY` (no skip beyond G3).
+/// run and the threshold is `NEG_INFINITY` (no skip beyond G3). The seed
+/// pass is [`seed_threshold`].
 pub(crate) fn drop_over_candidates<C: MillingCutter + ?Sized>(
     x: f64,
     y: f64,
@@ -73,17 +80,34 @@ pub(crate) fn drop_over_candidates<C: MillingCutter + ?Sized>(
     // indirect calls. A rejection here also skips the per-triangle virtual
     // dispatch of `drop_cutter` (PERF_REVIEW G3).
     let envelope = DropEnvelope::of(cutter);
-    let threshold = match envelope.floor() {
-        ProfileFloor::Off => f64::NEG_INFINITY,
-        ProfileFloor::Line { .. } => {
-            let mut probe = CLPoint::new(x, y);
-            drop_pass(&mut probe, f64::NEG_INFINITY, mesh, seed, cutter, &envelope);
-            probe.z
-        }
-    };
+    let threshold = seed_threshold(x, y, mesh, seed, cutter, &envelope);
     let mut cl = CLPoint::new(x, y);
     drop_pass(&mut cl, threshold, mesh, candidates, cutter, &envelope);
     cl
+}
+
+/// THE seed pass (one owner for `Line` and `Zero`): the skip threshold of
+/// the drop at `(x, y)`. `NEG_INFINITY` for the floor `Off` (no skip beyond
+/// G3). Otherwise the `z` of a drop over `seed` on a scratch point, with
+/// threshold `NEG_INFINITY`. The proof that it is at most the final `z` is
+/// on [`drop_over_candidates`].
+#[inline]
+fn seed_threshold<C: MillingCutter + ?Sized>(
+    x: f64,
+    y: f64,
+    mesh: &TriangleMesh,
+    seed: &[usize],
+    cutter: &C,
+    envelope: &DropEnvelope,
+) -> f64 {
+    match envelope.floor() {
+        ProfileFloor::Off => f64::NEG_INFINITY,
+        ProfileFloor::Zero | ProfileFloor::Line { .. } => {
+            let mut probe = CLPoint::new(x, y);
+            drop_pass(&mut probe, f64::NEG_INFINITY, mesh, seed, cutter, envelope);
+            probe.z
+        }
+    }
 }
 
 /// One pass of the drop loop over `tris`, in order.
@@ -724,6 +748,71 @@ mod tests {
     use crate::geo::P3;
     use crate::mesh::{SpatialIndex, make_test_flat, make_test_hemisphere};
     use crate::tool::{BallEndmill, BullNoseEndmill, FlatEndmill, TaperedBallEndmill, VBitEndmill};
+
+    // ── G-DROPCUTTER3: the tier-map door ───────────────────────────────
+
+    /// The tier-map door `drop_over_candidates` (the `Zero` floor, no cell
+    /// cut) gives the bits of the HEAD loop on terraces with ties at `0.0`,
+    /// `-0.0` and nonzero levels: every candidate in order, the G3
+    /// early-out, then `drop_cutter`.
+    #[test]
+    fn the_door_keeps_every_bit_with_the_zero_floor() {
+        const LEVELS: [f64; 6] = [0.0, -0.0, 1.0, 2.5, -1.25, 0.0];
+        let n = 12usize;
+        let mut vertices = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, y) = (i as f64, j as f64);
+                let block = (i / 3) * 5 + (j / 3) * 2;
+                vertices.push(P3::new(x, y, LEVELS[block % LEVELS.len()]));
+            }
+        }
+        let mut triangles = Vec::new();
+        let w = (n + 1) as u32;
+        for j in 0..n as u32 {
+            for i in 0..n as u32 {
+                let a = j * w + i;
+                triangles.push([a, a + 1, a + w + 1]);
+                triangles.push([a, a + w + 1, a + w]);
+            }
+        }
+        let mesh = TriangleMesh::from_raw(vertices, triangles);
+        let index = SpatialIndex::build(&mesh, 0.5);
+        let (mut checked, mut contacted) = (0usize, 0usize);
+        for d in [0.8, 3.0] {
+            let cutter = FlatEndmill::new(d, 25.0);
+            assert_eq!(DropEnvelope::of(&cutter).floor(), ProfileFloor::Zero);
+            let mut y = -0.6;
+            while y <= 12.6 {
+                let mut x = -0.6;
+                while x <= 12.6 {
+                    let candidates = index.query(x, y, cutter.radius());
+                    let seed = index.cell_triangles_at(x, y);
+                    let got = drop_over_candidates(x, y, &mesh, seed, &candidates, &cutter);
+                    let mut want = CLPoint::new(x, y);
+                    for &i in &candidates {
+                        let tri = &mesh.faces[i];
+                        if crate::tool::drop_cutter_can_contact(&want, tri, cutter.radius()) {
+                            cutter.drop_cutter(&mut want, tri);
+                        }
+                    }
+                    assert_eq!(
+                        (got.z.to_bits(), got.contacted),
+                        (want.z.to_bits(), want.contacted),
+                        "D {d} at ({x}, {y})"
+                    );
+                    checked += 1;
+                    contacted += usize::from(want.contacted);
+                    x += 0.25;
+                }
+                y += 0.25;
+            }
+        }
+        assert!(
+            contacted * 2 > checked,
+            "{contacted} of {checked} points touch the mesh"
+        );
+    }
 
     // ── C2 follow-up: lattice windowing ────────────────────────────────
     //

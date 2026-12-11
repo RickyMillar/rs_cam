@@ -6,7 +6,7 @@ The two cutter walks and the derived surface fields. The entry point is
 ## Files
 
 - `mod.rs` — the facade.
-- `dropcutter.rs` — the drop-cutter walk for 3D finishing. `drop_over_candidates` is THE drop loop (`point_drop_cutter`, the tier map): HEAD candidate order, the seed drop only as a skip threshold (G-DROPFLOOR). `chord_refine.rs`
+- `dropcutter.rs` — the drop-cutter walk for 3D finishing. `drop_over_candidates` is THE drop loop (`point_drop_cutter`, the tier map): HEAD candidate order, the seed drop (`seed_threshold`) only as a skip threshold (G-DROPFLOOR). `point_drop_cutter` also skips the index cells that `tool::CellCut` proves idle (`SpatialIndex::with_query_cut`; never the axis cell; G-DROPCUTTER3). `chord_refine.rs`
   — split a straight feed that leaves the drop-cutter surface (G-TIERBURIAL). `chord_lift.rs` — raise each chord of a fed path to the model plus the leave (G-DRAPEGAP; P40: the 3D Rough cuts and links, and every ramp and helix entry).
 - `pushcutter.rs` — the horizontal push along a fiber at constant Z.
 - `slope.rs` — surface slope analysis and the heightmap infrastructure.

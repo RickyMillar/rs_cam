@@ -393,6 +393,38 @@ pub fn ray_pick_triangle(mesh: &TriangleMesh, origin: &P3, dir: &V3) -> Option<(
     best_idx.map(|i| (i, best_t))
 }
 
+/// The per-cell data of the drop cut (G-DROPCUTTER3,
+/// `planning/sim_perf_2026-12-09/GEN_DROPCUTTER3_DESIGN.md` §2.2), one per
+/// [`SpatialIndex`] cell. [`SpatialIndex::build`] is the one owner: it
+/// fills the table once, from the items of each cell. The drop cutter reads
+/// it through the `skip` closure of [`SpatialIndex::with_query_cut`]
+/// (`tool::CellCut::skips` holds the rule; this module does not import
+/// `tool`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellTop {
+    /// The maximum `bbox.max.z` of the items of the cell. NaN if an item
+    /// has a NaN top, or if the cell is empty: a NaN makes each comparison
+    /// of the rule false, so the cell is never skipped.
+    pub top: f64,
+    /// The cell is not empty and each item is level (`Triangle::is_level`).
+    pub all_level: bool,
+    /// The cell is not empty and `point_acceptance` gives each item
+    /// `Within { margin }` with a finite `margin`. A facet value of an
+    /// `Ill` sliver can be millimetres above its own `bbox.max.z`
+    /// (`contains_point_xy` accepts a point far outside it), so only a
+    /// `Within` cell can be skipped by its top.
+    pub all_within: bool,
+}
+
+impl CellTop {
+    /// The value of an empty cell: never skipped.
+    const EMPTY: Self = Self {
+        top: f64::NAN,
+        all_level: false,
+        all_within: false,
+    };
+}
+
 /// Spatial index for fast triangle lookup during drop-cutter.
 ///
 /// Uniform XY grid over triangle bounding boxes. For a given cutter at (x,y),
@@ -427,6 +459,9 @@ pub struct SpatialIndex {
     /// and the list of ill-conditioned triangles. Read only by
     /// [`Self::with_point_candidates`].
     point_reach: PointReach,
+    /// One [`CellTop`] per cell, in the order of `cell_starts`. Read only by
+    /// [`Self::with_query_cut`].
+    cell_tops: Vec<CellTop>,
 }
 
 impl SpatialIndex {
@@ -500,7 +535,16 @@ impl SpatialIndex {
         // that does fire is in `query_rect_into` (see its doc).
         let mut cell_starts = vec![0usize; total_cells + 1];
         let mut spans: Vec<[usize; 3]> = Vec::with_capacity(mesh.faces.len());
+        // One flag pair per face for `cell_tops`: (level, within).
+        let mut face_flags: Vec<(bool, bool)> = Vec::with_capacity(mesh.faces.len());
         for face in &mesh.faces {
+            face_flags.push((
+                face.is_level(),
+                matches!(
+                    point_acceptance(face),
+                    PointAcceptance::Within { margin } if margin.is_finite()
+                ),
+            ));
             let x0 = ((face.bbox.min.x - origin_x) / cell_size).floor() as isize;
             let x1 = ((face.bbox.max.x - origin_x) / cell_size).floor() as isize;
             let y0 = ((face.bbox.min.y - origin_y) / cell_size).floor() as isize;
@@ -560,6 +604,35 @@ impl SpatialIndex {
             }
         }
 
+        // Pass 4: the `CellTop` of each cell, from its items.
+        let cell_tops = (0..total_cells)
+            .map(|c| {
+                let items = &cell_items[cell_starts[c]..cell_starts[c + 1]];
+                if items.is_empty() {
+                    return CellTop::EMPTY;
+                }
+                let mut cell = CellTop {
+                    top: f64::NEG_INFINITY,
+                    all_level: true,
+                    all_within: true,
+                };
+                for &i in items {
+                    let z = mesh.faces[i].bbox.max.z;
+                    cell.top = if z.is_nan() || cell.top.is_nan() {
+                        f64::NAN
+                    } else if z > cell.top {
+                        z
+                    } else {
+                        cell.top
+                    };
+                    let (level, within) = face_flags[i];
+                    cell.all_level &= level;
+                    cell.all_within &= within;
+                }
+                cell
+            })
+            .collect();
+
         Self {
             cell_starts,
             cell_items,
@@ -570,6 +643,7 @@ impl SpatialIndex {
             origin_y,
             total_triangles: mesh.faces.len(),
             point_reach: PointReach::of(mesh),
+            cell_tops,
         }
     }
 
@@ -603,6 +677,44 @@ impl SpatialIndex {
         self.query_into(cx, cy, radius, &mut scratch, &mut out);
         // The scratch goes back before `f` runs, so a nested call reuses it.
         // `query_rect_into` clears every bit it set, so it is all zero here.
+        put_local(&QUERY_SCRATCH, scratch);
+        let result = f(&out);
+        put_local(&QUERY_OUT, out);
+        result
+    }
+
+    /// [`Self::with_query`] with a cell cut (G-DROPCUTTER3): the walk does
+    /// not read a cell when `skip` gives `true` for its [`CellTop`]. The
+    /// axis cell of `(cx, cy)` (the cell of [`Self::cell_triangles_at`]) is
+    /// never skipped, and a point off the grid skips no cell.
+    ///
+    /// The result is the list of [`Self::with_query`] without the triangles
+    /// that are only in skipped cells, in the same relative order. A
+    /// skipped cell sets no bit in the dedup scratch, so a triangle of a
+    /// skipped cell that is also in a later cell that is read keeps its
+    /// place there. The caller owns the proof that a skipped triangle
+    /// cannot change its result (`tool::CellCut`).
+    pub fn with_query_cut<R>(
+        &self,
+        cx: f64,
+        cy: f64,
+        radius: f64,
+        skip: impl Fn(CellTop) -> bool,
+        f: impl FnOnce(&[usize]) -> R,
+    ) -> R {
+        let mut out = take_local(&QUERY_OUT);
+        let mut scratch = take_local(&QUERY_SCRATCH);
+        let (x_min, x_max) = (cx - radius, cx + radius);
+        let (y_min, y_max) = (cy - radius, cy + radius);
+        match self.axis_cell(cx, cy) {
+            Some(axis) => self.walk_rect(x_min, x_max, y_min, y_max, &mut scratch, &mut out, |c| {
+                c != axis && self.cell_tops.get(c).is_some_and(|&top| skip(top))
+            }),
+            None => self.walk_rect(x_min, x_max, y_min, y_max, &mut scratch, &mut out, |_| {
+                false
+            }),
+        }
+        // As in `with_query`: the scratch is all zero again here.
         put_local(&QUERY_SCRATCH, scratch);
         let result = f(&out);
         put_local(&QUERY_OUT, out);
@@ -776,10 +888,6 @@ impl SpatialIndex {
     ///
     /// `query`, `query_into` and `with_query` share this one body, so they
     /// agree on every cell.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "bounded indexing in algorithmic code"
-    )]
     pub fn query_rect_into(
         &self,
         x_min: f64,
@@ -788,6 +896,30 @@ impl SpatialIndex {
         y_max: f64,
         scratch: &mut QueryScratch,
         out: &mut Vec<usize>,
+    ) {
+        self.walk_rect(x_min, x_max, y_min, y_max, scratch, out, |_| false);
+    }
+
+    /// THE cell walk of [`Self::query_rect_into`] and
+    /// [`Self::with_query_cut`]. `skip_cell` gives `true` for a cell that
+    /// the multi-cell loop does not read; a skipped cell sets no bit in
+    /// `seen`. The single-cell path reads its cell always (it is the axis
+    /// cell of a caller that cuts).
+    #[expect(
+        clippy::indexing_slicing,
+        clippy::too_many_arguments,
+        reason = "bounded indexing in algorithmic code; the rectangle, the two buffers and the skip are separate inputs"
+    )]
+    #[inline]
+    fn walk_rect(
+        &self,
+        x_min: f64,
+        x_max: f64,
+        y_min: f64,
+        y_max: f64,
+        scratch: &mut QueryScratch,
+        out: &mut Vec<usize>,
+        skip_cell: impl Fn(usize) -> bool,
     ) {
         out.clear();
         let x0 = ((x_min - self.origin_x) / self.cell_size).floor() as isize;
@@ -815,6 +947,9 @@ impl SpatialIndex {
         for cy_idx in y0..=y1 {
             for cx_idx in x0..=x1 {
                 let cell_idx = cy_idx * self.cell_count_x + cx_idx;
+                if skip_cell(cell_idx) {
+                    continue;
+                }
                 for &tri_idx in self.cell_slice(cell_idx) {
                     let word = tri_idx / 64;
                     let bit = 1u64 << (tri_idx % 64);
@@ -841,16 +976,32 @@ impl SpatialIndex {
     /// radius `r` reaches triangles this slice does not contain.
     #[must_use]
     pub fn cell_triangles_at(&self, x: f64, y: f64) -> &[usize] {
+        self.axis_cell(x, y).map_or(&[], |c| self.cell_slice(c))
+    }
+
+    /// The [`CellTop`] of the cell that holds `(x, y)`, or `None` off the
+    /// grid. A reader for the non-vacuity checks of the drop cut.
+    #[must_use]
+    pub fn cell_top_at(&self, x: f64, y: f64) -> Option<CellTop> {
+        self.axis_cell(x, y)
+            .and_then(|c| self.cell_tops.get(c).copied())
+    }
+
+    /// THE axis cell of `(x, y)`: the index of the grid cell that holds the
+    /// point, or `None` off the grid. A NaN coordinate gives cell 0 (the
+    /// saturating cast), as in [`Self::query_rect_into`].
+    /// [`Self::cell_triangles_at`] and [`Self::with_query_cut`] read it.
+    fn axis_cell(&self, x: f64, y: f64) -> Option<usize> {
         let cx = ((x - self.origin_x) / self.cell_size).floor();
         let cy = ((y - self.origin_y) / self.cell_size).floor();
         if cx < 0.0 || cy < 0.0 {
-            return &[];
+            return None;
         }
         let (cx, cy) = (cx as usize, cy as usize);
         if cx >= self.cell_count_x || cy >= self.cell_count_y {
-            return &[];
+            return None;
         }
-        self.cell_slice(cy * self.cell_count_x + cx)
+        Some(cy * self.cell_count_x + cx)
     }
 }
 

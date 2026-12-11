@@ -18,7 +18,7 @@ One module per cutter family; the trait lives in `mod.rs`.
 - `clamp_descents` reads the fed chain through a `FedLead` (kept by `resume_at` and `CoreZone::follow`), never a bare anchor point.
 - `upper_diameter_mm` is THE rule "the shank, else the envelope" (search guard `shank_diameter_planning_mm() > 0.0`). `max_cut_diameter_mm` is the cutting cap; every tapered-ball feeds door clamps at it (`feeds::CutBody`, `EngagedDiameter::of_tool`).
 - A V-bit's programmed Z is its flat tip face; the tip is a `VBitEndmill::new` argument (`v_tip_planning_mm`). The 3 `vbit.rs` owners are the only V shape formulas (scan `one_vbit_shape_owner_g_vflattip`). An Unknown tip stops generation (`compute::not_set::tool_facts_not_set`).
-- `profile_floor` (required): a proven floor of `h(rho)`, only on the tapered ball; no floor means evaluate (`DropEnvelope::can_raise`).
+- `profile_floor` (required): a proven floor of `h(rho)`: `Line` (tapered ball), `Zero` (flat; plus `CellCut`); `Off` evaluates (`DropEnvelope::can_raise`).
 - An edge drop is the highest point of `z - height(rho)` over the edge (`mod.rs::edge_drop_by_profile`); a `facet_drop` reports `found` only for a tangency, or `drop_cutter` skips the edges.
 - A cutter constructor returns `Result`, never asserts; every tool door calls `ToolConfig::validate`; `ui_range` refuses nothing. A stick-out shorter than the flute is valid; `tool.stickout_shorter_than_flute` warns.
 - A person reads a tool size through `ToolConfig::size_label` (`compute/tool_config.rs`): `Ø` = diameter, `R` = radius, in `effective_size_units`. G-code comment bytes stay as they are.
