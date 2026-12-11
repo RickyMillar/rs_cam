@@ -330,7 +330,12 @@ fn a_truncated_descent_is_reported_with_its_magnitudes() {
     // fields it does not set from the shipped `RampFinishConfig` default
     // now (`sampling` 0.5 mm, was the engine copy's 1.0 mm), so the ramp
     // samples the cone more densely and finds a deeper commanded point.
-    for needle in ["4.914", "LEFT", "-3.000", "-2.352"] {
+    // Max lift 4.914 -> 4.977 (2026-12-11, commit 8d037258a): a waterline
+    // ring runs with the material on its right now (operator ruling: climb).
+    // The ramp reads those rings, so it descends some of them in the other
+    // direction. A run of this test on 39ed90291 (pass) and on 8d037258a
+    // (4.977) names the commit.
+    for needle in ["4.977", "LEFT", "-3.000", "-2.352"] {
         assert!(
             d.message.contains(needle),
             "message must carry {needle:?}: {}",
