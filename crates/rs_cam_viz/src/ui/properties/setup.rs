@@ -1,7 +1,9 @@
 use super::PanelEdit;
 use crate::state::job::{FaceUp, ModelId, SetupId, ZRotation};
 use crate::ui::AppEvent;
-use crate::ui::components::{OneLine, SectionHeader};
+use crate::ui::components::{
+    DropDown, NumberSpec, OneLine, PropRow, SectionHeader, choice, take_name_focus,
+};
 use crate::ui_command::UiCommand;
 use rs_cam_core::session::{Corner, SetupData, XYDatum, ZDatum};
 
@@ -25,6 +27,10 @@ const Z_ROTATIONS: &[(ZRotation, &str)] = &[
 /// own record. The caller compares the draft against the stored setup and
 /// applies one command per field group that moved. The panel therefore
 /// pushes no `FixtureChanged` event of its own.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the panel takes the scratch draft, the read-only context and the Rename focus flag; a bundle struct would have one caller"
+)]
 pub fn draw(
     ui: &mut egui::Ui,
     setup_id: SetupId,
@@ -32,6 +38,7 @@ pub fn draw(
     pin_count: usize,
     all_models: &[(ModelId, String)],
     setup_count: usize,
+    focus_name: &mut bool,
     events: &mut Vec<AppEvent>,
 ) -> PanelEdit {
     ui.heading("Setup Properties");
@@ -39,62 +46,53 @@ pub fn draw(
 
     let mut edit = PanelEdit::default();
 
-    ui.horizontal(|ui| {
-        ui.label("Name:");
-        let mut name = setup_data.name.clone();
-        if ui.text_edit_singleline(&mut name).changed() {
-            events.push(AppEvent::RenameSetup(setup_id, name));
-        }
-    });
+    let mut name = setup_data.name.clone();
+    let name_row = PropRow::new("Name")
+        .show_widget(ui, egui::TextEdit::singleline(&mut name))
+        .inner;
+    // A Rename in a row menu puts the keyboard focus in this field.
+    take_name_focus(ui, &name_row, focus_name);
+    if name_row.changed() {
+        events.push(AppEvent::RenameSetup(setup_id, name));
+    }
 
     ui.add_space(4.0);
     if setup_count == 1 {
-        ui.add_enabled(false, egui::Button::new("Remove Setup"))
-            .on_disabled_hover_text("The last remaining setup cannot be removed.");
-    } else if ui.button("Remove Setup").clicked() {
+        ui.add_enabled(false, egui::Button::new("Delete setup\u{2026}"))
+            .on_disabled_hover_text("The last remaining setup cannot be deleted.");
+    } else if ui.button("Delete setup\u{2026}").clicked() {
         events.push(AppEvent::RequestRemoveSetup(setup_id));
     }
 
     SectionHeader::new("Orientation").show(ui);
-    ui.horizontal(|ui| {
-        ui.label("Face Up:");
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Face Up",
-            egui::ComboBox::from_id_salt("face_up")
-                .truncate()
-                .selected_text(setup_data.face_up.label()),
-            |ui| {
-                for &face in FaceUp::ALL {
-                    if crate::ui::automation::selectable_label(
-                        ui,
-                        setup_data.face_up == face,
-                        face.label(),
-                    )
-                    .clicked()
-                    {
-                        setup_data.face_up = face;
-                        edit.commit();
-                        events.push(AppEvent::Ui(UiCommand::PreviewOrientation(face)));
-                    }
+    let _ = DropDown::new("face_up", setup_data.face_up.label())
+        .in_row(PropRow::new("Face Up"))
+        .show_ui(ui, |ui| {
+            for &face in FaceUp::ALL {
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    setup_data.face_up == face,
+                    face.label(),
+                )
+                .clicked()
+                {
+                    setup_data.face_up = face;
+                    edit.commit();
+                    events.push(AppEvent::Ui(UiCommand::PreviewOrientation(face)));
                 }
-            },
-        );
-    });
+            }
+        });
     // IC1: the shared closed-choice row. The four buttons with "deg" words
     // painted past the 280-point panel.
-    if ui
-        .add(
-            crate::ui::components::ChoiceRow::new(
-                "Z Rotation",
-                &mut setup_data.z_rotation,
-                Z_ROTATIONS,
-            )
-            .hover("The rotation of the stock about the vertical axis for this setup."),
-        )
-        .changed()
-    {
+    if choice::pick(
+        ui,
+        PropRow::new("Z Rotation").hover(Some(
+            "The rotation of the stock about the vertical axis for this setup.",
+        )),
+        "z_rotation",
+        &mut setup_data.z_rotation,
+        Z_ROTATIONS,
+    ) {
         edit.commit();
     }
     if setup_data.face_up != FaceUp::Top {
@@ -124,128 +122,111 @@ pub fn draw(
         XYDatum::AlignmentPins => "Alignment Pins".into(),
         XYDatum::Manual => "Manual".into(),
     };
-    ui.horizontal(|ui| {
-        ui.label("XY Method:");
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "XY Method",
-            egui::ComboBox::from_id_salt("xy_datum")
-                .truncate()
-                .selected_text(&xy_label),
-            |ui| {
-                for &corner in Corner::ALL {
-                    let label = format!("Corner Probe ({})", corner.label());
-                    if crate::ui::automation::selectable_label(
-                        ui,
-                        setup_data.datum.xy_method == XYDatum::CornerProbe(corner),
-                        &label,
-                    )
-                    .clicked()
-                    {
-                        setup_data.datum.xy_method = XYDatum::CornerProbe(corner);
-                        edit.commit();
-                    }
-                }
+    let _ = DropDown::new("xy_datum", &xy_label)
+        .in_row(PropRow::new("XY Method"))
+        .show_ui(ui, |ui| {
+            for &corner in Corner::ALL {
+                let label = format!("Corner Probe ({})", corner.label());
                 if crate::ui::automation::selectable_label(
                     ui,
-                    setup_data.datum.xy_method == XYDatum::CenterOfStock,
-                    "Center of Stock",
+                    setup_data.datum.xy_method == XYDatum::CornerProbe(corner),
+                    &label,
                 )
                 .clicked()
                 {
-                    setup_data.datum.xy_method = XYDatum::CenterOfStock;
+                    setup_data.datum.xy_method = XYDatum::CornerProbe(corner);
                     edit.commit();
                 }
-                if crate::ui::automation::selectable_label(
-                    ui,
-                    setup_data.datum.xy_method == XYDatum::AlignmentPins,
-                    "Alignment Pins",
-                )
-                .clicked()
-                {
-                    setup_data.datum.xy_method = XYDatum::AlignmentPins;
-                    edit.commit();
-                }
-                if crate::ui::automation::selectable_label(
-                    ui,
-                    setup_data.datum.xy_method == XYDatum::Manual,
-                    "Manual",
-                )
-                .clicked()
-                {
-                    setup_data.datum.xy_method = XYDatum::Manual;
-                    edit.commit();
-                }
-            },
-        );
-    });
+            }
+            if crate::ui::automation::selectable_label(
+                ui,
+                setup_data.datum.xy_method == XYDatum::CenterOfStock,
+                "Center of Stock",
+            )
+            .clicked()
+            {
+                setup_data.datum.xy_method = XYDatum::CenterOfStock;
+                edit.commit();
+            }
+            if crate::ui::automation::selectable_label(
+                ui,
+                setup_data.datum.xy_method == XYDatum::AlignmentPins,
+                "Alignment Pins",
+            )
+            .clicked()
+            {
+                setup_data.datum.xy_method = XYDatum::AlignmentPins;
+                edit.commit();
+            }
+            if crate::ui::automation::selectable_label(
+                ui,
+                setup_data.datum.xy_method == XYDatum::Manual,
+                "Manual",
+            )
+            .clicked()
+            {
+                setup_data.datum.xy_method = XYDatum::Manual;
+                edit.commit();
+            }
+        });
 
     let z_label = setup_data.datum.z_method.label();
-    ui.horizontal(|ui| {
-        ui.label("Z Method:");
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Z Method",
-            egui::ComboBox::from_id_salt("z_datum")
-                .truncate()
-                .selected_text(&z_label),
-            |ui| {
-                if crate::ui::automation::selectable_label(
-                    ui,
-                    setup_data.datum.z_method == ZDatum::StockTop,
-                    "Stock Top",
-                )
-                .clicked()
-                {
-                    setup_data.datum.z_method = ZDatum::StockTop;
-                    edit.commit();
-                }
-                if crate::ui::automation::selectable_label(
-                    ui,
-                    setup_data.datum.z_method == ZDatum::MachineTable,
-                    "Machine Table",
-                )
-                .clicked()
-                {
-                    setup_data.datum.z_method = ZDatum::MachineTable;
-                    edit.commit();
-                }
-                if crate::ui::automation::selectable_label(
-                    ui,
-                    matches!(setup_data.datum.z_method, ZDatum::FixedOffset(_)),
-                    "Fixed Offset",
-                )
-                .clicked()
-                {
-                    setup_data.datum.z_method = ZDatum::FixedOffset(0.0);
-                    edit.commit();
-                }
-                if crate::ui::automation::selectable_label(
-                    ui,
-                    setup_data.datum.z_method == ZDatum::Manual,
-                    "Manual",
-                )
-                .clicked()
-                {
-                    setup_data.datum.z_method = ZDatum::Manual;
-                    edit.commit();
-                }
-            },
-        );
-    });
-    if let ZDatum::FixedOffset(ref mut z) = setup_data.datum.z_method {
-        ui.horizontal(|ui| {
-            ui.label("  Z Offset:");
-            edit.drag(&ui.add(egui::DragValue::new(z).speed(0.5).suffix(" mm")));
+    let _ = DropDown::new("z_datum", &z_label)
+        .in_row(PropRow::new("Z Method"))
+        .show_ui(ui, |ui| {
+            if crate::ui::automation::selectable_label(
+                ui,
+                setup_data.datum.z_method == ZDatum::StockTop,
+                "Stock Top",
+            )
+            .clicked()
+            {
+                setup_data.datum.z_method = ZDatum::StockTop;
+                edit.commit();
+            }
+            if crate::ui::automation::selectable_label(
+                ui,
+                setup_data.datum.z_method == ZDatum::MachineTable,
+                "Machine Table",
+            )
+            .clicked()
+            {
+                setup_data.datum.z_method = ZDatum::MachineTable;
+                edit.commit();
+            }
+            if crate::ui::automation::selectable_label(
+                ui,
+                matches!(setup_data.datum.z_method, ZDatum::FixedOffset(_)),
+                "Fixed Offset",
+            )
+            .clicked()
+            {
+                setup_data.datum.z_method = ZDatum::FixedOffset(0.0);
+                edit.commit();
+            }
+            if crate::ui::automation::selectable_label(
+                ui,
+                setup_data.datum.z_method == ZDatum::Manual,
+                "Manual",
+            )
+            .clicked()
+            {
+                setup_data.datum.z_method = ZDatum::Manual;
+                edit.commit();
+            }
         });
+    if let ZDatum::FixedOffset(ref mut z) = setup_data.datum.z_method {
+        let out = PropRow::new("Z Offset")
+            .unit("mm")
+            .number(ui, z, &NumberSpec::new(0.5));
+        edit.drag(&out.inner);
     }
 
-    ui.horizontal(|ui| {
-        ui.label("Notes:");
-        edit.click(&ui.text_edit_singleline(&mut setup_data.datum.notes));
-    });
+    edit.click(
+        &PropRow::new("Notes")
+            .show_widget(ui, egui::TextEdit::singleline(&mut setup_data.datum.notes))
+            .inner,
+    );
 
     ui.add_space(4.0);
 

@@ -67,11 +67,11 @@ fn inspector_requests_shared_confirmation_and_disables_the_last_setup_route() {
     let disabled = between(
         draw,
         "if setup_count == 1 {",
-        "} else if ui.button(\"Remove Setup\").clicked() {",
+        "} else if ui.button(\"Delete setup\\u{2026}\").clicked() {",
         "src/ui/properties/setup.rs",
     );
     assert!(disabled.contains("ui.add_enabled(false"));
-    assert!(disabled.contains("The last remaining setup cannot be removed."));
+    assert!(disabled.contains("The last remaining setup cannot be deleted."));
     assert!(!disabled.contains("AppEvent::RemoveSetup"));
 
     assert!(draw.contains("AppEvent::RequestRemoveSetup(setup_id)"));
@@ -80,7 +80,7 @@ fn inspector_requests_shared_confirmation_and_disables_the_last_setup_route() {
 }
 
 #[test]
-fn setup_card_context_menu_requests_the_shared_confirmation() {
+fn setup_card_row_menu_requests_the_shared_confirmation() {
     let source = strip_comments(SETUP_PANEL);
     let card = function_region(
         &source,
@@ -93,14 +93,26 @@ fn setup_card_context_menu_requests_the_shared_confirmation() {
         "the bounded region must be the setup card"
     );
 
-    let menu = from_anchor(
+    // Stage 2 P4: the card attaches THE setup row menu. The last setup
+    // gets no Delete item: the card gives `can_delete` false.
+    let attach = from_anchor(
         card,
-        "response.context_menu(|ui| {",
+        "let can_delete = state.session().list_setups().len() > 1;",
         "src/ui/setup_panel.rs",
     );
-    assert!(menu.contains("state.session().list_setups().len() == 1"));
-    assert!(menu.contains("The last remaining setup cannot be removed."));
-    assert!(menu.contains("AppEvent::RequestRemoveSetup(setup_id)"));
+    assert!(attach.contains("setup_row_menu("));
+    assert!(attach.contains("can_delete,"));
+    assert!(!card.contains(".context_menu("));
+
+    let menu = between(
+        &source,
+        "fn setup_row_menu<",
+        "fn empty_tools_row_event(",
+        "src/ui/setup_panel.rs",
+    );
+    let delete = from_anchor(menu, "if can_delete {", "src/ui/setup_panel.rs");
+    assert!(delete.contains("\"Delete setup\\u{2026}\""));
+    assert!(delete.contains("AppEvent::RequestRemoveSetup(setup_id)"));
     assert!(!menu.contains("AppEvent::RemoveSetup(setup_id)"));
 }
 

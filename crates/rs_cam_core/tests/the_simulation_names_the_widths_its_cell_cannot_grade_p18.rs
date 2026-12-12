@@ -31,8 +31,8 @@ mod common;
 use std::sync::atomic::AtomicBool;
 
 use rs_cam_core::session::{
-    Command, ProjectSession, ProjectVerdict, SetSimulationResolutionArgs, SimulationOptions,
-    SimulationResolution, VerdictKind,
+    Command, ProjectSession, SetSimulationResolutionArgs, SimulationOptions, SimulationResolution,
+    VerdictKind,
 };
 
 /// The stepover of the fixture's Pocket (mm).
@@ -144,13 +144,14 @@ fn the_abstention_names_the_cell_and_the_headline_withholds_the_percent_p18() {
         "the hint names the cusp radius: {hint}"
     );
     assert!(!hint.contains("tip radius"), "{hint}");
-    // (c) The aggregate air cut is above the bar, so the old headline
-    // printed a percentage; the abstention withholds it now.
-    let verdict = diag.verdict();
-    let headline = verdict.headline();
-    assert!(
-        !matches!(verdict, ProjectVerdict::HighAirCut { .. }),
-        "the air cut is withheld: {headline}"
-    );
-    assert!(!headline.contains('%'), "{headline}");
+    // (c) The old project verdict printed the aggregate share. S1C S4
+    // deletes it; no air-cut headline states a share for this run, because
+    // the abstention withholds the air cut.
+    for v in diag
+        .verdicts
+        .iter()
+        .filter(|v| v.kind == VerdictKind::AirCut)
+    {
+        assert!(!v.headline.contains('%'), "{}", v.headline);
+    }
 }

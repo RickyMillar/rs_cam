@@ -123,29 +123,12 @@ impl CellStepoverBound {
     }
 }
 
-/// P18 item 4b (d), lead ruling option (a): the air cut over the
-/// measurable toolpaths. `None` when no toolpath abstains (the project share
-/// stands). The project totals less the totals of each withheld toolpath:
-/// with no abstention this is the project share itself, so the two never
-/// disagree on a fully measured run.
+/// P18 item 4b (d), lead ruling option (a): the toolpaths whose air cut is
+/// withheld. `None` when no toolpath abstains.
 pub(crate) fn air_cut_over_measured(
-    project_air_cut_s: f64,
-    project_runtime_s: f64,
-    toolpath_summaries: &[crate::stock::simulation_cut::SimulationToolpathCutSummary],
     abstentions: &[AirCutAbstention],
 ) -> Option<crate::session::MeasuredAirCut> {
-    if abstentions.is_empty() {
-        return None;
-    }
-    let withheld = |id: ToolpathId| abstentions.iter().any(|a| a.id == id);
-    let (air_s, runtime_s) = toolpath_summaries
-        .iter()
-        .filter(|t| withheld(t.toolpath_id))
-        .fold((project_air_cut_s, project_runtime_s), |(air, run), t| {
-            (air - t.air_cut_time_s, run - t.total_runtime_s)
-        });
-    Some(crate::session::MeasuredAirCut {
-        pct_of_total_runtime: (runtime_s > 1e-9).then(|| (air_s.max(0.0) / runtime_s) * 100.0),
+    (!abstentions.is_empty()).then(|| crate::session::MeasuredAirCut {
         withheld: abstentions.iter().map(|a| a.name.clone()).collect(),
     })
 }
@@ -921,7 +904,18 @@ impl ProjectSession {
         &self,
         holder_collisions: Vec<(ToolpathId, HolderCollisionCheck)>,
     ) -> ProjectDiagnostics {
-        let evidence = match self.simulation.as_ref() {
+        self.diagnostics_with_evidence(&self.evidence_with_holder_collisions(holder_collisions))
+    }
+
+    /// The evidence of a batch caller: the session's own simulation and
+    /// the holder counts the caller holds. [`Self::diagnostics_with_holder_collisions`]
+    /// and the batch verdict ([`Self::batch_verdict_report`]) read it, so
+    /// the two read one evidence.
+    pub(crate) fn evidence_with_holder_collisions(
+        &self,
+        holder_collisions: Vec<(ToolpathId, HolderCollisionCheck)>,
+    ) -> ProjectEvidence<'_> {
+        match self.simulation.as_ref() {
             // P22-0c-4 (ruling Q1): a fresh stock answer supersedes the mesh one.
             Some(sim) => ProjectEvidence::from_simulation_with_holder_collisions(
                 sim,
@@ -931,8 +925,7 @@ impl ProjectSession {
                 holder_collisions,
                 ..ProjectEvidence::default()
             },
-        };
-        self.diagnostics_with_evidence(&evidence)
+        }
     }
 
     /// One spatial index per DISTINCT model the computed toolpaths bind,
@@ -1275,30 +1268,6 @@ impl ProjectSession {
         self.triage_with_report_from_parts(evidence, trace, report, &project_diagnostics)
     }
 
-    /// [`Self::simulation_triage_with_report`] plus the project verdict of
-    /// the same diagnostics build (F113). The GUI simulation header caches
-    /// both on one key, so it builds the project diagnostics once.
-    ///
-    /// With no cut trace the triage is the empty default, and the verdict
-    /// still reads the collision evidence.
-    pub fn verdict_and_triage_with_report(
-        &self,
-        evidence: &ProjectEvidence<'_>,
-        report: &crate::tool_load::ToolLoadReport,
-    ) -> (
-        crate::session::ProjectVerdict,
-        crate::stock::sim_triage::SimulationTriage,
-    ) {
-        let project_diagnostics = self.diagnostics_with_evidence(evidence);
-        let triage = match evidence.cut_trace {
-            Some(trace) => {
-                self.triage_with_report_from_parts(evidence, trace, report, &project_diagnostics)
-            }
-            None => crate::stock::sim_triage::SimulationTriage::default(),
-        };
-        (project_diagnostics.verdict(), triage)
-    }
-
     /// The kinematic readings of `report`, plus the session's own reading
     /// of each enabled row the report leaves out, then the triage.
     fn triage_with_report_from_parts(
@@ -1590,14 +1559,9 @@ impl ProjectSession {
         let air_cut_abstentions = air_cut_scan.abstentions;
         // P18 item 4b (d): the air cut over the measurable toolpaths, when an
         // abstention withholds one.
-        let air_cut_measured = evidence.cut_trace.and_then(|trace| {
-            air_cut_over_measured(
-                trace.summary.air_cut_time_s,
-                trace.summary.total_runtime_s,
-                &trace.toolpath_summaries,
-                &air_cut_abstentions,
-            )
-        });
+        let air_cut_measured = evidence
+            .cut_trace
+            .and_then(|_| air_cut_over_measured(&air_cut_abstentions));
         // P18 item 4b: the cell the simulation ran at, else the cell it will
         // run at (the project's stored value).
         let cell_mm = evidence

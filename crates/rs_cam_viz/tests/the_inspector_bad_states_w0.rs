@@ -151,8 +151,9 @@ fn marker(state: State) -> Option<&'static [&'static str]> {
         // W6: the Feeds tab paints the short face of the feeds refusal;
         // the refusal ("needs a ball nose") is its hover and the Tool row.
         State::WrongTool => Some(&["=Feeds unavailable"]),
-        // W2b: the status word of core `RunState::Failed`.
-        State::Refused => Some(&["Failed"]),
+        // S1C: the verdict word of a failed run (`OpVerdict::Blocked`, the
+        // one verdict door).
+        State::Refused => Some(&["Blocked"]),
         State::ReachOn => Some(&["Unreachable"]),
         // The boundary rows paint only while the boundary is on. W3a: the
         // Containment row is a `PropRow`; its label has no colon.

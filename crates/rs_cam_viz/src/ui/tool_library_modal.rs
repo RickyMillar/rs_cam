@@ -18,7 +18,7 @@
 use super::{AppEvent, theme};
 use crate::state::AppState;
 use crate::state::job::{ToolConfig, ToolType};
-use crate::ui::components::UiExt as _;
+use crate::ui::components::{DropDown, PropRow};
 use crate::ui_command::{
     DeleteLibraryToolArgs, MoveLibraryToolArgs, NoArgs, RenameToolCatalogArgs, UiCommand,
     UpdateLibraryToolArgs,
@@ -433,30 +433,24 @@ fn draw_detail_panel(
             .collect();
         if !targets.is_empty() {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label("Move to:");
-                crate::ui::automation::combo(
-                    ui,
-                    "",
-                    "Move to",
-                    egui::ComboBox::from_id_salt("toollib_move_target").selected_text(
-                        if view.move_target.is_empty() {
-                            "(choose catalog)".to_owned()
-                        } else {
-                            view.move_target.clone()
-                        },
-                    ),
-                    |ui| {
-                        for t in &targets {
-                            crate::ui::automation::selectable_value(
-                                ui,
-                                &mut view.move_target,
-                                t.clone(),
-                                t,
-                            );
-                        }
-                    },
-                );
+            let selected = if view.move_target.is_empty() {
+                "(choose catalog)".to_owned()
+            } else {
+                view.move_target.clone()
+            };
+            let _ = DropDown::new("toollib_move_target", &selected)
+                .in_row(PropRow::new("Move to"))
+                .show_ui(ui, |ui| {
+                    for t in &targets {
+                        crate::ui::automation::selectable_value(
+                            ui,
+                            &mut view.move_target,
+                            t.clone(),
+                            t,
+                        );
+                    }
+                });
+            {
                 let can_move = targets.contains(&view.move_target);
                 if ui
                     .add_enabled(can_move, egui::Button::new("Move"))
@@ -472,16 +466,16 @@ fn draw_detail_panel(
                     view.selected_index = None;
                     view.move_target.clear();
                 }
-            });
+            }
         }
     });
 }
 
 fn draw_readonly_grid(ui: &mut egui::Ui, tool: &ToolConfig) {
-    ui.param_grid("toollib_detail_grid", |ui| {
+    {
         row(ui, "Type", tool.tool_type.label().to_owned());
         row(ui, "Size", tool.size_label());
-        let diameter_label = tool.diameter_field_label().trim_end_matches(':');
+        let diameter_label = tool.diameter_field_label();
         row(ui, diameter_label, format!("{:.3} mm", tool.diameter));
         row(
             ui,
@@ -523,13 +517,11 @@ fn draw_readonly_grid(ui: &mut egui::Ui, tool: &ToolConfig) {
         if !tool.product_id.is_empty() {
             row(ui, "Product ID", tool.product_id.clone());
         }
-    });
+    }
 }
 
 fn row(ui: &mut egui::Ui, label: &str, value: String) {
-    ui.label(egui::RichText::new(label).small().color(theme::TEXT_DIM));
-    ui.label(value);
-    ui.end_row();
+    let _ = PropRow::new(label).show_read_only(ui, value);
 }
 
 fn draw_edit_form(
@@ -556,7 +548,7 @@ fn draw_edit_form(
     let mut save = false;
     let mut cancel = false;
     egui::ScrollArea::vertical().show(ui, |ui| {
-        crate::ui::properties::tool::draw_tool_fields(ui, draft, None);
+        crate::ui::properties::tool::draw_tool_fields(ui, draft, None, None);
         ui.add_space(8.0);
         ui.separator();
         ui.horizontal(|ui| {

@@ -2786,11 +2786,14 @@ impl<B: ComputeBackend> AppController<B> {
         )]
         {
             resp["per_toolpath"] = serde_json::Value::Array(per_toolpath);
-            // F113: the project verdict is core's `ProjectDiagnostics::verdict`,
-            // the one ladder the CLI summary and the GUI header read. This
-            // surface held its own copy, with no holder-collision arm, so it
-            // said "OK" over holder collisions that the CLI called "ERROR".
-            resp["verdict"] = serde_json::json!(core_diagnostics.verdict());
+            // S1C S4: THE project verdict, the report that the GUI reads
+            // (`mcp_bridge::verdict_report_of`). It replaces the old
+            // `ProjectDiagnostics::verdict` ladder.
+            let verdict =
+                crate::mcp_bridge::verdict_json(&crate::mcp_bridge::verdict_report_of(&self.state));
+            resp["verdict"] = verdict["verdict"].clone();
+            resp["verdict_line"] = verdict["verdict_line"].clone();
+            resp["counts"] = verdict["counts"].clone();
             resp["runtime_errors"] = serde_json::Value::Array(runtime_errors);
             resp["awaiting_prior_stock"] = serde_json::Value::Array(awaiting_prior_stock);
         }

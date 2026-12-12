@@ -582,6 +582,11 @@ pub(crate) struct ToolpathPanelInputs {
     /// W2b: THE run state of the toolpath (`freshness::run_state_of`, the
     /// door MCP `list_toolpaths` reads). The status line reads it.
     pub run_state: Option<rs_cam_core::session::RunState>,
+    /// S1C (F11): the verdict and the line of the op from the one verdict
+    /// door ([`inspector_banner`]). The status line prints them. The
+    /// builder leaves it `None`: it has no simulation state. The draw site
+    /// fills it.
+    pub banner: Option<(rs_cam_core::session::OpVerdict, String)>,
     /// G-MAXDEPTH (C2): THE read of the max depth of cut of this toolpath
     /// (`ProjectSession::max_depth_of_cut_state`). The Linking tab row
     /// reads the Auto depth and the warning states from it.
@@ -1005,6 +1010,7 @@ pub(crate) fn toolpath_panel_inputs(
         rest_fresh,
         shoe: shoe_row_inputs(id, session, gui),
         run_state: crate::state::freshness::run_state_of(session, gui, id),
+        banner: None,
         max_depth: session
             .find_toolpath_config_by_id(id)
             .and_then(|(index, _)| session.max_depth_of_cut_state(index)),
@@ -1086,6 +1092,36 @@ pub fn placed_findings(
         notes: owned(&placement.notes),
         elsewhere: owned(&placement.elsewhere),
     })
+}
+
+/// S1C (F11): the verdict and the line of the toolpath inspector status
+/// line for op `id`, from the one verdict door (`ui::verdict::banner_line`).
+/// The draw site fills `ToolpathPanelInputs::banner` from it. `None` when
+/// the report has no op `id`.
+#[must_use]
+pub fn inspector_banner(
+    id: crate::state::toolpath::ToolpathId,
+    state: &crate::state::AppState,
+) -> Option<(rs_cam_core::session::OpVerdict, String)> {
+    crate::ui::verdict::banner_line(state.session(), &state.gui, &state.simulation, id)
+}
+
+/// S1C (F11): the word and the hover that the toolpath inspector status
+/// line paints for op `id` (`toolpath_panel::status_word` of
+/// [`inspector_banner`]). The S1C sentry reads it beside the other
+/// surfaces.
+#[must_use]
+pub fn inspector_status_word(
+    id: crate::state::toolpath::ToolpathId,
+    state: &crate::state::AppState,
+) -> (&'static str, String) {
+    let banner = inspector_banner(id, state);
+    let (word, _, hover) = toolpath_panel::status_word(
+        banner
+            .as_ref()
+            .map(|(verdict, line)| (*verdict, line.as_str())),
+    );
+    (word, hover)
 }
 
 /// Test-only entry projection used by the inspector write-back sentries.
@@ -1640,13 +1676,15 @@ fn draw_setup_selection(
             Some((id, data)) if id == setup_id => data,
             _ => stored.clone(),
         };
+        let setup_count = state.session().list_setups().len();
         let edit = setup::draw(
             ui,
             setup_id,
             &mut draft,
             pin_count,
             &all_models,
-            state.session().list_setups().len(),
+            setup_count,
+            &mut state.panels.focus_name,
             events,
         );
         if edit.committed {
@@ -1950,7 +1988,7 @@ fn draw_toolpath_selection(
     // function. The 21 arguments it replaces were built here by
     // hand, so a caller could substitute a default for one and
     // still get a panel that rendered.
-    let inputs = toolpath_panel_inputs(
+    let mut inputs = toolpath_panel_inputs(
         id,
         state.session(),
         &state.gui,
@@ -1962,6 +2000,8 @@ fn draw_toolpath_selection(
         tab_override,
         state.viewport.show_rest_heatmap,
     );
+    // S1C (F11): the status line prints the verdict of the one door.
+    inputs.banner = inspector_banner(id, state);
 
     // Build the temporary entry and its canonical session diagnostic
     // contexts together. Keeping them in one snapshot makes it
@@ -1979,6 +2019,7 @@ fn draw_toolpath_selection(
         let mut containment_autocorrect = std::mem::take(&mut state.panels.containment_autocorrect);
         let mut envelope_candidates = std::mem::take(&mut state.panels.envelope_candidates);
         let mut card_limits_open = state.panels.card_limits_open;
+        let mut focus_name = state.panels.focus_name;
         let active_tab = draw_toolpath_panel(
             ui,
             &mut snapshot,
@@ -1989,6 +2030,7 @@ fn draw_toolpath_selection(
             &mut containment_autocorrect,
             &mut envelope_candidates,
             &mut card_limits_open,
+            &mut focus_name,
             events,
         );
 
@@ -2003,6 +2045,7 @@ fn draw_toolpath_selection(
         state.panels.containment_autocorrect = containment_autocorrect;
         state.panels.envelope_candidates = envelope_candidates;
         state.panels.card_limits_open = card_limits_open;
+        state.panels.focus_name = focus_name;
 
         // ORDER IS LOAD-BEARING. The runtime write-back runs
         // FIRST, because it copies `entry.stale_since` — the

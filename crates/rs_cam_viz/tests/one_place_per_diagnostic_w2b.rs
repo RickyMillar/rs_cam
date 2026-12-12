@@ -51,6 +51,8 @@ use inspector_bad_states::{
 };
 use rs_cam_core::ToolpathId;
 use rs_cam_core::diagnostics::{Anchor, Diagnostic};
+#[cfg(feature = "mcp")]
+use rs_cam_core::session::OpVerdict;
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::ui::properties::{self, ToolpathTab};
 
@@ -282,24 +284,47 @@ fn a_project_finding_paints_nothing_in_the_inspector_w2b() {
     }
 }
 
-/// The header word of each core run-state label.
-fn header_word(label: &str) -> &'static str {
+/// Every verdict of the one verdict door (`rs_cam_core::session::verdict`).
+#[cfg(feature = "mcp")]
+const VERDICTS: [OpVerdict; 8] = [
+    OpVerdict::ActOn,
+    OpVerdict::Blocked,
+    OpVerdict::Stale,
+    OpVerdict::NotGenerated,
+    OpVerdict::Working,
+    OpVerdict::Notes,
+    OpVerdict::Clear,
+    OpVerdict::Off,
+];
+
+/// The verdict whose wire name is `name` (the MCP `verdict` field).
+#[cfg(feature = "mcp")]
+fn verdict_of(name: &str) -> OpVerdict {
+    VERDICTS
+        .into_iter()
+        .find(|v| serde_json::to_value(v).ok() == Some(serde_json::json!(name)))
+        .unwrap_or_else(|| panic!("no verdict has the wire name {name:?}"))
+}
+
+/// The verdicts that the one door gives for a core run-state label. S1C:
+/// the inspector header paints the verdict word, not the run-state word.
+#[cfg(feature = "mcp")]
+fn verdicts_of_run_state(label: &str) -> &'static [OpVerdict] {
     match label {
-        "disabled" => "Disabled",
-        "not_ready" => "Not ready",
-        "ready" => "Ready",
-        "generating" => "Generating",
-        "done" => "Done",
-        "out_of_date" => "Out of date",
-        "failed" => "Failed",
-        "waiting" => "Waiting",
-        other => panic!("no header word for the run state {other:?}"),
+        "disabled" => &[OpVerdict::Off],
+        "not_ready" | "failed" => &[OpVerdict::Blocked],
+        "ready" | "waiting" => &[OpVerdict::NotGenerated],
+        "generating" => &[OpVerdict::Working],
+        "out_of_date" => &[OpVerdict::Stale],
+        "done" => &[OpVerdict::ActOn, OpVerdict::Notes, OpVerdict::Clear],
+        other => panic!("no verdict for the run state {other:?}"),
     }
 }
 
-/// The run state the MCP `list_toolpaths` reply gives for `id`.
+/// The run state and the verdict that the MCP `list_toolpaths` reply gives
+/// for `id`.
 #[cfg(feature = "mcp")]
-fn mcp_run_state(state: &AppState, id: ToolpathId) -> String {
+fn mcp_run_state(state: &AppState, id: ToolpathId) -> (String, OpVerdict) {
     let reply: serde_json::Value = serde_json::from_str(
         &rs_cam_viz::mcp_bridge::build_list_toolpaths_response(state),
     )
@@ -310,38 +335,47 @@ fn mcp_run_state(state: &AppState, id: ToolpathId) -> String {
         .iter()
         .find(|row| row["id"] == serde_json::json!(id))
         .unwrap_or_else(|| panic!("no row for {id}: {reply}"));
-    row["run_state"]["state"]
+    let run_state = row["run_state"]["state"]
         .as_str()
         .unwrap_or_else(|| panic!("no run_state: {row}"))
-        .to_owned()
+        .to_owned();
+    let verdict = verdict_of(
+        row["verdict"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no verdict: {row}")),
+    );
+    (run_state, verdict)
 }
 
-/// Assert that the header paints `expected`'s word, and no other state
-/// word, on the Geometry tab.
+/// Assert that MCP gives the run state `expected` and its verdict, and that
+/// the header paints the word of that verdict, and no other verdict word,
+/// on the Geometry tab.
 #[cfg(feature = "mcp")]
 fn assert_header(state: &mut AppState, id: ToolpathId, expected: &str, what: &str) {
-    let mcp = mcp_run_state(state, id);
+    let (mcp, verdict) = mcp_run_state(state, id);
     assert_eq!(mcp, expected, "{what}: MCP run_state");
+    assert!(
+        verdicts_of_run_state(&mcp).contains(&verdict),
+        "{what}: MCP gives the verdict {verdict:?} for the run state `{mcp}`"
+    );
     let painted = screen(state, id, ToolpathTab::Geometry);
-    let words = [
-        "Disabled",
-        "Not ready",
-        "Ready",
-        "Generating",
-        "Done",
-        "Out of date",
-        "Failed",
-        "Waiting",
-    ];
-    let shown: Vec<&str> = painted
+    let words: Vec<&str> = VERDICTS.iter().map(|v| v.word()).collect();
+    // The header paints above the tab strip. The Geometry tab body paints
+    // the boundary choice "Off", which is also the word of
+    // `OpVerdict::Off`, so the scan stops at the "Geometry" tab label.
+    let tab = painted
+        .iter()
+        .position(|p| p.text == "Geometry")
+        .unwrap_or_else(|| panic!("{what}: the tab strip paints no \"Geometry\" label"));
+    let shown: Vec<&str> = painted[..tab]
         .iter()
         .map(|p| p.text.as_str())
         .filter(|t| words.contains(t))
         .collect();
     assert_eq!(
         shown,
-        vec![header_word(&mcp)],
-        "{what}: the header word and MCP `{mcp}` disagree"
+        vec![verdict.word()],
+        "{what}: the header word and the MCP verdict {verdict:?} (`{mcp}`) disagree"
     );
 }
 

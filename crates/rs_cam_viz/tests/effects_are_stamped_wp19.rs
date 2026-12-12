@@ -139,8 +139,12 @@ const MIN_FILES_WALKED: usize = 100;
 /// child (`automatic_submit_skips_not_ready_w2c.rs`), so the bar was 42.
 /// W3j (`6bb0d4820`) adds `#[cfg(test)] mod glyph_tests;` in
 /// `ui/components/mod.rs`, a file that holds only its two font tests, so
-/// the bar is 43.
-const MAX_EXCLUDED_FILES: usize = 43;
+/// the bar is 43. Four test files landed after W3j, among them the
+/// controller theme child `run_book_runs_on_the_job_lane_runbook.rs`
+/// (`fac782cff`) and `ui/automation/tests.rs` (Stage 0, `6310dcd14`). Each
+/// excluded file is a test file; the resolver reads 47 on 2026-12-12, so
+/// the bar is 47.
+const MAX_EXCLUDED_FILES: usize = 47;
 
 /// The lowest number of CLI sites the one path rule must exempt.
 ///

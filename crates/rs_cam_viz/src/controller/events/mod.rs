@@ -481,6 +481,27 @@ impl<B: ComputeBackend> AppController<B> {
             AppEvent::MoveToolpathToSetup(tp_id, setup_id, idx) => {
                 self.handle_move_toolpath_to_setup(tp_id, setup_id, idx);
             }
+            // Stage 2 P4: a view choice. The row menu sends the new value of
+            // both filters; the renderer reads the map each frame.
+            AppEvent::SetToolpathMoveVisibility(tp_id, visibility) => {
+                self.state
+                    .viewport
+                    .toolpath_move_visibility
+                    .insert(tp_id, visibility);
+            }
+            // Stage 2 P4: the inverse of "Inspect in Simulation".
+            AppEvent::ShowInToolpaths(tp_id) => {
+                self.set_focus(Selection::Toolpath(tp_id));
+                self.events.push(AppEvent::Ui(UiCommand::SwitchWorkspace(
+                    crate::state::Workspace::Toolpaths,
+                )));
+            }
+            // Stage 2 P4: Rename selects the row; the editor's name field
+            // reads the flag once (`components::take_name_focus`).
+            AppEvent::RenameRow(selection) => {
+                self.set_focus(selection);
+                self.state.panels.focus_name = true;
+            }
             AppEvent::ToggleToolpathEnabled(tp_id) => {
                 if let Some((idx, tc)) = self.state.session().find_toolpath_config_by_id(tp_id) {
                     let enabled = !tc.enabled;

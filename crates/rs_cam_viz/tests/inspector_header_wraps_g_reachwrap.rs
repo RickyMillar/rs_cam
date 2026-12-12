@@ -256,13 +256,15 @@ fn every_sentence_in_the_header_is_wrapped() {
         .map(|at| start + at)
         .expect("the header's end marker moved");
     let header = &src[start..end];
-    // W2b: the status line draws ONE state word from core `RunState`
-    // (`HeaderRow::word`), as a truncating label with its text on hover.
-    // W6: the kit `StatusLine` draws the line; the header passes the word.
+    // W2b: the status line draws ONE state word, as a truncating label with
+    // its text on hover. W6: the kit `StatusLine` draws the line; the header
+    // passes the word. S1C (F11): the word is the core verdict word of the
+    // one verdict door (`status_word`).
     let state = function_body(&src, "draw_generate_row");
     assert!(
-        state.contains("row.word()") && state.contains("StatusLine::new(word, colour, hover)"),
-        "the header draws its state word through the kit StatusLine:\n{state}"
+        state.contains("status_word(row.banner)")
+            && state.contains("StatusLine::new(word, colour, hover)"),
+        "the header draws its verdict word through the kit StatusLine:\n{state}"
     );
     let line = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/components/status_line.rs"),
@@ -274,13 +276,11 @@ fn every_sentence_in_the_header_is_wrapped() {
             && !line.contains(".wrap()"),
         "the state word is one truncating label with its text on hover:\n{line}"
     );
-    let words = function_body(&src, "word");
-    for existing in ["WORD_WAITING", "WORD_FAILED", "WORD_NOT_READY"] {
-        assert!(
-            words.contains(existing),
-            "{existing:?} left the header state:\n{words}"
-        );
-    }
+    let words = function_body(&src, "status_word");
+    assert!(
+        words.contains("verdict.word()"),
+        "the header word is the core verdict word:\n{words}"
+    );
 
     // No bare `ui.label(` may carry a full stop followed by a space in the
     // header — that is the shape of a multi-sentence caveat, and it is the

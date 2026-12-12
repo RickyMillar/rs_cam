@@ -102,7 +102,6 @@ fn populated() -> ProjectDiagnostics {
         // P18 item 4b (d): `Some`, and not on the wire (`serde(skip)`): the
         // pinned JSON below has no key for it.
         air_cut_measured: Some(MeasuredAirCut {
-            pct_of_total_runtime: Some(45.0),
             withheld: vec!["Blind".to_owned()],
         }),
     }

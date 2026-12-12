@@ -10,8 +10,11 @@
 //! Pass A reads the simulated job. Pass B changes the feed of op 0 through
 //! `AppState::apply`, so op 0 is out of date, and reads again.
 //!
-//! The MCP and CLI asserts belong to step S4. The `// S4:` list at the end
-//! of the file names them.
+//! Step S4 adds the MCP surfaces to both passes (`assert_mcp`):
+//! `list_toolpaths`, `get_diagnostics` and `project_summary` give the
+//! verdict, the words and the counts of the same report. The CLI line is in
+//! `rs_cam_cli/tests/the_cli_prints_the_one_verdict_s1c.rs`: `rs_cam_viz`
+//! has no `rs_cam_cli` dependency.
 //!
 //! `cargo test -p rs_cam_viz -q --test one_verdict_on_every_surface_s1c`
 
@@ -36,12 +39,44 @@ use rs_cam_core::session::{
     AddSetupArgs, AddToolpathArgs, Command, OpVerdict, ProjectSession, ReplaceToolpathConfigArgs,
     RunState, SimulationOptions, SimulationResolution, VerdictReport, toolpath_run_state,
 };
+use rs_cam_viz::compute::{
+    CollisionRequest, ComputeBackend, ComputeLane, ComputeMessage, ComputeRequest,
+    GenerationControl, LaneSnapshot, SimulationRequest, ToolpathSubmitOutcome,
+};
+use rs_cam_viz::controller::AppController;
 use rs_cam_viz::state::runtime::{ToolpathRun, ToolpathRuntime};
 use rs_cam_viz::state::simulation::{SimulationResults, SimulationState};
 use rs_cam_viz::state::toolpath::ToolpathResult;
 use rs_cam_viz::state::{AppState, Workspace};
 use rs_cam_viz::ui::components::TabBadge;
-use rs_cam_viz::ui::{readiness, sim_diagnostics, sim_op_list, status_bar, verdict, workspace_bar};
+use rs_cam_viz::ui::{
+    properties, readiness, sim_diagnostics, sim_op_list, status_bar, verdict, workspace_bar,
+};
+
+/// A compute backend that accepts every submission and returns nothing.
+/// The MCP `get_diagnostics` reply is a function of the controller.
+struct SilentBackend;
+
+impl ComputeBackend for SilentBackend {
+    fn memory_room(&self) -> rs_cam_core::budget::MemoryRoom {
+        rs_cam_core::budget::MemoryRoom::UNLIMITED
+    }
+    fn submit_toolpath(&mut self, _request: ComputeRequest) -> ToolpathSubmitOutcome {
+        ToolpathSubmitOutcome::Queued
+    }
+    fn submit_simulation(&mut self, _request: SimulationRequest) {}
+    fn submit_collision(&mut self, _request: CollisionRequest) {}
+    fn cancel_lane(&mut self, _lane: ComputeLane) {}
+    fn drain_results(&mut self) -> Vec<ComputeMessage> {
+        Vec::new()
+    }
+    fn lane_snapshot(&self, lane: ComputeLane) -> LaneSnapshot {
+        LaneSnapshot::idle(lane)
+    }
+    fn generation_control(&self) -> GenerationControl {
+        GenerationControl::detached()
+    }
+}
 
 /// The depth of the bottom face (mm below the presented top), as in
 /// `a_bottom_face_into_the_dome_is_to_act_on_s1c` (design section 4
@@ -212,11 +247,24 @@ fn assert_surfaces(state: &AppState, pass: &str) {
     let report = report_of(state);
     let headline = report.headline();
 
-    // Word parity per op: the "Run order" row word and the inspector
-    // banner word are the word of the report.
+    // Word parity per op: the "Run order" row word, the inspector banner
+    // and the word that the inspector status line paints are the word of
+    // the report.
     for op in &report.ops {
         let row = sim_op_list::op_row_word(session, &state.gui, &state.simulation, op.id);
-        let banner = verdict::banner_line(session, &state.gui, &state.simulation, op.id);
+        let banner = properties::inspector_banner(op.id, state);
+        let (painted, hover) = properties::inspector_status_word(op.id, state);
+        assert_eq!(
+            painted,
+            op.word(),
+            "{pass}: the inspector status line of {} paints another word",
+            op.name
+        );
+        assert!(
+            hover.starts_with(&op.line()),
+            "{pass}: the inspector hover of {} is not the report line: {hover:?}",
+            op.name
+        );
         assert_eq!(
             row,
             Some(op.verdict),
@@ -311,9 +359,101 @@ fn assert_surfaces(state: &AppState, pass: &str) {
     );
 }
 
+/// S4: the MCP surfaces against the one report. Each reply reads the GUI
+/// door (`mcp_bridge::verdict_report_of`), so the verdict, the words and
+/// the counts are those of the GUI.
+fn assert_mcp(controller: &AppController<SilentBackend>, pass: &str) {
+    let state = &controller.state;
+    let report = report_of(state);
+    let verdict_of = |v: OpVerdict| serde_json::to_value(v).expect("a verdict serialises");
+
+    // `list_toolpaths`: the verdict and the line of each op.
+    let rows: serde_json::Value = serde_json::from_str(
+        &rs_cam_viz::mcp_bridge::build_list_toolpaths_response(state),
+    )
+    .expect("the list is JSON");
+    let rows = rows.as_array().expect("the list is an array");
+    assert_eq!(rows.len(), report.ops.len(), "{pass}: one row per op");
+    for op in &report.ops {
+        let row = rows
+            .iter()
+            .find(|r| r["id"] == serde_json::to_value(op.id).expect("an id serialises"))
+            .unwrap_or_else(|| panic!("{pass}: no `list_toolpaths` row for {}", op.name));
+        assert_eq!(
+            row["verdict"],
+            verdict_of(op.verdict),
+            "{pass}: the `list_toolpaths` verdict of {}",
+            op.name
+        );
+        assert_eq!(
+            row["verdict_line"].as_str(),
+            Some(op.line().as_str()),
+            "{pass}: the `list_toolpaths` line of {}",
+            op.name
+        );
+        assert!(
+            row.get("stale").is_none() && row.get("status").is_none(),
+            "{pass}: the old `stale` and `status` keys are gone: {row}"
+        );
+    }
+
+    // `get_diagnostics` and `project_summary`: the project verdict, the
+    // headline and the counts.
+    let diag = controller.build_mcp_diagnostics();
+    let summary =
+        rs_cam_viz::mcp_bridge::verdict_json(&rs_cam_viz::mcp_bridge::verdict_report_of(state));
+    let counts = serde_json::to_value(report.counts).expect("the counts serialise");
+    for (surface, reply) in [("get_diagnostics", &diag), ("project_summary", &summary)] {
+        assert_eq!(
+            reply["verdict"],
+            verdict_of(report.project),
+            "{pass}: the `{surface}` verdict"
+        );
+        assert_eq!(
+            reply["verdict_line"].as_str(),
+            Some(report.headline().as_str()),
+            "{pass}: the `{surface}` verdict line"
+        );
+        assert_eq!(reply["counts"], counts, "{pass}: the `{surface}` counts");
+        assert_eq!(
+            reply["counts"]["to_act_on"].as_u64(),
+            u64::try_from(counted_here(&report)).ok(),
+            "{pass}: the `{surface}` count against the count rule"
+        );
+    }
+    // Non-vacuity: the job has an op that is not clear and a finding to
+    // act on, so a reply that says "clear" or zero goes red.
+    assert!(
+        report.ops.iter().any(|op| op.verdict != OpVerdict::Clear),
+        "{pass}: every op is clear"
+    );
+    assert!(report.counts.to_act_on > 0, "{pass}: nothing to act on");
+}
+
+/// A job with no simulation run shows the rapid "not checked" line, one
+/// line, with no other text.
+#[test]
+fn a_check_that_did_not_run_says_not_checked_s1c() {
+    let mut state = AppState::new();
+    state.replace_session(two_setup_dome(BOTTOM_FACE_DEPTH));
+    let page = readiness::rows(&state);
+    assert_eq!(
+        page.not_checked,
+        vec![readiness::RAPID_NOT_CHECKED],
+        "no simulation ran: {:?}",
+        state.simulation_freshness()
+    );
+    assert_eq!(
+        readiness::RAPID_NOT_CHECKED,
+        "Rapid collisions: not checked"
+    );
+}
+
 #[test]
 fn one_verdict_on_every_surface_s1c() {
-    let mut state = simulated_state();
+    let mut controller = AppController::with_backend(SilentBackend);
+    controller.state = simulated_state();
+    let state = &controller.state;
     let op_ids: Vec<ToolpathId> = state
         .session()
         .toolpath_configs()
@@ -324,7 +464,7 @@ fn one_verdict_on_every_surface_s1c() {
     let (face_5, rest, bottom, scallop) = (op_ids[0], op_ids[1], op_ids[2], op_ids[3]);
 
     // ---- Pass A: the simulated job. ----
-    let report = report_of(&state);
+    let report = report_of(state);
 
     // Anchors.
     assert!(
@@ -355,49 +495,49 @@ fn one_verdict_on_every_surface_s1c() {
     );
     assert_eq!(report.counts.ops_enabled, 4);
 
-    assert_surfaces(&state, "pass A");
+    assert_mcp(&controller, "pass A");
+    assert_surfaces(state, "pass A");
 
-    // Ruling R-A, where it holds. The rows follow `Danger::ALL` (Machine,
-    // Tool, Part), so in this job the Tool findings sort above the cut into
-    // the model (pass A order: 2 x export.feed_above_stated, 3 x
-    // load.*.unmodeled, safety.cuts_into_model, project.air_cut_high). The
-    // cut into the model is the first Part row, and only Machine or Tool
-    // rows go above it.
-    let page = readiness::rows(&state);
+    // Ruling R-A (follow-up): the cut into the model is the FIRST row of
+    // Readiness, above the Tool findings (core `list_rank`: Machine, Part,
+    // Tool). This job has no Machine finding.
+    let page = readiness::rows(state);
     let order: Vec<(String, Option<Danger>)> = page
         .to_act_on
         .iter()
         .map(|row| (row.finding.id.as_str().to_owned(), row.finding.danger))
         .collect();
-    let first_part = page
-        .to_act_on
-        .iter()
-        .position(|row| row.finding.danger == Some(Danger::Part))
-        .expect("a Part row");
     assert_eq!(
-        page.to_act_on[first_part].finding.id.as_str(),
-        ids::SAFETY_CUTS_INTO_MODEL,
-        "the cut into the model is the first Part row: {order:?}"
+        page.to_act_on.first().map(|row| row.finding.id.as_str()),
+        Some(ids::SAFETY_CUTS_INTO_MODEL),
+        "the cut into the model is the first Readiness row: {order:?}"
     );
     assert!(
-        page.to_act_on[..first_part]
+        order
             .iter()
-            .all(|row| matches!(row.finding.danger, Some(Danger::Machine | Danger::Tool))),
-        "only a Machine or a Tool row goes above the cut into the model: {order:?}"
+            .any(|(_, danger)| *danger == Some(Danger::Tool)),
+        "the order assert needs a Tool row, or it is vacuous: {order:?}"
     );
-    // The rows follow `Danger::ALL`: no row of a lower danger index
-    // follows a row of a higher one (a project finding with no danger
-    // sorts as the report puts it).
-    let index =
-        |danger: Option<Danger>| danger.and_then(|d| Danger::ALL.iter().position(|a| *a == d));
-    let dangers: Vec<usize> = page
-        .to_act_on
-        .iter()
-        .filter_map(|row| index(row.finding.danger))
-        .collect();
+    // The rows follow the list rank: no Part row after a Tool row.
+    let rank = |danger: Option<Danger>| match danger {
+        Some(Danger::Machine) => Some(0),
+        Some(Danger::Part) => Some(1),
+        Some(Danger::Tool) => Some(2),
+        None => None,
+    };
+    let ranks: Vec<usize> = order.iter().filter_map(|(_, d)| rank(*d)).collect();
     assert!(
-        dangers.windows(2).all(|w| w[0] <= w[1]),
-        "the Readiness rows break the Danger::ALL order: {dangers:?}"
+        ranks.windows(2).all(|w| w[0] <= w[1]),
+        "the Readiness rows break the Machine, Part, Tool order: {order:?}"
+    );
+
+    // A check that has not run: the simulation ran on this job, so the
+    // rapid check ran, and Readiness shows no "not checked" line for it.
+    assert!(
+        !page.not_checked.contains(&readiness::RAPID_NOT_CHECKED),
+        "the rapid check ran, the line must go: {:?} ({:?})",
+        page.not_checked,
+        state.simulation_freshness()
     );
 
     // F14: every export warning is a finding of the report.
@@ -436,6 +576,7 @@ fn one_verdict_on_every_surface_s1c() {
     }
 
     // ---- Pass B: op 0 is out of date. ----
+    let state = &mut controller.state;
     let mut config = state.session().toolpath_config_at(0).expect("op 0").clone();
     let OperationConfig::Face(face) = &mut config.operation else {
         panic!("op 0 is a face op");
@@ -449,7 +590,8 @@ fn one_verdict_on_every_surface_s1c() {
         }))
         .expect("the feed edit applies");
 
-    let report = report_of(&state);
+    let state = &controller.state;
+    let report = report_of(state);
     assert_eq!(
         report.op(face_5).map(|op| op.verdict),
         Some(OpVerdict::Stale),
@@ -466,7 +608,17 @@ fn one_verdict_on_every_surface_s1c() {
     );
     assert_eq!(report.counts.ops_enabled, 4);
 
-    assert_surfaces(&state, "pass B");
+    assert_mcp(&controller, "pass B");
+    assert_surfaces(state, "pass B");
+
+    // The edit dropped the simulation: the rapid check has not run on the
+    // job on screen.
+    assert!(
+        readiness::rows(state)
+            .not_checked
+            .contains(&readiness::RAPID_NOT_CHECKED),
+        "pass B: the edit dropped the simulation, the rapid line must show"
+    );
 
     // The GUI still holds the old run of op 0. No surface may count it as
     // current.
@@ -479,10 +631,3 @@ fn one_verdict_on_every_surface_s1c() {
         "the test needs the old GUI run of op 0, or the ops line arm is vacuous"
     );
 }
-
-// S4: the asserts that step S4 adds to this file (design section 4). They
-// read the same two passes.
-// - MCP `list_toolpaths`: the `verdict` of each op is `OpReport::word`.
-// - MCP `get_diagnostics`: `verdict_line` is `VerdictReport::headline`, and
-//   `counts.to_act_on` is `VerdictCounts::to_act_on`.
-// - CLI: the `Verdict:` line is `VerdictReport::headline`.

@@ -1,10 +1,10 @@
 use crate::state::job::{BitCutDirection, ToolConfig, ToolMaterial, ToolType};
-use crate::ui::components::UiExt as _;
-use crate::ui::components::ValueRow;
+use crate::ui::components::{DropDown, NumberSpec, OneLine, PropRow, choice};
 use crate::ui::theme;
 use rs_cam_core::compute::tool_config::{
     CentreCutting, NonCentreCuttingGeometry, SizeUnits, ToolDimension, ToolFact,
 };
+use rs_cam_core::tool::size_units;
 
 /// The "Size in" choices, in the order the selector shows them.
 const SIZE_UNIT_CHOICES: &[(SizeUnits, &str)] = &[
@@ -38,10 +38,10 @@ pub fn draw(
     head: &rs_cam_core::machine::head::MachineHead,
 ) -> ToolEditAction {
     ui.heading(&tool.name);
-    ui.label(egui::RichText::new(tool.summary()).color(crate::ui::tokens::TEXT_FAINT));
+    ui.label(egui::RichText::new(tool.label()).color(crate::ui::tokens::TEXT_FAINT));
     ui.separator();
 
-    draw_tool_fields(ui, tool, Some(head));
+    draw_tool_fields(ui, tool, Some(head), Some(&mut panels.focus_name));
 
     // TOO-003 — commit affordance. Edits are pending until Apply (or until
     // the user navigates away, which auto-commits); Revert discards them.
@@ -93,21 +93,20 @@ pub fn draw(
     // duplicates that only the modal's Dedupe button could clean.
     // UI-09: the catalog name and the status line are typed state on
     // `AppState`, not egui temporary memory.
-    let mut save_clicked = false;
-    let mut trimmed = String::new();
-    ui.horizontal(|ui| {
-        ui.label("Save to library:");
-        ui.add(
-            egui::TextEdit::singleline(&mut panels.tool_catalog_name)
-                .desired_width(120.0)
-                .hint_text("catalog e.g. endmills"),
-        );
-        trimmed = panels.tool_catalog_name.trim().to_owned();
-        save_clicked = ui
-            .add_enabled(!trimmed.is_empty(), egui::Button::new("Save"))
-            .on_hover_text("Add to the catalog, or overwrite the matching entry if one exists.")
-            .clicked();
-    });
+    let save_row = PropRow::new("Save to library")
+        .action("Save")
+        .action_hover("Add to the catalog, or overwrite the matching entry if one exists.")
+        .show(ui, |ui| {
+            ui.add_sized(
+                ui.available_size(),
+                egui::TextEdit::singleline(&mut panels.tool_catalog_name)
+                    .hint_text("catalog e.g. endmills"),
+            )
+        });
+    let trimmed = panels.tool_catalog_name.trim().to_owned();
+    // The kit action has no disabled state: a click with no catalog name
+    // saves nothing.
+    let save_clicked = save_row.action_clicked && !trimmed.is_empty();
     if save_clicked {
         match rs_cam_core::io::tool_library::add_or_replace_tool(&trimmed, tool.clone()) {
             // F176: a replace names the entry it overwrote, so a Save
@@ -145,16 +144,21 @@ pub fn draw(
 ///
 /// `head` is the project machine head the preview draws above the holder
 /// face (H2). `None` draws the head a project without a `head` table reads.
+///
+/// `focus_name` is the Rename flag of a row menu (`PanelDrafts::focus_name`):
+/// when set, the Name row takes the keyboard focus once. The Tool Library
+/// modal has no row menu and gives `None`.
 pub(crate) fn draw_tool_fields(
     ui: &mut egui::Ui,
     tool: &mut ToolConfig,
     head: Option<&rs_cam_core::machine::head::MachineHead>,
+    focus_name: Option<&mut bool>,
 ) {
     // Editable name
-    ui.horizontal(|ui| {
-        ui.label("Name:");
-        ui.text_edit_singleline(&mut tool.name);
-    });
+    let name_row = PropRow::new("Name").show_widget(ui, egui::TextEdit::singleline(&mut tool.name));
+    if let Some(flag) = focus_name {
+        crate::ui::components::take_name_focus(ui, &name_row.inner, flag);
+    }
 
     ui.add_space(4.0);
 
@@ -171,27 +175,14 @@ pub(crate) fn draw_tool_fields(
     // whatever the NEW type requires from that type's own defaults. Both
     // halves live in core so this stays free of per-type knowledge.
     let previous_type = tool.tool_type;
-    ui.horizontal(|ui| {
-        ui.label("Type:");
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Type",
-            egui::ComboBox::from_id_salt("tool_type")
-                .truncate()
-                .selected_text(tool.tool_type.label()),
-            |ui| {
-                for &tt in ToolType::ALL {
-                    crate::ui::automation::selectable_value(
-                        ui,
-                        &mut tool.tool_type,
-                        tt,
-                        tt.label(),
-                    );
-                }
-            },
-        );
-    });
+    let types: Vec<(ToolType, &str)> = ToolType::ALL.iter().map(|&t| (t, t.label())).collect();
+    let _ = choice::pick(
+        ui,
+        PropRow::new("Type"),
+        "tool_type",
+        &mut tool.tool_type,
+        &types,
+    );
     if tool.tool_type != previous_type {
         tool.normalize_geometry();
         let defaults = ToolConfig::new_default(tool.id, tool.tool_type);
@@ -218,210 +209,205 @@ pub(crate) fn draw_tool_fields(
     // Until the operator picks one, the unit follows the name (a `1/4"`
     // name reads in inches).
     let mut units = tool.effective_size_units();
-    if ui
-        .add(
-            crate::ui::components::ChoiceRow::new("Size in", &mut units, SIZE_UNIT_CHOICES)
-                .hover("The unit the tool size is shown and typed in. Lengths stay in mm."),
-        )
-        .changed()
-    {
+    if choice::pick(
+        ui,
+        PropRow::new("Size in").hover(Some(
+            "The unit the tool size is shown and typed in. Lengths stay in mm.",
+        )),
+        "tool_size_units",
+        &mut units,
+        SIZE_UNIT_CHOICES,
+    ) {
         tool.size_units = Some(units);
     }
 
-    // Parameters grid
     // F210: every drag range below is `ToolDimension::ui_range`, a GUI
     // convenience. The domain that refuses a tool is
     // `ToolDimension::domain`, which `ToolConfig::validate` reads.
     let flute_range = ToolDimension::FluteCount.ui_range(tool.diameter);
-    let flute_range = (*flute_range.start() as i32)..=(*flute_range.end() as i32);
-    ui.param_grid("tool_params", |ui| {
-        // One convention: `Ø` is a diameter, `R` a radius. A tapered
-        // ball's `diameter` is the TIP, so its label says "Tip Ø", and a
-        // ball tip shows its radius beside the field so the operator can
-        // compare it with an "R1.0" vendor name. The field shows and
-        // accepts the size in `units` (`1/4`, `1/4"`, `0.25in`, `6mm`).
-        let diameter_label = tool.diameter_field_label();
-        let tip_radius = tool.derived_tip_radius_text();
-        let diameter_range = ToolDimension::Diameter.ui_range(tool.diameter);
-        ValueRow::new(
-            diameter_label,
-            &mut tool.diameter,
-            " mm",
-            0.1,
-            diameter_range,
-        )
-        .length_units(units)
-        .note(tip_radius.as_deref())
-        .keep_existing()
-        .show(ui);
 
-        // K3 (feeds contract P6): the row edits a copy; a change writes
-        // `ToolFact::Stated`, and a frame with no change writes nothing.
-        let mut cutting_length = tool.cutting_length_planning_mm();
-        ValueRow::new(
-            "Cutting Length:",
-            &mut cutting_length,
-            " mm",
-            0.5,
-            ToolDimension::CuttingLength.ui_range(tool.diameter),
-        )
-        .keep_existing()
-        .show(ui);
-        if cutting_length.to_bits() != tool.cutting_length_planning_mm().to_bits() {
-            tool.set_cutting_length(ToolFact::Stated(cutting_length));
-        }
-
-        // Flute count (critical for feeds calculation).
-        // UI-10: an integer field. `ValueRow` edits an `f64`, and a
-        // temporary f64 would change what a partial edit commits.
-        ui.label("Flutes:");
-        let mut flutes_i = tool.flute_count_planning() as i32;
-        if ui
-            .add(
-                egui::DragValue::new(&mut flutes_i)
-                    .range(flute_range)
-                    .clamp_existing_to_range(false),
-            )
-            .changed()
-        {
-            tool.set_flute_count(ToolFact::Stated(flutes_i.max(1) as u32));
-        }
-        ui.end_row();
-
-        // P24a: a straight flute has no helix. The row shows 0 and takes no
-        // edit; the Cut Dir combo is the control. The row is the kit
-        // `ValueRow` with its value well disabled, so it stays three grid
-        // cells and ends its own grid row: a child `Ui` around a whole
-        // `ValueRow` (the P24a form) ended the row inside the child, and the
-        // next row ("Corner Radius:") painted on the same line (IC1).
-        let straight = tool.cut_direction == BitCutDirection::Straight;
-        let helix_range = ToolDimension::HelixDeg.ui_range(tool.diameter);
-        let _ = ValueRow::new("Helix:", &mut tool.helix_deg, " deg", 1.0, helix_range)
-            .keep_existing()
-            .enabled(!straight)
-            .show(ui);
-
-        if matches!(tool.tool_type, ToolType::EndMill) {
-            ValueRow::new(
-                "Corner Radius:",
-                &mut tool.corner_radius_mm,
-                " mm",
-                0.01,
-                ToolDimension::CornerRadiusMm.ui_range(tool.diameter),
-            )
-            .keep_existing()
-            .show(ui);
-        }
-
-        // Tool material
-        ui.label("Material:");
-        crate::ui::automation::combo(
+    // One convention: `Ø` is a diameter, `R` a radius. A tapered ball's
+    // `diameter` is the TIP, so its label says "Tip Ø", and a ball tip
+    // shows its radius under the field so the operator can compare it with
+    // an "R1.0" vendor name. The field shows and accepts the size in
+    // `units` (`1/4`, `1/4"`, `0.25in`, `6mm`). The kit numeric field has
+    // no entry formatter, so this row keeps its own DragValue (the size
+    // entry text and parser of `size_units`).
+    let diameter_label = tool.diameter_field_label();
+    let tip_radius = tool.derived_tip_radius_text();
+    let diameter_range = ToolDimension::Diameter.ui_range(tool.diameter);
+    let diameter_unit = match units {
+        SizeUnits::Metric => "mm",
+        SizeUnits::Imperial => "",
+    };
+    let _ = PropRow::new(diameter_label)
+        .unit(diameter_unit)
+        .numeric()
+        .show(ui, |ui| {
+            let drag = egui::DragValue::new(&mut tool.diameter)
+                .speed(0.1)
+                .range(diameter_range)
+                .clamp_existing_to_range(false)
+                .custom_parser(move |text| size_units::parse_length_entry(text, units));
+            let drag = match units {
+                SizeUnits::Imperial => {
+                    drag.custom_formatter(move |mm, _| size_units::entry_text(mm, units))
+                }
+                SizeUnits::Metric => drag,
+            };
+            ui.add_sized(ui.available_size(), drag)
+        });
+    if let Some(tip_radius) = tip_radius {
+        let _ = PropRow::note(
             ui,
-            "",
-            "Material",
-            egui::ComboBox::from_id_salt("tool_material")
-                .truncate()
-                .selected_text(tool.tool_material.label()),
-            |ui| {
-                for &tm in ToolMaterial::ALL {
-                    crate::ui::automation::selectable_value(
-                        ui,
-                        &mut tool.tool_material,
-                        tm,
-                        tm.label(),
-                    );
-                }
-            },
+            OneLine::new(tip_radius).color(crate::ui::tokens::TEXT_FAINT),
         );
-        ui.end_row();
+    }
 
-        // Cut direction
-        ui.label("Cut Dir:");
-        crate::ui::automation::combo(
+    // K3 (feeds contract P6): the row edits a copy; a change writes
+    // `ToolFact::Stated`, and a frame with no change writes nothing.
+    let mut cutting_length = tool.cutting_length_planning_mm();
+    let _ = PropRow::new("Cutting Length").unit("mm").number(
+        ui,
+        &mut cutting_length,
+        &NumberSpec::new(0.5)
+            .range(ToolDimension::CuttingLength.ui_range(tool.diameter))
+            .keep_out_of_range(),
+    );
+    if cutting_length.to_bits() != tool.cutting_length_planning_mm().to_bits() {
+        tool.set_cutting_length(ToolFact::Stated(cutting_length));
+    }
+
+    // Flute count (critical for feeds calculation): an integer field. The
+    // drag speed 1.0 is the egui `DragValue` default that the raw field
+    // used.
+    let mut flutes_i = tool.flute_count_planning() as i32;
+    if PropRow::new("Flutes")
+        .number(
             ui,
-            "",
-            "Cut Dir",
-            egui::ComboBox::from_id_salt("cut_direction")
-                .truncate()
-                .selected_text(tool.cut_direction.label()),
-            |ui| {
-                for &cd in BitCutDirection::ALL {
-                    crate::ui::automation::selectable_value(
-                        ui,
-                        &mut tool.cut_direction,
-                        cd,
-                        cd.label(),
-                    );
-                }
-            },
-        );
-        // P24a: "Straight" writes helix 0 in the same edit.
-        let _ = tool.hold_flute_form();
-        ui.end_row();
+            &mut flutes_i,
+            &NumberSpec::new(1.0)
+                .range(
+                    f64::from(*flute_range.start() as i32)..=f64::from(*flute_range.end() as i32),
+                )
+                .keep_out_of_range(),
+        )
+        .inner
+        .changed()
+    {
+        tool.set_flute_count(ToolFact::Stated(flutes_i.max(1) as u32));
+    }
 
-        // Type-specific parameters
-        match tool.tool_type {
-            ToolType::BullNose => {
-                ValueRow::new(
-                    "Corner Radius:",
-                    &mut tool.corner_radius,
-                    " mm",
-                    0.05,
-                    ToolDimension::CornerRadius.ui_range(tool.diameter),
-                )
-                .keep_existing()
-                .show(ui);
-            }
-            ToolType::VBit => {
-                ValueRow::new(
-                    "Included Angle:",
-                    &mut tool.included_angle,
-                    " deg",
-                    1.0,
-                    ToolDimension::IncludedAngle.ui_range(tool.diameter),
-                )
-                .keep_existing()
-                .show(ui);
-                // D12: the flat tip is a required fact of a V-bit. Empty
-                // until the operator states it (0 for a sharp point); an
-                // estimate shows empty too, because it does not count.
-                let stated_tip = tool.v_tip_diameter_fact().known().copied();
-                let mut tip = stated_tip;
-                crate::ui::components::OptionalValueRow::new(
-                    "Tip \u{00D8}:",
-                    &mut tip,
-                    " mm",
-                    0.05,
-                    ToolDimension::VTipDiameter.ui_range(tool.diameter),
-                )
-                .clearable()
-                .show(ui);
-                if tip != stated_tip {
-                    tool.set_v_tip_diameter(tip.map_or(ToolFact::Unknown, ToolFact::Stated));
-                }
-            }
-            ToolType::TaperedBallNose => {
-                let mut taper_half_angle = tool.taper_half_angle_planning_deg();
-                ValueRow::new(
-                    "Taper Half-Angle:",
-                    &mut taper_half_angle,
-                    " deg",
-                    0.5,
-                    ToolDimension::TaperHalfAngle.ui_range(tool.diameter),
-                )
-                .keep_existing()
-                .show(ui);
-                if taper_half_angle.to_bits() != tool.taper_half_angle_planning_deg().to_bits() {
-                    tool.set_taper_half_angle(ToolFact::Stated(taper_half_angle));
-                }
-                // TOO-005: the tapered "shaft diameter" (taper top) used to
-                // sit here next to the holder "shank diameter", two near-
-                // identical names for different geometry. It now lives in its
-                // own "Cutter geometry" group below, distinct from Holder/Shank.
-            }
-            ToolType::EndMill | ToolType::BallNose => {}
-        }
+    // P24a: a straight flute has no helix. The row shows 0 and takes no
+    // edit; the Cut Dir choice is the control.
+    let straight = tool.cut_direction == BitCutDirection::Straight;
+    let helix_range = ToolDimension::HelixDeg.ui_range(tool.diameter);
+    let _ = ui.add_enabled_ui(!straight, |ui| {
+        PropRow::new("Helix").unit("deg").number(
+            ui,
+            &mut tool.helix_deg,
+            &NumberSpec::new(1.0).range(helix_range).keep_out_of_range(),
+        )
     });
+
+    if matches!(tool.tool_type, ToolType::EndMill) {
+        let _ = PropRow::new("Corner Radius").unit("mm").number(
+            ui,
+            &mut tool.corner_radius_mm,
+            &NumberSpec::new(0.01)
+                .range(ToolDimension::CornerRadiusMm.ui_range(tool.diameter))
+                .keep_out_of_range(),
+        );
+    }
+
+    // Tool material
+    let materials: Vec<(ToolMaterial, &str)> =
+        ToolMaterial::ALL.iter().map(|&m| (m, m.label())).collect();
+    let _ = choice::pick(
+        ui,
+        PropRow::new("Material"),
+        "tool_material",
+        &mut tool.tool_material,
+        &materials,
+    );
+
+    // Cut direction
+    let directions: Vec<(BitCutDirection, &str)> = BitCutDirection::ALL
+        .iter()
+        .map(|&d| (d, d.label()))
+        .collect();
+    let _ = choice::pick(
+        ui,
+        PropRow::new("Cut Dir"),
+        "cut_direction",
+        &mut tool.cut_direction,
+        &directions,
+    );
+    // P24a: "Straight" writes helix 0 in the same edit.
+    let _ = tool.hold_flute_form();
+
+    // Type-specific parameters
+    match tool.tool_type {
+        ToolType::BullNose => {
+            let _ = PropRow::new("Corner Radius").unit("mm").number(
+                ui,
+                &mut tool.corner_radius,
+                &NumberSpec::new(0.05)
+                    .range(ToolDimension::CornerRadius.ui_range(tool.diameter))
+                    .keep_out_of_range(),
+            );
+        }
+        ToolType::VBit => {
+            let _ = PropRow::new("Included Angle").unit("deg").number(
+                ui,
+                &mut tool.included_angle,
+                &NumberSpec::new(1.0)
+                    .range(ToolDimension::IncludedAngle.ui_range(tool.diameter))
+                    .keep_out_of_range(),
+            );
+            // D12: the flat tip is a required fact of a V-bit. Empty
+            // until the operator states it (0 for a sharp point); an
+            // estimate shows empty too, because it does not count.
+            let stated_tip = tool.v_tip_diameter_fact().known().copied();
+            let mut tip = stated_tip;
+            let clear_hover = format!("Clear: {}", rs_cam_core::compute::not_set::SET_A_VALUE_HINT);
+            let mut row = PropRow::new("Tip \u{00D8}").unit("mm");
+            if tip.is_some() {
+                row = row.action("Clear").action_hover(&clear_hover);
+            }
+            let out = row.optional_number(
+                ui,
+                &mut tip,
+                &NumberSpec::new(0.05)
+                    .range(ToolDimension::VTipDiameter.ui_range(tool.diameter))
+                    .empty(rs_cam_core::compute::not_set::SET_A_VALUE_HINT),
+            );
+            if out.action_clicked {
+                tip = None;
+            }
+            if tip != stated_tip {
+                tool.set_v_tip_diameter(tip.map_or(ToolFact::Unknown, ToolFact::Stated));
+            }
+        }
+        ToolType::TaperedBallNose => {
+            let mut taper_half_angle = tool.taper_half_angle_planning_deg();
+            let _ = PropRow::new("Taper Half-Angle").unit("deg").number(
+                ui,
+                &mut taper_half_angle,
+                &NumberSpec::new(0.5)
+                    .range(ToolDimension::TaperHalfAngle.ui_range(tool.diameter))
+                    .keep_out_of_range(),
+            );
+            if taper_half_angle.to_bits() != tool.taper_half_angle_planning_deg().to_bits() {
+                tool.set_taper_half_angle(ToolFact::Stated(taper_half_angle));
+            }
+            // TOO-005: the tapered "shaft diameter" (taper top) used to
+            // sit here next to the holder "shank diameter", two near-
+            // identical names for different geometry. It now lives in its
+            // own "Cutter geometry" group below, distinct from Holder/Shank.
+        }
+        ToolType::EndMill | ToolType::BallNose => {}
+    }
 
     // TOO-005 — "Cutter geometry" group: the tapered ball-nose upper-shaft
     // diameter (taper top), separated from the holder "Shank Ø (in collet)"
@@ -429,45 +415,53 @@ pub(crate) fn draw_tool_fields(
     if matches!(tool.tool_type, ToolType::TaperedBallNose) {
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Cutter geometry").strong());
-        ui.param_grid("tool_cutter_geometry", |ui| {
-            ValueRow::new(
-                "Upper shaft \u{00D8} (taper top):",
+        let _ = PropRow::new("Upper shaft \u{00D8} (taper top)")
+            .unit("mm")
+            .number(
+                ui,
                 &mut tool.shaft_diameter,
-                " mm",
-                0.1,
-                ToolDimension::ShaftDiameter.ui_range(tool.diameter),
-            )
-            .keep_existing()
-            .show(ui);
-        });
+                &NumberSpec::new(0.1)
+                    .range(ToolDimension::ShaftDiameter.ui_range(tool.diameter))
+                    .keep_out_of_range(),
+            );
     }
 
     ui.add_space(12.0);
     // K3 (feeds contract P6): a three-way choice, yes / no / not known. A
-    // change writes `ToolFact::Stated`; "?" writes `Unknown`. "No" starts
-    // from the stored measurement, else an empty one for the rows below.
-    // D12: only a stated or catalogue fact counts, so an estimate shows "?".
+    // change writes `ToolFact::Stated`; "Not known" writes `Unknown`. "No"
+    // starts from the stored measurement, else an empty one for the rows
+    // below. D12: only a stated or catalogue fact counts, so an estimate
+    // shows "Not known".
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Centre {
         Yes,
         No,
         Unknown,
     }
+    const CENTRE_CHOICES: &[(Centre, &str)] = &[
+        (Centre::Yes, "Yes"),
+        (Centre::No, "No"),
+        (Centre::Unknown, "Not known"),
+    ];
     let stored = tool.centre_cutting_fact().known().copied();
     let before = match stored {
         Some(CentreCutting::Yes) => Centre::Yes,
         Some(CentreCutting::No(_)) => Centre::No,
         None => Centre::Unknown,
     };
-    let mut choice = before;
-    ui.horizontal(|ui| {
-        ui.label("Cuts at centre:");
-        ui.selectable_value(&mut choice, Centre::Yes, "Yes");
-        ui.selectable_value(&mut choice, Centre::No, "No");
-        ui.selectable_value(&mut choice, Centre::Unknown, "?");
-    });
-    if choice != before {
-        tool.set_centre_cutting(match choice {
+    let mut centre = before;
+    // IC1: the three segments do not fit beside the label at the rail
+    // width, so a segmented row breaks onto a second line. The drop-down
+    // keeps the choice on one row.
+    let selected = CENTRE_CHOICES
+        .iter()
+        .find(|(value, _)| *value == centre)
+        .map_or("", |(_, text)| *text);
+    let _ = DropDown::new("tool_centre_cutting", selected)
+        .in_row(PropRow::new("Cuts at centre"))
+        .items(ui, &mut centre, CENTRE_CHOICES);
+    if centre != before {
+        tool.set_centre_cutting(match centre {
             Centre::Yes => ToolFact::Stated(CentreCutting::Yes),
             Centre::No => ToolFact::Stated(CentreCutting::No(
                 tool.non_centre_cutting_geometry()
@@ -481,26 +475,20 @@ pub(crate) fn draw_tool_fields(
     }
     if let Some(stored) = tool.non_centre_cutting_geometry() {
         let mut geometry = stored;
-        ui.param_grid("non_centre_cutting", |ui| {
-            ValueRow::new(
-                "Centre core Ø:",
-                &mut geometry.centre_core_diameter_mm,
-                " mm",
-                0.1,
-                0.0..=tool.diameter,
-            )
-            .keep_existing()
-            .show(ui);
-            ValueRow::new(
-                "Blade protrusion:",
-                &mut geometry.blade_protrusion_mm,
-                " mm",
-                0.1,
-                0.0..=tool.diameter,
-            )
-            .keep_existing()
-            .show(ui);
-        });
+        let _ = PropRow::new("Centre core Ø").unit("mm").number(
+            ui,
+            &mut geometry.centre_core_diameter_mm,
+            &NumberSpec::new(0.1)
+                .range(0.0..=tool.diameter)
+                .keep_out_of_range(),
+        );
+        let _ = PropRow::new("Blade protrusion").unit("mm").number(
+            ui,
+            &mut geometry.blade_protrusion_mm,
+            &NumberSpec::new(0.1)
+                .range(0.0..=tool.diameter)
+                .keep_out_of_range(),
+        );
         if geometry != stored {
             tool.set_centre_cutting(ToolFact::Stated(CentreCutting::No(geometry)));
         }
@@ -508,7 +496,7 @@ pub(crate) fn draw_tool_fields(
 
     // Cross-section preview
     ui.add_space(12.0);
-    ui.label("Cross-Section Preview:");
+    ui.label("Cross-Section Preview");
     draw_tool_preview(ui, tool, head);
 
     ui.add_space(12.0);
@@ -518,32 +506,34 @@ pub(crate) fn draw_tool_fields(
         egui::CollapsingHeader::new(egui::RichText::new("Shank").color(theme::TEXT_HEADING))
             .id_salt("tool_holder_shank")
             .show(ui, |ui| {
-                ui.param_grid("holder_params", |ui| {
-                    // TOO-005: role-bearing label, distinct from the tapered
-                    // "Upper shaft Ø" in the Cutter geometry group above.
-                    let mut shank_diameter = tool.shank_diameter_planning_mm();
-                    ValueRow::new(
-                        "Shank \u{00D8} (in collet):",
+                // TOO-005: role-bearing label, distinct from the tapered
+                // "Upper shaft Ø" in the Cutter geometry group above.
+                let mut shank_diameter = tool.shank_diameter_planning_mm();
+                let _ = PropRow::new("Shank \u{00D8} (in collet)")
+                    .unit("mm")
+                    .number(
+                        ui,
                         &mut shank_diameter,
-                        " mm",
-                        rs_cam_core::tool::domain::SHANK_DRAG_STEP_MM,
-                        ToolDimension::ShankDiameter.ui_range(tool.diameter),
-                    )
-                    .keep_existing()
-                    .show(ui);
-                    if shank_diameter.to_bits() != tool.shank_diameter_planning_mm().to_bits() {
-                        tool.set_shank_diameter(ToolFact::Stated(shank_diameter));
-                    }
+                        &NumberSpec::new(rs_cam_core::tool::domain::SHANK_DRAG_STEP_MM)
+                            .range(ToolDimension::ShankDiameter.ui_range(tool.diameter))
+                            .keep_out_of_range(),
+                    );
+                if shank_diameter.to_bits() != tool.shank_diameter_planning_mm().to_bits() {
+                    tool.set_shank_diameter(ToolFact::Stated(shank_diameter));
+                }
 
-                    let stickout_range = ToolDimension::Stickout.ui_range(tool.diameter);
-                    let mut stickout = tool.stickout_planning_mm();
-                    ValueRow::new("Stickout:", &mut stickout, " mm", 0.5, stickout_range)
-                        .keep_existing()
-                        .show(ui);
-                    if stickout.to_bits() != tool.stickout_planning_mm().to_bits() {
-                        tool.set_stickout(ToolFact::Stated(stickout));
-                    }
-                });
+                let stickout_range = ToolDimension::Stickout.ui_range(tool.diameter);
+                let mut stickout = tool.stickout_planning_mm();
+                let _ = PropRow::new("Stickout").unit("mm").number(
+                    ui,
+                    &mut stickout,
+                    &NumberSpec::new(0.5)
+                        .range(stickout_range)
+                        .keep_out_of_range(),
+                );
+                if stickout.to_bits() != tool.stickout_planning_mm().to_bits() {
+                    tool.set_stickout(ToolFact::Stated(stickout));
+                }
             });
     crate::ui::automation::drawer(ui, "Shank", &section);
 
@@ -552,14 +542,10 @@ pub(crate) fn draw_tool_fields(
     // this shared editor), so a tool can carry correctable source provenance.
     ui.add_space(12.0);
     ui.collapsing("Catalog metadata", |ui| {
-        ui.param_grid("tool_catalog_metadata", |ui| {
-            ui.label("Vendor:");
-            ui.text_edit_singleline(&mut tool.vendor);
-            ui.end_row();
-            ui.label("Product ID:");
-            ui.text_edit_singleline(&mut tool.product_id);
-            ui.end_row();
-        });
+        let _ =
+            PropRow::new("Vendor").show_widget(ui, egui::TextEdit::singleline(&mut tool.vendor));
+        let _ = PropRow::new("Product ID")
+            .show_widget(ui, egui::TextEdit::singleline(&mut tool.product_id));
     });
 }
 

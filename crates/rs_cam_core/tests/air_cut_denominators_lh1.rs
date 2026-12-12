@@ -275,20 +275,25 @@ fn no_surface_divides_air_cut_by_a_runtime_without_naming_it() {
     // (file, what its air-cut label must say). W14a (F171): the three viz
     // rows moved to the viz gate,
     // `crates/rs_cam_viz/tests/air_cut_labels_name_their_denominator_lh1.rs`.
-    let surfaces: [(&str, &[&str]); 2] = [
+    let surfaces: [(&str, &[&str]); 3] = [
         (
             "crates/rs_cam_cli/src/job.rs",
             &["% of total runtime", "% of cutting time"],
         ),
-        // F113: the project verdict headline moved from the CLI into
-        // core's `ProjectVerdict`, which the CLI and MCP both print.
+        // The two project fields name their denominator.
         (
             "crates/rs_cam_core/src/session/diagnostics_types.rs",
             &[
-                "air cutting of total runtime",
                 "pub air_cut_pct_of_total_runtime: Option<f64>",
                 "pub air_cut_pct_of_cutting_time: Option<f64>",
             ],
+        ),
+        // S1C S4 deletes the old project verdict (`ProjectVerdict`). The
+        // per-toolpath air-cut verdict is the one air-cut headline that
+        // states a share; it names the total-runtime denominator.
+        (
+            "crates/rs_cam_core/src/session/compute/diagnostics.rs",
+            &["air-cut of total runtime"],
         ),
     ];
 

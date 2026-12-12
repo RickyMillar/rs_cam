@@ -261,7 +261,8 @@ pub struct VerdictReport {
     pub ops: Vec<OpReport>,
     /// The findings, joined with the export rows and deduped on
     /// `(id, op)`. The order is: the verdict of the op, then
-    /// [`Danger::ALL`], then the severity with the worst first.
+    /// `list_rank` of the danger (Machine, Part, Tool), then the severity
+    /// with the worst first.
     pub findings: VerdictFindings,
     pub counts: VerdictCounts,
 }
@@ -378,6 +379,20 @@ fn danger_index(danger: Danger) -> usize {
     }
 }
 
+/// THE list order of a to-act-on finding by its danger (lead ruling on
+/// R-A, 2026-12-12): Machine first, then Part, then Tool. A cut into the
+/// model ruins the part, so it lists above a Tool finding. Every surface
+/// that lists findings reads the report lists, which this rank orders.
+/// The count slots (`VerdictCounts::by_danger`) keep the [`Danger::ALL`]
+/// order.
+const fn list_rank(danger: Danger) -> usize {
+    match danger {
+        Danger::Machine => 0,
+        Danger::Part => 1,
+        Danger::Tool => 2,
+    }
+}
+
 /// The first line of `message`: the one-line cause of a diagnostic.
 fn first_line(message: &str) -> String {
     message.lines().next().unwrap_or_default().trim().to_owned()
@@ -424,13 +439,14 @@ impl FindingSet {
         });
     }
 
-    /// The two lists, each in danger order, then the worst severity first.
+    /// The two lists, each in [`list_rank`] order, then the worst severity
+    /// first.
     fn split(self) -> VerdictFindings {
         let (mut to_act_on, mut notes): (Vec<_>, Vec<_>) =
             self.items.into_iter().partition(|f| f.danger.is_some());
         let key = |f: &VerdictFinding| {
             (
-                f.danger.map_or(Danger::ALL.len(), danger_index),
+                f.danger.map_or(Danger::ALL.len(), list_rank),
                 std::cmp::Reverse(f.severity),
             )
         };
@@ -691,6 +707,37 @@ impl ProjectSession {
             .collect();
         assemble(ops, findings, export)
     }
+
+    /// **S1C S4: the verdict of a batch surface (the CLI).** The two
+    /// halves of the verdict over the session's own simulation:
+    /// 1. the findings read the evidence of
+    ///    [`Self::diagnostics_with_holder_collisions`];
+    /// 2. the export rows are [`Self::export_warnings`] over
+    ///    [`Self::batch_export_scope`], the rows that
+    ///    [`Self::export_gcode_checked`] writes.
+    ///
+    /// A batch surface has no compute in flight. `holder_collisions` holds
+    /// the holder counts of the caller's own sweep.
+    #[must_use]
+    pub fn batch_verdict_report(
+        &self,
+        holder_collisions: Vec<(ToolpathId, crate::stock::collision::HolderCollisionCheck)>,
+    ) -> VerdictReport {
+        let evidence = self.evidence_with_holder_collisions(holder_collisions);
+        let trace = self
+            .simulation
+            .as_ref()
+            .and_then(|sim| sim.cut_trace.as_ref());
+        let findings = self.verdict_findings(&evidence, trace);
+        let scope = self.batch_export_scope();
+        let export = self.export_warnings(
+            &scope.emitted,
+            &scope.left_out,
+            &self.tool_load_report_for(trace),
+            trace.map(Arc::as_ref),
+        );
+        self.verdict_report(&findings, &export, &HashSet::new())
+    }
 }
 
 #[cfg(test)]
@@ -877,6 +924,37 @@ mod tests {
             report.findings.to_act_on[0].id.as_str(),
             ids::PROJECT_RAPID_COLLISION
         );
+    }
+
+    #[test]
+    fn a_cut_into_the_model_lists_above_a_tool_finding() {
+        let findings = VerdictFindings {
+            to_act_on: vec![
+                finding(ids::EXPORT_FEED_ABOVE_STATED, Some(1), Some(Danger::Tool)),
+                finding(ids::SAFETY_CUTS_INTO_MODEL, Some(1), Some(Danger::Part)),
+            ],
+            notes: vec![],
+        };
+        let report = assemble(vec![op(1, RunState::Done)], &findings, &[]);
+        let order: Vec<&str> = report
+            .findings
+            .to_act_on
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [ids::SAFETY_CUTS_INTO_MODEL, ids::EXPORT_FEED_ABOVE_STATED]
+        );
+        // The op line names the first finding.
+        assert_eq!(
+            report.op(tp(1)).unwrap().cause.as_deref(),
+            Some(crate::diagnostics::presentation::face(ids::SAFETY_CUTS_INTO_MODEL).as_str())
+        );
+        // The count slots keep the `Danger::ALL` order.
+        assert_eq!(report.counts.by_danger, [0, 1, 1]);
+        // Machine stays first.
+        assert!(list_rank(Danger::Machine) < list_rank(Danger::Part));
     }
 
     #[test]

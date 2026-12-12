@@ -30,6 +30,7 @@
 
 #![expect(
     clippy::expect_used,
+    clippy::panic,
     reason = "test code: a panic is how a test reports a failure"
 )]
 
@@ -53,6 +54,28 @@ fn strip_comment(line: &str) -> &str {
 
 fn code_only() -> String {
     PANEL_SRC
+        .lines()
+        .map(strip_comment)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The setup rail source: it holds the setup row menu (Stage 2 P4).
+const SETUP_PANEL_SRC: &str = include_str!("../src/ui/setup_panel.rs");
+
+/// The kit row menu source.
+const ROW_MENU_SRC: &str = include_str!("../src/ui/components/row_menu.rs");
+
+fn setup_panel_code() -> String {
+    SETUP_PANEL_SRC
+        .lines()
+        .map(strip_comment)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn row_menu_code() -> String {
+    ROW_MENU_SRC
         .lines()
         .map(strip_comment)
         .collect::<Vec<_>>()
@@ -248,49 +271,93 @@ fn the_panel_names_neither_the_heading_nor_the_tool_library_dc2() {
 // ── arm 3b — the setup header keeps its one row ──────────────────────
 
 /// The setup header carries TWO controls, and the setup menu carries ONE
-/// item.
+/// action of its own.
 ///
-/// Operator ruling 2026-09-19: the setup row gains a `…` with "Regenerate
-/// setup only". DC1's whole subject is accumulation, and a menu is the
-/// easiest place for it: every future setup action will look as reasonable
-/// as this one. The narrow regeneration route is the ONE thing this menu is
-/// for, and anything else on the header needs a ruling first.
+/// Operator ruling 2026-09-19: the setup row gains a `…` with ONE narrow
+/// regeneration route. DC1's whole subject is accumulation, and a menu is
+/// the easiest place for it: every future setup action will look as
+/// reasonable as this one. Stage 2 P4 (`stage2_p4_report.md`) moves the
+/// menu to the kit `RowMenu` with the lead ruling: "Generate setup", then
+/// the kit Rename and "Delete setup…". The kit adds Rename and Delete to
+/// every row; the setup action is still ONE item, and anything else on the
+/// header needs a ruling first. The core has no setup duplicate (R-B).
 #[test]
 fn the_setup_header_holds_two_controls_and_one_menu_item_dc1() {
     let code = code_only();
     let at = code
         .find("if multi_setup {")
         .expect("the setup header moved out of the panel");
-    let header = &code[at..(at + 900).min(code.len())];
+    let tail = &code[at..];
+    let end = tail
+        .find("ui.separator();")
+        .expect("the setup header has no closing separator");
+    let header = &tail[..end];
     let rows = header.matches("ui.horizontal(").count();
     assert_eq!(
         rows, 1,
         "the setup header is ONE row, and it opened {rows} of them:\n{header}"
     );
-    for needle in ["add_toolpath_menu(", "setup_menu("] {
-        assert!(
-            header.contains(needle),
-            "the header must still call {needle}:\n{header}"
-        );
-    }
+    let add = header
+        .find("add_toolpath_menu(")
+        .unwrap_or_else(|| panic!("the header must still call add_toolpath_menu(:\n{header}"));
+    let menu = header
+        .find("setup_menu(")
+        .unwrap_or_else(|| panic!("the header must still call setup_menu(:\n{header}"));
+    assert!(
+        add < menu,
+        "the header draws `+` and then attaches the row menu:\n{header}"
+    );
 
+    // The panel's setup menu draws no button of its own: it attaches the
+    // shared setup row menu.
     let at = code
         .find("fn setup_menu(")
         .expect("the setup menu moved out of the panel");
-    let body = &code[at..(at + 1200).min(code.len())];
-    let items = body.matches("egui::Button::new(").count() + body.matches("ui.button(").count();
+    let tail = &code[at..];
+    let body = &tail[..tail[1..].find("\nfn ").map_or(tail.len(), |end| end + 1)];
+    assert!(
+        body.contains("setup_row_menu("),
+        "the setup menu is the shared setup row menu:\n{body}"
+    );
+    let buttons = body.matches("egui::Button::new(").count() + body.matches("ui.button(").count();
+    assert_eq!(
+        buttons, 0,
+        "the setup menu draws {buttons} raw buttons; a row menu is `RowMenu`:\n{body}"
+    );
+
+    let rail = setup_panel_code();
+    let at = rail
+        .find("fn setup_row_menu<")
+        .expect("the setup row menu moved out of the setup panel");
+    let tail = &rail[at..];
+    let body = &tail[..tail[1..].find("\nfn ").map_or(tail.len(), |end| end + 1)];
+    let items = body.matches("RowMenuItem::new(").count();
     assert_eq!(
         items, 1,
-        "the setup menu offers ONE item, and it offers {items}. A second \
-         action there needs a ruling, not a line:\n{body}"
+        "the setup row menu offers ONE action of its own, and it offers \
+         {items}. A second action there needs a ruling, not a line:\n{body}"
     );
+    for needle in [
+        "\"Generate setup\"",
+        ".enabled(busy.is_none())",
+        ".hover(busy",
+        ".rename(",
+        ".delete(",
+    ] {
+        assert!(
+            body.contains(needle),
+            "the setup row menu lost {needle}:\n{body}"
+        );
+    }
     assert!(
-        body.contains("\"Regenerate setup only\""),
-        "the one item is the narrow regeneration route:\n{body}"
+        !body.contains(".duplicate("),
+        "the core has no setup duplicate (ruling R-B):\n{body}"
     );
+    // A disabled control always states the reason (DESIGN_SPEC §4.5): the
+    // kit gives the hover of a disabled item.
     assert!(
-        body.contains("on_disabled_hover_text("),
-        "a disabled control always states the reason (DESIGN_SPEC §4.5)"
+        row_menu_code().contains("on_disabled_hover_text("),
+        "a disabled row-menu item does not state its reason"
     );
 }
 
@@ -322,7 +389,7 @@ fn the_scan_read_a_real_panel_dc1() {
         "pub fn status_chip(",
         "fn add_toolpath_menu(",
         "\"Generate All\"",
-        "\"Regenerate setup only\"",
+        "fn setup_menu(",
         "ToggleToolpathVisibility",
     ] {
         assert!(

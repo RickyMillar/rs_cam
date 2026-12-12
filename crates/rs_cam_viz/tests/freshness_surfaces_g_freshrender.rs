@@ -92,38 +92,41 @@ const VIEWPORT_SRC: &str = include_str!("../src/app/viewport.rs");
 const READINESS_PANEL_SRC: &str = include_str!("../src/ui/readiness_panel.rs");
 const WORKSPACE_BAR_SRC: &str = include_str!("../src/ui/workspace_bar.rs");
 
-/// The inspector header's status line reads the one run state, and its
-/// out-of-date arm says so: the generation finished, and what it produced
-/// no longer answers the settings on screen.
+/// The inspector header's status line reads the one verdict door, and its
+/// out-of-date verdict says so: the generation finished, and what it
+/// produced no longer answers the settings on screen.
 ///
 /// Pre-fix the header matched `ComputeStatus::effective(entry.enabled,
 /// &entry.run.status())`, whose `Done` arm printed a green "Done" directly above
 /// the fields the operator had just changed. F2.2 moved it to the freshness
-/// state; W2b moved it to core `toolpath_run_state` (`HeaderRow::word`), the
-/// rule MCP `list_toolpaths` reads too.
+/// state; W2b moved it to core `toolpath_run_state`. S1C (F11) moved the word
+/// to the core verdict (`OpVerdict::word`, through `status_word`), the door
+/// that Readiness and the Simulation row read too.
 #[test]
 fn the_inspector_header_reads_the_run_state() {
     let src = properties_src();
     let at = src
-        .find("fn word(&self)")
-        .expect("the header's status match moved");
-    let block = &src[at..(at + 6000).min(src.len())];
+        .find("fn status_word(")
+        .expect("the header's status word moved");
+    let block = &src[at..(at + 1500).min(src.len())];
 
     assert!(
-        block.contains("match self.run_state {"),
-        "the header must match on the core run state"
+        block.contains("verdict.word()") && block.contains("tone_color(verdict.tone())"),
+        "the header must print the word and the tone of the core verdict: {block}"
+    );
+    assert!(
+        !block.contains("match self.run_state"),
+        "the header must not fold its own word from the run state: {block}"
     );
     assert!(
         !src.contains("ComputeStatus::effective(entry.enabled"),
         "the header must not re-derive its own answer from ComputeStatus"
     );
-    assert!(
-        block.contains("Some(RunState::OutOfDate) =>"),
-        "the header needs an arm for the result an edit made out of date"
-    );
-    assert!(
-        block.contains("WORD_OUT_OF_DATE") && block.contains("inputs changed"),
-        "and that arm has to say so: {block}"
+    // The verdict of an op whose result an edit dropped says so.
+    assert_eq!(
+        rs_cam_core::session::OpVerdict::Stale.word(),
+        "Out of date",
+        "the out-of-date verdict has to say so"
     );
 }
 

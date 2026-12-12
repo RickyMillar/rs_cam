@@ -1,6 +1,5 @@
 use crate::state::job::{PostConfig, PostFormat};
-use crate::ui::components::UiExt as _;
-use crate::ui::components::ValueRow;
+use crate::ui::components::{NumberSpec, PropRow, choice};
 use crate::ui::theme;
 use rs_cam_core::compute::config::{SAFE_Z_CLEARANCE_MM, effective_safe_z};
 
@@ -8,41 +7,30 @@ pub fn draw(ui: &mut egui::Ui, post: &mut PostConfig, stock_top_z: f64) {
     ui.heading("Post Processor");
     ui.separator();
 
-    ui.param_grid("post_params", |ui| {
-        ui.label("Format:");
-        crate::ui::automation::combo(
+    let formats: Vec<(PostFormat, &str)> =
+        PostFormat::ALL.iter().map(|&f| (f, f.label())).collect();
+    let _ = choice::pick(
+        ui,
+        PropRow::new("Format"),
+        "post_format",
+        &mut post.format,
+        &formats,
+    );
+    let _ = PropRow::new("Spindle Speed").unit("RPM").number(
+        ui,
+        &mut post.spindle_speed,
+        &NumberSpec::new(100.0).range(0.0..=60000.0),
+    );
+    let _ = PropRow::new("Safe Z")
+        .unit("mm")
+        .hover(Some(
+            "Global clearance plane for rapid moves between operations.",
+        ))
+        .number(
             ui,
-            "",
-            "Format",
-            egui::ComboBox::from_id_salt("post_format")
-                .truncate()
-                .selected_text(post.format.label()),
-            |ui| {
-                for &fmt in PostFormat::ALL {
-                    crate::ui::automation::selectable_value(ui, &mut post.format, fmt, fmt.label());
-                }
-            },
+            &mut post.safe_z,
+            &NumberSpec::new(0.5).range(0.0..=500.0),
         );
-        ui.end_row();
-
-        // UI-10: `spindle_speed` is a `u32`. `ValueRow` edits an `f64`, and a
-        // temporary f64 would change what a partial edit commits, so the row
-        // keeps its own DragValue.
-        ui.label("Spindle Speed:");
-        ui.add(
-            egui::DragValue::new(&mut post.spindle_speed)
-                .suffix(" RPM")
-                .speed(100)
-                .range(0..=60000),
-        );
-        ui.end_row();
-
-        ValueRow::new("Safe Z:", &mut post.safe_z, " mm", 0.5, 0.0..=500.0)
-            .tooltip(Some(
-                "Global clearance plane for rapid moves between operations.",
-            ))
-            .show(ui);
-    });
 
     // Surface the compute-time clamp: `effective_safe_z` floors the user's
     // raw safe_z at `stock_top + SAFE_Z_CLEARANCE_MM`. If that's higher than
@@ -80,15 +68,10 @@ pub fn draw(ui: &mut egui::Ui, post: &mut PostConfig, stock_top_z: f64) {
         "Replace rapids (G0) with G1 at high feedrate for machines with unpredictable rapid motion",
     );
     if post.high_feedrate_mode {
-        ui.param_grid("high_feed_p", |ui| {
-            ValueRow::new(
-                "  High Feed:",
-                &mut post.high_feedrate,
-                " mm/min",
-                50.0,
-                500.0..=20000.0,
-            )
-            .show(ui);
-        });
+        let _ = PropRow::new("High Feed").unit("mm/min").number(
+            ui,
+            &mut post.high_feedrate,
+            &NumberSpec::new(50.0).range(500.0..=20000.0),
+        );
     }
 }

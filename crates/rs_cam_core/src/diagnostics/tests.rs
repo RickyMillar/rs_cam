@@ -384,15 +384,6 @@ fn severity_rank_orders_correctly() {
     assert!(Severity::Hint.rank() > Severity::Info.rank());
 }
 
-#[test]
-fn severity_is_actionable() {
-    assert!(Severity::Severe.is_actionable());
-    assert!(Severity::Critical.is_actionable());
-    assert!(Severity::Caution.is_actionable());
-    assert!(!Severity::Hint.is_actionable());
-    assert!(!Severity::Info.is_actionable());
-}
-
 // ── tool-load adapter ───────────────────────────────────────────────
 
 #[test]
@@ -597,8 +588,8 @@ fn tool_load_adapter_marks_stale_simulation_as_stale_evidence_state() {
             d.state
         );
         assert_eq!(d.category, Category::State);
-        // Stale evidence is neutral, not actionable.
-        assert!(!d.severity.is_actionable());
+        // Stale evidence is neutral: its rank is below `Caution`.
+        assert!(d.severity.rank() < Severity::Caution.rank());
     }
 }
 

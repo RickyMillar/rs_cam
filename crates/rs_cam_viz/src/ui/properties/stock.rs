@@ -3,8 +3,7 @@ use rs_cam_core::geo::BoundingBox3;
 use super::PanelEdit;
 use super::pins::PinSummary;
 use crate::state::job::StockConfig;
-use crate::ui::components::UiExt as _;
-use crate::ui::components::ValueRow;
+use crate::ui::components::{DropDown, NumberSpec, PropRow};
 use rs_cam_core::compute::stock_domain::StockDimension;
 
 /// Reconcile a finished stock draft with the `auto_from_model` rule.
@@ -94,58 +93,40 @@ pub fn draw(
     }
 
     // Show material properties (read-only)
-    ui.param_grid("material_info", |ui| {
-            ui.label(
-                egui::RichText::new("Hardness Index:")
-                    .small()
-                    .color(crate::ui::tokens::TEXT_MUTED),
-            ).on_hover_text(
-                "Per-material feed-rate scaling factor (softwood baseline = 1.0). Higher values reduce recommended feed rates and depths of cut."
-            );
-            ui.label(
-                egui::RichText::new(format!("{:.2}", stock.material.feed_scale_factor()))
-                    .small()
-                    .color(crate::ui::tokens::TEXT_MUTED),
-            );
-            ui.end_row();
+    let _ = PropRow::new("Hardness Index")
+        .hover(Some(
+            "Per-material feed-rate scaling factor (softwood baseline = 1.0). Higher values reduce recommended feed rates and depths of cut.",
+        ))
+        .show_read_only(ui, format!("{:.2}", stock.material.feed_scale_factor()));
 
-            ui.label(
-                egui::RichText::new("Force line:")
-                    .small()
-                    .color(crate::ui::tokens::TEXT_MUTED),
-            ).on_hover_text(
-                "The material's cutting-force line Fc/ap = Ks \u{00B7} h + F_edge (ruling B6). The force and power models read it. A material with no measured line shows \u{2014}."
-            );
-            // One line per material: the Curti 2021 density law, the Goli
-            // 2018 MDF line, or a named refusal (ruling B6).
-            let force_line = stock.material.force_line();
-            let (_, force_hover) = rs_cam_core::material::force_line::card_lines(&force_line);
-            // IC1: the two coefficients without their units, so the cell
-            // fits the panel. The units are on the hover.
-            let force_text = match &force_line {
-                Ok(line) => format!(
-                    "Ks {:.1} \u{00B7} F_edge {:.2}",
-                    line.ks_n_per_mm2(),
-                    line.f_edge_n_per_mm()
-                ),
-                Err(_) => "\u{2014}".to_owned(),
-            };
-            let force_hover = match &force_line {
-                Ok(line) => format!(
-                    "Ks {:.1} N/mm\u{00B2}, F_edge {:.2} N/mm\n{force_hover}",
-                    line.ks_n_per_mm2(),
-                    line.f_edge_n_per_mm()
-                ),
-                Err(_) => force_hover,
-            };
-            ui.label(
-                egui::RichText::new(force_text)
-                    .small()
-                    .color(crate::ui::tokens::TEXT_MUTED),
-            )
-            .on_hover_text(force_hover);
-            ui.end_row();
-        });
+    // One line per material: the Curti 2021 density law, the Goli 2018 MDF
+    // line, or a named refusal (ruling B6).
+    let force_line = stock.material.force_line();
+    let (_, force_hover) = rs_cam_core::material::force_line::card_lines(&force_line);
+    // IC1: the two coefficients without their units, so the cell fits the
+    // panel. The units are on the hover.
+    let force_text = match &force_line {
+        Ok(line) => format!(
+            "Ks {:.1} \u{00B7} F_edge {:.2}",
+            line.ks_n_per_mm2(),
+            line.f_edge_n_per_mm()
+        ),
+        Err(_) => "\u{2014}".to_owned(),
+    };
+    let force_hover = match &force_line {
+        Ok(line) => format!(
+            "Ks {:.1} N/mm\u{00B2}, F_edge {:.2} N/mm\n{force_hover}",
+            line.ks_n_per_mm2(),
+            line.f_edge_n_per_mm()
+        ),
+        Err(_) => force_hover,
+    };
+    let force_row_hover = format!(
+        "The material's cutting-force line Fc/ap = Ks \u{00B7} h + F_edge (ruling B6). The force and power models read it. A material with no measured line shows \u{2014}.\n\n{force_hover}"
+    );
+    let _ = PropRow::new("Force line")
+        .hover(Some(&force_row_hover))
+        .show_read_only(ui, force_text);
 
     ui.add_space(8.0);
 
@@ -157,78 +138,64 @@ pub fn draw(
     // F210: every drag range below is `StockDimension::ui_range`, a GUI
     // convenience. The domain that refuses a stock is
     // `StockDimension::domain`, which `StockConfig::validate` reads.
-    ui.label("Dimensions:");
-    ui.param_grid("stock_dims", |ui| {
-        let out = ValueRow::new("X:", &mut stock.x, " mm", 0.5, StockDimension::X.ui_range())
-            .keep_existing()
-            .show(ui);
-        edit.drag(&out.value_response);
-        geometry_edited |= out.value_response.changed();
-
-        let out = ValueRow::new("Y:", &mut stock.y, " mm", 0.5, StockDimension::Y.ui_range())
-            .keep_existing()
-            .show(ui);
-        edit.drag(&out.value_response);
-        geometry_edited |= out.value_response.changed();
+    ui.label("Dimensions");
+    {
+        let _scope = crate::ui::automation::Scope::child(ui.ctx(), "size");
+        for (label, value, dimension) in [
+            ("X", &mut stock.x, StockDimension::X),
+            ("Y", &mut stock.y, StockDimension::Y),
+        ] {
+            let out = PropRow::new(label).unit("mm").number(
+                ui,
+                value,
+                &NumberSpec::new(0.5)
+                    .range(dimension.ui_range())
+                    .keep_out_of_range(),
+            );
+            edit.drag(&out.inner);
+            geometry_edited |= out.inner.changed();
+        }
 
         // S11: a drawing stock has no thickness until the operator sets
         // it. The first thickness completes the auto stock (its top stays at
         // the drawing), so it does not clear "Auto from model".
         let was_unset = stock.z.is_none();
-        if crate::ui::components::OptionalValueRow::new(
-            "Z:",
-            &mut stock.z,
-            " mm",
-            0.5,
-            StockDimension::Z.ui_range(),
-        )
-        .hint("set the thickness")
-        .tooltip(Some(
-            rs_cam_core::compute::stock_config::STOCK_THICKNESS_NOT_SET_TEXT,
-        ))
-        .show(ui)
-        {
+        let out = PropRow::new("Z")
+            .unit("mm")
+            .hover(Some(
+                rs_cam_core::compute::stock_config::STOCK_THICKNESS_NOT_SET_TEXT,
+            ))
+            .optional_number(
+                ui,
+                &mut stock.z,
+                &NumberSpec::new(0.5)
+                    .range(StockDimension::Z.ui_range())
+                    .empty("set the thickness"),
+            );
+        if out.inner.1 {
             edit.commit();
             geometry_edited |= !was_unset;
         }
-    });
+    }
 
     ui.add_space(8.0);
-    ui.label("Origin:");
-    ui.param_grid("stock_origin", |ui| {
-        let out = ValueRow::new(
-            "X:",
-            &mut stock.origin_x,
-            " mm",
-            0.5,
-            StockDimension::OriginX.ui_range(),
-        )
-        .show(ui);
-        edit.drag(&out.value_response);
-        geometry_edited |= out.value_response.changed();
-
-        let out = ValueRow::new(
-            "Y:",
-            &mut stock.origin_y,
-            " mm",
-            0.5,
-            StockDimension::OriginY.ui_range(),
-        )
-        .show(ui);
-        edit.drag(&out.value_response);
-        geometry_edited |= out.value_response.changed();
-
-        let out = ValueRow::new(
-            "Z:",
-            &mut stock.origin_z,
-            " mm",
-            0.5,
-            StockDimension::OriginZ.ui_range(),
-        )
-        .show(ui);
-        edit.drag(&out.value_response);
-        geometry_edited |= out.value_response.changed();
-    });
+    ui.label("Stock corner");
+    {
+        let _scope = crate::ui::automation::Scope::child(ui.ctx(), "corner");
+        for (label, value, dimension) in [
+            ("X", &mut stock.origin_x, StockDimension::OriginX),
+            ("Y", &mut stock.origin_y, StockDimension::OriginY),
+            ("Z", &mut stock.origin_z, StockDimension::OriginZ),
+        ] {
+            let out = PropRow::new(label).unit("mm").number(
+                ui,
+                value,
+                &NumberSpec::new(0.5).range(dimension.ui_range()),
+            );
+            edit.drag(&out.inner);
+            geometry_edited |= out.inner.changed();
+        }
+    }
     if geometry_edited {
         stock.auto_from_model = false;
     }
@@ -246,18 +213,14 @@ pub fn draw(
             .on_hover_text(auto_hover),
     );
     if stock.auto_from_model {
-        ui.horizontal(|ui| {
-            ui.label("Padding:");
-            edit.drag(
-                &ui.add(
-                    egui::DragValue::new(&mut stock.padding)
-                        .suffix(" mm")
-                        .speed(0.1)
-                        .range(StockDimension::Padding.ui_range())
-                        .clamp_existing_to_range(false),
-                ),
-            );
-        });
+        let out = PropRow::new("Padding").unit("mm").number(
+            ui,
+            &mut stock.padding,
+            &NumberSpec::new(0.1)
+                .range(StockDimension::Padding.ui_range())
+                .keep_out_of_range(),
+        );
+        edit.drag(&out.inner);
     }
 
     ui.add_space(12.0);
@@ -277,16 +240,16 @@ pub struct StockPanelOut {
     pub open_pin_wizard: bool,
 }
 
-/// Hierarchical material picker: drills `Category ▶ → species`. Wood
-/// nests one level deeper (`Wood ▶ → Softwood/Hardwood ▶ → species`).
-/// Replaces the pre-2026-05-31 flat ComboBox + separate wood sub-picker
-/// — the previous shape leaked the backend `Material` enum's flat
-/// variant list into the UX as a 33+ entry dropdown that mixed all
-/// classes together. UX complaint from the first bench smoke.
+/// The material picker: ONE `DropDown` over the material library, in
+/// named groups (Softwood, Hardwood, then the other categories), with a
+/// filter field at the top. It replaced the nested menus
+/// (`Wood ▶ → Softwood/Hardwood ▶ → species`) in the UI flow review
+/// Stage 2 (P3); the 2026-05-31 picker before them was a flat ComboBox of
+/// 33+ entries that mixed all classes together.
 ///
 /// Backed by [`rs_cam_core::material::Material::materials_by_category`],
 /// which merges the curated catalog with `wood_species_library()` and
-/// dedups by Janka anchor. Per-leaf filter for the long Softwood /
+/// dedups by Janka anchor. The filter serves the long Softwood and
 /// Hardwood lists (each has ~60+ species after dedup).
 ///
 /// Returns `true` if a selection was made this frame (the caller records
@@ -294,25 +257,18 @@ pub struct StockPanelOut {
 ///
 /// S4: the stock panel and the setup panel's stock-change editor share it,
 /// so both pick from the one library.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "projection: only the named variant(s) carry this (named: MaterialCategory::Softwood)"
-)]
 pub(super) fn draw_hierarchical_material_picker(
     ui: &mut egui::Ui,
     material: &mut rs_cam_core::material::Material,
 ) -> bool {
-    use rs_cam_core::material::{Material, MaterialCategory};
+    use rs_cam_core::material::Material;
 
-    let mut changed = false;
     let current_label = material.label();
     let current_category = material.category();
 
-    // Janka indicator on the button — visual consistency between the
-    // curated `Material::SolidWood { species }` and parametric
-    // `Material::SolidWoodByJanka` variants (the parametric variant
-    // gets the lbf annotation uniformly with curated species rather
-    // than only showing it in the menu-item line).
+    // Janka indicator on the closed box: the curated
+    // `Material::SolidWood { species }` and the parametric
+    // `Material::SolidWoodByJanka` both show the lbf annotation.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "projection: only the named variant(s) carry this (named: Material::SolidWood, Material::SolidWoodByJanka)"
@@ -322,153 +278,72 @@ pub(super) fn draw_hierarchical_material_picker(
         Material::SolidWoodByJanka { janka_lbf, .. } => Some(*janka_lbf as i64),
         _ => None,
     };
-    let menu_text = match janka_suffix {
-        Some(j) => format!("{current_label}  ({j} lbf)  ▼"),
-        None => format!("{current_label}  ▼"),
+    let closed_text = match janka_suffix {
+        Some(j) => format!("{current_label}  ({j} lbf)"),
+        None => current_label.clone(),
     };
 
-    let groups = Material::materials_by_category();
+    // The group order: Softwood, then the other wood, then the other
+    // categories in library order. A group with no entries does not draw.
+    let mut groups: Vec<_> = Material::materials_by_category().iter().collect();
+    groups.sort_by_key(|(c, _)| group_rank(*c));
+    // `DropDown` picks a `Copy` value: the index of the entry in the flat
+    // list of every group.
+    let flat: Vec<&Material> = groups
+        .iter()
+        .flat_map(|(_, entries)| entries.iter().map(|(_, m)| m))
+        .collect();
+    /// One entry of the picker: the flat index and the entry text.
+    type Entry<'a> = (Option<usize>, &'a str);
+    let mut start = 0;
+    let options: Vec<(&str, Vec<Entry<'_>>)> = groups
+        .iter()
+        .map(|(cat, entries)| {
+            let items = entries
+                .iter()
+                .enumerate()
+                .map(|(i, (label, _))| (Some(start + i), label.as_str()))
+                .collect();
+            start += entries.len();
+            (cat.label(), items)
+        })
+        .collect();
+    let grouped: Vec<(&str, &[Entry<'_>])> = options
+        .iter()
+        .map(|(name, items)| (*name, items.as_slice()))
+        .collect();
 
-    ui.horizontal(|ui| {
-        ui.label("Material:");
-        let response = crate::ui::automation::menu_button(
-            ui,
-            "material",
-            crate::ui::automation::WidgetKind::Dropdown,
-            &menu_text,
-            |ui| {
-                // Wood ▶ nests Softwood + Hardwood. Other categories
-                // render as direct leaves with their species list.
-                let mut wood_buckets: Vec<&(MaterialCategory, Vec<(String, Material)>)> =
-                    groups.iter().filter(|(c, _)| c.is_wood()).collect();
-                wood_buckets.sort_by_key(|(c, _)| match c {
-                    MaterialCategory::Softwood => 0,
-                    _ => 1,
-                });
-
-                if !wood_buckets.is_empty() {
-                    crate::ui::automation::menu_button(
-                        ui,
-                        "wood",
-                        crate::ui::automation::WidgetKind::Menu,
-                        "Wood  ▶",
-                        |ui| {
-                            for (cat, entries) in &wood_buckets {
-                                if draw_wood_subcategory(ui, *cat, entries, material) {
-                                    changed = true;
-                                    ui.close();
-                                }
-                            }
-                        },
-                    );
-                }
-
-                for (cat, entries) in groups {
-                    if cat.is_wood() || entries.is_empty() {
-                        continue;
-                    }
-                    crate::ui::automation::menu_button(
-                        ui,
-                        "",
-                        crate::ui::automation::WidgetKind::Menu,
-                        &format!("{}  ▶", cat.label()),
-                        |ui| {
-                            for (label, mat) in entries {
-                                let selected = *material == *mat;
-                                if crate::ui::automation::selectable_label(ui, selected, label)
-                                    .clicked()
-                                {
-                                    *material = mat.clone();
-                                    changed = true;
-                                    ui.close();
-                                }
-                            }
-                        },
-                    );
-                }
-            },
-        );
-        response.response.on_hover_text(format!(
-            "Current: {} ({})",
-            current_label,
-            current_category.label()
-        ));
-    });
-
-    changed
+    let current = flat.iter().position(|m| **m == *material);
+    let mut picked = current;
+    let hover = format!("Current: {} ({})", current_label, current_category.label());
+    let _ = DropDown::new("material_picker", &closed_text)
+        .automation("material")
+        .filter("material_picker_filter")
+        .in_row(PropRow::new("Material").hover(Some(&hover)))
+        .groups(ui, &mut picked, &grouped);
+    match picked {
+        Some(i) if picked != current => match flat.get(i) {
+            Some(entry) => {
+                *material = (*entry).clone();
+                true
+            }
+            None => false,
+        },
+        Some(_) | None => false,
+    }
 }
 
-/// Render one Softwood/Hardwood submenu with a search filter. After
-/// the Phase E library merge the Hardwood leaf alone has ~65 species
-/// (60+ FPL + 7 curated), too long to scan without filtering.
-/// Flat-leaf categories (plastic, aluminum, foam) stay short and
-/// don't need a filter.
-fn draw_wood_subcategory(
-    ui: &mut egui::Ui,
-    cat: rs_cam_core::material::MaterialCategory,
-    entries: &[(String, rs_cam_core::material::Material)],
-    material: &mut rs_cam_core::material::Material,
-) -> bool {
-    let mut changed = false;
-    let label = cat.label();
-    let filter_id = egui::Id::new(("wood_subcategory_filter", label));
-    crate::ui::automation::menu_button(
-        ui,
-        "",
-        crate::ui::automation::WidgetKind::Menu,
-        &format!("{}  ▶", label),
-        |ui| {
-            let mut filter: String = ui.data(|d| d.get_temp(filter_id).unwrap_or_default());
-            ui.horizontal(|ui| {
-                ui.label("🔍");
-                ui.add(
-                    egui::TextEdit::singleline(&mut filter)
-                        .hint_text("Filter")
-                        .desired_width(180.0),
-                );
-            });
-            ui.add_space(2.0);
-
-            let filter_lc = filter.to_lowercase();
-            let visible: Vec<&(String, rs_cam_core::material::Material)> = entries
-                .iter()
-                .filter(|(l, _)| filter_lc.is_empty() || l.to_lowercase().contains(&filter_lc))
-                .collect();
-
-            ui.label(
-                egui::RichText::new(format!("{} of {}", visible.len(), entries.len()))
-                    .small()
-                    .color(crate::ui::tokens::TEXT_MUTED),
-            );
-            ui.separator();
-
-            egui::ScrollArea::vertical()
-                .max_height(280.0)
-                .show(ui, |ui| {
-                    for (entry_label, mat) in &visible {
-                        let selected = *material == *mat;
-                        if crate::ui::automation::selectable_label(
-                            ui,
-                            selected,
-                            entry_label.as_str(),
-                        )
-                        .clicked()
-                        {
-                            *material = mat.clone();
-                            changed = true;
-                        }
-                    }
-                    if visible.is_empty() {
-                        ui.label(
-                            egui::RichText::new("no matches")
-                                .small()
-                                .italics()
-                                .color(crate::ui::tokens::TEXT_MUTED),
-                        );
-                    }
-                });
-            ui.data_mut(|d| d.insert_temp(filter_id, filter));
-        },
-    );
-    changed
+/// The rank of a material group in the picker: Softwood, then the other
+/// wood, then the other categories.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "projection: only the named variant(s) carry this (named: MaterialCategory::Softwood)"
+)]
+fn group_rank(category: rs_cam_core::material::MaterialCategory) -> u8 {
+    use rs_cam_core::material::MaterialCategory;
+    match category {
+        MaterialCategory::Softwood => 0,
+        _ if category.is_wood() => 1,
+        _ => 2,
+    }
 }

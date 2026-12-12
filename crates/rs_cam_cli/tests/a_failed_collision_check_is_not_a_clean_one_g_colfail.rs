@@ -34,6 +34,11 @@
 //! handled separately. Until one exists, the structural guard is what can be
 //! written honestly, and it says so here rather than pretending otherwise.
 
+#![expect(
+    clippy::expect_used,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+
 /// The producer's source, with line comments stripped. This file discusses the
 /// defect by name, and a scan that reads a comment reports code that is absent.
 fn producer_source() -> String {
@@ -89,48 +94,59 @@ fn a_failed_check_is_not_rounded_to_ok_g_colfail() {
     );
 }
 
-/// F113 retarget: the verdict is core's `ProjectDiagnostics::verdict`, the
-/// one ladder the CLI, MCP and the GUI read. The roll-up must test the
-/// failed set BEFORE the collision count, so "some checks did not run" is
-/// not hidden by a finding from the rest of the evidence.
+/// S1C S4 retarget: the verdict is core's `batch_verdict_report`, the one
+/// report that the CLI, MCP and the GUI read. A failed check is a
+/// `project.holder_check_failed` finding to act on, so the project verdict
+/// is not clear.
 #[test]
 fn the_verdict_does_not_claim_ok_over_a_failed_check_g_colfail() {
-    use rs_cam_core::session::{ProjectDiagnostics, ProjectVerdict};
+    use rs_cam_core::session::{OpVerdict, ProjectSession};
+    use rs_cam_core::stock::collision::HolderCollisionCheck;
 
     let code = producer_source();
     assert!(
-        code.contains("diag.verdict()"),
-        "the CLI no longer reads core's project verdict"
+        code.contains("session.batch_verdict_report(holder_counts.clone())"),
+        "the CLI no longer reads core's verdict report with its holder counts"
     );
     assert!(
         !code.contains("holder/shank collisions detected"),
         "the CLI holds its own verdict ladder again"
     );
 
-    let diagnostics = ProjectDiagnostics {
-        total_runtime_s: Some(10.0),
-        air_cut_pct_of_total_runtime: Some(90.0),
-        air_cut_pct_of_cutting_time: Some(95.0),
-        average_engagement: Some(0.1),
-        cut_metrics_not_measured: None,
-        collision_count: 5,
-        collision_checks_failed: 1,
-        rapid_collision_count: 3,
-        per_toolpath: Vec::new(),
-        verdicts: Vec::new(),
-        // P18 item 4b (d): no air-cut abstention in this fixture.
-        air_cut_measured: None,
-    };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rs_cam_viz/tests/fixtures/stale_cards/face_and_rest_rough.toml");
+    let mut session = ProjectSession::load(&path).expect("the fixture loads");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let _ = session
+        .generate_toolpath(0, &cancel)
+        .expect("the first op generates");
+    let id = session
+        .toolpath_configs()
+        .first()
+        .expect("the fixture holds an op")
+        .id;
+
+    let failed = session.batch_verdict_report(vec![(id, HolderCollisionCheck::Failed)]);
+    assert_eq!(failed.project, OpVerdict::ActOn, "{}", failed.headline());
     assert!(
-        matches!(
-            diagnostics.verdict(),
-            ProjectVerdict::Unknown {
-                checks_failed: 1,
-                ..
-            }
-        ),
-        "a failed check must outrank the collision count: {:?}",
-        diagnostics.verdict()
+        failed
+            .findings
+            .to_act_on
+            .iter()
+            .any(|f| f.id.as_str() == "project.holder_check_failed"),
+        "a failed check is a finding to act on: {}",
+        failed.headline()
+    );
+    // Non-vacuity: with a measured clear check the finding is absent.
+    let clear = session.batch_verdict_report(vec![(id, HolderCollisionCheck::Measured(0))]);
+    assert!(
+        !clear
+            .findings
+            .to_act_on
+            .iter()
+            .any(|f| f.id.as_str() == "project.holder_check_failed"),
+        "{}",
+        clear.headline()
     );
 }
 

@@ -28,7 +28,7 @@ use crate::state::AppState;
 use crate::state::pick::{
     DEFAULT_CIRCLE_RANGE, PICK_KINDS, PickFilter, held_kinds, target_item_use,
 };
-use crate::ui::components::{Button, UiExt as _, ValueRow};
+use crate::ui::components::{Button, NumberSpec, PropRow};
 use crate::ui::tokens;
 
 /// The egui id of the bar `Area`.
@@ -604,24 +604,16 @@ fn draw_circle_range(ui: &mut egui::Ui, on: &[ItemKind], filter: &mut PickFilter
         filter.circle = limit.then_some(DEFAULT_CIRCLE_RANGE);
     }
     if let Some(range) = filter.circle.as_mut() {
-        ui.param_grid("pick_bar_circle", |ui| {
-            ValueRow::new(
-                "Circle \u{00D8}:",
-                &mut range.nominal_mm,
-                " mm",
-                0.05,
-                0.0..=10_000.0,
-            )
-            .show(ui);
-            ValueRow::new(
-                "Tolerance \u{00B1}:",
-                &mut range.tolerance_mm,
-                " mm",
-                0.01,
-                0.0..=100.0,
-            )
-            .show(ui);
-        });
+        let _ = PropRow::new("Circle \u{00D8}").unit("mm").number(
+            ui,
+            &mut range.nominal_mm,
+            &NumberSpec::new(0.05).range(0.0..=10_000.0),
+        );
+        let _ = PropRow::new("Tolerance \u{00B1}").unit("mm").number(
+            ui,
+            &mut range.tolerance_mm,
+            &NumberSpec::new(0.01).range(0.0..=100.0),
+        );
     }
 }
 

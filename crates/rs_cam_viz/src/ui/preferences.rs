@@ -46,7 +46,7 @@ use rs_cam_core::settings::{
 use super::AppEvent;
 use crate::state::AppState;
 use crate::ui::components::{
-    Banner, Button, ChoiceRow, KeyValue, KeyValueRow, Role, SectionHeader, text,
+    Banner, Button, NOT_MEASURED_TEXT, PropRow, Role, SectionHeader, choice, text,
 };
 use crate::ui::tokens;
 
@@ -59,8 +59,9 @@ const WINDOW_HEIGHT: f32 = 520.0;
 /// The width of the category bar, in points. A layout value.
 const CATEGORY_WIDTH: f32 = 170.0;
 
-/// The label column of every row, in points: the column that `ChoiceRow`
-/// uses, so the text rows and the choice rows line up.
+/// The label column of the slider row, in points: the column that
+/// `PropRow` uses, so the slider row and the kit rows line up. The kit has
+/// no slider control.
 const LABEL_WIDTH: f32 = tokens::LABEL_COL_WIDTH;
 
 /// The width of a number field, in points.
@@ -524,10 +525,10 @@ pub fn budget_text(budget: MemoryBudget) -> String {
 }
 
 /// The value slot of a budget row: a measured size, or the text "No limit".
-fn budget_value(budget: MemoryBudget) -> KeyValue {
+fn budget_value(budget: MemoryBudget) -> String {
     match budget.limit_bytes {
-        Some(bytes) => KeyValue::Measured(format_bytes(bytes)),
-        None => KeyValue::Text("No limit".to_owned()),
+        Some(bytes) => format_bytes(bytes),
+        None => "No limit".to_owned(),
     }
 }
 
@@ -662,29 +663,52 @@ fn draw_actions(ui: &mut egui::Ui, prefs: &PreferencesState, events: &mut Vec<Ap
 
 /// One labelled text field.
 fn text_row(ui: &mut egui::Ui, label: &str, value: &mut String, width: f32, hint: &str) {
-    ui.horizontal(|ui| {
-        ui.add_sized(
-            [LABEL_WIDTH, tokens::ROW_DENSE],
-            egui::Label::new(label).truncate(),
-        );
+    let _ = PropRow::new(label).show(ui, |ui| {
         ui.add(
             egui::TextEdit::singleline(value)
                 .desired_width(width)
                 .hint_text(hint),
-        );
+        )
     });
 }
 
 /// One on-or-off row.
 fn switch_row(ui: &mut egui::Ui, label: &str, value: &mut bool, hover: &str) {
     let options = [(true, "On"), (false, "Off")];
-    ui.add(ChoiceRow::new(label, value, &options).hover(hover));
+    let _ = choice::pick(
+        ui,
+        PropRow::new(label).hover(Some(hover)),
+        label,
+        value,
+        &options,
+    );
 }
 
 /// One closed choice over a [`SettingToken`].
 fn token_row<T: SettingToken>(ui: &mut egui::Ui, label: &str, value: &mut T, hover: &str) {
     let options: Vec<(T, &str)> = T::ALL.iter().map(|value| (*value, value.label())).collect();
-    ui.add(ChoiceRow::new(label, value, &options).hover(hover));
+    let _ = choice::pick(
+        ui,
+        PropRow::new(label).hover(Some(hover)),
+        label,
+        value,
+        &options,
+    );
+}
+
+/// One read-only row. `None` reads as not measured; the reason is on the
+/// hover.
+fn read_row(ui: &mut egui::Ui, label: &str, value: Option<String>) {
+    match value {
+        Some(value) => {
+            let _ = PropRow::new(label).show_read_only(ui, value);
+        }
+        None => {
+            let _ = PropRow::new(label)
+                .hover(Some("The app did not read this value."))
+                .show_read_only(ui, NOT_MEASURED_TEXT);
+        }
+    }
 }
 
 fn caption(ui: &mut egui::Ui, sentence: &str) {
@@ -763,16 +787,9 @@ fn draw_general(ui: &mut egui::Ui, prefs: &mut PreferencesState) {
 /// The Memory category. Returns true when Enter in the size field asks
 /// for an Apply.
 fn draw_memory(ui: &mut egui::Ui, prefs: &mut PreferencesState) -> bool {
-    let system_row = match prefs.system_bytes {
-        Some(bytes) => KeyValueRow::new("System memory", KeyValue::Measured(format_bytes(bytes))),
-        None => KeyValueRow::not_measured("System memory"),
-    };
-    ui.add(system_row.label_width(LABEL_WIDTH));
-    ui.add(KeyValueRow::new("Budget now", budget_value(prefs.effective)).label_width(LABEL_WIDTH));
-    ui.add(
-        KeyValueRow::new("Source", KeyValue::Text(prefs.source.label().to_owned()))
-            .label_width(LABEL_WIDTH),
-    );
+    read_row(ui, "System memory", prefs.system_bytes.map(format_bytes));
+    read_row(ui, "Budget now", Some(budget_value(prefs.effective)));
+    read_row(ui, "Source", Some(prefs.source.label().to_owned()));
     if prefs.file_budget != prefs.effective {
         caption(
             ui,
@@ -789,15 +806,17 @@ fn draw_memory(ui: &mut egui::Ui, prefs: &mut PreferencesState) -> bool {
         (MemoryChoice::Custom, "Custom"),
         (MemoryChoice::Unlimited, "Unlimited"),
     ];
-    let choice_changed = ui
-        .add(
-            ChoiceRow::new("Memory limit", &mut prefs.memory_choice, &options).hover(concat!(
-                "Default: half of the system memory. ",
-                "Custom: a size that you type. ",
-                "Unlimited: no limit.",
-            )),
-        )
-        .changed();
+    let choice_changed = choice::pick(
+        ui,
+        PropRow::new("Memory limit").hover(Some(concat!(
+            "Default: half of the system memory. ",
+            "Custom: a size that you type. ",
+            "Unlimited: no limit.",
+        ))),
+        "memory_limit",
+        &mut prefs.memory_choice,
+        &options,
+    );
     if choice_changed {
         prefs.apply_error = None;
     }
@@ -919,9 +938,13 @@ fn draw_display(ui: &mut egui::Ui, prefs: &mut PreferencesState) {
             continue;
         }
         let mut choice = prefs.overlay_choice(row.id);
-        let changed = ui
-            .add(ChoiceRow::new(row.label, &mut choice, &options).hover(row.hover))
-            .changed();
+        let changed = choice::pick(
+            ui,
+            PropRow::new(row.label).hover(Some(row.hover)),
+            row.label,
+            &mut choice,
+            &options,
+        );
         if changed {
             prefs.set_overlay_choice(row.id, choice);
         }
@@ -1017,7 +1040,7 @@ fn draw_files(ui: &mut egui::Ui, prefs: &mut PreferencesState) {
         || "No settings path".to_owned(),
         |path| path.display().to_string(),
     );
-    ui.add(KeyValueRow::new("Settings file", KeyValue::Text(path)).label_width(LABEL_WIDTH));
+    read_row(ui, "Settings file", Some(path));
     caption(
         ui,
         "RS_CAM_SETTINGS names another settings file. This window cannot move it.",
@@ -1084,16 +1107,17 @@ fn draw_diagnostics(ui: &mut egui::Ui, prefs: &mut PreferencesState) {
             .iter()
             .map(|mode| (Some(*mode), mode.label())),
     );
-    ui.add(
-        ChoiceRow::new(
-            "Present mode",
-            &mut prefs.draft.diagnostics.present_mode,
-            &options,
-        )
-        .hover(
+    // M20: the kit picks the control: a segmented row up to three
+    // values, else a drop-down.
+    let _ = choice::pick(
+        ui,
+        PropRow::new("Present mode").hover(Some(
             "Launch default: vsync for a plain launch, no vsync for --mcp. \
              An explicit mode that the display does not support stops the app at start.",
-        ),
+        )),
+        "present_mode",
+        &mut prefs.draft.diagnostics.present_mode,
+        &options,
     );
     if let Some(value) = &prefs.folders.present_env {
         Banner::new(
@@ -1112,21 +1136,10 @@ fn draw_automation(ui: &mut egui::Ui, prefs: &PreferencesState) {
     } else {
         "Off: start the app with --mcp to turn it on"
     };
-    ui.add(KeyValueRow::new("MCP server", KeyValue::Text(mcp.to_owned())).label_width(LABEL_WIDTH));
-    let text_or_unknown = |value: Option<String>, label: &str| match value {
-        Some(value) => KeyValueRow::new(label, KeyValue::Text(value)),
-        None => KeyValueRow::not_measured(label),
-    };
-    ui.add(
-        text_or_unknown(a.present_requested.clone(), "Present mode asked").label_width(LABEL_WIDTH),
-    );
-    ui.add(
-        text_or_unknown(a.present_source.map(str::to_owned), "Asked by").label_width(LABEL_WIDTH),
-    );
-    ui.add(
-        text_or_unknown(a.present_negotiated.clone(), "Present mode in use")
-            .label_width(LABEL_WIDTH),
-    );
+    read_row(ui, "MCP server", Some(mcp.to_owned()));
+    read_row(ui, "Present mode asked", a.present_requested.clone());
+    read_row(ui, "Asked by", a.present_source.map(str::to_owned));
+    read_row(ui, "Present mode in use", a.present_negotiated.clone());
     caption(
         ui,
         "Read-only. The MCP server starts only from the command line. \

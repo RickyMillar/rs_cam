@@ -13,7 +13,7 @@ mod header;
 pub(super) mod issues;
 pub(super) mod tabs;
 
-pub(super) use header::{HeaderRow, draw_generate_row};
+pub(super) use header::{HeaderRow, draw_generate_row, status_word};
 pub(super) use issues::panel_diagnostics;
 use issues::{draw_issue_stack, gate_refusals};
 pub(super) use tabs::geometry::{ReachView, draw_geometry_tab};
@@ -65,6 +65,9 @@ pub(super) fn draw_toolpath_panel(
     // P29-10 10f: the open state of the card's "Limits" drawer
     // (`state.panels`), threaded in as `envelope_candidates` is.
     card_limits_open: &mut bool,
+    // Stage 2 P4: a Rename in a row menu sets the flag (`state.panels`);
+    // the Name row takes the focus once.
+    focus_name: &mut bool,
     events: &mut Vec<AppEvent>,
 ) -> ToolpathTab {
     // Disjoint borrows of the snapshot's fields. The body edits the entry
@@ -104,9 +107,10 @@ pub(super) fn draw_toolpath_panel(
     // Tool and the status line on one label column.
     let spec = entry.operation.op_type().spec();
     let name_hover = format!("{}: {}", spec.label, spec.description);
-    let _ = PropRow::new("Name")
+    let name_row = PropRow::new("Name")
         .hover(Some(&name_hover))
         .show_widget(ui, egui::TextEdit::singleline(&mut entry.name));
+    crate::ui::components::take_name_focus(ui, &name_row.inner, focus_name);
     // W2b: THE finding list of this toolpath and THE placement of each
     // finding. `placement::place` is the only reader of the list here.
     let tool_for_diags = tool_configs
@@ -124,33 +128,25 @@ pub(super) fn draw_toolpath_panel(
     // a tool finding is its state and its hover.
     draw_tool_row(ui, entry, inputs, &placement.tool, events);
 
-    // W2b: the status line. One word and one button from core
-    // `toolpath_run_state` (the rule MCP `list_toolpaths` reads), the move
-    // count as faint meta, the notes counter.
+    // S1C (F11): the status line. The word and the line come from the one
+    // verdict door (`inputs.banner`); the button comes from core
+    // `toolpath_run_state`; the move count is faint meta.
     ui.add_space(4.0);
     let validation_errors = validate_toolpath(entry, validation);
-    // F20, K6: the first warning finding of the stored result.
-    let warning = crate::ui::toolpath_panel::warning_finding(
-        entry.run.result().map(|result| &result.stats),
-        entry.id,
-    );
     let notes: Vec<Notice> = placement.note_notices();
-    let warning_hover = warning
-        .as_ref()
-        .map(|(d, danger)| (super::placement::warning_hover(d), *danger));
     let header = HeaderRow {
         run_state: inputs.run_state.as_ref(),
+        banner: inputs
+            .banner
+            .as_ref()
+            .map(|(verdict, line)| (*verdict, line.as_str())),
         can_run: !tools.is_empty() && validation_errors.is_empty(),
-        manual_generation: !entry.auto_regen,
         waiting_detail: match freshness {
             crate::state::freshness::FreshnessState::WaitingOnUpstream(block) => {
                 Some(block.message.as_str())
             }
             _ => None,
         },
-        warning: warning_hover
-            .as_ref()
-            .map(|(hover, danger)| (hover.as_str(), *danger)),
         moves: entry.run.result().map(|result| result.stats.move_count),
         feed_stage: inputs.feed_stage,
         caps: inputs.caps,

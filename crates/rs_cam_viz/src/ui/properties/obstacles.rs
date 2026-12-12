@@ -22,7 +22,9 @@ use crate::state::job::SetupId;
 use crate::state::panels::ObstacleEditor;
 use crate::state::selection::Selection;
 use crate::ui::AppEvent;
-use crate::ui::components::{Banner, Button, ChoiceRow, Role, SectionHeader, UiExt as _, ValueRow};
+use crate::ui::components::{
+    Banner, Button, NumberSpec, PropRow, Role, RowMenu, RowMenuItem, SectionHeader, choice,
+};
 use crate::ui::tokens;
 use crate::ui_command::UiCommand;
 
@@ -73,8 +75,6 @@ const CLEARANCE_HOVER: &str = "The distance that the tool keeps from the obstacl
 
 const ENABLE_HOVER: &str = "On: every toolpath of this setup keeps out of this obstacle. \
      Off: the obstacle has no effect.";
-
-const REMOVE_HOVER: &str = "Remove this obstacle from the setup. Undo puts it back.";
 
 const DELETE_HOVER: &str = "Delete this obstacle from the setup. Undo puts it back.";
 
@@ -230,47 +230,47 @@ fn draw_row(
             obstacle_id,
         )))
     };
-    ui.horizontal(|ui| {
-        let mut enabled = obstacle.enabled;
-        if ui
-            .checkbox(&mut enabled, "")
-            .on_hover_text(ENABLE_HOVER)
-            .changed()
-        {
-            events.push(AppEvent::SetObstacleEnabled(setup_id, obstacle_id, enabled));
-        }
-        let name = if obstacle.name.is_empty() {
-            format!("Obstacle {}", obstacle_id.raw() + 1)
-        } else {
-            obstacle.name.clone()
-        };
-        let response = ui
-            .selectable_label(inputs.selected == Some(obstacle_id), name)
-            .on_hover_text("Click to edit this obstacle. Right-click for more actions.");
-        if response.clicked() {
-            events.push(select());
-        }
-        response.context_menu(|ui| {
-            if ui.button("Edit").clicked() {
-                events.push(select());
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("Delete").clicked() {
-                events.push(AppEvent::RemoveObstacle(setup_id, obstacle_id));
-                ui.close();
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(Button::quiet("Remove"))
-                .on_hover_text(REMOVE_HOVER)
-                .clicked()
-            {
-                events.push(AppEvent::RemoveObstacle(setup_id, obstacle_id));
-            }
-        });
-    });
+    // The row is a click scope behind its controls: the row menu ("…" and
+    // the right click) attaches to it. The right end of the row stays free
+    // for the "…" button.
+    let mut name_response = None;
+    let row = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let mut enabled = obstacle.enabled;
+                if ui
+                    .checkbox(&mut enabled, "")
+                    .on_hover_text(ENABLE_HOVER)
+                    .changed()
+                {
+                    events.push(AppEvent::SetObstacleEnabled(setup_id, obstacle_id, enabled));
+                }
+                let name = if obstacle.name.is_empty() {
+                    format!("Obstacle {}", obstacle_id.raw() + 1)
+                } else {
+                    obstacle.name.clone()
+                };
+                let response = ui
+                    .selectable_label(inputs.selected == Some(obstacle_id), name)
+                    .on_hover_text("Click to edit this obstacle. Right-click for more actions.");
+                if response.clicked() {
+                    events.push(select());
+                }
+                name_response = Some(response);
+            });
+        })
+        .response;
+    let row = match name_response {
+        Some(name) => row.union(name),
+        None => row,
+    };
+    RowMenu::new(format!("setup.obstacles.{}", obstacle_id.raw()))
+        .section(vec![RowMenuItem::new("Edit", select())])
+        .rename(None)
+        .duplicate(None)
+        .delete("Delete", AppEvent::RemoveObstacle(setup_id, obstacle_id))
+        .attach(ui, &row, events);
     ui.horizontal(|ui| {
         ui.add_space(tokens::SPACE_5);
         ui.label(
@@ -303,15 +303,15 @@ pub fn draw_editor(
         "Obstacle"
     });
     ui.separator();
-    ui.horizontal(|ui| {
-        ui.label("Name:");
-        ui.text_edit_singleline(&mut draft.name);
-    });
+    let _ = PropRow::new("Name").show_widget(ui, egui::TextEdit::singleline(&mut draft.name));
     let mut kind = ObstacleKind::of(&draft.geometry);
-    if ui
-        .add(ChoiceRow::new("Geometry", &mut kind, KIND_OPTIONS).hover(KIND_HOVER))
-        .changed()
-    {
+    if choice::pick(
+        ui,
+        PropRow::new("Geometry").hover(Some(KIND_HOVER)),
+        "obstacle_kind",
+        &mut kind,
+        KIND_OPTIONS,
+    ) {
         set_obstacle_kind(&mut draft.geometry, kind, inputs.models, inputs.stock_z);
     }
 
@@ -341,37 +341,41 @@ pub fn draw_editor(
         .color(tokens::TEXT_MUTED),
     )
     .on_hover_text(FRAME_HOVER);
-    ui.param_grid("obstacle_geometry", |ui| {
-        match &mut draft.geometry {
-            ObstacleGeometry::Box { min, max } => {
-                let labels = [("X min", "X max"), ("Y min", "Y max"), ("Z min", "Z max")];
-                for ((lo, hi), (label_min, label_max)) in
-                    min.iter_mut().zip(max.iter_mut()).zip(labels)
-                {
-                    let _ = ValueRow::new(label_min, lo, " mm", 0.5, f64::MIN..=f64::MAX)
-                        .tooltip(Some(FRAME_HOVER))
-                        .show(ui);
-                    let _ = ValueRow::new(label_max, hi, " mm", 0.5, f64::MIN..=f64::MAX)
-                        .tooltip(Some(FRAME_HOVER))
-                        .show(ui);
-                }
+    let frame_row = |ui: &mut egui::Ui, label: &str, value: &mut f64, speed: f64| {
+        let _ = PropRow::new(label)
+            .unit("mm")
+            .hover(Some(FRAME_HOVER))
+            .number(
+                ui,
+                value,
+                &NumberSpec::new(speed).range(f64::MIN..=f64::MAX),
+            );
+    };
+    match &mut draft.geometry {
+        ObstacleGeometry::Box { min, max } => {
+            let labels = [("X min", "X max"), ("Y min", "Y max"), ("Z min", "Z max")];
+            for ((lo, hi), (label_min, label_max)) in min.iter_mut().zip(max.iter_mut()).zip(labels)
+            {
+                frame_row(ui, label_min, lo, 0.5);
+                frame_row(ui, label_max, hi, 0.5);
             }
-            ObstacleGeometry::OutlineExtrude {
-                z_bottom, z_top, ..
-            } => {
-                let _ = ValueRow::new("Z from", z_bottom, " mm", 0.1, f64::MIN..=f64::MAX)
-                    .tooltip(Some(FRAME_HOVER))
-                    .show(ui);
-                let _ = ValueRow::new("Z to", z_top, " mm", 0.1, f64::MIN..=f64::MAX)
-                    .tooltip(Some(FRAME_HOVER))
-                    .show(ui);
-            }
-            ObstacleGeometry::Model { .. } => {}
         }
-        let _ = ValueRow::new("Clearance", &mut draft.clearance, " mm", 0.1, 0.0..=100.0)
-            .tooltip(Some(CLEARANCE_HOVER))
-            .show(ui);
-    });
+        ObstacleGeometry::OutlineExtrude {
+            z_bottom, z_top, ..
+        } => {
+            frame_row(ui, "Z from", z_bottom, 0.1);
+            frame_row(ui, "Z to", z_top, 0.1);
+        }
+        ObstacleGeometry::Model { .. } => {}
+    }
+    let _ = PropRow::new("Clearance")
+        .unit("mm")
+        .hover(Some(CLEARANCE_HOVER))
+        .number(
+            ui,
+            &mut draft.clearance,
+            &NumberSpec::new(0.1).range(0.0..=100.0),
+        );
 
     if editor.draft != before {
         editor.refusal = None;

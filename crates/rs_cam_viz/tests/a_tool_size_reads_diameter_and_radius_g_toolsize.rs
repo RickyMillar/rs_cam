@@ -16,7 +16,7 @@
 //! and `R` a radius, and a tapered ball says "tip". This file renders the
 //! real panels headless and reads every painted text run:
 //!
-//! * the tool panel labels a tapered ball's `diameter` "Tip Ø:", shows
+//! * the tool panel labels a tapered ball's `diameter` "Tip Ø", shows
 //!   "= R…" beside it, and never paints a bare "Diameter" label;
 //! * the tool panel paints the name/size CAUTION when the name's tip size
 //!   disagrees with the geometry, and paints nothing when they agree;
@@ -203,8 +203,8 @@ fn the_tool_panel_labels_the_tip_and_its_radius_g_toolsize() {
     let texts = painted_text(state_for(tapered_ball(2.0), true));
     assert_no_bare_diameter(&texts);
     assert!(
-        texts.iter().any(|t| t == "Tip \u{00D8}:"),
-        "no \"Tip \u{00D8}:\" label; runs were {texts:#?}"
+        texts.iter().any(|t| t == "Tip \u{00D8}"),
+        "no \"Tip \u{00D8}\" label; runs were {texts:#?}"
     );
     assert!(
         texts.iter().any(|t| t == "= R1.00"),

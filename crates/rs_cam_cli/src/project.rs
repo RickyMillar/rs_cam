@@ -884,9 +884,14 @@ struct ProjectSummary {
     /// and whether it is the project file's value or `--resolution`.
     simulation_resolution: ResolutionUsed,
     per_toolpath: Vec<ToolpathSummaryEntry>,
-    /// F113: core's project verdict, `{kind, <fields>, headline}`. The
-    /// same object the MCP `get_diagnostics` reply carries.
-    verdict: rs_cam_core::session::ProjectVerdict,
+    /// S1C S4: THE project verdict of core `session::verdict`
+    /// (`OpVerdict`, snake case). The MCP `get_diagnostics` reply carries
+    /// the same value.
+    verdict: rs_cam_core::session::OpVerdict,
+    /// S1C S4: `VerdictReport::headline`, the line the GUI shows.
+    verdict_line: String,
+    /// S1C S4: the counts of the verdict (`VerdictCounts`).
+    counts: rs_cam_core::session::VerdictCounts,
     /// Checkpoint K (g2) — the operating point `verdict` and every
     /// per-toolpath gate reading were taken at. Default flipped to
     /// `true` when a simulation of the run modulated the feeds (the
@@ -1682,6 +1687,9 @@ pub(crate) fn report_session(
     // reader sees the classes — safety, then actions, then a bounded
     // advisory list that says how much it withheld — rather than a single
     // string plus an unbounded pile of runs.
+    // S1C S4: THE verdict of core `session::verdict`, with the holder
+    // counts of this run, before the triage takes them.
+    let verdict = session.batch_verdict_report(holder_counts.clone());
     print_triage_report(
         &session.triage_with_holder_collisions(holder_counts),
         diag.cut_metrics_not_measured
@@ -1721,10 +1729,6 @@ pub(crate) fn report_session(
             ),
         }
     };
-
-    // F113: the project verdict is core's, the one ladder MCP and the GUI
-    // read. The CLI had its own copy of the ladder.
-    let verdict = diag.verdict();
 
     // CMP-25: the default-findings validator, on the one artifact a batch run
     // leaves behind. The adapter already turns these into `Diagnostic`s for
@@ -1785,7 +1789,9 @@ pub(crate) fn report_session(
         generation_errors,
         simulation_resolution: resolution_used,
         per_toolpath,
-        verdict,
+        verdict: verdict.project,
+        verdict_line: verdict.headline(),
+        counts: verdict.counts,
         adaptive_feed_modulation,
         modulation_state: modulation_state.clone(),
         feed_modulation: feed_modulation_used,
@@ -1914,17 +1920,10 @@ pub(crate) fn report_session(
             );
         }
         eprintln!("Adaptive feed modulation: {modulation_state}");
-        // F113: the exhaustive match gives the mark of each arm, the same
-        // mark the per-toolpath lines use. A new arm does not compile here
-        // until this surface says how it prints it.
-        let verdict_mark = match verdict {
-            rs_cam_core::session::ProjectVerdict::Unknown { .. }
-            | rs_cam_core::session::ProjectVerdict::Collisions { .. }
-            | rs_cam_core::session::ProjectVerdict::RapidCollisions { .. }
-            | rs_cam_core::session::ProjectVerdict::HighAirCut { .. } => "!",
-            rs_cam_core::session::ProjectVerdict::Ok => " ",
-        };
-        eprintln!("Verdict: [{verdict_mark}] {}", verdict.headline());
+        // S1C S4: the words of the GUI verdict, from the one report.
+        eprintln!("Verdict: {}", project_summary.verdict_line);
+        eprintln!("{}", project_summary.counts.ops_line());
+        eprintln!("{}", project_summary.counts.act_line());
         eprintln!("Output: {}", output_dir.display());
         if let Some(paths) = run_book_paths.as_ref() {
             eprintln!("Run book: {}", paths.page.display());

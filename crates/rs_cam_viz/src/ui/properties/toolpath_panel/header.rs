@@ -1,35 +1,25 @@
 //! The header of the toolpath inspector: the status line (`HeaderRow`,
-//! `draw_generate_row`) and its state words. The name row and the Tool row
+//! `draw_generate_row`) and its verdict word (`status_word`). The name row and the Tool row
 //! call stay in `draw_toolpath_panel`; the Tool row is
 //! `tab_badges::draw_tool_row`.
 
 use crate::ui::components::{Notice, StatusLine};
 
-/// W2b: the state words of the status line, one per core `RunState`.
-pub(crate) const WORD_DISABLED: &str = "Disabled";
-pub(crate) const WORD_NOT_READY: &str = "Not ready";
-pub(crate) const WORD_READY: &str = "Ready";
-pub(crate) const WORD_GENERATING: &str = "Generating";
-pub(crate) const WORD_DONE: &str = "Done";
-pub(crate) const WORD_OUT_OF_DATE: &str = "Out of date";
-pub(crate) const WORD_FAILED: &str = "Failed";
-pub(crate) const WORD_WAITING: &str = "Waiting";
-
-/// What the status line of the header shows (FR-2 F22, W2b).
+/// What the status line of the header shows (FR-2 F22, W2b, S1C).
 pub(in crate::ui::properties) struct HeaderRow<'a> {
-    /// THE run state of the toolpath (core `toolpath_run_state`).
+    /// THE run state of the toolpath (core `toolpath_run_state`). The
+    /// button and the move count read it; the word does not.
     pub run_state: Option<&'a rs_cam_core::session::RunState>,
+    /// S1C (F11): the verdict and the line of the op from the one verdict
+    /// door (`ToolpathPanelInputs::banner`). The word, its colour and its
+    /// hover come from it.
+    pub banner: Option<(rs_cam_core::session::OpVerdict, &'a str)>,
     /// The GUI can submit a run: the project has a tool and no validator
     /// refusal stands.
     pub can_run: bool,
-    /// The op does not regenerate on its own (the hover of "Ready").
-    pub manual_generation: bool,
     /// The sentence of a blocked submit of a waiting rest op, when the GUI
-    /// holds one (the hover of "Waiting").
+    /// holds one. The hover adds it under the verdict line.
     pub waiting_detail: Option<&'a str>,
-    /// F20, K6: the hover and the danger of the first warning finding of
-    /// the stored result (`placement::warning_hover`).
-    pub warning: Option<(&'a str, rs_cam_core::diagnostics::Danger)>,
     /// The move count of the stored result.
     pub moves: Option<usize>,
     pub feed_stage: Option<rs_cam_core::session::FeedStage>,
@@ -37,11 +27,33 @@ pub(in crate::ui::properties) struct HeaderRow<'a> {
     pub caps: Option<crate::state::runtime::CapFigures>,
 }
 
+/// S1C (F11): the word, the colour and the hover of the status line for
+/// the verdict and the line of the one verdict door. A missing op draws
+/// no word: the header has no second verdict rule.
+#[must_use]
+pub(in crate::ui::properties) fn status_word(
+    banner: Option<(rs_cam_core::session::OpVerdict, &str)>,
+) -> (&'static str, egui::Color32, String) {
+    banner.map_or(
+        ("", crate::ui::tokens::TEXT_MUTED, String::new()),
+        |(verdict, line)| {
+            (
+                verdict.word(),
+                crate::ui::verdict::tone_color(verdict.tone()),
+                line.to_owned(),
+            )
+        },
+    )
+}
+
 impl HeaderRow<'_> {
-    /// True when the state word is the F20 safety signal "Done · <danger>".
-    fn has_warning(&self) -> bool {
-        matches!(self.run_state, Some(rs_cam_core::session::RunState::Done))
-            && self.warning.is_some()
+    /// True when the verdict asks the operator to act: the word takes its
+    /// full width first (K6).
+    fn keeps_whole(&self) -> bool {
+        matches!(
+            self.banner,
+            Some((rs_cam_core::session::OpVerdict::ActOn, _))
+        )
     }
 
     /// The move count text: "old: N moves" on a result that is out of date.
@@ -57,81 +69,6 @@ impl HeaderRow<'_> {
                 format!("{moves} moves")
             },
         )
-    }
-
-    /// The word, its colour and its hover.
-    fn word(&self) -> (&'static str, egui::Color32, String) {
-        use crate::ui::tokens;
-        use rs_cam_core::session::RunState;
-        if self.has_warning()
-            && let Some((hover, danger)) = self.warning
-        {
-            return (
-                crate::ui::toolpath_panel::done_header(danger),
-                crate::ui::preflight::danger_role(danger).text(),
-                hover.to_owned(),
-            );
-        }
-        match self.run_state {
-            Some(RunState::Disabled) => (
-                WORD_DISABLED,
-                tokens::TEXT_MUTED,
-                "Disabled: this operation does not go to G-code.".to_owned(),
-            ),
-            Some(RunState::NotReady { .. }) => (
-                WORD_NOT_READY,
-                tokens::TEXT_MUTED,
-                "Not ready: generation refuses until the marked inputs are set.".to_owned(),
-            ),
-            Some(RunState::Generating) => (
-                WORD_GENERATING,
-                tokens::TEXT_BODY,
-                "Generating: the operation is in generation.".to_owned(),
-            ),
-            Some(RunState::Done) => (
-                WORD_DONE,
-                tokens::OK,
-                "Done: the result answers the settings shown here.".to_owned(),
-            ),
-            Some(RunState::OutOfDate) => (
-                WORD_OUT_OF_DATE,
-                tokens::CAUTION,
-                "Out of date: this operation generated, then one of its inputs changed. \
-                 The path in the viewport and the figures on this panel are from that \
-                 earlier generation."
-                    .to_owned(),
-            ),
-            Some(RunState::Failed { .. }) => (
-                WORD_FAILED,
-                tokens::DANGER,
-                "Failed: the last run refused. The issue row under this line gives the \
-                 reason. An edit of the inputs clears it."
-                    .to_owned(),
-            ),
-            Some(RunState::Waiting { .. }) => (
-                WORD_WAITING,
-                tokens::CAUTION,
-                self.waiting_detail.map_or_else(
-                    || {
-                        "Waiting: this rest operation needs the simulated stock of the \
-                         operations before it. Generate runs them and the simulation first."
-                            .to_owned()
-                    },
-                    str::to_owned,
-                ),
-            ),
-            Some(RunState::Ready) | None => (
-                WORD_READY,
-                tokens::TEXT_BODY,
-                if self.manual_generation {
-                    "Ready: this operation has no result yet, and it does not regenerate \
-                     on its own. Press G, or click Generate."
-                        .to_owned()
-                } else {
-                    "Ready: this operation has no result yet.".to_owned()
-                },
-            ),
-        }
     }
 
     /// The one button of the state, or `None` for no button. W2b: a state
@@ -166,24 +103,28 @@ impl HeaderRow<'_> {
 /// panel. True when its button was clicked.
 ///
 /// From the right: the one button, the notes counter, then the move count
-/// as faint meta (its hover holds the feed stage and the caps). The state
-/// word takes the rest and truncates, except the F20 safety signal
-/// "Done · <danger>" (K6): it takes its full width first and the move count
-/// drops.
+/// as faint meta (its hover holds the feed stage and the caps). The verdict
+/// word (`status_word`) takes the rest and truncates, except "To act on"
+/// (K6): it takes its full width first and the move count drops.
 pub(in crate::ui::properties) fn draw_generate_row(
     ui: &mut egui::Ui,
     row: &HeaderRow<'_>,
     notes: &[Notice],
 ) -> bool {
-    let (word, colour, hover) = row.word();
+    let (word, colour, hover) = status_word(row.banner);
     let figures = figures_hover(row);
-    let hover = if figures.is_empty() {
-        hover
-    } else {
-        format!("{hover}\n{figures}")
-    };
+    let hover = [
+        Some(hover),
+        row.waiting_detail.map(str::to_owned),
+        Some(figures.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
     StatusLine::new(word, colour, hover)
-        .keep_whole(row.has_warning())
+        .keep_whole(row.keeps_whole())
         .meta(row.moves_text().map(|text| (text, figures)))
         .button(row.button())
         .notes(notes)

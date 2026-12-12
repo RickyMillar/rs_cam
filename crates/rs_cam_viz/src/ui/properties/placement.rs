@@ -187,13 +187,6 @@ impl<'a> Placement<'a> {
     }
 }
 
-/// The hover of the header state word while the stored result holds a
-/// warning finding (F20, K6): the face and the detail of `d`.
-#[must_use]
-pub(crate) fn warning_hover(d: &Diagnostic) -> String {
-    format!("The export names this warning. {}\n{}", d.face, detail(d))
-}
-
 /// The tab whose `PropRow` draws the field `key` for the op `config`, or
 /// `None` when this op draws no such row in this config (W3f).
 ///

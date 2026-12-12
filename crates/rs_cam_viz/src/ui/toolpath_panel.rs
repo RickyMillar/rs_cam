@@ -12,7 +12,7 @@ use crate::state::selection::Selection;
 use crate::state::toolpath::{OperationType, ToolpathId};
 use crate::state::viewport::ViewportState;
 use crate::ui::automation::{self, Recorded, WidgetKind};
-use crate::ui::components::Role;
+use crate::ui::components::{Role, RowMenu, RowMenuItem};
 use crate::ui::theme;
 use crate::ui::tokens;
 use crate::ui_command::UiCommand;
@@ -55,6 +55,8 @@ const RING_WIDTH: f32 = 1.5;
 struct CardInfo {
     id: rs_cam_core::ToolpathId,
     name: String,
+    /// THE label of the row (core `ProjectSession::op_label`): "#N name".
+    label: String,
     enabled: bool,
     tool_id: Option<rs_cam_core::ids::ToolId>,
 }
@@ -253,7 +255,13 @@ pub fn draw(
         .session()
         .list_setups()
         .iter()
-        .map(|s| (s.id, s.name.clone(), s.toolpath_indices().to_vec()))
+        .map(|s| {
+            (
+                s.id,
+                state.session().setup_label(s.id),
+                s.toolpath_indices().to_vec(),
+            )
+        })
         .collect();
     let multi_setup = setups_data.len() > 1;
     let mut global_idx = 0usize;
@@ -297,26 +305,40 @@ pub fn draw(
         // Setup header (only if multi-setup)
         if multi_setup {
             ui.add_space(tokens::SPACE_2);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(&setup_name)
-                        .strong()
-                        .color(tokens::TEXT_STRONG),
-                );
-
-                // DC2 — the `{ready}/{total}` fraction leaves this header.
-                // A fraction between two words is a state rendered as almost
-                // nothing (Pattern B). The setup card carries the state
-                // indicator instead.
-
-                // Per-setup add menu, then the setup's own actions.
-                let _scope = automation::Scope::enter(
-                    ui.ctx(),
-                    &format!("rail.toolpaths.setup.{setup_position}"),
-                );
-                add_toolpath_menu(ui, setup_id, state, events);
-                setup_menu(ui, setup_id, ctx, events);
-            });
+            // Stage 2 P4: the header is a row with a click sense BELOW its
+            // widgets, so `+` keeps its clicks and the row takes the right
+            // click of the setup's row menu.
+            let scope = format!("rail.toolpaths.setup.{setup_position}");
+            let header =
+                ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(tokens::ROW_DENSE);
+                        // Not selectable: a selectable label takes the click
+                        // and the right click from the header row.
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&setup_name)
+                                    .strong()
+                                    .color(tokens::TEXT_STRONG),
+                            )
+                            .selectable(false),
+                        );
+                        // DC2 — the `{ready}/{total}` fraction leaves this header.
+                        // The setup card carries the state indicator instead.
+                        let _scope = automation::Scope::enter(ui.ctx(), &scope);
+                        add_toolpath_menu(ui, setup_id, state, events);
+                    });
+                });
+            automation::record_as(
+                ui,
+                &scope,
+                WidgetKind::Row,
+                &header.response,
+                &setup_name,
+                None,
+            );
+            setup_menu(ui, scope, &header.response, setup_id, ctx, events);
             ui.separator();
         }
 
@@ -350,6 +372,7 @@ pub fn draw(
                 let card = CardInfo {
                     id: tc_src.id,
                     name: tc_src.name.clone(),
+                    label: state.session().op_label(tc_src.id),
                     enabled: tc_src.enabled,
                     tool_id: tc_src.tool_id,
                 };
@@ -564,14 +587,27 @@ fn draw_toolpath_card(
 
     // Read every session-derived value HERE. The row body borrows
     // `state.viewport` mutably, so it cannot also hold a `&AppState`.
-    // W5: the short label (core `ToolConfig::short_label`, the label of the
-    // header Tool row) is what fits beside the op name.
+    // Stage 2 P4: THE tool label (core `ToolConfig::label`) beside the op
+    // label. It truncates first (`draw_name_and_tool`).
     let tool_summary = state
         .session()
         .tools()
         .iter()
         .find(|t| Some(t.id) == tc.tool_id)
-        .map(|tool| tool.short_label());
+        .map(|tool| tool.label());
+    // The targets of "Move to setup": every other setup, by THE setup label.
+    let own_setup = state
+        .session()
+        .setup_of_toolpath_id(tp_id)
+        .and_then(|idx| state.session().list_setups().get(idx))
+        .map(|setup| setup.id);
+    let other_setups: Vec<(SetupId, String)> = state
+        .session()
+        .list_setups()
+        .iter()
+        .filter(|setup| Some(setup.id) != own_setup)
+        .map(|setup| (setup.id, state.session().setup_label(setup.id)))
+        .collect();
     let pc = palette_color(global_idx);
     let swatch_color = tokens::from_linear_rgb(pc);
 
@@ -624,13 +660,18 @@ fn draw_toolpath_card(
             // widget in the row: the swatch drag, the dot, the eye and the
             // `…` menu keep their own clicks. A label in the row must not
             // sense a click, or it takes the click from the card
-            // (`draw_name_and_tool`).
+            // (`draw_name_and_tool`). The sense covers the one row, so the
+            // row menu button is a square of the row height.
+            let row_rect = egui::Rect::from_min_size(
+                ui.max_rect().min,
+                egui::vec2(ui.max_rect().width(), tokens::ROW_ACTION),
+            );
             let card_resp = ui.interact(
-                ui.max_rect(),
+                row_rect,
                 egui::Id::new("tp_card_click").with(tc.id),
                 egui::Sense::click(),
             );
-            automation::record_as(ui, &row_id, WidgetKind::Row, &card_resp, &tc.name, None);
+            automation::record_as(ui, &row_id, WidgetKind::Row, &card_resp, &tc.label, None);
             if card_resp.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Toolpath(tp_id))));
             }
@@ -644,23 +685,8 @@ fn draw_toolpath_card(
                     draw_state_dot(ui, rt, tp_id, &tc.name, has_stock_edge, events);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        automation::menu_button(
-                            ui,
-                            "more",
-                            WidgetKind::RowMenu,
-                            "\u{2026}",
-                            |ui| {
-                                card_menu(
-                                    ui,
-                                    tp_id,
-                                    visible,
-                                    tc.enabled,
-                                    has_result,
-                                    &mut state.viewport,
-                                    events,
-                                );
-                            },
-                        );
+                        // The square of the row menu button (`RowMenu::attach`).
+                        ui.add_space(tokens::ROW_ACTION);
                         if state.viewport.show_all_toolpaths {
                             draw_eye(ui, tp_id, visible, events);
                         }
@@ -669,26 +695,22 @@ fn draw_toolpath_card(
                         // leave.
                         let tool = tool_summary.as_deref();
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            draw_name_and_tool(ui, &tc.name, tool, dim);
+                            draw_name_and_tool(ui, &tc.label, tool, dim);
                         });
                     });
                     swatch
                 })
                 .inner;
 
-            // Right-click carries the same list. It costs no screen space,
-            // so it stays BESIDE the `…` menu rather than instead of it.
-            card_resp.context_menu(|ui| {
-                card_menu(
-                    ui,
-                    tp_id,
-                    visible,
-                    tc.enabled,
-                    has_result,
-                    &mut state.viewport,
-                    events,
-                );
-            });
+            // The `…` button and the right click carry the same list
+            // (`RowMenu`, Stage 2 P4).
+            let facts = CardFacts {
+                visible,
+                enabled: tc.enabled,
+                has_result,
+            };
+            card_menu(row_id.clone(), tp_id, facts, &other_setups, &state.viewport)
+                .attach(ui, &card_resp, events);
             swatch
         });
 
@@ -947,115 +969,86 @@ fn draw_name_and_tool(ui: &mut egui::Ui, name: &str, tool_summary: Option<&str>,
     });
 }
 
-/// Everything one operation card can do, as one list.
-///
-/// The `…` button and the right-click menu both build from this function, so
-/// the two lists cannot drift apart. Rule B: no action on this card is
-/// hover-only, and no action lost its route when the hover row went away.
-fn card_menu(
-    ui: &mut egui::Ui,
-    tp_id: ToolpathId,
+/// The facts of one card that its row menu reads.
+#[derive(Clone, Copy)]
+struct CardFacts {
     visible: bool,
     enabled: bool,
     has_result: bool,
-    viewport: &mut ViewportState,
-    events: &mut Vec<AppEvent>,
-) {
-    if ui
-        .button("Generate")
-        .recorded(WidgetKind::MenuItem, "Generate")
-        .clicked()
-    {
-        events.push(AppEvent::GenerateToolpath(tp_id));
-        ui.close();
-    }
-    if has_result
-        && ui
-            .button("Inspect in Simulation")
-            .recorded(WidgetKind::MenuItem, "Inspect in Simulation")
-            .clicked()
-    {
-        events.push(AppEvent::Ui(UiCommand::InspectToolpathInSimulation(tp_id)));
-        ui.close();
+}
+
+/// Everything one operation card can do, as one [`RowMenu`].
+///
+/// The `…` button and the right-click menu both draw this one menu, so the
+/// two lists cannot drift apart. Rule B: no action on this card is
+/// hover-only, and no action lost its route when the hover row went away.
+fn card_menu<'a>(
+    scope: String,
+    tp_id: ToolpathId,
+    facts: CardFacts,
+    other_setups: &[(SetupId, String)],
+    viewport: &ViewportState,
+) -> RowMenu<'a> {
+    let mut run = vec![RowMenuItem::new(
+        "Generate",
+        AppEvent::GenerateToolpath(tp_id),
+    )];
+    if facts.has_result {
+        run.push(RowMenuItem::new(
+            "Inspect in Simulation",
+            AppEvent::Ui(UiCommand::InspectToolpathInSimulation(tp_id)),
+        ));
     }
 
-    ui.separator();
-
+    let mut view = Vec::new();
     if viewport.show_all_toolpaths {
-        let vis_label = if visible { "Hide" } else { "Show" };
-        if ui
-            .button(vis_label)
-            .recorded(WidgetKind::MenuItem, vis_label)
-            .clicked()
-        {
-            events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)));
-            ui.close();
-        }
+        let vis_label = if facts.visible { "Hide" } else { "Show" };
+        view.push(RowMenuItem::new(
+            vis_label,
+            AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)),
+        ));
     }
-    draw_move_visibility_items(ui, tp_id, viewport);
-
-    ui.separator();
+    view.extend(move_visibility_items(tp_id, viewport));
 
     // The operator ruled the enable toggle into this menu. The CONTROL is
     // buried; the STATE is not — a disabled operation dims its name on the
     // card and its dot takes the Unknown role. Nobody walks to the machine
     // unaware that an operation is off.
-    let en_label = if enabled { "Disable" } else { "Enable" };
-    let en_hover = if enabled {
-        "Disable this operation. Generation, simulation and output all skip it."
+    let (en_label, en_hover) = if facts.enabled {
+        (
+            "Disable",
+            "Disable this operation. Generation, simulation and output all skip it.",
+        )
     } else {
-        "Enable this operation."
+        ("Enable", "Enable this operation.")
     };
-    if ui
-        .button(en_label)
-        .recorded(WidgetKind::MenuItem, en_label)
-        .on_hover_text(en_hover)
-        .clicked()
-    {
-        events.push(AppEvent::ToggleToolpathEnabled(tp_id));
-        ui.close();
-    }
-    if ui
-        .button("Duplicate")
-        .recorded(WidgetKind::MenuItem, "Duplicate")
-        .clicked()
-    {
-        events.push(AppEvent::DuplicateToolpath(tp_id));
-        ui.close();
-    }
+    let move_to = other_setups
+        .iter()
+        .map(|(setup_id, label)| {
+            RowMenuItem::new(
+                label.clone(),
+                AppEvent::MoveToolpathToSetup(tp_id, *setup_id, None),
+            )
+        })
+        .collect();
+    let order = vec![
+        RowMenuItem::new(en_label, AppEvent::ToggleToolpathEnabled(tp_id)).hover(en_hover),
+        RowMenuItem::new("Move up", AppEvent::MoveToolpathUp(tp_id)),
+        RowMenuItem::new("Move down", AppEvent::MoveToolpathDown(tp_id)),
+        RowMenuItem::submenu("Move to setup", move_to),
+    ];
 
-    ui.separator();
-
-    if ui
-        .button("Move Up")
-        .recorded(WidgetKind::MenuItem, "Move Up")
-        .clicked()
-    {
-        events.push(AppEvent::MoveToolpathUp(tp_id));
-        ui.close();
-    }
-    if ui
-        .button("Move Down")
-        .recorded(WidgetKind::MenuItem, "Move Down")
-        .clicked()
-    {
-        events.push(AppEvent::MoveToolpathDown(tp_id));
-        ui.close();
-    }
-
-    ui.separator();
-
-    if ui
-        .button("Delete")
-        .recorded(WidgetKind::MenuItem, "Delete")
-        .clicked()
-    {
-        events.push(AppEvent::RemoveToolpath(tp_id));
-        ui.close();
-    }
+    RowMenu::new(scope)
+        .section(run)
+        .section(view)
+        .section(order)
+        .rename(Some(AppEvent::RenameRow(Selection::Toolpath(tp_id))))
+        .duplicate(Some(AppEvent::DuplicateToolpath(tp_id)))
+        .delete("Delete", AppEvent::RemoveToolpath(tp_id))
 }
 
-/// The per-toolpath cutting and rapid move filters, as two check items (R23).
+/// The per-toolpath cutting and rapid move filters, as two toggle items
+/// (R23). The toolpath card menu and the Simulation row menu both use them.
 ///
 /// DC1 asked for these to move to the Overlays panel. They cannot:
 /// `ViewportState::toolpath_move_visibility` is keyed per TOOLPATH and the
@@ -1063,56 +1056,57 @@ fn card_menu(
 /// than relocate it.
 ///
 /// The global toggles gate these, so a per-toolpath filter does nothing
-/// while its global toggle is off. The item greys out, and its disabled
-/// hover names the control that blocks it (P4-004).
-pub(crate) fn draw_move_visibility_items(
-    ui: &mut egui::Ui,
+/// while its global toggle is off. The item greys out, and its hover names
+/// the control that blocks it (P4-004). A click sends
+/// `AppEvent::SetToolpathMoveVisibility` with the new value of both filters.
+pub(crate) fn move_visibility_items<'a>(
     tp_id: ToolpathId,
-    viewport: &mut ViewportState,
-) {
-    // Read the global flags before the mutable entry borrow.
-    let global_cutting = viewport.show_cutting;
-    let global_rapids = viewport.show_rapids;
-    let entry = viewport.toolpath_move_visibility.entry(tp_id).or_default();
-
-    let cut = ui.add_enabled(
-        global_cutting,
-        egui::Checkbox::new(&mut entry.show_cutting, "Cutting moves"),
-    );
-    automation::record_in(
-        ui.ctx(),
-        "",
-        WidgetKind::MenuItem,
-        &cut,
+    viewport: &ViewportState,
+) -> Vec<RowMenuItem<'a>> {
+    let current = viewport
+        .toolpath_move_visibility
+        .get(&tp_id)
+        .copied()
+        .unwrap_or_default();
+    let mut cutting = RowMenuItem::toggle(
         "Cutting moves",
-        None,
-    );
-    if !global_cutting {
-        cut.on_disabled_hover_text(
+        current.show_cutting,
+        AppEvent::SetToolpathMoveVisibility(
+            tp_id,
+            crate::state::viewport::ToolpathMoveVisibility {
+                show_cutting: !current.show_cutting,
+                ..current
+            },
+        ),
+    )
+    .enabled(viewport.show_cutting);
+    if !viewport.show_cutting {
+        cutting = cutting.hover(
             "Cutting moves are hidden globally (Overlays \u{25B8} Toolpath \u{25B8} \
              Cutting moves). Enable them there to use this per-toolpath filter.",
         );
     }
-
-    let rapid = ui.add_enabled(
-        global_rapids,
-        egui::Checkbox::new(&mut entry.show_rapids, "Rapid moves"),
-    );
-    automation::record_in(
-        ui.ctx(),
-        "",
-        WidgetKind::MenuItem,
-        &rapid,
+    let mut rapids = RowMenuItem::toggle(
         "Rapid moves",
-        None,
-    );
-    if !global_rapids {
-        rapid.on_disabled_hover_text(
+        current.show_rapids,
+        AppEvent::SetToolpathMoveVisibility(
+            tp_id,
+            crate::state::viewport::ToolpathMoveVisibility {
+                show_rapids: !current.show_rapids,
+                ..current
+            },
+        ),
+    )
+    .enabled(viewport.show_rapids);
+    if !viewport.show_rapids {
+        rapids = rapids.hover(
             "Rapid moves are hidden globally (Overlays \u{25B8} Toolpath \u{25B8} \
              Rapids). Enable them there to use this per-toolpath filter.",
         );
     }
+    vec![cutting, rapids]
 }
+
 /// Compute the drop index based on pointer position relative to the drop zone.
 fn compute_drop_index(response: &egui::Response, ui: &egui::Ui, count: usize) -> usize {
     if count == 0 {
@@ -1242,17 +1236,15 @@ pub fn status_chip(
     }
 }
 
-/// The setup header's own actions (operator, 2026-09-19).
+/// The setup header's own row menu (operator, 2026-09-19; Stage 2 P4).
 ///
-/// One item. Generate All and a single Generate both resolve what a scope
-/// DEPENDS on, which is the default the operator asked to keep. This is the
-/// narrow route beside it, for an operator who knows the setups above are
-/// current.
-///
-/// The header stays ONE row: this sits beside the `+`, in the same kit form
-/// the card's own menu uses.
+/// The Setup rail card offers the same menu (`setup_panel::setup_row_menu`).
+/// "Generate setup" is the narrow route beside Generate All, for an operator
+/// who knows the setups above are current.
 fn setup_menu(
     ui: &mut egui::Ui,
+    scope: String,
+    header: &egui::Response,
     setup_id: SetupId,
     ctx: &PanelContext,
     events: &mut Vec<AppEvent>,
@@ -1261,29 +1253,12 @@ fn setup_menu(
     // behind an unanswered question would submit at a cell size nobody has
     // agreed to. The controller refuses either way; the control says so
     // first.
-    let busy = ctx.plan.is_some() || ctx.pending_confirm.is_some();
-    automation::menu_button(ui, "more", WidgetKind::RowMenu, "\u{2026}", |ui| {
-        let item = ui
-            .add_enabled(!busy, egui::Button::new("Regenerate setup only"))
-            .recorded(WidgetKind::MenuItem, "Regenerate setup only");
-        if busy {
-            item.on_disabled_hover_text(
-                "A generation plan is already running. Stop it from the \
-                 Generate All button first.",
-            );
-            return;
-        }
-        if item
-            .on_hover_text(
-                "Generate every enabled operation in THIS setup. The setups \
-                 above it are simulated as they stand, not regenerated.",
-            )
-            .clicked()
-        {
-            events.push(AppEvent::GenerateSetupOnly(setup_id));
-            ui.close();
-        }
-    });
+    let busy = (ctx.plan.is_some() || ctx.pending_confirm.is_some()).then_some(
+        "A generation plan is already running. Stop it from the \
+         Generate All button first.",
+    );
+    // The header draws only with two or more setups, so Delete is offered.
+    crate::ui::setup_panel::setup_row_menu(scope, setup_id, true, busy).attach(ui, header, events);
 }
 
 /// Menu button for adding a toolpath to a specific setup.

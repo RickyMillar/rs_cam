@@ -21,7 +21,9 @@ use rs_cam_core::session::StockChangeRow;
 use crate::state::job::SetupId;
 use crate::state::panels::StockChangeEditor;
 use crate::ui::AppEvent;
-use crate::ui::components::{Banner, Button, ChoiceRow, Role, UiExt as _, ValueRow};
+use crate::ui::components::{
+    Banner, Button, DropDown, NumberSpec, PropRow, Role, RowMenu, RowMenuItem, choice,
+};
 use crate::ui::tokens;
 
 /// One action on a setup's stock-change list. The controller turns each
@@ -306,79 +308,89 @@ fn draw_row(
 ) {
     let change_id = row.change.id;
     let mut open_editor = false;
-    ui.horizontal(|ui| {
-        let mut enabled = row.change.enabled;
-        if ui
-            .checkbox(&mut enabled, "")
-            .on_hover_text("On: the simulation applies this change. Off: it does not.")
-            .changed()
-        {
-            events.push(AppEvent::EditStockChanges(
-                setup_id,
-                StockChangeIntent::SetEnabled { change_id, enabled },
-            ));
-        }
-        let editing = editor
-            .as_ref()
-            .is_some_and(|e| e.setup_id == setup_id && !e.is_new && e.draft.id == change_id);
-        let name = if row.change.name.is_empty() {
-            format!("Change {}", change_id.raw() + 1)
-        } else {
-            row.change.name.clone()
-        };
-        let response = ui
-            .selectable_label(editing, name)
-            .on_hover_text("Click to edit this change. Right-click for more actions.");
-        if response.clicked() {
-            open_editor = true;
-        }
-        response.context_menu(|ui| {
-            if ui.button("Edit").clicked() {
-                open_editor = true;
-                ui.close();
-            }
-            if ui
-                .add_enabled(position > 0, egui::Button::new("Move Up"))
-                .on_hover_text("Apply this change earlier.")
-                .clicked()
-            {
-                events.push(AppEvent::EditStockChanges(
+    // The row is a click scope behind its controls: the row menu ("…" and
+    // the right click) attaches to it. The right end of the row stays free
+    // for the "…" button.
+    let mut name_response = None;
+    let row_response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let mut enabled = row.change.enabled;
+                if ui
+                    .checkbox(&mut enabled, "")
+                    .on_hover_text("On: the simulation applies this change. Off: it does not.")
+                    .changed()
+                {
+                    events.push(AppEvent::EditStockChanges(
+                        setup_id,
+                        StockChangeIntent::SetEnabled { change_id, enabled },
+                    ));
+                }
+                let editing = editor.as_ref().is_some_and(|e| {
+                    e.setup_id == setup_id && !e.is_new && e.draft.id == change_id
+                });
+                let name = if row.change.name.is_empty() {
+                    format!("Change {}", change_id.raw() + 1)
+                } else {
+                    row.change.name.clone()
+                };
+                let response = ui
+                    .selectable_label(editing, name)
+                    .on_hover_text("Click to edit this change. Right-click for more actions.");
+                if response.clicked() {
+                    open_editor = true;
+                }
+                name_response = Some(response);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // The square of the row menu button.
+                    ui.add_space(tokens::ROW_ACTION);
+                    ui.label(egui::RichText::new(row.volume_label()).color(tokens::TEXT_MUTED))
+                        .on_hover_text(VOLUME_HOVER);
+                });
+            });
+        })
+        .response;
+    let row_response = match name_response {
+        Some(name) => row_response.union(name),
+        None => row_response,
+    };
+    // The editor opens on a click on the name: no event opens it, so the
+    // menu has no Edit item.
+    RowMenu::new(format!("setup.stock_changes.{}", change_id.raw()))
+        .section(vec![
+            RowMenuItem::new(
+                "Move up",
+                AppEvent::EditStockChanges(
                     setup_id,
                     StockChangeIntent::Move {
                         change_id,
                         to_position: position.saturating_sub(1),
                     },
-                ));
-                ui.close();
-            }
-            if ui
-                .add_enabled(position + 1 < count, egui::Button::new("Move Down"))
-                .on_hover_text("Apply this change later.")
-                .clicked()
-            {
-                events.push(AppEvent::EditStockChanges(
+                ),
+            )
+            .enabled(position > 0)
+            .hover("Apply this change earlier."),
+            RowMenuItem::new(
+                "Move down",
+                AppEvent::EditStockChanges(
                     setup_id,
                     StockChangeIntent::Move {
                         change_id,
                         to_position: position + 1,
                     },
-                ));
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("Delete").clicked() {
-                events.push(AppEvent::EditStockChanges(
-                    setup_id,
-                    StockChangeIntent::Remove(change_id),
-                ));
-                ui.close();
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(row.volume_label()).color(tokens::TEXT_MUTED))
-                .on_hover_text(VOLUME_HOVER);
-        });
-    });
+                ),
+            )
+            .enabled(position + 1 < count)
+            .hover("Apply this change later."),
+        ])
+        .rename(None)
+        .duplicate(None)
+        .delete(
+            "Delete",
+            AppEvent::EditStockChanges(setup_id, StockChangeIntent::Remove(change_id)),
+        )
+        .attach(ui, &row_response, events);
     ui.horizontal(|ui| {
         ui.add_space(tokens::SPACE_5);
         ui.label(
@@ -421,16 +433,22 @@ fn draw_editor(
         .strong()
         .color(tokens::TEXT_MUTED),
     );
-    ui.horizontal(|ui| {
-        ui.label("Name:");
-        ui.text_edit_singleline(&mut draft.name);
-    });
-    ui.add(ChoiceRow::new("Change", &mut draft.op, OP_OPTIONS).hover(OP_HOVER));
+    let _ = PropRow::new("Name").show_widget(ui, egui::TextEdit::singleline(&mut draft.name));
+    let _ = choice::pick(
+        ui,
+        PropRow::new("Change").hover(Some(OP_HOVER)),
+        "stock_change_op",
+        &mut draft.op,
+        OP_OPTIONS,
+    );
     let mut kind = GeometryKind::of(&draft.geometry);
-    if ui
-        .add(ChoiceRow::new("Geometry", &mut kind, KIND_OPTIONS).hover(KIND_HOVER))
-        .changed()
-    {
+    if choice::pick(
+        ui,
+        PropRow::new("Geometry").hover(Some(KIND_HOVER)),
+        "stock_change_kind",
+        &mut kind,
+        KIND_OPTIONS,
+    ) {
         set_geometry_kind(&mut draft.geometry, kind, inputs.models, inputs.stock_z);
     }
 
@@ -445,28 +463,32 @@ fn draw_editor(
         .color(tokens::TEXT_MUTED),
     )
     .on_hover_text(FRAME_HOVER);
-    ui.param_grid("stock_change_z", |ui| match &mut draft.geometry {
+    let frame_row = |ui: &mut egui::Ui, label: &str, value: &mut f64| {
+        let _ = PropRow::new(label)
+            .unit("mm")
+            .hover(Some(FRAME_HOVER))
+            .number(ui, value, &NumberSpec::new(0.1).range(f64::MIN..=f64::MAX));
+    };
+    match &mut draft.geometry {
         StockGeometry::Model { .. } => {}
-        StockGeometry::OutlineFill { level_z, .. } => {
-            let _ = ValueRow::new("Level Z", level_z, " mm", 0.1, f64::MIN..=f64::MAX)
-                .tooltip(Some(FRAME_HOVER))
-                .show(ui);
-        }
+        StockGeometry::OutlineFill { level_z, .. } => frame_row(ui, "Level Z", level_z),
         StockGeometry::OutlineExtrude {
             z_bottom, z_top, ..
         } => {
-            let _ = ValueRow::new("Z from", z_bottom, " mm", 0.1, f64::MIN..=f64::MAX)
-                .tooltip(Some(FRAME_HOVER))
-                .show(ui);
-            let _ = ValueRow::new("Z to", z_top, " mm", 0.1, f64::MIN..=f64::MAX)
-                .tooltip(Some(FRAME_HOVER))
-                .show(ui);
+            frame_row(ui, "Z from", z_bottom);
+            frame_row(ui, "Z to", z_top);
         }
-    });
+    }
 
     if draft.op == StockChangeOp::Add {
         draw_material_pick(ui, &mut draft.material);
-        ui.add(ChoiceRow::new("Cut as", &mut draft.cut_as, CUT_AS_OPTIONS).hover(CUT_AS_HOVER));
+        let _ = choice::pick(
+            ui,
+            PropRow::new("Cut as").hover(Some(CUT_AS_HOVER)),
+            "stock_change_cut_as",
+            &mut draft.cut_as,
+            CUT_AS_OPTIONS,
+        );
     }
 
     if editor.draft != before {
@@ -537,28 +559,16 @@ pub(crate) fn draw_mesh_pick(
         .iter()
         .find(|m| m.id == *model_id)
         .map_or_else(|| "Pick a model".to_owned(), |m| m.name.clone());
-    ui.horizontal(|ui| {
-        ui.label("Model:");
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Model",
-            egui::ComboBox::from_id_salt(salt)
-                .truncate()
-                .selected_text(selected),
-            |ui| {
-                for m in &meshes {
-                    if crate::ui::automation::selectable_label(ui, m.id == *model_id, &m.name)
-                        .clicked()
-                    {
-                        *model_id = m.id;
-                    }
+    let _ = DropDown::new(salt, &selected)
+        .in_row(PropRow::new("Model").hover(Some(hover)))
+        .show_ui(ui, |ui| {
+            for m in &meshes {
+                if crate::ui::automation::selectable_label(ui, m.id == *model_id, &m.name).clicked()
+                {
+                    *model_id = m.id;
                 }
-            },
-        )
-        .response
-        .on_hover_text(hover);
-    });
+            }
+        });
 }
 
 /// A set of 2D models with a closed outline, as checkboxes.
@@ -569,7 +579,7 @@ pub(crate) fn draw_outline_pick(
     hover: &str,
 ) {
     let outlines: Vec<&ModelChoice> = models.iter().filter(|m| m.has_closed_outline).collect();
-    ui.label("Outlines:").on_hover_text(hover);
+    ui.label("Outlines").on_hover_text(hover);
     if outlines.is_empty() {
         ui.label(
             egui::RichText::new("No 2D models with a closed outline")
@@ -600,32 +610,32 @@ fn draw_material_pick(ui: &mut egui::Ui, material: &mut Material) {
         Material::Custom { name, .. } => name.clone(),
         _ => String::new(),
     };
-    ui.horizontal(|ui| {
-        ui.label("Custom:");
-        let response = ui
-            .add(
-                egui::TextEdit::singleline(&mut custom)
-                    .hint_text("name")
-                    .desired_width(140.0),
-            )
-            .on_hover_text(MATERIAL_HOVER);
-        if response.changed() {
-            let trimmed = custom.trim();
-            if !trimmed.is_empty() {
-                #[expect(clippy::wildcard_enum_match_arm, reason = "projection: only the named variant(s) carry this (named: Material::Custom)")]
-                let feed_scale_factor = match material {
-                    Material::Custom {
-                        feed_scale_factor, ..
-                    } => *feed_scale_factor,
-                    _ => 1.0,
-                };
-                *material = Material::Custom {
-                    name: custom.clone(),
-                    feed_scale_factor,
-                };
-            }
+    let response = PropRow::new("Custom")
+        .hover(Some(MATERIAL_HOVER))
+        .show_widget(
+            ui,
+            egui::TextEdit::singleline(&mut custom).hint_text("name"),
+        )
+        .inner;
+    if response.changed() {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "projection: only the named variant(s) carry this (named: Material::Custom)"
+            )]
+            let feed_scale_factor = match material {
+                Material::Custom {
+                    feed_scale_factor, ..
+                } => *feed_scale_factor,
+                _ => 1.0,
+            };
+            *material = Material::Custom {
+                name: custom.clone(),
+                feed_scale_factor,
+            };
         }
-    });
+    }
 }
 
 #[cfg(test)]

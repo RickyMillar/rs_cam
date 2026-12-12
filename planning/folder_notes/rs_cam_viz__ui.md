@@ -48,6 +48,8 @@ Every panel, modal and workspace. `../app.rs` calls the `draw` of each surface o
   - `role_of_tone` is the one colour map and `CheckRow::worse_than` the one rank; the allow-list of `no_surface_matches_a_limit_p29_10` is empty. Span help is core `DebugSpanKind::help`.
   - The feed modulation text comes from core `FeedModulationSwitch::label`. The feeds line is `properties::draw_emitted_feeds_line`.
   - `import_modal.rs`: a number reads the file again on commit only (`committed_number`; the draft is in `state.panels.number_drafts`).
+- 2026-12-12 (S1C follow-up): this fact left `ui/CLAUDE.md` to make room for the verdict invariant line. It stays true:
+  - egui 0.36 and `egui_plot` 0.37 differ on purpose. Charts use the kit (`components/chart.rs`, `histogram.rs`); only `readiness_panel.rs` uses `egui_plot`.
 
 ### Sentries
 

@@ -18,7 +18,7 @@ use rs_cam_core::machine::head::{
 
 use crate::state::panels::HeadEditor;
 use crate::ui::components::{
-    Banner, Button, ChoiceRow, DataRow, DataTable, Role, UiExt as _, ValueRow,
+    Banner, Button, DataRow, DataTable, NumberSpec, PropRow, Role, choice,
 };
 use crate::ui::tokens;
 
@@ -157,7 +157,7 @@ pub fn draw_head(
     let mut action = HeadAction::None;
     let before = editor.draft.clone();
     ui.horizontal_wrapped(|ui| {
-        ui.label("Preset:");
+        ui.label("Preset");
         for name in MachineHead::PRESETS {
             if ui
                 .add(Button::new(name))
@@ -168,24 +168,20 @@ pub fn draw_head(
             }
         }
     });
-    ui.horizontal(|ui| {
-        ui.label("Name:");
-        ui.add(egui::TextEdit::singleline(&mut editor.draft.name).desired_width(f32::INFINITY));
-    });
-    ui.param_grid("machine_head_mount", |ui| {
-        // F210: each drag range in this editor is `HeadDimension::ui_range`,
-        // a GUI convenience. `MachineHead::validate` reads the domain.
-        let _ = ValueRow::new(
-            "Mount",
+    let _ =
+        PropRow::new("Name").show_widget(ui, egui::TextEdit::singleline(&mut editor.draft.name));
+    // F210: each drag range in this editor is `HeadDimension::ui_range`,
+    // a GUI convenience. `MachineHead::validate` reads the domain.
+    let _ = PropRow::new("Mount")
+        .hover(Some(MOUNT_HOVER))
+        .unit("mm")
+        .number(
+            ui,
             &mut editor.draft.mount_mm,
-            " mm",
-            0.5,
-            HeadDimension::Mount.ui_range(),
-        )
-        .keep_existing()
-        .tooltip(Some(MOUNT_HOVER))
-        .show(ui);
-    });
+            &NumberSpec::new(0.5)
+                .range(HeadDimension::Mount.ui_range())
+                .keep_out_of_range(),
+        );
 
     ui.label(
         egui::RichText::new("Fixed parts, from the holder face up")
@@ -266,18 +262,16 @@ fn draw_shoe(ui: &mut egui::Ui, shoe: &mut DustShoe, open: &mut Option<(PartList
         });
     });
     draw_part_list(ui, PartList::Shoe, &mut shoe.parts, open);
-    ui.param_grid("machine_head_shoe", |ui| {
-        let _ = ValueRow::new(
-            "Normal gap",
+    let _ = PropRow::new("Normal gap")
+        .hover(Some(GAP_HOVER))
+        .unit("mm")
+        .number(
+            ui,
             &mut shoe.normal_gap_mm,
-            " mm",
-            0.5,
-            HeadDimension::NormalGap.ui_range(),
-        )
-        .keep_existing()
-        .tooltip(Some(GAP_HOVER))
-        .show(ui);
-    });
+            &NumberSpec::new(0.5)
+                .range(HeadDimension::NormalGap.ui_range())
+                .keep_out_of_range(),
+        );
     let mut limited = shoe.travel_mm.is_some();
     if ui
         .checkbox(&mut limited, "Travel limit")
@@ -290,28 +284,26 @@ fn draw_shoe(ui: &mut egui::Ui, shoe: &mut DustShoe, open: &mut Option<(PartList
         });
     }
     if let Some(travel) = shoe.travel_mm.as_mut() {
-        ui.param_grid("machine_head_travel", |ui| {
-            let _ = ValueRow::new(
-                "Travel min",
+        let _ = PropRow::new("Travel min")
+            .hover(Some(TRAVEL_HOVER))
+            .unit("mm")
+            .number(
+                ui,
                 &mut travel.min_mm,
-                " mm",
-                0.5,
-                HeadDimension::TravelEnd.ui_range(),
-            )
-            .keep_existing()
-            .tooltip(Some(TRAVEL_HOVER))
-            .show(ui);
-            let _ = ValueRow::new(
-                "Travel max",
+                &NumberSpec::new(0.5)
+                    .range(HeadDimension::TravelEnd.ui_range())
+                    .keep_out_of_range(),
+            );
+        let _ = PropRow::new("Travel max")
+            .hover(Some(TRAVEL_HOVER))
+            .unit("mm")
+            .number(
+                ui,
                 &mut travel.max_mm,
-                " mm",
-                0.5,
-                HeadDimension::TravelEnd.ui_range(),
-            )
-            .keep_existing()
-            .tooltip(Some(TRAVEL_HOVER))
-            .show(ui);
-        });
+                &NumberSpec::new(0.5)
+                    .range(HeadDimension::TravelEnd.ui_range())
+                    .keep_out_of_range(),
+            );
     }
     remove
 }
@@ -374,48 +366,48 @@ fn draw_part_rows(
     let seed = seed_diameter(parts);
     let part = parts.get_mut(index)?;
     ui.indent(("machine_head_part", list == PartList::Shoe, index), |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Name:");
-            ui.add(egui::TextEdit::singleline(&mut part.name).desired_width(f32::INFINITY));
-        });
+        let _ = PropRow::new("Name").show_widget(ui, egui::TextEdit::singleline(&mut part.name));
         let mut width = if part.is_shelf() {
             Width::Shelf
         } else {
             Width::Diameter
         };
-        let width_changed = ui
-            .add(ChoiceRow::new("Width", &mut width, WIDTH_OPTIONS).hover(WIDTH_HOVER))
-            .changed();
+        let width_changed = choice::pick(
+            ui,
+            PropRow::new("Width").hover(Some(WIDTH_HOVER)),
+            "machine_head_part_width",
+            &mut width,
+            WIDTH_OPTIONS,
+        );
         if width_changed && width == Width::Diameter {
             part.diameter_mm = Some(seed);
         }
         if let Some(d) = part.diameter_mm.as_mut() {
-            ui.param_grid(
-                ("machine_head_part_d", list == PartList::Shoe, index),
-                |ui| {
-                    let _ = ValueRow::new(
-                        "Diameter",
-                        d,
-                        " mm",
-                        0.5,
-                        HeadDimension::PartDiameter.ui_range(),
-                    )
-                    .keep_existing()
-                    .show(ui);
-                    let _ = ValueRow::new(
-                        "Height",
-                        &mut part.height_mm,
-                        " mm",
-                        0.5,
-                        HeadDimension::PartHeight.ui_range(),
-                    )
-                    .keep_existing()
-                    .tooltip(Some(HEIGHT_HOVER))
-                    .show(ui);
-                },
+            let _ = PropRow::new("Diameter").unit("mm").number(
+                ui,
+                d,
+                &NumberSpec::new(0.5)
+                    .range(HeadDimension::PartDiameter.ui_range())
+                    .keep_out_of_range(),
             );
+            let _ = PropRow::new("Height")
+                .hover(Some(HEIGHT_HOVER))
+                .unit("mm")
+                .number(
+                    ui,
+                    &mut part.height_mm,
+                    &NumberSpec::new(0.5)
+                        .range(HeadDimension::PartHeight.ui_range())
+                        .keep_out_of_range(),
+                );
         }
-        let _ = ui.add(ChoiceRow::new("Kind", &mut part.kind, KIND_OPTIONS).hover(KIND_HOVER));
+        let _ = choice::pick(
+            ui,
+            PropRow::new("Kind").hover(Some(KIND_HOVER)),
+            "machine_head_part_kind",
+            &mut part.kind,
+            KIND_OPTIONS,
+        );
         if ui
             .add(Button::danger("Remove part"))
             .on_hover_text("Remove this part from the list.")

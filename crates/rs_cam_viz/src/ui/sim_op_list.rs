@@ -8,6 +8,7 @@ use crate::state::selection::Selection;
 use crate::state::simulation::SimulationState;
 use crate::state::toolpath::ToolpathId;
 use crate::state::viewport::ViewportState;
+use crate::ui::components::{RowMenu, RowMenuItem};
 use crate::ui::theme;
 use crate::ui_command::{SimJumpToMoveArgs, SimJumpToOpStartArgs, UiCommand};
 use rs_cam_core::session::{OpVerdict, ProjectSession, VerdictReport};
@@ -39,7 +40,7 @@ fn draw_run_controls(
     session: &ProjectSession,
     events: &mut Vec<AppEvent>,
 ) {
-    ui.heading("Verification");
+    ui.heading("Simulation");
     ui.separator();
 
     // The one predicate for "would a run actually simulate something" —
@@ -79,7 +80,7 @@ fn draw_run_controls(
     }
     ui.add_space(4.0);
 
-    // --- Setup & run ---
+    // --- Run order ---
     // The generator-trace toggle and the resolution live here: they set what
     // the next run records and at which cell. Display-only toggles (stock
     // coloring, generator overlay) live in the right-panel View section.
@@ -93,7 +94,7 @@ fn draw_run_controls(
         // collapsed afterwards (density pass 2026-06-11). The Run button
         // stays outside the collapse.
         let setup_run = egui::CollapsingHeader::new(
-            egui::RichText::new("Setup & run")
+            egui::RichText::new("Run order")
                 .small()
                 .strong()
                 .color(theme::TEXT_HEADING),
@@ -183,7 +184,7 @@ fn draw_run_controls(
             "rail.sim.setup_run",
             crate::ui::automation::WidgetKind::Drawer,
             &setup_run.header_response,
-            "Setup & run",
+            "Run order",
             Some(setup_run.body_returned.is_some()),
         );
 
@@ -287,7 +288,7 @@ fn draw_run_controls(
 }
 
 /// **P32 (operator rulings 2026-11-15): the three-way feed modulation
-/// control of "Setup & run".** One `ChoiceRow` over
+/// control of "Run order".** One `ChoiceRow` over
 /// `FeedModulationSwitch::ALL`; core writes each label
 /// (`FeedModulationSwitch::label`) and the hover holds one sentence per
 /// setting (`FeedModulationSwitch::explanation`). A click sends
@@ -339,7 +340,7 @@ fn draw_toolpath_rows(
     sim: &mut SimulationState,
     session: &ProjectSession,
     gui: &GuiState,
-    viewport: &mut ViewportState,
+    viewport: &ViewportState,
     events: &mut Vec<AppEvent>,
 ) {
     let boundaries = sim.boundaries().to_vec();
@@ -369,8 +370,14 @@ fn draw_toolpath_rows(
                 ui.add_space(4.0);
                 ui.separator();
             }
+            // Stage 2 P4: THE setup label. A setup that left the project
+            // keeps the name the run recorded, so no row prints an id.
+            let setup_label = session.find_setup_by_id(sb.setup_id).map_or_else(
+                || sb.setup_name.clone(),
+                |_| session.setup_label(sb.setup_id),
+            );
             ui.label(
-                egui::RichText::new(&sb.setup_name)
+                egui::RichText::new(setup_label)
                     .strong()
                     .color(theme::TEXT_HEADING),
             );
@@ -394,102 +401,112 @@ fn draw_toolpath_rows(
 
         // UI flow review Stage 0: the row records as `rail.sim.<index>` and
         // its menu as `rail.sim.<index>.more`.
-        let _row_scope = crate::ui::automation::Scope::enter(ui.ctx(), &format!("rail.sim.{i}"));
+        let row_id = format!("rail.sim.{i}");
+        let _row_scope = crate::ui::automation::Scope::enter(ui.ctx(), &row_id);
+        // Stage 2 P4: THE op label and THE tool label. A boundary whose op
+        // left the project keeps the name the run recorded.
+        let op = session.find_toolpath_config_by_id(boundary.id);
+        let op_label = op.map_or_else(|| boundary.name.clone(), |_| session.op_label(boundary.id));
+        let tool_label = op
+            .and_then(|(_, tc)| tc.tool_id)
+            .and_then(|tool_id| session.tool_by_id(tool_id))
+            .map_or_else(|| boundary.tool_name.clone(), |tool| tool.label());
         frame.show(ui, |ui| {
             // DC1's compact card kit: swatch · state dot · name · tool ·
-            // verdict. The overflow carries the per-toolpath C/R filters.
-            ui.horizontal(|ui| {
-                ui.set_min_height(crate::ui::tokens::ROW_ACTION);
-                let (swatch_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                ui.painter().rect_filled(swatch_rect, 2.0, color);
-                let dot = if is_focused {
-                    theme::ACCENT
-                } else {
-                    theme::TEXT_DIM
-                };
-                let (dot_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 3.0, dot);
-
-                let name_text = if is_focused {
-                    egui::RichText::new(&boundary.name).small().strong()
-                } else {
-                    egui::RichText::new(&boundary.name).small()
-                };
-                let name = ui.add(
-                    egui::Label::new(name_text)
-                        .truncate()
-                        .sense(egui::Sense::click()),
-                );
-                crate::ui::automation::record_as(
-                    ui,
-                    &format!("rail.sim.{i}"),
-                    crate::ui::automation::WidgetKind::Row,
-                    &name,
-                    &boundary.name,
-                    None,
-                );
-                if name
-                    .on_hover_text("Click to jump playback to this toolpath's start.")
-                    .clicked()
-                {
-                    events.push(AppEvent::Ui(UiCommand::Select(Selection::Toolpath(
-                        boundary.id,
-                    ))));
-                    events.push(AppEvent::Ui(UiCommand::SimJumpToOpStart(
-                        SimJumpToOpStartArgs { boundary_index: i },
-                    )));
-                }
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&boundary.tool_name)
-                            .small()
-                            .color(theme::TEXT_MUTED),
-                    )
-                    .truncate(),
-                );
-
-                let load_verdict = load_report
-                    .per_toolpath
-                    .iter()
-                    .find(|verdict| verdict.toolpath_id == boundary.id);
-                draw_verdict_chip(ui, &report, boundary.id, load_verdict);
-                if viewport.show_all_toolpaths {
-                    let visible = gui
-                        .toolpath_rt
-                        .get(&boundary.id)
-                        .is_none_or(|rt| rt.visible);
-                    let glyph = if visible { "👁" } else { "⊘" };
-                    let hover = if visible {
-                        "Hide this toolpath in the 3D viewport."
-                    } else {
-                        "Show this toolpath in the 3D viewport."
-                    };
-                    if ui
-                        .add(egui::Button::new(glyph).frame(false))
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(
-                            boundary.id,
-                        )));
-                    }
-                }
-                crate::ui::automation::menu_button(
-                    ui,
-                    "more",
-                    crate::ui::automation::WidgetKind::RowMenu,
-                    "…",
-                    |ui| {
-                        crate::ui::toolpath_panel::draw_move_visibility_items(
-                            ui,
-                            boundary.id,
-                            viewport,
-                        );
-                    },
-                );
-            });
+            // verdict. The row menu carries the per-toolpath C/R filters.
+            // Stage 2 P4: the row senses the click BELOW its widgets, so the
+            // eye keeps its clicks, and the row takes the right click.
+            let row = ui
+                .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+                    let full = ui.available_width();
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(crate::ui::tokens::ROW_ACTION);
+                        ui.set_min_width(full);
+                        // Stage 2 P4: the right end comes first, so the
+                        // verdict chip and the eye keep their width and the
+                        // name truncates in what is left. The square at the
+                        // right end stays free for the row menu button
+                        // (`RowMenu::attach`).
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(crate::ui::tokens::ROW_ACTION);
+                            if viewport.show_all_toolpaths {
+                                let visible = gui
+                                    .toolpath_rt
+                                    .get(&boundary.id)
+                                    .is_none_or(|rt| rt.visible);
+                                let glyph = if visible { "👁" } else { "⊘" };
+                                let hover = if visible {
+                                    "Hide this toolpath in the 3D viewport."
+                                } else {
+                                    "Show this toolpath in the 3D viewport."
+                                };
+                                if ui
+                                    .add(egui::Button::new(glyph).frame(false))
+                                    .on_hover_text(hover)
+                                    .clicked()
+                                {
+                                    events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(
+                                        boundary.id,
+                                    )));
+                                }
+                            }
+                            let load_verdict = load_report
+                                .per_toolpath
+                                .iter()
+                                .find(|verdict| verdict.toolpath_id == boundary.id);
+                            draw_verdict_chip(ui, &report, boundary.id, load_verdict);
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    draw_row_body(
+                                        ui,
+                                        RowBody {
+                                            color,
+                                            is_focused,
+                                            op_label: &op_label,
+                                            tool_label: &tool_label,
+                                        },
+                                    );
+                                },
+                            );
+                        });
+                    });
+                })
+                .response;
+            crate::ui::automation::record_as(
+                ui,
+                &row_id,
+                crate::ui::automation::WidgetKind::Row,
+                &row,
+                &op_label,
+                None,
+            );
+            let row = row.on_hover_text("Click to jump playback to this toolpath's start.");
+            if row.clicked() {
+                events.push(AppEvent::Ui(UiCommand::Select(Selection::Toolpath(
+                    boundary.id,
+                ))));
+                events.push(AppEvent::Ui(UiCommand::SimJumpToOpStart(
+                    SimJumpToOpStartArgs { boundary_index: i },
+                )));
+            }
+            // Ruling R-A: no Rename, no Duplicate and no Delete here. The
+            // Toolpaths rail edits the operation.
+            RowMenu::new(row_id.clone())
+                .section(vec![
+                    RowMenuItem::new(
+                        "Jump to start",
+                        AppEvent::Ui(UiCommand::SimJumpToOpStart(SimJumpToOpStartArgs {
+                            boundary_index: i,
+                        })),
+                    ),
+                    RowMenuItem::new("Show in Toolpaths", AppEvent::ShowInToolpaths(boundary.id)),
+                ])
+                .section(crate::ui::toolpath_panel::move_visibility_items(
+                    boundary.id,
+                    viewport,
+                ))
+                .attach(ui, &row, events);
 
             if sim.debug.enabled {
                 let outline_kind = outline_kind_for_toolpath(gui, boundary.id);
@@ -548,15 +565,60 @@ fn draw_toolpath_rows(
             }
         });
 
-        // The jump verb now has one explicit hit-region — the name label
-        // (TIM-006) — so the invisible whole-card click Id that overlapped the
-        // inner controls is retired.
+        // The jump verb has one hit region: the row (Stage 2 P4). Its sense
+        // lies BELOW the eye and the chip, so no control loses a click
+        // (TIM-006 retired the old whole-card `interact`, which lay on top).
 
         if i + 1 < boundaries.len() {
             ui.add_space(2.0);
         }
     }
     draw_unsimulated_rows(ui, &report, &boundaries);
+}
+
+/// The facts of the drawn part of one Simulation row.
+#[derive(Clone, Copy)]
+struct RowBody<'a> {
+    color: egui::Color32,
+    is_focused: bool,
+    op_label: &'a str,
+    tool_label: &'a str,
+}
+
+/// The swatch, the state dot, the op label and the tool label of one
+/// Simulation row. No widget senses a click: the row takes it.
+fn draw_row_body(ui: &mut egui::Ui, body: RowBody<'_>) {
+    let (swatch_rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    ui.painter().rect_filled(swatch_rect, 2.0, body.color);
+    let dot = if body.is_focused {
+        theme::ACCENT
+    } else {
+        theme::TEXT_DIM
+    };
+    let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+    ui.painter().circle_filled(dot_rect.center(), 3.0, dot);
+
+    let name_text = if body.is_focused {
+        egui::RichText::new(body.op_label).small().strong()
+    } else {
+        egui::RichText::new(body.op_label).small()
+    };
+    // A long name keeps at most 3/5 of the width, so the tool label stays
+    // in view.
+    let name_width = ui.available_width() * 0.6;
+    ui.scope(|ui| {
+        ui.set_max_width(name_width);
+        ui.add(egui::Label::new(name_text).truncate().selectable(false));
+    });
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(body.tool_label)
+                .small()
+                .color(theme::TEXT_MUTED),
+        )
+        .truncate()
+        .selectable(false),
+    );
 }
 
 /// F13: the enabled ops that the run did not carve (blocked, not generated,

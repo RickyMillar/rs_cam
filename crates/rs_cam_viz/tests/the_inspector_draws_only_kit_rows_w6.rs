@@ -119,7 +119,7 @@ const RAW_ALLOWED: &[(&str, &str, usize, &str)] = &[];
 const DIAGNOSTIC_ALLOWED: &[(&str, usize, &str)] = &[
     (
         "placement.rs",
-        14,
+        13,
         "THE reader: `Finding` wraps the `Diagnostic` and gives the face, the detail and the role",
     ),
     (

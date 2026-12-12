@@ -156,13 +156,6 @@ impl Severity {
             Self::Severe => 4,
         }
     }
-
-    /// True for findings the user must look at before running. Used by
-    /// the top-of-panel ribbon. K6: the export reads the `diag_ids!`
-    /// column, not this rank, and refuses on none.
-    pub fn is_actionable(self) -> bool {
-        self.rank() >= Self::Caution.rank()
-    }
 }
 
 /// Topical bucket. The UI uses this to group findings under section

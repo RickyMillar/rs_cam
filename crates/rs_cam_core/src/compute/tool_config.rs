@@ -1162,6 +1162,26 @@ impl ToolConfig {
         }
     }
 
+    /// THE label of the tool on every surface (Stage 2 P5):
+    /// `T{tool_number} {name} · {summary}`.
+    ///
+    /// - The M6 number separates two tools with equal geometry (M07).
+    /// - The name part drops when it is empty or when it is the type label
+    ///   that [`Self::new_default`] writes. The text is then
+    ///   `T{tool_number} {summary}`.
+    /// - [`Self::summary`] gives the type and the size. Each number comes
+    ///   from the fields of this tool type only, so a flat end mill shows
+    ///   its diameter and no tip radius.
+    pub fn label(&self) -> String {
+        let name = self.name.trim();
+        let summary = self.summary();
+        if name.is_empty() || name == self.tool_type.label() {
+            format!("T{} {summary}", self.tool_number)
+        } else {
+            format!("T{} {name} \u{00B7} {summary}", self.tool_number)
+        }
+    }
+
     /// The short label of the tool for a closed dropdown (W3g): the type
     /// and the size that sets the cut, in the unit of
     /// [`Self::effective_size_units`]. [`Self::summary`] is the full text.
@@ -1317,9 +1337,9 @@ impl ToolConfig {
     /// ball `diameter` is the TIP diameter, so the label says so.
     pub fn diameter_field_label(&self) -> &'static str {
         match self.tool_type {
-            ToolType::TaperedBallNose => "Tip \u{00D8}:",
+            ToolType::TaperedBallNose => "Tip \u{00D8}",
             ToolType::EndMill | ToolType::BallNose | ToolType::BullNose | ToolType::VBit => {
-                "Diameter \u{00D8}:"
+                "Diameter \u{00D8}"
             }
         }
     }
@@ -2958,7 +2978,7 @@ product_id = ""
             taper.summary(),
             "Tapered Ball Nose tip \u{00D8}2.00 mm (R1.00), shank \u{00D8}6.00, 5.7\u{00B0} half-angle"
         );
-        assert_eq!(taper.diameter_field_label(), "Tip \u{00D8}:");
+        assert_eq!(taper.diameter_field_label(), "Tip \u{00D8}");
         assert_eq!(
             taper.short_label(),
             "Tapered ball R1.00 \u{00B7} 5.7\u{00B0}"
@@ -2976,11 +2996,98 @@ product_id = ""
         vbit.included_angle = 60.0;
         assert_eq!(vbit.size_label(), "\u{00D8}12.70 mm, 60\u{00B0}");
         assert_eq!(vbit.summary(), "V-Bit \u{00D8}12.70 mm, 60\u{00B0}");
-        assert_eq!(vbit.diameter_field_label(), "Diameter \u{00D8}:");
+        assert_eq!(vbit.diameter_field_label(), "Diameter \u{00D8}");
         assert_eq!(vbit.short_label(), "V-bit \u{00D8}12.70 60\u{00B0}");
         assert_eq!(bull.short_label(), "Bull nose \u{00D8}6.00 R1.00");
         assert_eq!(ball.short_label(), "Ball nose \u{00D8}6.00");
         assert_eq!(end_mill.short_label(), "End mill \u{00D8}6.00 R0.50");
+    }
+
+    /// Stage 2 P5: `label()` is `T{n} {name} · {summary}`, and each tool
+    /// type states only its own numbers. The expected numbers come from the
+    /// fields of each tool. The tool name has no "R", so the end mill check
+    /// cannot pass by accident.
+    #[test]
+    fn label_states_the_numbers_of_each_tool_type() {
+        for (raw, &tool_type) in ToolType::ALL.iter().enumerate() {
+            let mut tool = ToolConfig::new_default(ToolId::from_raw(raw), tool_type);
+            tool.name = "shop bit".to_owned();
+            let label = tool.label();
+            assert_eq!(
+                label,
+                format!("T{} shop bit \u{00B7} {}", tool.tool_number, tool.summary())
+            );
+            let diameter = format!("\u{00D8}{:.2} mm", tool.diameter);
+            match tool_type {
+                ToolType::EndMill => {
+                    assert!(label.contains(&diameter), "{label}");
+                    assert!(!label.contains("tip"), "{label}");
+                    assert!(!label.contains('R'), "{label}");
+                }
+                ToolType::BallNose => {
+                    assert!(label.contains(&diameter), "{label}");
+                    let radius = format!("(R{:.2})", tool.diameter / 2.0);
+                    assert!(label.contains(&radius), "{label}");
+                }
+                ToolType::BullNose => {
+                    assert!(label.contains(&diameter), "{label}");
+                    let corner = format!("corner R{:.2}", tool.corner_radius);
+                    assert!(label.contains(&corner), "{label}");
+                }
+                ToolType::VBit => {
+                    assert!(label.contains(&diameter), "{label}");
+                    let angle = format!("{:.0}\u{00B0}", tool.included_angle);
+                    assert!(label.contains(&angle), "{label}");
+                }
+                ToolType::TaperedBallNose => {
+                    let tip = format!("tip {diameter}");
+                    assert!(label.contains(&tip), "{label}");
+                    assert!(label.contains("half-angle"), "{label}");
+                }
+            }
+        }
+    }
+
+    /// The review case (IA_FINDINGS M21): a flat end mill named "6mm flat"
+    /// states its diameter and no tip radius.
+    #[test]
+    fn a_flat_end_mill_label_has_no_tip_radius() {
+        let mut tool = ToolConfig::new_default(ToolId::from_raw(2), ToolType::EndMill);
+        tool.name = "6mm flat".to_owned();
+        tool.diameter = 6.0;
+        assert_eq!(
+            tool.label(),
+            format!(
+                "T{} 6mm flat \u{00B7} End Mill \u{00D8}{:.2} mm",
+                tool.tool_number, tool.diameter
+            )
+        );
+    }
+
+    /// The name part drops when it is empty or the default type name. The
+    /// drop rule compares with `ToolType::label`, so the default name of
+    /// each type must be that label.
+    #[test]
+    fn label_drops_an_empty_or_default_name() {
+        for (raw, &tool_type) in ToolType::ALL.iter().enumerate() {
+            let mut tool = ToolConfig::new_default(ToolId::from_raw(raw), tool_type);
+            assert_eq!(tool.name, tool_type.label());
+            let bare = format!("T{} {}", tool.tool_number, tool.summary());
+            assert_eq!(tool.label(), bare);
+            tool.name = "  ".to_owned();
+            assert_eq!(tool.label(), bare);
+        }
+    }
+
+    /// M07: two tools with equal type, name and size get two labels, because
+    /// the M6 number is part of the label.
+    #[test]
+    fn two_equal_tools_have_two_labels() {
+        let first = ToolConfig::new_default(ToolId::from_raw(0), ToolType::EndMill);
+        let second = ToolConfig::new_default(ToolId::from_raw(1), ToolType::EndMill);
+        assert_eq!(first.summary(), second.summary());
+        assert_ne!(first.tool_number, second.tool_number);
+        assert_ne!(first.label(), second.label());
     }
 
     /// The tokens the parse reads, each checked against a tool whose

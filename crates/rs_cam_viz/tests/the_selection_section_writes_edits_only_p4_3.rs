@@ -490,7 +490,8 @@ fn a_selection_refusal_has_one_owner_p4_3() {
         "the list header owns the state; the placeholder names the pick; painted: {texts:?}"
     );
     assert!(
-        texts.iter().any(|t| t == "Not ready"),
+        // S1C: a not-ready op is `OpVerdict::Blocked` at the one verdict door.
+        texts.iter().any(|t| t == "Blocked"),
         "the status line must say why Generate is off in one word; painted: {texts:?}"
     );
     let face = rs_cam_core::diagnostics::presentation::face(

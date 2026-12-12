@@ -214,6 +214,10 @@ pub struct PanelDrafts {
     /// tab is open. Closed by default; MCP `set_ui_view card_limits` and a
     /// click on the drawer header write it.
     pub card_limits_open: bool,
+    /// Stage 2 P4: the Rename item of a row menu sets this flag. The name
+    /// field of the selected row's editor takes the focus once and clears
+    /// it (`components::take_name_focus`).
+    pub focus_name: bool,
 }
 
 /// K2b (feeds contract P5b, live link): the candidate point of the safe

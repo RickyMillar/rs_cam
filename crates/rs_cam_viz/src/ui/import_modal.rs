@@ -14,7 +14,7 @@ use rs_cam_core::io::svg_input::SvgDeclaredSize;
 use crate::state::AppState;
 use crate::state::panels::{ImportDialog, NumberDrafts};
 use crate::ui::AppEvent;
-use crate::ui::components::{DataRow, DataTable, Role, UiExt as _};
+use crate::ui::components::{DataRow, DataTable, DropDown, NumberSpec, PropRow, Role};
 
 /// The "File size" row text: the viewport size in mm (core
 /// `SvgDeclaredSize::viewport_mm`, by the CSS units: a unitless length is
@@ -55,16 +55,15 @@ pub fn committed_number(
     committed: f64,
 ) -> Option<f64> {
     let mut draft: f64 = drafts.get(&id).copied().unwrap_or(committed);
-    let outcome = crate::ui::components::ValueRow::new(
-        field.label,
-        &mut draft,
-        field.suffix,
-        field.speed,
-        field.range,
-    )
-    .tooltip(Some(field.hover))
-    .show(ui);
-    let response = &outcome.value_response;
+    let outcome = PropRow::new(field.label)
+        .unit(field.suffix.trim())
+        .hover(Some(field.hover))
+        .number(
+            ui,
+            &mut draft,
+            &NumberSpec::new(field.speed).range(field.range),
+        );
+    let response = &outcome.inner;
     let done = response.drag_stopped() || response.lost_focus();
     let active = response.dragged() || response.has_focus();
     if active {
@@ -84,27 +83,18 @@ pub fn units_row(
     current: ModelUnits,
 ) -> Option<ModelUnits> {
     let mut chosen = None;
-    ui.horizontal(|ui| {
-        crate::ui::components::value_row::label_cell(ui, "Scale");
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Scale",
-            egui::ComboBox::from_id_salt(id.with("preset"))
-                .truncate()
-                .selected_text(current.label()),
-            |ui| {
-                for &(units, label) in ModelUnits::PRESETS {
-                    let selected = units == current;
-                    if crate::ui::automation::selectable_label(ui, selected, label).clicked()
-                        && !selected
-                    {
-                        chosen = Some(units);
-                    }
+    let _ = DropDown::new("model_units_preset", &current.label())
+        .in_row(PropRow::new("Scale"))
+        .show_ui(ui, |ui| {
+            for &(units, label) in ModelUnits::PRESETS {
+                let selected = units == current;
+                if crate::ui::automation::selectable_label(ui, selected, label).clicked()
+                    && !selected
+                {
+                    chosen = Some(units);
                 }
-            },
-        );
-    });
+            }
+        });
     if let Some(scale) = committed_number(
         ui,
         drafts,
@@ -270,21 +260,19 @@ fn draw_body(
     // set", and every op refuses until it is set.
     if dialog.asks_stock_z {
         ui.add_space(8.0);
-        ui.param_grid("import_dialog_stock_z", |ui| {
-            let _ = crate::ui::components::OptionalValueRow::new(
-                "Stock thickness:",
-                &mut dialog.stock_z,
-                " mm",
-                0.5,
-                rs_cam_core::compute::stock_domain::StockDimension::Z.ui_range(),
-            )
-            .hint("set the thickness")
-            .tooltip(Some(
+        let _ = PropRow::new("Stock thickness")
+            .unit("mm")
+            .hover(Some(
                 "A drawing has no thickness. Set the stock thickness here or in the Stock \
                  panel. Until it is set, every operation refuses to generate.",
             ))
-            .show(ui);
-        });
+            .optional_number(
+                ui,
+                &mut dialog.stock_z,
+                &NumberSpec::new(0.5)
+                    .range(rs_cam_core::compute::stock_domain::StockDimension::Z.ui_range())
+                    .empty("set the thickness"),
+            );
     }
 
     ui.add_space(12.0);

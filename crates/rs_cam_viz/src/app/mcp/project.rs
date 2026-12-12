@@ -27,7 +27,11 @@ impl RsCamApp {
         // whose inputs changed after it generated; these name a parameter
         // that was never chosen. The core function keeps its name.
         let default_findings = rs_cam_core::compute::validate::validate_stale_defaults(session);
-        json_str(serde_json::json!({
+        // S1C S4: THE project verdict, the report that the GUI reads.
+        let verdict = crate::mcp_bridge::verdict_json(&crate::mcp_bridge::verdict_report_of(
+            self.controller.state(),
+        ));
+        let mut reply = serde_json::json!({
             "name": session.name(),
             "stock": {
                 "width": bbox.max.x - bbox.min.x,
@@ -52,7 +56,13 @@ impl RsCamApp {
             // simulation.
             "contact_zones": contact_zones(session),
             "build": rs_cam_mcp::server::build_info(),
-        }))
+        });
+        // The keys `verdict`, `verdict_line` and `counts`.
+        if let (Some(reply), serde_json::Value::Object(verdict)) = (reply.as_object_mut(), verdict)
+        {
+            reply.extend(verdict);
+        }
+        json_str(reply)
     }
 
     pub(super) fn mcp_list_toolpaths(&self) -> String {

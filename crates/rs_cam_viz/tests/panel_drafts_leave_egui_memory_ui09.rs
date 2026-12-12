@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 const EGUI_MEMORY_ALLOWANCE: &[(&str, usize, &str)] = &[
     (
         "ui/automation.rs",
-        4,
+        1,
         "the UI-automation snapshot is a per-context sink the harness reads \
          back out of the same context; it is not project state",
     ),
@@ -85,9 +85,12 @@ const EGUI_MEMORY_ALLOWANCE: &[(&str, usize, &str)] = &[
         "the active inspector tab, which egui already persists per widget id",
     ),
     (
-        "ui/properties/stock.rs",
+        // Stage 2 moves the material picker onto the kit `DropDown`; its
+        // filter text moves with it out of `ui/properties/stock.rs`.
+        "ui/components/drop_down.rs",
         2,
-        "the material-picker filter text, a view convenience with one reader",
+        "the filter text of an open grouped drop-down (the material picker), a view \
+         convenience with one reader",
     ),
     (
         "ui/properties/operations/height_diagram.rs",

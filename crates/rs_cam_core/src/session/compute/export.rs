@@ -539,6 +539,28 @@ impl ProjectSession {
         scope
     }
 
+    /// The export scope of the batch door ([`Self::export_gcode_checked`]):
+    /// every enabled toolpath that holds a session result is emitted; every
+    /// other enabled one is left out with the sentence "has no current
+    /// result". The batch verdict ([`Self::batch_verdict_report`]) reads the
+    /// same scope, so the CLI verdict names the rows that the CLI export
+    /// names.
+    #[must_use]
+    pub fn batch_export_scope(&self) -> ExportScope {
+        self.export_scope(
+            0..self.toolpath_configs.len(),
+            |idx| self.result_at(idx).is_some(),
+            |idx| {
+                format!(
+                    "'{}' has no current result: generate it",
+                    self.toolpath_configs
+                        .get(idx)
+                        .map_or("?", |tc| tc.name.as_str())
+                )
+            },
+        )
+    }
+
     /// UX-7b (SAFETY): the export row of toolpath `index` when its stored
     /// result cuts into the mesh of its model, else `None`. The row is the
     /// toolpath name and the finding sentence of the diagnostic
@@ -603,18 +625,7 @@ impl ProjectSession {
     ) -> Result<crate::gcode::ExportedGcode, crate::gcode::EmitError> {
         use crate::gcode::{GcodePhase, PhaseTool};
 
-        let scope = self.export_scope(
-            0..self.toolpath_configs.len(),
-            |idx| self.result_at(idx).is_some(),
-            |idx| {
-                format!(
-                    "'{}' has no current result: generate it",
-                    self.toolpath_configs
-                        .get(idx)
-                        .map_or("?", |tc| tc.name.as_str())
-                )
-            },
-        );
+        let scope = self.batch_export_scope();
 
         // G-EXPORT-DATUM: re-express each toolpath in the shared export
         // datum BEFORE building phases, so the emitted program has one XY

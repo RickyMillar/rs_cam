@@ -439,44 +439,53 @@ fn mcp_does_not_say_ok_over_a_holder_collision_f113() {
     assert_eq!(diag["collision_count"].as_u64(), Some(1), "{diag:#}");
     assert_eq!(diag["rapid_collision_count"].as_u64(), Some(0), "{diag:#}");
 
-    assert_eq!(
-        diag["verdict"]["kind"].as_str(),
-        Some("collisions"),
-        "{diag:#}"
-    );
-    let headline = diag["verdict"]["headline"]
+    // S1C S4: the verdict is THE report of `session::verdict`. A holder
+    // collision is a finding to act on, never a clear project.
+    assert_eq!(diag["verdict"].as_str(), Some("act_on"), "{diag:#}");
+    let line = diag["verdict_line"]
         .as_str()
-        .expect("the verdict carries its headline");
+        .expect("the reply carries the verdict line");
     assert!(
-        headline.starts_with("ERROR"),
-        "a holder collision is an ERROR, as the CLI says, not {headline:?}"
+        line.starts_with(rs_cam_core::session::OpVerdict::ActOn.word()),
+        "a holder collision is a finding to act on, not {line:?}"
+    );
+    assert!(
+        diag["counts"]["to_act_on"].as_u64() > Some(0),
+        "{:#}",
+        diag["counts"]
     );
 }
 
-/// The GUI header, the MCP reply and core give one verdict for one state.
-/// The CLI summary reads `ProjectDiagnostics::verdict` too; its evidence
-/// comes from its own holder sweep, so this fixture cannot inject it.
+/// The GUI header and the MCP reply give one verdict for one state: MCP
+/// reads the GUI door `freshness::verdict_report`. The CLI reads
+/// `ProjectSession::batch_verdict_report` with the holder counts of its own
+/// sweep, so this fixture cannot inject it.
 #[cfg(feature = "mcp")]
 #[test]
 fn every_surface_reads_one_project_verdict_f113() {
-    use rs_cam_core::session::ProjectVerdict;
-
     let mut controller = controller_with_one_holder_hit();
-    let core = {
-        let state = &controller.state;
-        let evidence = state.simulation.project_evidence();
-        state
-            .session()
-            .diagnostics_with_evidence(&evidence)
-            .verdict()
-    };
-    assert_eq!(core, ProjectVerdict::Collisions { count: 1 });
+    let gui_report = crate::state::freshness::verdict_report(
+        controller.state.session(),
+        &controller.state.gui,
+        &controller.state.simulation,
+    );
+    assert_eq!(
+        gui_report.project,
+        rs_cam_core::session::OpVerdict::ActOn,
+        "{}",
+        gui_report.headline()
+    );
 
     let mcp = controller.build_mcp_diagnostics();
     assert_eq!(
         mcp["verdict"],
-        serde_json::to_value(core).expect("the verdict serialises"),
-        "MCP must publish core's verdict"
+        serde_json::to_value(gui_report.project).expect("the verdict serialises"),
+        "MCP must publish the GUI verdict"
+    );
+    assert_eq!(
+        mcp["verdict_line"].as_str(),
+        Some(gui_report.headline().as_str()),
+        "MCP must publish the GUI words"
     );
 
     // S1C: the GUI reads the cached findings of the one verdict door. The

@@ -117,9 +117,8 @@ pub use cycle_time::{
 // move.
 pub use dependencies::{Edge, EdgeKind, EdgeState};
 pub use diagnostics_types::{
-    CutMetricsNotMeasured, MeasuredAirCut, PROJECT_AIR_CUT_BAR_PCT, ProjectDiagnostics,
-    ProjectEvidence, ProjectVerdict, ToolpathDiagnostic, Verdict, VerdictEvidence, VerdictKind,
-    VerdictSeverity,
+    CutMetricsNotMeasured, MeasuredAirCut, ProjectDiagnostics, ProjectEvidence, ToolpathDiagnostic,
+    Verdict, VerdictEvidence, VerdictKind, VerdictSeverity,
 };
 pub use emitted_feeds::{
     CuttingFeeds, EmittedFeeds, EntryFeeds, FeedClass, NamedEmittedFeeds, StatedFeeds,
@@ -180,6 +179,18 @@ use crate::trace::semantic_trace::ToolpathSemanticTrace;
 
 use crate::compute::collision_check::CollisionCheckError;
 use crate::compute::simulate::SimulationError;
+
+/// The operation label for a known 1-based `number` (Stage 2 P5): `#{number}
+/// {name}`, or `#{number}` when the name is empty. A caller that holds a
+/// [`ToolpathId`] calls [`ProjectSession::op_label`]; it counts the number.
+pub fn op_label_at(number: usize, name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        format!("#{number}")
+    } else {
+        format!("#{number} {name}")
+    }
+}
 
 // ── Error types ────────────────────────────────────────────────────────
 
@@ -2641,6 +2652,37 @@ impl ProjectSession {
         self.setups.iter().enumerate().find(|(_, s)| s.id == id)
     }
 
+    /// THE label of a setup on every surface (Stage 2 P5): the setup name,
+    /// or `Setup {position + 1}` when the name is empty. An id that no
+    /// setup holds gives `Setup ?`: a raw id is not a position, and
+    /// `Setup 0` would name a setup that does not exist.
+    pub fn setup_label(&self, id: SetupId) -> String {
+        self.find_setup_by_id(id).map_or_else(
+            || "Setup ?".to_owned(),
+            |(position, data)| {
+                if data.name.is_empty() {
+                    format!("Setup {}", position + 1)
+                } else {
+                    data.name.clone()
+                }
+            },
+        )
+    }
+
+    /// THE label of an operation on every surface (Stage 2 P5): `#{n}
+    /// {name}`, with `n` the 1-based position in [`Self::toolpath_configs`].
+    /// An id that no toolpath holds gives `#?`.
+    pub fn op_label(&self, id: ToolpathId) -> String {
+        self.toolpath_configs
+            .iter()
+            .enumerate()
+            .find(|(_, tc)| tc.id == id)
+            .map_or_else(
+                || "#?".to_owned(),
+                |(index, tc)| op_label_at(index + 1, &tc.name),
+            )
+    }
+
     /// Mutable access to all toolpath configs, for unit tests only.
     ///
     /// Crate-private since WP7; every surface mutates through
@@ -3509,6 +3551,44 @@ mod tests {
 
         // Setup should have no more toolpath indices
         assert!(session.setups[0].toolpath_indices.is_empty());
+    }
+
+    // ── Labels (Stage 2 P5) ───────────────────────────────────────
+
+    /// `op_label` counts from 1 in `toolpath_configs()` order.
+    #[test]
+    fn op_label_counts_from_one() {
+        let mut session = session_with_toolpath();
+        let mut second = session.toolpath_configs()[0].clone();
+        second.name = "Second pass".to_owned();
+        let _ = session.add_toolpath(0, second).unwrap();
+
+        let first = &session.toolpath_configs()[0];
+        assert_eq!(
+            session.op_label(first.id),
+            format!("#1 {}", first.name.trim())
+        );
+        let second_id = session.toolpath_configs()[1].id;
+        assert_eq!(session.op_label(second_id), "#2 Second pass");
+        assert_eq!(session.op_label(ToolpathId::from_raw(999)), "#?");
+
+        assert_eq!(op_label_at(3, "Pocket"), "#3 Pocket");
+        assert_eq!(op_label_at(3, " "), "#3");
+    }
+
+    /// `setup_label` gives the name, else the 1-based position.
+    #[test]
+    fn setup_label_is_the_name_or_the_position() {
+        let mut session = session_with_toolpath();
+        let id = session.setups[0].id;
+        session.setups[0].name = "Top face".to_owned();
+        assert_eq!(session.setup_label(id), "Top face");
+        session.setups[0].name.clear();
+        assert_eq!(session.setup_label(id), "Setup 1");
+        // An id that no setup holds names no position.
+        let unknown = SetupId::from_raw(id.raw() + 1000);
+        assert!(session.find_setup_by_id(unknown).is_none());
+        assert_eq!(session.setup_label(unknown), "Setup ?");
     }
 
     #[test]

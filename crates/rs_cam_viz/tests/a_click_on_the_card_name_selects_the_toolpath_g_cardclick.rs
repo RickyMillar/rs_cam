@@ -189,10 +189,12 @@ fn a_click_on_the_card_name_selects_the_toolpath_g_cardclick() {
     let (painted, idle_events) = frame(&ctx, &mut state, egui::RawInput::default());
     let texts: Vec<&str> = painted.iter().map(|p| p.text.as_str()).collect();
     // Non-vacuity: the card painted its name, so the click lands on a label.
+    // Stage 2 P4: the card name is THE op label, `#{number} {name}`.
+    let label = rs_cam_core::session::op_label_at(1, NAME);
     let name = painted
         .iter()
-        .find(|p| p.text == NAME)
-        .unwrap_or_else(|| panic!("the card paints no `{NAME}` label: {texts:?}"));
+        .find(|p| p.text == label)
+        .unwrap_or_else(|| panic!("the card paints no `{label}` label: {texts:?}"));
     assert!(
         !idle_events.iter().any(selects_the_pocket),
         "an idle frame selects nothing: {idle_events:?}"

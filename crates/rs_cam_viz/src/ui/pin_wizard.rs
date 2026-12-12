@@ -27,7 +27,9 @@ use rs_cam_core::compute::alignment_pins::{AlignmentPin, NOMINAL_DOWEL_MM, same_
 use rs_cam_core::session::{PinPreset, PinSetReport, ProjectSession};
 
 use super::AppEvent;
-use super::components::{Banner, Button, ChoiceRow, Role, StatusChip, UiExt as _, ValueRow, text};
+use super::components::{
+    Banner, Button, NumberSpec, PropRow, Role, StatusChip, UiExt as _, choice, text,
+};
 use super::properties::PanelEdit;
 use super::properties::pins::{
     KeyedPinInputs, PartModelRow, chip_words, drills, edit, flip_view, keyed_pin_plan, plan_view,
@@ -218,7 +220,7 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
 
     let mut close = Close::Stay;
     let mut still_open = true;
-    let automation_window = egui::Window::new("Pin setup")
+    let automation_window = egui::Window::new("Alignment pins")
         .id(egui::Id::new("pin_wizard_window"))
         .collapsible(false)
         .resizable(true)
@@ -383,7 +385,7 @@ fn size_picks(ui: &mut egui::Ui, sizes: &[f64], value: &mut f64) -> bool {
     }
     let mut picked = false;
     ui.horizontal_wrapped(|ui| {
-        ui.label(text::caption("Sizes:"));
+        ui.label(text::caption("Sizes"));
         for d in sizes {
             if ui.add(Button::quiet(format!("{d:.2} mm"))).clicked() {
                 *value = *d;
@@ -417,11 +419,15 @@ fn step_dowels(
     ui.add_space(crate::ui::tokens::SPACE_2);
 
     let before = wizard.pattern;
-    ui.add(
-        ChoiceRow::new("Pattern", &mut wizard.pattern, &WizardPattern::OPTIONS).hover(
+    let _ = choice::pick(
+        ui,
+        PropRow::new("Pattern").hover(Some(
             "3 pins: one on the flip axis and a mirror pair, one drill. 2 pins: two sizes on \
              the axis, two drills.",
-        ),
+        )),
+        "pin_wizard_pattern",
+        &mut wizard.pattern,
+        &WizardPattern::OPTIONS,
     );
     let pattern_changed = wizard.pattern != before;
 
@@ -439,28 +445,27 @@ fn step_dowels(
         WizardPattern::Mixed => "Small dowel",
     };
     let mut edit_out = PanelEdit::default();
-    ui.param_grid("pin_wizard_dowel", |ui| {
-        let out = ValueRow::new(small_label, &mut wizard.small_d, " mm", 0.1, 1.0..=25.0).show(ui);
-        edit_out.drag(&out.value_response);
-    });
+    let out = PropRow::new(small_label).unit("mm").number(
+        ui,
+        &mut wizard.small_d,
+        &NumberSpec::new(0.1).range(1.0..=25.0),
+    );
+    edit_out.drag(&out.inner);
     let mut resized = size_picks(ui, &known, &mut wizard.small_d);
     if wizard.pattern == WizardPattern::Mixed {
         let min_large = wizard.small_d + edit::MIN_DIAMETER_STEP_MM;
         if wizard.large_d < min_large {
             wizard.large_d = edit::mixed_start_large_diameter(wizard.small_d);
         }
-        ui.param_grid("pin_wizard_dowel_large", |ui| {
-            let out = ValueRow::new(
-                "Large dowel",
+        let out = PropRow::new("Large dowel")
+            .hover(Some("Set it to the dowel you have."))
+            .unit("mm")
+            .number(
+                ui,
                 &mut wizard.large_d,
-                " mm",
-                0.1,
-                min_large..=25.0,
-            )
-            .tooltip(Some("Set it to the dowel you have."))
-            .show(ui);
-            edit_out.drag(&out.value_response);
-        });
+                &NumberSpec::new(0.1).range(min_large..=25.0),
+            );
+        edit_out.drag(&out.inner);
         let larger: Vec<f64> = known.iter().copied().filter(|d| *d > min_large).collect();
         resized |= size_picks(ui, &larger, &mut wizard.large_d);
     }
@@ -533,29 +538,31 @@ fn step_place(
     match report.preset {
         Some(PinPreset::AxisPlusMirrorPair(fit)) => {
             let mut p = fit;
-            ui.param_grid("pin_wizard_axis_pair", |ui| {
-                ValueRow::new(
-                    "Axis pin along",
+            let _ = PropRow::new("Axis pin along")
+                .hover(along_hover)
+                .unit("mm")
+                .number(
+                    ui,
                     &mut p.axis_along,
-                    " mm",
-                    0.5,
-                    0.0..=length,
-                )
-                .tooltip(along_hover)
-                .show(ui);
-                ValueRow::new("Pair along", &mut p.pair_along, " mm", 0.5, 0.0..=length)
-                    .tooltip(along_hover)
-                    .show(ui);
-                ValueRow::new(
-                    "Pair off axis",
+                    &NumberSpec::new(0.5).range(0.0..=length),
+                );
+            let _ = PropRow::new("Pair along")
+                .hover(along_hover)
+                .unit("mm")
+                .number(
+                    ui,
+                    &mut p.pair_along,
+                    &NumberSpec::new(0.5).range(0.0..=length),
+                );
+            let _ = PropRow::new("Pair off axis")
+                .hover(Some("The distance of each pair pin from the flip axis."))
+                .unit("mm")
+                .number(
+                    ui,
                     &mut p.pair_across,
-                    " mm",
-                    0.5,
-                    edit::MIN_PAIR_ACROSS_MM..=length.max(edit::MIN_PAIR_ACROSS_MM),
-                )
-                .tooltip(Some("The distance of each pair pin from the flip axis."))
-                .show(ui);
-            });
+                    &NumberSpec::new(0.5)
+                        .range(edit::MIN_PAIR_ACROSS_MM..=length.max(edit::MIN_PAIR_ACROSS_MM)),
+                );
             if p != fit
                 && let Some(pins) = edit::axis_pair_pins(&report.map, p)
             {
@@ -564,26 +571,22 @@ fn step_place(
         }
         Some(PinPreset::TwoMixedDiameters(fit)) => {
             let mut p = fit;
-            ui.param_grid("pin_wizard_mixed", |ui| {
-                ValueRow::new(
-                    "Small pin along",
+            let _ = PropRow::new("Small pin along")
+                .hover(along_hover)
+                .unit("mm")
+                .number(
+                    ui,
                     &mut p.small_along,
-                    " mm",
-                    0.5,
-                    0.0..=length,
-                )
-                .tooltip(along_hover)
-                .show(ui);
-                ValueRow::new(
-                    "Large pin along",
+                    &NumberSpec::new(0.5).range(0.0..=length),
+                );
+            let _ = PropRow::new("Large pin along")
+                .hover(along_hover)
+                .unit("mm")
+                .number(
+                    ui,
                     &mut p.large_along,
-                    " mm",
-                    0.5,
-                    0.0..=length,
-                )
-                .tooltip(along_hover)
-                .show(ui);
-            });
+                    &NumberSpec::new(0.5).range(0.0..=length),
+                );
             if p != fit
                 && let Some(pins) = edit::mixed_pins(&report.map, p)
             {

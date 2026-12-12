@@ -562,7 +562,8 @@ fn a_refusal_paints_once_f27() {
         f.texts
     );
     assert!(
-        f.texts.iter().any(|(t, _)| t == "Not ready"),
+        // S1C: a refused op is `OpVerdict::Blocked` at the one verdict door.
+        f.texts.iter().any(|(t, _)| t == "Blocked"),
         "the status line reads one word: {:?}",
         f.texts
     );

@@ -1801,18 +1801,37 @@ impl PendingMcpCompute {
     }
 }
 
+/// S1C S4: THE verdict report of an MCP reply. It is the GUI door
+/// ([`crate::state::freshness::verdict_report`]), so MCP gives the verdict,
+/// the counts and the words that the GUI shows.
+pub fn verdict_report_of(state: &crate::state::AppState) -> rs_cam_core::session::VerdictReport {
+    crate::state::freshness::verdict_report(state.session(), &state.gui, &state.simulation)
+}
+
+/// S1C S4: the three project verdict keys of an MCP reply
+/// (`get_diagnostics`, `project_summary`): `verdict` (the `OpVerdict` in
+/// snake case), `verdict_line` (`VerdictReport::headline`) and `counts`
+/// (`VerdictCounts`).
+pub fn verdict_json(report: &rs_cam_core::session::VerdictReport) -> serde_json::Value {
+    serde_json::json!({
+        "verdict": report.project,
+        "verdict_line": report.headline(),
+        "counts": report.counts,
+    })
+}
+
 /// The `list_toolpaths` reply of the MCP server, built from the GUI state.
 /// W2b: a function of the state, so the GUI/MCP parity sentry
 /// (`one_place_per_diagnostic_w2b`) reads the same `run_state` the server
 /// gives.
 pub fn build_list_toolpaths_response(state: &crate::state::AppState) -> String {
-    // Override the core listing to inject viz-only fields (`stale`,
-    // `status`) so an automation client can tell at a glance whether a
-    // toolpath needs regeneration. Staleness lives in
-    // `ToolpathRuntime.stale_since` — viz-only — and the core summary
-    // never sees it. (Roadmap E.3)
+    // The core listing plus the GUI facts of each row: the lane error,
+    // the run state and, S1C S4, THE verdict of the op from the one report
+    // that the GUI reads (`verdict_report_of`). The verdict replaces the
+    // old `stale` and `status` keys.
     let session = state.session();
     let summaries = session.list_toolpaths();
+    let report = verdict_report_of(state);
     // W5 item (c): read the edges ONCE, not once per row. `primary_edges`
     // is the row a surface draws as one line: one entry per (consumer,
     // kind), with the nearest enabled source on a Stock edge.
@@ -1821,7 +1840,7 @@ pub fn build_list_toolpaths_response(state: &crate::state::AppState) -> String {
         .into_iter()
         .map(|s| {
             let rt = state.gui.toolpath_rt.get(&s.id);
-            let stale = rt.is_some_and(|r| r.stale_since.is_some());
+            let op = report.op(s.id);
             // A/M11: `enabled: false` wins over whatever the op last
             // recorded, so a switched-off toolpath can never present the
             // rest-stock error it had while it was on.
@@ -1861,8 +1880,11 @@ pub fn build_list_toolpaths_response(state: &crate::state::AppState) -> String {
                 "operation_label": s.operation_label,
                 "enabled": s.enabled,
                 "tool_name": s.tool_name,
-                "stale": stale,
-                "status": status.label(),
+                // S1C S4: the verdict of the op and its line, as the
+                // GUI row shows them. `null` for an op the report does
+                // not hold.
+                "verdict": op.map(|o| o.verdict),
+                "verdict_line": op.map(rs_cam_core::session::OpReport::line),
                 "error": status.error_text(),
                 // W5 item (a): the core struct serialises. Do not
                 // hand-build the three keys here.

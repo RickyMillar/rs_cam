@@ -422,9 +422,12 @@ fn the_row_declares_its_surfaces() {
         matches!(surfaces.mcp, Reach::Skip(_)),
         "the MCP door edits one named parameter, so it reaches another row"
     );
-    assert!(
-        matches!(surfaces.cli, Reach::Skip(_)),
-        "the CLI writes Suggest through apply_feeds (F114, W10) and job keys \
-         through the per-parameter setters, so it reaches other rows"
+    // The CLI writes Suggest through apply_feeds (F114, W10) and job keys
+    // through the per-parameter setters, but `rs_cam_cli variants`
+    // (`c073291da`) installs each variant config through this row.
+    assert_eq!(
+        surfaces.cli,
+        Reach::Reached,
+        "`rs_cam_cli variants` builds a variant tail through this row"
     );
 }

@@ -24,7 +24,7 @@
 - Feed modulation is ONE stored switch: the `ChoiceRow` `feed_modulation_control` sends `AppEvent::SetFeedModulation`.
 - Declutter removes a control; it does not hide a duplicate route. An empty queue keeps its "Add toolpath".
 - A dependency between ops is ONE gutter line from `dependencies::primary_edges`; no second badge.
-- egui 0.36 and `egui_plot` 0.37 differ on purpose. Charts use the kit (`components/chart.rs`, `histogram.rs`); only `readiness_panel.rs` uses `egui_plot`.
+- Every verdict word, count and headline comes from `state::freshness::verdict_report`; `verdict.rs` maps the tone.
 - A panel draws a field, list, table, menu or message with the kit (`components/`): a field is `PropRow`, a value pick `choice::pick` (2-3 values segmented, more a `DropDown`), a row menu `RowMenu`. Names come from core `ToolConfig::label`, `setup_label`, `op_label`. "⚡" marks a suggested value; never a button face.
 
 ## Words (one word, one meaning)
@@ -33,6 +33,6 @@ project (not Job); Simulation (not Verification); Alignment pins (not Dowels, Pi
 
 ## Sentries (`cargo test -p rs_cam_viz -q --test <name>`)
 
-viewport_draws_selected_only_wp27, pick_mode_picks_by_kind_p4_5, the_simulation_page_is_summary_first_dc6, the_sim_inspector_is_tabbed_ic3, panels_read_the_token_module_up1, ui_string_hygiene, the_inspector_draws_only_kit_rows_w6, connector_reads_edge_state_g_connector, the_dot_becomes_a_ring_in_flight_g_ring, cut_metric_cards_read_the_gate_g_cutcards, the_sim_chart_seeks_on_a_dot_p17, no_surface_matches_a_limit_p29_10, a_job_with_each_finding_exports_and_names_it_on_every_surface_k6.
+viewport_draws_selected_only_wp27, pick_mode_picks_by_kind_p4_5, the_simulation_page_is_summary_first_dc6, the_sim_inspector_is_tabbed_ic3, panels_read_the_token_module_up1, ui_string_hygiene, the_inspector_draws_only_kit_rows_w6, connector_reads_edge_state_g_connector, the_dot_becomes_a_ring_in_flight_g_ring, cut_metric_cards_read_the_gate_g_cutcards, the_sim_chart_seeks_on_a_dot_p17, no_surface_matches_a_limit_p29_10, a_job_with_each_finding_exports_and_names_it_on_every_surface_k6, one_verdict_on_every_surface_s1c.
 
 History and reasons: `planning/folder_notes/rs_cam_viz__ui.md`.

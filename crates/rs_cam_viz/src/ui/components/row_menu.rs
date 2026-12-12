@@ -110,7 +110,12 @@ impl<'a> Item<'a> {
                     .add_enabled(self.enabled, button)
                     .recorded(WidgetKind::MenuItem, label);
                 if let Some(hover) = &self.hover {
-                    response = response.on_hover_text(hover.as_ref());
+                    // egui shows `on_hover_text` only on an enabled widget;
+                    // a disabled item states its reason through
+                    // `on_disabled_hover_text`.
+                    response = response
+                        .on_hover_text(hover.as_ref())
+                        .on_disabled_hover_text(hover.as_ref());
                 }
                 response.clicked().then(Vec::new)
             }

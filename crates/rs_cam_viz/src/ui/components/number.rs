@@ -141,41 +141,31 @@ fn sized_with_unit(
     response
 }
 
-/// W3g: draw `widget` at the right edge of an area of `size`, at the width
-/// of its text. A number then ends at the right edge of its area, so the
-/// numbers of a column of rows end at one x (the digits of the body font
-/// are tabular). The area is allocated in full.
+/// W3g: draw `widget` (a `DragValue`) over the full width of an area of
+/// `size`, with its text at the right edge. A number then ends at the right
+/// edge of its area, so the numbers of a column of rows end at one x (the
+/// digits of the body font are tabular). The area is allocated in full.
+///
+/// The widget is the full well: a drag or a click anywhere in the area
+/// drags or edits the value. The minimum interact width is the width of
+/// the area. The main align `Max` puts the text at the right of the button
+/// and of the edit box: egui aligns the text of a button and of a
+/// `TextEdit` by the layout align (`right_to_left` alone gives `Center`).
 fn add_right_aligned(
     ui: &mut egui::Ui,
     size: egui::Vec2,
     widget: impl egui::Widget,
 ) -> egui::Response {
-    let out = ui.allocate_ui_with_layout(
+    ui.allocate_ui_with_layout(
         size,
-        egui::Layout::right_to_left(egui::Align::Center),
+        egui::Layout::right_to_left(egui::Align::Center).with_main_align(egui::Align::Max),
         |ui| {
             ui.set_min_size(size);
-            // The widget takes the width of its text, not the minimum
-            // interact width, so a short value does not centre in it.
-            ui.spacing_mut().interact_size.x = 0.0;
+            ui.spacing_mut().interact_size.x = size.x;
             ui.add(widget)
         },
-    );
-    let response = out.inner;
-    // A click in the empty part of the area starts the edit of the value,
-    // as a click on the value does.
-    let rest = egui::Rect::from_min_max(
-        out.response.rect.min,
-        egui::pos2(response.rect.left(), out.response.rect.max.y),
-    );
-    if rest.width() > 0.0
-        && ui
-            .interact(rest, response.id.with("rest"), egui::Sense::click())
-            .clicked()
-    {
-        ui.memory_mut(|m| m.request_focus(response.id));
-    }
-    response
+    )
+    .inner
 }
 
 /// The numeric field of a row: a `DragValue` of `size`. The response says

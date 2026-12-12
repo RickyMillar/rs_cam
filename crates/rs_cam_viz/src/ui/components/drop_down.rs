@@ -24,7 +24,8 @@
 //! The record goes through the Stage 0 door [`automation::combo`]: in a row
 //! the local id is the slug of the row label, else the slug of
 //! [`DropDown::label`]; [`DropDown::automation`] sets the local id. Each item
-//! of an open list records as a `dropdown_item` under `<scope>.<local>`.
+//! of an open list records as a `dropdown_item` under `<scope>.<local>`; an
+//! item of [`DropDown::groups`] records under `<scope>.<local>.<group>`.
 
 use crate::ui::{automation, components::PropRow, tokens};
 
@@ -153,6 +154,9 @@ impl<'a> DropDown<'a> {
                     continue;
                 }
                 group_header(ui, name);
+                // Stage 0: each item of a group records as
+                // `<local>.<group>.<item>`.
+                let _group = automation::Scope::child(ui.ctx(), &automation::slug(name));
                 for (option, text) in *options {
                     if matches_filter(text, &needle) {
                         changed |= item(ui, value, *option, text);

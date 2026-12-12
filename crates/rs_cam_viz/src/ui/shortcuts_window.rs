@@ -32,7 +32,7 @@ pub fn draw(ctx: &egui::Context, show: &mut bool, scheme: rs_cam_core::settings:
                 &[
                     ("G", "Generate selected"),
                     ("Shift+G", "Generate all"),
-                    ("Delete", "Remove toolpath"),
+                    ("Delete", "Delete toolpath"),
                     ("I", "Toggle isolation"),
                     ("H", "Toggle visibility"),
                     ("Space", "Go to Simulation"),

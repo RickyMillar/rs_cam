@@ -180,7 +180,10 @@ fn every_resource_row_is_one_dense_line_dc4() {
     );
     let menu_arm = between(resource_row, "Some(menu) =>", "None if has_resources");
     assert!(
-        menu_arm.contains("ui.menu_button(ELLIPSIS, menu)") && !menu_arm.contains("CHEVRON"),
+        // Stage 0 records the "…" button through the automation door.
+        menu_arm.contains("automation::menu_button(")
+            && menu_arm.contains("ELLIPSIS")
+            && !menu_arm.contains("CHEVRON"),
         "a row with actions exposes its menu as its only trailing affordance"
     );
     let chevron_arm = between(resource_row, "None if has_resources", "None =>");

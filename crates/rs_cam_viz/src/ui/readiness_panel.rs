@@ -120,6 +120,11 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
             for row in &page.to_act_on {
                 finding_row(ui, row, theme::ERROR);
             }
+            // A check that has not run on the current job: one line each.
+            for line in &page.not_checked {
+                ui.label(egui::RichText::new(*line).color(theme::WARNING));
+                ui.add_space(4.0);
+            }
             if !page.notes.is_empty() {
                 let label = format!("Notes ({})", page.notes.len());
                 let section = egui::CollapsingHeader::new(&label)

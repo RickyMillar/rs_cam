@@ -1160,10 +1160,10 @@ fn a_field_finding_dots_the_tab_of_its_field_w2b() {
     }
 }
 
-/// FR-2 F22 (coordinator ruling): "Done · <danger>" (K6; "Done · BLOCKED"
-/// before P2) is the F20 safety signal and never truncates. The Generate row gives it its full width
-/// first; the move count drops, then the feed stage, when there is no
-/// room. Nothing paints past the row.
+/// FR-2 F22 (coordinator ruling), S1C (F11): the "To act on" verdict word
+/// of the one verdict door is the safety signal and never truncates. The
+/// Generate row gives it its full width first; the move count drops, then
+/// the feed stage, when there is no room. Nothing paints past the row.
 ///
 /// - At the inspector width 280, with a move count and a feed stage, the
 ///   full word paints, not elided, inside 280.
@@ -1177,39 +1177,16 @@ fn a_field_finding_dots_the_tab_of_its_field_w2b() {
     reason = "test: foreign enum egui Shape; the arm skips every shape that this test does not read"
 )]
 fn the_blocked_state_word_fits_its_slot_f22() {
-    use rs_cam_core::compute::catalog::ModelGougeRule;
-    use rs_cam_core::compute::model_gouge::ModelGougeFinding;
-    use rs_cam_core::compute::toolpath_stats::ToolpathStats;
-    let stats = ToolpathStats {
-        model_gouge: Some(ModelGougeFinding {
-            rule: ModelGougeRule::Surface {
-                fix: "Set the floor to Each picked face",
-            },
-            judged: 100,
-            gouging: 7,
-            deepest_mm: 10.0,
-            at: [38.9, -2.8, -2.0],
-            surface_z: 8.0,
-            move_index: 12,
-            depth_top_z: None,
-            below_surface_mm: 10.0,
-            at_wall: false,
-        }),
-        ..ToolpathStats::default()
-    };
-    let (finding, danger) = crate::ui::toolpath_panel::warning_finding(
-        Some(&stats),
-        rs_cam_core::ToolpathId::from_raw(0),
-    )
-    .expect("a gouge warns");
-    let hover = super::placement::warning_hover(&finding);
+    use rs_cam_core::session::OpVerdict;
     let done = rs_cam_core::session::RunState::Done;
     let row = super::toolpath_panel::HeaderRow {
         run_state: Some(&done),
+        banner: Some((
+            OpVerdict::ActOn,
+            "1 to act on: The tool cuts into the model",
+        )),
         can_run: true,
-        manual_generation: false,
         waiting_detail: None,
-        warning: Some((hover.as_str(), danger)),
         moves: Some(12_345),
         feed_stage: Some(rs_cam_core::session::FeedStage::ModulatedSuperseded {
             simulation_run: 3,
@@ -1244,7 +1221,7 @@ fn the_blocked_state_word_fits_its_slot_f22() {
         }
         texts
     };
-    let blocked = crate::ui::toolpath_panel::done_header(danger);
+    let blocked = OpVerdict::ActOn.word();
     for width in [280.0, 200.0] {
         let texts = paint(width);
         let word: Vec<&(String, f32, bool)> = texts.iter().filter(|t| t.0 == blocked).collect();
@@ -2561,6 +2538,7 @@ fn painted_fields(
                     &mut crate::state::panels::ContainmentAutoCorrect::default(),
                     &mut crate::state::panels::EnvelopeCandidates::default(),
                     &mut false,
+                    &mut false,
                     &mut events,
                 );
             });
@@ -2882,6 +2860,7 @@ fn draw_linking(session: &rs_cam_core::session::ProjectSession) -> LinkingFrame 
                     &mut crate::state::panels::ContainmentAutoCorrect::default(),
                     &mut crate::state::panels::EnvelopeCandidates::default(),
                     &mut false,
+                    &mut false,
                     &mut events,
                 );
             });
@@ -3128,6 +3107,7 @@ fn a_max_depth_edit_reaches_the_session_and_stales_g_maxdepth() {
                 &mut crate::state::panels::HeightsRefusal::default(),
                 &mut crate::state::panels::ContainmentAutoCorrect::default(),
                 &mut crate::state::panels::EnvelopeCandidates::default(),
+                &mut false,
                 &mut false,
                 &mut events,
             );

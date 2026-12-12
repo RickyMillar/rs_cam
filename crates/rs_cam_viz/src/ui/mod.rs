@@ -232,6 +232,18 @@ pub enum AppEvent {
     /// and passes `None` (G-DROPINDEX).
     MoveToolpathToSetup(ToolpathId, SetupId, Option<usize>),
     ToggleToolpathEnabled(ToolpathId),
+    /// Stage 2 P4: the per-toolpath move filters of a row menu ("Cutting
+    /// moves", "Rapid moves"). The event carries the new value of both
+    /// filters; the controller writes it into
+    /// `ViewportState::toolpath_move_visibility`. A view choice only.
+    SetToolpathMoveVisibility(ToolpathId, crate::state::viewport::ToolpathMoveVisibility),
+    /// Stage 2 P4: "Show in Toolpaths" of a Simulation row menu. The
+    /// controller selects the toolpath and opens the Toolpaths workspace.
+    ShowInToolpaths(ToolpathId),
+    /// Stage 2 P4: the Rename item of a row menu. The controller selects
+    /// the row and sets `PanelDrafts::focus_name`; the name field of the
+    /// editor takes the focus (`components::take_name_focus`).
+    RenameRow(crate::state::selection::Selection),
     GenerateToolpath(ToolpathId),
     /// Operator ruling 2026-10-15: generate the fresh twin of a rest
     /// toolpath on request and record both cycle times

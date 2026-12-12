@@ -31,7 +31,7 @@ use crate::state::AppState;
 use crate::state::job::FaceUp;
 use crate::state::selection::Selection;
 use crate::ui::automation::{self, Recorded, WidgetKind};
-use crate::ui::components::{Card, Role};
+use crate::ui::components::{Card, Role, RowMenu, RowMenuItem};
 use crate::ui::tokens;
 use crate::ui_command::{NoArgs, UiCommand};
 use rs_cam_core::session::SetupData;
@@ -168,35 +168,24 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
         for (index, model) in models.iter().enumerate() {
             let mid = model.id;
             let selected = *state.focus() == Selection::Model(mid);
-            let response = ui
-                .horizontal(|ui| {
-                    // P4.D: the eye shows or hides the model in the viewport
-                    // (its mesh and its drawing). A view choice only.
-                    model_eye(ui, state, model.id, events);
-                    ui.selectable_label(selected, &model.name)
-                })
-                .inner;
-            automation::record_as(
-                ui,
-                &format!("rail.setup.models.{index}"),
-                WidgetKind::Row,
-                &response,
-                &model.name,
-                None,
-            );
+            let row_id = format!("rail.setup.models.{index}");
+            let response = list_row(ui, &row_id, selected, &model.name, |ui| {
+                // P4.D: the eye shows or hides the model in the viewport
+                // (its mesh and its drawing). A view choice only.
+                model_eye(ui, state, model.id, events);
+            });
             if response.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Model(mid))));
             }
-            response.context_menu(|ui| {
-                if ui.button("Reload from disk").clicked() {
-                    events.push(AppEvent::ReloadModel(mid));
-                    ui.close();
-                }
-                if ui.button("Delete").clicked() {
-                    events.push(AppEvent::RemoveModel(mid));
-                    ui.close();
-                }
-            });
+            // Stage 2 P4: no Rename and no Duplicate. The core has no
+            // command for them (ruling R-B).
+            RowMenu::new(row_id)
+                .section(vec![RowMenuItem::new(
+                    "Reload from disk",
+                    AppEvent::ReloadModel(mid),
+                )])
+                .delete("Delete", AppEvent::RemoveModel(mid))
+                .attach(ui, &response, events);
         }
     });
 }
@@ -294,7 +283,7 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
                             }
                             Ok(catalog) => {
                                 for tool in &catalog.tools {
-                                    let label = format!("{} — {}", tool.name, tool.size_label());
+                                    let label = tool.label();
                                     if ui
                                         .button(&label)
                                         .recorded(WidgetKind::MenuItem, &label)
@@ -339,31 +328,104 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
     ui.indent("setup_rail_tools", |ui| {
         for (index, tool) in state.session().tools().iter().enumerate() {
             let selected = *state.focus() == Selection::Tool(tool.id);
-            let summary = tool.summary();
-            let response = ui.selectable_label(selected, &summary);
-            automation::record_as(
-                ui,
-                &format!("rail.setup.tools.{index}"),
-                WidgetKind::Row,
-                &response,
-                &summary,
-                None,
-            );
+            let row_id = format!("rail.setup.tools.{index}");
+            let response = list_row(ui, &row_id, selected, &tool.label(), |_| {});
             if response.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Tool(tool.id))));
             }
-            response.context_menu(|ui| {
-                if ui.button("Duplicate").clicked() {
-                    events.push(AppEvent::DuplicateTool(tool.id));
-                    ui.close();
-                }
-                if ui.button("Delete").clicked() {
-                    events.push(AppEvent::RemoveTool(tool.id));
-                    ui.close();
-                }
-            });
+            RowMenu::new(row_id)
+                .rename(Some(AppEvent::RenameRow(Selection::Tool(tool.id))))
+                .duplicate(Some(AppEvent::DuplicateTool(tool.id)))
+                .delete("Delete", AppEvent::RemoveTool(tool.id))
+                .attach(ui, &response, events);
         }
     });
+}
+
+/// One row of a nested resource list (a model or a tool), at
+/// [`tokens::ROW_DENSE`]: `leading · label`, then a free square at the right
+/// end for the "…" button of its [`RowMenu`].
+///
+/// The row's click sense is registered through `UiBuilder::sense`, so a
+/// widget of `leading` (the model eye) keeps its own clicks. The row records
+/// as `row_id`.
+fn list_row(
+    ui: &mut egui::Ui,
+    row_id: &str,
+    selected: bool,
+    label: &str,
+    leading: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            let fill = if selected {
+                tokens::ACCENT_QUIET
+            } else if ui.response().hovered() {
+                tokens::hover_lift(tokens::SURFACE_BASE)
+            } else {
+                tokens::SURFACE_BASE
+            };
+            egui::Frame::default()
+                .fill(fill)
+                .corner_radius(tokens::RADIUS_SM)
+                .inner_margin(egui::Margin::symmetric(tokens::SPACE_2 as i8, 0))
+                .show(ui, |ui| {
+                    let width = ui.available_width();
+                    ui.set_min_width(width);
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(tokens::ROW_DENSE);
+                        leading(ui);
+                        // The square at the right end stays free for the
+                        // row menu button.
+                        let text_width = (ui.available_width() - tokens::ROW_DENSE).max(0.0);
+                        ui.allocate_ui(egui::vec2(text_width, tokens::ROW_DENSE), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(label).color(tokens::TEXT_STRONG),
+                                )
+                                .truncate()
+                                .selectable(false),
+                            );
+                        });
+                    });
+                });
+        })
+        .response;
+    automation::record_as(ui, row_id, WidgetKind::Row, &response, label, None);
+    response
+}
+
+/// The row menu of one setup, on the Setup rail card and on the Toolpaths
+/// rail header (Stage 2 P4). The two rows offer the same items:
+///
+/// 1. "Generate setup": generate every enabled operation in this setup.
+///    `busy` is the reason the item is disabled (a plan runs), or `None`.
+/// 2. Rename.
+/// 3. "Delete setup…" (it asks first), when `can_delete`: the last setup
+///    has no Delete. The core has no setup duplicate (ruling R-B).
+pub(crate) fn setup_row_menu<'a>(
+    scope: String,
+    setup_id: rs_cam_core::ids::SetupId,
+    can_delete: bool,
+    busy: Option<&'a str>,
+) -> RowMenu<'a> {
+    let generate = RowMenuItem::new("Generate setup", AppEvent::GenerateSetupOnly(setup_id))
+        .enabled(busy.is_none())
+        .hover(busy.unwrap_or(
+            "Generate every enabled operation in THIS setup. The setups \
+             above it are simulated as they stand, not regenerated.",
+        ));
+    let menu = RowMenu::new(scope)
+        .section(vec![generate])
+        .rename(Some(AppEvent::RenameRow(Selection::Setup(setup_id))));
+    if can_delete {
+        menu.delete(
+            "Delete setup\u{2026}",
+            AppEvent::RequestRemoveSetup(setup_id),
+        )
+    } else {
+        menu
+    }
 }
 
 /// The empty Tools row opens the same library surface as its menu.
@@ -504,6 +566,7 @@ fn draw_setup_card(
     };
 
     let detail = setup_detail(setup, state, &state_line, &orient);
+    let name = state.session().setup_label(setup_id);
 
     let response = ui
         .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
@@ -517,6 +580,13 @@ fn draw_setup_card(
                     ui.horizontal(|ui| {
                         ui.set_min_height(tokens::ROW_DENSE);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // The free width for the row menu button. The
+                            // button square is the card height: `ROW_DENSE +
+                            // 2 × SPACE_3` (the `Card` inner margin) plus two
+                            // 1-point strokes. The content ends one margin and
+                            // one stroke inside that edge, so the slot is
+                            // `ROW_DENSE + SPACE_3`; `SPACE_1` covers the stroke.
+                            ui.add_space(tokens::ROW_DENSE + tokens::SPACE_3 + tokens::SPACE_1);
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(&orient)
@@ -531,8 +601,7 @@ fn draw_setup_card(
                                     state_dot(ui, role);
                                     ui.add(
                                         egui::Label::new(
-                                            egui::RichText::new(&setup.name)
-                                                .color(tokens::TEXT_STRONG),
+                                            egui::RichText::new(&name).color(tokens::TEXT_STRONG),
                                         )
                                         .truncate()
                                         .selectable(false),
@@ -550,21 +619,23 @@ fn draw_setup_card(
         &format!("rail.setup.setup.{index}"),
         WidgetKind::Row,
         &response,
-        &setup.name,
+        &name,
         None,
     );
     let response = response.on_hover_text(detail);
     if response.clicked() {
         events.push(AppEvent::Ui(UiCommand::Select(Selection::Setup(setup_id))));
     }
-    response.context_menu(|ui| {
-        if state.session().list_setups().len() == 1 {
-            ui.label("The last remaining setup cannot be removed.");
-        } else if ui.button("Remove Setup…").clicked() {
-            events.push(AppEvent::RequestRemoveSetup(setup_id));
-            ui.close();
-        }
-    });
+    // The controller refuses "Generate setup" while a plan runs; this rail
+    // has no plan state, so the item stays enabled here.
+    let can_delete = state.session().list_setups().len() > 1;
+    setup_row_menu(
+        format!("rail.setup.setup.{index}"),
+        setup_id,
+        can_delete,
+        None,
+    )
+    .attach(ui, &response, events);
 }
 
 /// The lines that used to sit on the card and made one card taller than

@@ -419,7 +419,7 @@ impl<B: ComputeBackend> AppController<B> {
                 Activity::Generating(id, name)
             }
             PlanStep::SimulatePrefix { setup, .. } => {
-                Activity::Simulating(setup, self.setup_label(setup))
+                Activity::Simulating(setup, self.state.session().setup_label(setup))
             }
             // The closing simulation covers every setup, so it reports the
             // LAST one's id: that is the last setup it reaches.
@@ -439,20 +439,6 @@ impl<B: ComputeBackend> AppController<B> {
             activity,
             cancellable: true,
         })
-    }
-
-    /// The name a setup draws under, or a positional fallback.
-    fn setup_label(&self, setup: rs_cam_core::ids::SetupId) -> String {
-        self.state.session().find_setup_by_id(setup).map_or_else(
-            || format!("Setup {}", setup.raw()),
-            |(position, data)| {
-                if data.name.is_empty() {
-                    format!("Setup {}", position + 1)
-                } else {
-                    data.name.clone()
-                }
-            },
-        )
     }
 
     /// The question a plan is waiting on, or `None` when it is waiting on

@@ -425,8 +425,7 @@ pub struct ProjectDiagnostics {
     /// evidence has no cut trace.
     pub total_runtime_s: Option<f64>,
     /// Air-cut time ÷ **total runtime (cutting + rapids)** × 100.
-    /// The measure every shipped threshold is tuned against — the GUI's 40%
-    /// banner, the CLI's 40% verdict, and
+    /// The measure every shipped threshold reads:
     /// [`crate::compute::catalog::Capabilities::air_cut_high_threshold_pct`].
     /// `None` when the evidence has no cut trace.
     pub air_cut_pct_of_total_runtime: Option<f64>,
@@ -459,186 +458,23 @@ pub struct ProjectDiagnostics {
     /// Severity-ranked list of structured verdicts (critical → polish).
     /// Empty when the project has no findings.
     pub verdicts: Vec<Verdict>,
-    /// Feeds contract P18 item 4b (d), lead ruling option (a): the air-cut
-    /// share over the MEASURABLE toolpaths, when a measurability abstention
-    /// withholds the air cut of one or more toolpaths. `None` when no
-    /// toolpath abstains: then [`Self::air_cut_pct_of_total_runtime`] is the
-    /// share. The project verdict reads it; it is not on the wire (the
+    /// Feeds contract P18 item 4b (d), lead ruling option (a): the
+    /// toolpaths whose air cut a measurability abstention withholds. `None`
+    /// when no toolpath abstains. The headline of the per-toolpath air-cut
+    /// verdict reads it (`air_cut_headline`); it is not on the wire (the
     /// abstention verdict and the per-toolpath air-cut verdict carry the
     /// names).
     #[serde(skip)]
     pub air_cut_measured: Option<MeasuredAirCut>,
 }
 
-/// P18 item 4b (d): the air cut of the measurable toolpaths.
+/// P18 item 4b (d): the toolpaths whose air cut is not measured. S1C S4
+/// deletes the share over the measurable toolpaths: its one reader was the
+/// old project verdict.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeasuredAirCut {
-    /// Air-cut time ÷ total runtime × 100 over the toolpaths whose air cut
-    /// is measurable. `None` when no measurable toolpath has runtime (every
-    /// toolpath abstains).
-    pub pct_of_total_runtime: Option<f64>,
     /// The names of the toolpaths whose air cut is withheld.
     pub withheld: Vec<String>,
-}
-
-/// The project air-cut band of [`ProjectVerdict::HighAirCut`], on the
-/// total-runtime measure (LH-1).
-///
-/// W5B-F4 (2026-08-21) set the CLI verdict, the MCP verdict and the GUI
-/// banner to 40, the same number as the clearing bar
-/// (`planning/perf_review_2026-08-19/DELTA_w5b_f4_aircut_DECISION.md`
-/// §5.6). The band is that bar, so it is derived from it here, not typed
-/// again.
-pub const PROJECT_AIR_CUT_BAR_PCT: f64 = crate::compute::catalog::AIR_CUT_BAR_CLEARING_PCT;
-
-/// The one project verdict (F113). The CLI summary, the MCP
-/// `get_diagnostics` reply and the GUI simulation header read it from
-/// [`ProjectDiagnostics::verdict`]. Each surface matches it exhaustively,
-/// so a new arm is a compile error on every surface.
-///
-/// The arms are in ladder order. The first arm that holds is the verdict:
-/// a failed check outranks every finding, because "some checks did not
-/// run" is a statement about the evidence (CMP-14, G-COLFAIL).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ProjectVerdict {
-    /// Some holder/shank checks failed, so the collision answer is
-    /// incomplete. `toolpaths` is the count of toolpaths with a result.
-    Unknown {
-        checks_failed: usize,
-        toolpaths: usize,
-    },
-    /// Holder/shank and obstacle collisions
-    /// ([`ProjectDiagnostics::collision_count`]).
-    Collisions { count: usize },
-    /// Rapid-through-stock collisions.
-    RapidCollisions { count: usize },
-    /// The air-cut share of total runtime is above
-    /// [`PROJECT_AIR_CUT_BAR_PCT`]. An air cut that was not measured gives
-    /// no verdict (U2).
-    HighAirCut { pct_of_total_runtime: f64 },
-    /// No arm above holds.
-    Ok,
-}
-
-impl ProjectVerdict {
-    /// The stable tag, for a reader that branches without the headline.
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::Unknown { .. } => "unknown",
-            Self::Collisions { .. } => "collisions",
-            Self::RapidCollisions { .. } => "rapid_collisions",
-            Self::HighAirCut { .. } => "high_air_cut",
-            Self::Ok => "ok",
-        }
-    }
-
-    /// The one-line text the CLI prints and the MCP reply carries.
-    pub fn headline(self) -> String {
-        match self {
-            Self::Unknown {
-                checks_failed,
-                toolpaths,
-            } => format!(
-                "UNKNOWN: {checks_failed} of {toolpaths} toolpath collision checks failed \
-                 \u{2014} the collision result is incomplete"
-            ),
-            Self::Collisions { count } => {
-                format!("ERROR: {count} holder/shank or obstacle collisions detected")
-            }
-            Self::RapidCollisions { count } => {
-                format!("WARNING: {count} rapid-through-stock collisions")
-            }
-            // LH-1: the band is on the TOTAL-runtime measure, and the text
-            // says so.
-            Self::HighAirCut {
-                pct_of_total_runtime,
-            } => format!("WARNING: {pct_of_total_runtime:.1}% air cutting of total runtime"),
-            Self::Ok => "OK".to_owned(),
-        }
-    }
-}
-
-/// The wire form: `{"kind": …, <the arm's fields>, "headline": …}`.
-impl serde::Serialize for ProjectVerdict {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("kind", self.kind())?;
-        match *self {
-            Self::Unknown {
-                checks_failed,
-                toolpaths,
-            } => {
-                map.serialize_entry("checks_failed", &checks_failed)?;
-                map.serialize_entry("toolpaths", &toolpaths)?;
-            }
-            Self::Collisions { count } | Self::RapidCollisions { count } => {
-                map.serialize_entry("count", &count)?;
-            }
-            Self::HighAirCut {
-                pct_of_total_runtime,
-            } => {
-                map.serialize_entry("pct_of_total_runtime", &pct_of_total_runtime)?;
-            }
-            Self::Ok => {}
-        }
-        map.serialize_entry("headline", &self.headline())?;
-        map.end()
-    }
-}
-
-impl ProjectDiagnostics {
-    /// The project verdict (F113): the one ladder every surface reads.
-    ///
-    /// The destructure names every field and has no rest pattern, so a new
-    /// field does not compile here until someone decides whether the
-    /// verdict reads it.
-    pub fn verdict(&self) -> ProjectVerdict {
-        let Self {
-            total_runtime_s: _,
-            air_cut_pct_of_total_runtime,
-            // The cutting-time reading has no threshold (LH-1).
-            air_cut_pct_of_cutting_time: _,
-            average_engagement: _,
-            // A trace-less run has a `None` air cut; the arm abstains.
-            cut_metrics_not_measured: _,
-            collision_count,
-            collision_checks_failed,
-            rapid_collision_count,
-            per_toolpath,
-            // The per-finding list is a different, per-toolpath answer.
-            verdicts: _,
-            air_cut_measured,
-        } = self;
-        // P18 (item 4b, (d), lead ruling option (a)): a headline does not
-        // state an air-cut share that a measurability abstention withholds.
-        // With an abstention the arm reads the share over the measurable
-        // toolpaths only; with every toolpath withheld it gives no verdict.
-        let air_cut_share = match air_cut_measured {
-            Some(measured) => measured.pct_of_total_runtime,
-            None => *air_cut_pct_of_total_runtime,
-        };
-        if *collision_checks_failed > 0 {
-            ProjectVerdict::Unknown {
-                checks_failed: *collision_checks_failed,
-                toolpaths: per_toolpath.len(),
-            }
-        } else if *collision_count > 0 {
-            ProjectVerdict::Collisions {
-                count: *collision_count,
-            }
-        } else if *rapid_collision_count > 0 {
-            ProjectVerdict::RapidCollisions {
-                count: *rapid_collision_count,
-            }
-        } else if let Some(pct) = air_cut_share.filter(|pct| *pct > PROJECT_AIR_CUT_BAR_PCT) {
-            ProjectVerdict::HighAirCut {
-                pct_of_total_runtime: pct,
-            }
-        } else {
-            ProjectVerdict::Ok
-        }
-    }
 }
 
 // ── Serde for the verdict enums ────────────────────────────────────────
@@ -673,76 +509,6 @@ impl serde::Serialize for VerdictKind {
 )]
 mod tests {
     use super::*;
-
-    fn clean() -> ProjectDiagnostics {
-        ProjectDiagnostics {
-            total_runtime_s: Some(10.0),
-            air_cut_pct_of_total_runtime: Some(PROJECT_AIR_CUT_BAR_PCT),
-            air_cut_pct_of_cutting_time: Some(PROJECT_AIR_CUT_BAR_PCT * 2.0),
-            average_engagement: Some(0.3),
-            cut_metrics_not_measured: None,
-            collision_count: 0,
-            collision_checks_failed: 0,
-            rapid_collision_count: 0,
-            per_toolpath: Vec::new(),
-            verdicts: Vec::new(),
-            air_cut_measured: None,
-        }
-    }
-
-    /// F113: the ladder order. Each arm wins over every arm below it.
-    #[test]
-    fn the_project_verdict_ladder_order_f113() {
-        // At the band the air cut is not high: the band is exclusive.
-        assert_eq!(clean().verdict(), ProjectVerdict::Ok);
-
-        let above = PROJECT_AIR_CUT_BAR_PCT + 1.0;
-        let mut d = clean();
-        d.air_cut_pct_of_total_runtime = Some(above);
-        assert_eq!(
-            d.verdict(),
-            ProjectVerdict::HighAirCut {
-                pct_of_total_runtime: above
-            }
-        );
-        // U2: an air cut that was not measured gives no verdict.
-        d.air_cut_pct_of_total_runtime = None;
-        d.cut_metrics_not_measured = Some(CutMetricsNotMeasured::NoTrace);
-        assert_eq!(d.verdict(), ProjectVerdict::Ok);
-
-        d.air_cut_pct_of_total_runtime = Some(above);
-        d.rapid_collision_count = 2;
-        assert_eq!(d.verdict(), ProjectVerdict::RapidCollisions { count: 2 });
-
-        d.collision_count = 3;
-        assert_eq!(d.verdict(), ProjectVerdict::Collisions { count: 3 });
-
-        d.collision_checks_failed = 1;
-        assert_eq!(
-            d.verdict(),
-            ProjectVerdict::Unknown {
-                checks_failed: 1,
-                toolpaths: 0
-            }
-        );
-    }
-
-    /// F113: the wire form names the kind, the arm's fields and the
-    /// headline; the CLI prints the same headline.
-    #[test]
-    fn the_project_verdict_wire_form_f113() {
-        let json = serde_json::to_value(ProjectVerdict::Collisions { count: 3 }).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "kind": "collisions",
-                "count": 3,
-                "headline": "ERROR: 3 holder/shank or obstacle collisions detected",
-            })
-        );
-        let ok = serde_json::to_value(ProjectVerdict::Ok).unwrap();
-        assert_eq!(ok, serde_json::json!({"kind": "ok", "headline": "OK"}));
-    }
 
     /// F048: the reason is a typed value whose wire form is its text.
     #[test]

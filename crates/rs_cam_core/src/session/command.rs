@@ -400,9 +400,9 @@ macro_rules! for_each_command {
              Surfaces {
                  gui: Reach::Reached,
                  mcp: Reach::Reached,
-                 cli: Reach::Skip(
-                     "the batch CLI exposes no such command",
-                 ),
+                 // `rs_cam_cli variants` builds each variant tail through
+                 // this row (`variants.rs`, `c073291da`).
+                 cli: Reach::Reached,
              }),
             (Command, AddTool, "add_tool", AddToolArgs, Effects,
              Surfaces {
@@ -422,9 +422,9 @@ macro_rules! for_each_command {
              Surfaces {
                  gui: Reach::Reached,
                  mcp: Reach::Reached,
-                 cli: Reach::Skip(
-                     "the batch CLI exposes no such command",
-                 ),
+                 // `rs_cam_cli variants` builds each variant tail through
+                 // this row (`variants.rs`, `c073291da`).
+                 cli: Reach::Reached,
              }),
             (Command, SetStockConfig, "set_stock_config", SetStockConfigArgs, Effects,
              Surfaces {
@@ -584,9 +584,9 @@ macro_rules! for_each_command {
                  mcp: Reach::Skip(
                      "the MCP door edits one named parameter through set_toolpath_param",
                  ),
-                 cli: Reach::Skip(
-                     "the CLI writes Suggest through apply_feeds (F114) and job keys through the per-parameter setters",
-                 ),
+                 // `rs_cam_cli variants` builds each variant tail through
+                 // this row (`variants.rs`, `c073291da`).
+                 cli: Reach::Reached,
              }),
             // F114: THE Apply-Suggest funnel. The GUI modal, the MCP
             // `apply_feeds` tool and the CLI `--apply-suggest` all apply it.
@@ -604,9 +604,9 @@ macro_rules! for_each_command {
                  mcp: Reach::Skip(
                      "the MCP door edits one named parameter through set_tool_param",
                  ),
-                 cli: Reach::Skip(
-                     "the batch CLI exposes no such command",
-                 ),
+                 // `rs_cam_cli variants` builds each variant tail through
+                 // this row (`variants.rs`, `c073291da`).
+                 cli: Reach::Reached,
              }),
             (Query, SelectionStatus, "selection_status", SelectionStatusArgs,
              std::sync::Arc<SelectionReport>,
@@ -665,9 +665,9 @@ macro_rules! for_each_command {
              Surfaces {
                  gui: Reach::Reached,
                  mcp: Reach::Reached,
-                 cli: Reach::Skip(
-                     "the batch CLI exposes no such command",
-                 ),
+                 // `rs_cam_cli variants` builds each variant tail through
+                 // this row (`variants.rs`, `c073291da`).
+                 cli: Reach::Reached,
              }),
             (Command, RemoveModel, "remove_model", RemoveModelArgs, Effects,
              Surfaces {
@@ -914,7 +914,9 @@ macro_rules! for_each_command {
                  mcp: Reach::Skip(
                      "the MCP generate_all tool runs the GUI plan, and the GUI drain applies the row; no wire tool names it",
                  ),
-                 cli: Reach::Reached,
+                 cli: Reach::Skip(
+                     "the CLI carves through carve_plan_stock, which applies the row itself",
+                 ),
              }),
             (Job, RecommendClearingStrategy, "recommend_clearing_strategy",
              RecommendClearingStrategyArgs,

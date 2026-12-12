@@ -888,22 +888,10 @@ const RAW_DRAG_VALUE_ALLOWANCE: &[(&str, usize, &str)] = &[
          there is no label:value row to render",
     ),
     (
-        "ui/properties/stock.rs",
-        1,
-        "the padding draws in a `ui.horizontal` row (P7 moved the pin rows \
-         to `ui/properties/pins/`, as `ValueRow` rows)",
-    ),
-    (
-        "ui/properties/setup.rs",
-        1,
-        "the datum Z offset draws in a `ui.horizontal` row (K2 6a013a78 \
-         moved the fixture clearance to the obstacle editor)",
-    ),
-    (
         "ui/properties/machine_panel.rs",
-        2,
-        "junction deviation needs `max_decimals(4)`, which `ValueRow` has no \
-         dial for; the jerk value shares its cell with the enable checkbox",
+        1,
+        "junction deviation needs `max_decimals(4)`, which the kit number \
+         field has no dial for",
     ),
     (
         "ui/export_wizard.rs",
@@ -911,8 +899,11 @@ const RAW_DRAG_VALUE_ALLOWANCE: &[(&str, usize, &str)] = &[
         "the Safe Z override is a conditional horizontal row and the spindle \
          warm-up is an integer",
     ),
-    ("ui/properties/tool.rs", 1, "the flute count is an integer"),
-    ("ui/properties/post.rs", 1, "the spindle speed is a `u32`"),
+    (
+        "ui/properties/tool.rs",
+        1,
+        "the diameter entry takes a custom formatter and parser (inch entry)",
+    ),
     (
         "ui/properties/model_sim_panels.rs",
         1,
@@ -1001,7 +992,12 @@ fn the_raw_drag_value_allowance_is_not_vacuous_ui10() {
     let mut value_rows = 0usize;
     for path in ui_rs_files() {
         let text = without_comments(&std::fs::read_to_string(&path).unwrap());
-        value_rows += text.matches("ValueRow::new(").count();
+        // W3 moves the `ValueRow` call sites onto the kit field row
+        // (`PropRow::number`, `PropRow::optional_number`), so the floor
+        // counts each kit numeric row door.
+        value_rows += text.matches("ValueRow::new(").count()
+            + text.matches(".number(").count()
+            + text.matches(".optional_number(").count();
     }
     assert!(
         value_rows >= MIN_VALUE_ROWS,
@@ -1219,6 +1215,23 @@ fn a_drop_down_text_has_no_arrow_glyph_s2() {
             Some(true),
             "the click did not open {id}"
         );
+        if id == "material" {
+            // Item 10 of the integration: each item of a grouped list
+            // records under its group, `<local>.<group>.<item>`.
+            let widgets = automation::snapshot(&ctx).widgets;
+            for item in [
+                "material.softwood.pine",
+                "material.softwood.spruce",
+                "material.hardwood.maple",
+                "material.hardwood.oak",
+            ] {
+                assert!(
+                    widgets.contains_key(item),
+                    "the open grouped list did not record {item}: {:?}",
+                    widgets.keys().collect::<Vec<_>>()
+                );
+            }
+        }
         open_texts.extend(painted_texts(&open));
     }
     for want in [

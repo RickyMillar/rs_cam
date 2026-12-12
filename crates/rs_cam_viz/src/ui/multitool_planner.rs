@@ -42,12 +42,13 @@ use crate::state::multitool_planner::{
     MAX_PLAN_CELL_MM, MIN_PLAN_CELL_MM, MultitoolPlannerState, MultitoolPreviewStatus,
     PREVIEW_DEBOUNCE, PlannerRowFeeds, PlannerToolRow,
 };
-use crate::ui::components::{NumberSpec, optional_number_field};
+use crate::ui::components::{DropDown, NumberSpec, optional_number_field};
 use crate::ui_command::{NoArgs, UiCommand};
 
 /// Draw the planner dialog if it is open.
 pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent>) {
     let lane_busy = state.is_job_running();
+    let names = PlannerNames::of(state);
     let Some(planner) = state.multitool_planner.as_mut() else {
         return;
     };
@@ -64,7 +65,7 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
         .default_width(700.0)
         .open(&mut still_open)
         .show(ctx, |ui| {
-            draw_body(ui, planner, lane_busy, events);
+            draw_body(ui, planner, &names, lane_busy, events);
         });
     if let Some(window) = &automation_window {
         crate::ui::automation::modal(ctx, "Plan multi-tool finishing", &window.response);
@@ -89,25 +90,74 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
     }
 }
 
+/// The names that the dialog reads from the session: the label of each
+/// tool (`ToolConfig::label`), whether the tool has a tip radius, and the
+/// label of the planner setup (`ProjectSession::setup_label`).
+struct PlannerNames {
+    /// The tool id, the tool label, and true when the tool has a tip
+    /// radius (a ball, a tapered ball, or a bull nose with a corner).
+    tools: Vec<(rs_cam_core::ids::ToolId, String, bool)>,
+    /// The label of the planner setup. `None` when no setup has the index.
+    setup: Option<String>,
+}
+
+impl PlannerNames {
+    fn of(state: &AppState) -> Self {
+        use rs_cam_core::compute::tool_config::ToolType;
+        let session = state.session();
+        let tools = session
+            .tools()
+            .iter()
+            .map(|tool| {
+                let has_tip = match tool.tool_type {
+                    ToolType::BallNose | ToolType::TaperedBallNose => true,
+                    ToolType::BullNose => tool.corner_radius > 0.0,
+                    ToolType::EndMill | ToolType::VBit => false,
+                };
+                (tool.id, tool.label(), has_tip)
+            })
+            .collect();
+        let setup = state.multitool_planner.as_ref().and_then(|planner| {
+            session
+                .list_setups()
+                .get(planner.setup_index)
+                .map(|setup| session.setup_label(setup.id))
+        });
+        Self { tools, setup }
+    }
+
+    /// The label and the tip flag of the tool `id`. A tool that the session
+    /// does not hold keeps the row name and shows no tip radius.
+    fn tool(&self, id: rs_cam_core::ids::ToolId) -> Option<(&str, bool)> {
+        self.tools
+            .iter()
+            .find(|(tool_id, _, _)| *tool_id == id)
+            .map(|(_, label, has_tip)| (label.as_str(), *has_tip))
+    }
+}
+
 fn draw_body(
     ui: &mut egui::Ui,
     planner: &mut MultitoolPlannerState,
+    names: &PlannerNames,
     lane_busy: bool,
     events: &mut Vec<AppEvent>,
 ) {
-    // ui-string-columns: air either side of the separator in a panel
-    // header, where the model name may itself contain spaces.
-    let header = format!(
-        "Model: {}   ·   setup #{}",
-        planner.model_name, planner.setup_index
-    );
+    // M21: the setup reads its label; an index that no setup has prints
+    // no setup.
+    let header = match &names.setup {
+        // ui-string-columns: air either side of the separator in a panel
+        // header, where the model name may itself contain spaces.
+        Some(setup) => format!("Model: {}   \u{00B7}   {setup}", planner.model_name),
+        None => format!("Model: {}", planner.model_name),
+    };
     ui.label(egui::RichText::new(header).small().color(theme::TEXT_MUTED));
     ui.add_space(6.0);
 
     egui::ScrollArea::vertical()
         .max_height(460.0)
         .show(ui, |ui| {
-            draw_tool_list(ui, planner);
+            draw_tool_list(ui, planner, names);
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(6.0);
@@ -138,9 +188,20 @@ fn column_header(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(egui::RichText::new(text).small().strong())
 }
 
+/// One drop-down cell of the tool grid. The kit [`DropDown`] fills the
+/// width that it gets, so the cell bounds it to one number well
+/// ([`crate::ui::tokens::NUMBER_WELL_WIDTH`]).
+fn grid_cell<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let size = egui::vec2(
+        crate::ui::tokens::NUMBER_WELL_WIDTH,
+        ui.spacing().interact_size.y,
+    );
+    ui.allocate_ui(size, add).inner
+}
+
 // ── Tool ladder ─────────────────────────────────────────────────────────
 
-fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
+fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState, names: &PlannerNames) {
     section_heading(ui, "LADDER");
     ui.label(
         egui::RichText::new(
@@ -182,12 +243,30 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
             ui.end_row();
             for row in &mut planner.tools {
                 ui.checkbox(&mut row.selected, "");
-                ui.label(egui::RichText::new(row.name.clone()).small());
-                ui.label(
-                    egui::RichText::new(format!("R{:.2} mm", row.cusp_radius_mm))
-                        .small()
-                        .color(theme::TEXT_MUTED),
-                );
+                // M21: the tool reads `ToolConfig::label`, and a tool with
+                // no tip radius (a flat end mill, a V-bit) prints none.
+                let (label, has_tip) = names
+                    .tool(row.tool_id)
+                    .unwrap_or((row.name.as_str(), false));
+                ui.label(egui::RichText::new(label).small());
+                if has_tip {
+                    ui.label(
+                        egui::RichText::new(format!("R{:.2} mm", row.cusp_radius_mm))
+                            .small()
+                            .color(theme::TEXT_MUTED),
+                    );
+                } else {
+                    ui.label(
+                        egui::RichText::new("\u{2014}")
+                            .small()
+                            .color(theme::TEXT_MUTED),
+                    )
+                    .on_hover_text(format!(
+                        "This tool has no tip radius. The ladder orders it by its \
+                             radius, {:.2} mm.",
+                        row.cusp_radius_mm
+                    ));
+                }
                 if row.selected {
                     use rs_cam_core::session::TierStrategy;
                     let label = match row.strategy {
@@ -195,33 +274,18 @@ fn draw_tool_list(ui: &mut egui::Ui, planner: &mut MultitoolPlannerState) {
                         TierStrategy::Scallop => "Scallop (rings)",
                         TierStrategy::IsoScallop => "Iso Scallop",
                     };
-                    crate::ui::automation::combo(
-                        ui,
-                        "",
-                        "Strategy",
-                        egui::ComboBox::from_id_salt(("tier_strategy", row.tool_id))
-                            .selected_text(egui::RichText::new(label).small()),
-                        |ui| {
-                            crate::ui::automation::selectable_value(
-                                ui,
-                                &mut row.strategy,
-                                TierStrategy::UnifiedFinish,
-                                "Unified (bands)",
-                            );
-                            crate::ui::automation::selectable_value(
-                                ui,
-                                &mut row.strategy,
-                                TierStrategy::Scallop,
-                                "Scallop (rings)",
-                            );
-                            crate::ui::automation::selectable_value(
-                                ui,
-                                &mut row.strategy,
-                                TierStrategy::IsoScallop,
-                                "Iso Scallop",
-                            );
-                        },
-                    );
+                    let salt = format!("tier_strategy_{}", row.tool_id.raw());
+                    grid_cell(ui, |ui| {
+                        let _ = DropDown::new(&salt, label).label("Strategy").items(
+                            ui,
+                            &mut row.strategy,
+                            &[
+                                (TierStrategy::UnifiedFinish, "Unified (bands)"),
+                                (TierStrategy::Scallop, "Scallop (rings)"),
+                                (TierStrategy::IsoScallop, "Iso Scallop"),
+                            ],
+                        );
+                    });
                 } else {
                     ui.label(egui::RichText::new("—").small().color(theme::TEXT_MUTED));
                 }
@@ -253,30 +317,30 @@ fn draw_row_feeds(ui: &mut egui::Ui, row: &mut PlannerToolRow) {
             Some(PlannerRowFeeds::Set { .. }) => "Set",
         };
         let is_set = matches!(row.feeds, Some(PlannerRowFeeds::Set { .. }));
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Feeds",
-            egui::ComboBox::from_id_salt(("tier_feeds", row.tool_id))
-                .selected_text(egui::RichText::new(label).small()),
-            |ui| {
-                if crate::ui::automation::selectable_label(
-                    ui,
-                    row.feeds == Some(PlannerRowFeeds::Suggest),
-                    "Suggest",
-                )
-                .clicked()
-                {
-                    row.feeds = Some(PlannerRowFeeds::Suggest);
-                }
-                if crate::ui::automation::selectable_label(ui, is_set, "Set").clicked() && !is_set {
-                    row.feeds = Some(PlannerRowFeeds::Set {
-                        feed_rate_mm_min: None,
-                        spindle_rpm: None,
-                    });
-                }
-            },
-        );
+        let salt = format!("tier_feeds_{}", row.tool_id.raw());
+        grid_cell(ui, |ui| {
+            DropDown::new(&salt, label)
+                .label("Feeds")
+                .show_ui(ui, |ui| {
+                    if crate::ui::automation::selectable_label(
+                        ui,
+                        row.feeds == Some(PlannerRowFeeds::Suggest),
+                        "Suggest",
+                    )
+                    .clicked()
+                    {
+                        row.feeds = Some(PlannerRowFeeds::Suggest);
+                    }
+                    if crate::ui::automation::selectable_label(ui, is_set, "Set").clicked()
+                        && !is_set
+                    {
+                        row.feeds = Some(PlannerRowFeeds::Set {
+                            feed_rate_mm_min: None,
+                            spindle_rpm: None,
+                        });
+                    }
+                })
+        });
         if let Some(PlannerRowFeeds::Set {
             feed_rate_mm_min,
             spindle_rpm,

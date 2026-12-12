@@ -891,11 +891,12 @@ fn a_generate_refusal_takes_one_line_g_e() {
         Some(ToolpathTab::Passes),
         PANEL_WIDTH,
     );
-    // W2b: the status word of core `RunState::Failed`, and the reason as
-    // ONE issue row. W6: the reason is over the face limit, so the row
-    // paints the short face and the reason is its hover.
+    // S1C: the verdict word of a failed run (`OpVerdict::Blocked`, the one
+    // verdict door), and the reason as ONE issue row. W6: the reason is
+    // over the face limit, so the row paints the short face and the reason
+    // is its hover.
     assert!(
-        refused.painted.iter().any(|p| p.text == "Failed"),
+        refused.painted.iter().any(|p| p.text == "Blocked"),
         "the state word: {:?}",
         refused.painted.iter().map(|p| &p.text).collect::<Vec<_>>()
     );

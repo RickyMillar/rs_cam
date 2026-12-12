@@ -11,13 +11,9 @@ use super::panel_apply::{
 };
 use crate::state::AppState;
 use crate::ui::AppEvent;
-use crate::ui::components::UiExt as _;
-use crate::ui::components::ValueRow;
+use crate::ui::components::{DataRow, DataTable, DropDown, NumberSpec, PropRow, Source};
 use crate::ui_command::{NoArgs, UiCommand};
 use rs_cam_core::machine::domain::MachineDimension;
-
-/// The width the Save button keeps at the end of the "Save as" row (IC1).
-const SAVE_BUTTON_WIDTH: f32 = 56.0;
 
 /// Machine-library UX (SNAPSHOT model, like the tool library): import a
 /// machine *out of* the library (copied into the project's inline machine,
@@ -31,69 +27,57 @@ pub(super) fn draw_machine_library_row(
 ) {
     let machines = rs_cam_core::io::machine_library::list();
 
-    ui.horizontal(|ui| {
-        ui.label("Library:");
-        // IC1: a short face; the hover says what the combo does, and that the
-        // library is empty when it is.
-        let import_hover = if machines.is_empty() {
-            "Import a machine from the library. The library is empty."
-        } else {
-            "Import a machine from the library. The project keeps a copy."
-        };
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Import from library",
-            egui::ComboBox::from_id_salt("machine_library_import")
-                .truncate()
-                .selected_text("Import…"),
-            |ui| {
-                for name in &machines {
-                    if crate::ui::automation::selectable_label(ui, false, name).clicked() {
-                        match rs_cam_core::io::machine_library::load(name) {
-                            Ok(profile) => {
-                                // Snapshot copy into the inline machine — no ref.
-                                apply_machine(state, profile);
-                                state.panels.machine_library_status =
-                                    format!("Imported '{name}' (copy)");
-                            }
-                            Err(e) => {
-                                tracing::error!("machine library load failed: {e}");
-                                state.panels.machine_library_status = format!("Import failed: {e}");
-                            }
+    // IC1: a short face; the hover says what the drop-down does, and that
+    // the library is empty when it is.
+    let import_hover = if machines.is_empty() {
+        "Import a machine from the library. The library is empty."
+    } else {
+        "Import a machine from the library. The project keeps a copy."
+    };
+    let _ = DropDown::new("machine_library_import", "Import\u{2026}")
+        .automation("import_from_library")
+        .in_row(PropRow::new("Library").hover(Some(import_hover)))
+        .show_ui(ui, |ui| {
+            for name in &machines {
+                if crate::ui::automation::selectable_label(ui, false, name).clicked() {
+                    match rs_cam_core::io::machine_library::load(name) {
+                        Ok(profile) => {
+                            // Snapshot copy into the inline machine — no ref.
+                            apply_machine(state, profile);
+                            state.panels.machine_library_status =
+                                format!("Imported '{name}' (copy)");
+                        }
+                        Err(e) => {
+                            tracing::error!("machine library load failed: {e}");
+                            state.panels.machine_library_status = format!("Import failed: {e}");
                         }
                     }
                 }
-            },
-        )
-        .response
-        .on_hover_text(import_hover);
-        if ui.button("Manage…").clicked() {
-            events.push(AppEvent::Ui(UiCommand::OpenMachineLibrary(NoArgs)));
-        }
-    });
+            }
+            // IC1: the library manager is the last item of the list, so the
+            // Library row stays one row.
+            ui.separator();
+            if crate::ui::automation::selectable_label(ui, false, "Manage\u{2026}").clicked() {
+                events.push(AppEvent::Ui(UiCommand::OpenMachineLibrary(NoArgs)));
+            }
+        });
 
     // UI-09: the name and the status line are typed state on `AppState`,
     // so the `TextEdit` writes the draft in place instead of cloning a
     // `String` into `ui.data` on every keystroke.
-    let mut save_clicked = false;
-    let mut trimmed = String::new();
-    ui.horizontal(|ui| {
-        ui.label("Save as:");
-        // IC1: the field takes what the button leaves, so the row fits the
-        // panel. The button's hover names the library.
-        let field_width = (ui.available_width() - SAVE_BUTTON_WIDTH).max(60.0);
-        ui.add(
+    // IC1: the row action is the Save button, so the row fits the panel.
+    // The action hover names the library. A click with no name does
+    // nothing.
+    let out = PropRow::new("Save as")
+        .action("Save")
+        .action_hover("Save this machine to the machine library.")
+        .show_widget(
+            ui,
             egui::TextEdit::singleline(&mut state.panels.machine_library_name)
-                .desired_width(field_width)
                 .hint_text("machine name"),
         );
-        trimmed = state.panels.machine_library_name.trim().to_owned();
-        save_clicked = ui
-            .add_enabled(!trimmed.is_empty(), egui::Button::new("Save"))
-            .on_hover_text("Save this machine to the machine library.")
-            .clicked();
-    });
+    let trimmed = state.panels.machine_library_name.trim().to_owned();
+    let save_clicked = out.action_clicked && !trimmed.is_empty();
     if save_clicked {
         match rs_cam_core::io::machine_library::save(&trimmed, state.session().machine()) {
             Ok(path) => {
@@ -132,27 +116,24 @@ pub(super) fn draw_machine_panel(
     // whose name happens to overlap.
     let selected_idx = state.session().machine().matching_preset_index();
 
-    ui.horizontal(|ui| {
-        ui.label("Preset:");
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "Preset",
-            egui::ComboBox::from_id_salt("machine_preset")
-                .truncate()
-                .selected_text(selected_idx.map_or("Custom", |i| presets[i].0)),
-            |ui| {
-                for (i, (label, _)) in presets.iter().enumerate() {
-                    if crate::ui::automation::selectable_label(ui, selected_idx == Some(i), *label)
-                        .clicked()
-                    {
-                        // Snapshot: copy the preset into the inline machine.
-                        apply_machine(state, presets[i].1.clone());
-                    }
+    // A machine that matches no preset reads as its own name, edited.
+    let preset_text = match selected_idx {
+        Some(i) => presets[i].0.to_owned(),
+        None => format!("{} (edited)", state.session().machine().name),
+    };
+    let _ = DropDown::new("machine_preset", &preset_text)
+        .automation("preset")
+        .in_row(PropRow::new("Machine preset"))
+        .show_ui(ui, |ui| {
+            for (i, (label, _)) in presets.iter().enumerate() {
+                if crate::ui::automation::selectable_label(ui, selected_idx == Some(i), *label)
+                    .clicked()
+                {
+                    // Snapshot: copy the preset into the inline machine.
+                    apply_machine(state, presets[i].1.clone());
                 }
-            },
-        );
-    });
+            }
+        });
 
     draw_machine_library_row(ui, state, events);
 
@@ -169,11 +150,10 @@ pub(super) fn draw_machine_panel(
     };
     let mut edit = PanelEdit::default();
     let mut collet_pick: Option<Option<rs_cam_core::machine::collet::ColletSpec>> = None;
-    ui.param_grid("machine_specs", |ui| {
+    {
         let (min_rpm, max_rpm) = state.session().machine().rpm_range();
-        ui.label("RPM Range:");
-        ui.label(format!("{:.0} - {:.0}", min_rpm, max_rpm));
-        ui.end_row();
+        let _ = PropRow::new("RPM Range")
+            .show_read_only(ui, format!("{:.0} - {:.0}", min_rpm, max_rpm));
 
         let max_power = match state.session().machine().power {
             rs_cam_core::machine::PowerModel::VfdConstantTorque { rated_power_kw, .. } => {
@@ -181,39 +161,35 @@ pub(super) fn draw_machine_panel(
             }
             rs_cam_core::machine::PowerModel::ConstantPower { power_kw } => power_kw,
         };
-        ui.label("Power:");
-        ui.label(format!("{:.2} kW", max_power));
-        ui.end_row();
+        let _ = PropRow::new("Power").show_read_only(ui, format!("{:.2} kW", max_power));
 
-        let out = ValueRow::new(
-            "Max Feed:",
-            &mut draft.max_feed_mm_min,
-            " mm/min",
-            50.0,
-            MachineDimension::MaxFeed.ui_range(),
-        )
-        .keep_existing()
-        .tooltip(Some(
-            "Travel/rapid rate ($110-class). Cutting feeds are capped separately.",
-        ))
-        .show(ui);
-        edit.drag(&out.value_response);
+        let out = PropRow::new("Max Feed")
+            .unit("mm/min")
+            .hover(Some(
+                "Travel/rapid rate ($110-class). Cutting feeds are capped separately.",
+            ))
+            .number(
+                ui,
+                &mut draft.max_feed_mm_min,
+                &NumberSpec::new(50.0)
+                    .range(MachineDimension::MaxFeed.ui_range())
+                    .keep_out_of_range(),
+            );
+        edit.drag(&out.inner);
 
-        let out = ValueRow::new(
-            "Max Shank:",
+        let out = PropRow::new("Max Shank").unit("mm").number(
+            ui,
             &mut draft.max_shank_mm,
-            " mm",
-            0.1,
-            MachineDimension::MaxShank.ui_range(),
-        )
-        .keep_existing()
-        .show(ui);
-        edit.drag(&out.value_response);
+            &NumberSpec::new(0.1)
+                .range(MachineDimension::MaxShank.ui_range())
+                .keep_out_of_range(),
+        );
+        edit.drag(&out.inner);
 
         if let Some(collet) = draw_collet_row(ui, state.session().machine().collet) {
             collet_pick = Some(collet);
         }
-    });
+    }
     if let Some(collet) = collet_pick {
         apply_machine_collet(state, collet);
     }
@@ -262,15 +238,10 @@ fn draw_collet_row(
 ) -> Option<Option<rs_cam_core::machine::collet::ColletSpec>> {
     use rs_cam_core::machine::collet::{ColletNut, ColletSpec, ColletSystem};
     let mut pick = None;
-    ui.label("Collet:").on_hover_text(COLLET_HOVER);
-    crate::ui::automation::combo(
-        ui,
-        "",
-        "Collet",
-        egui::ComboBox::from_id_salt("machine_collet")
-            .truncate()
-            .selected_text(stored.map_or_else(|| "Not stated".to_owned(), ColletSpec::label)),
-        |ui| {
+    let selected = stored.map_or_else(|| "Not stated".to_owned(), ColletSpec::label);
+    let _ = DropDown::new("machine_collet", &selected)
+        .in_row(PropRow::new("Collet").hover(Some(COLLET_HOVER)))
+        .show_ui(ui, |ui| {
             if crate::ui::automation::selectable_label(ui, stored.is_none(), "Not stated").clicked()
                 && stored.is_some()
             {
@@ -291,11 +262,7 @@ fn draw_collet_row(
                     }
                 }
             }
-        },
-    )
-    .response
-    .on_hover_text(COLLET_HOVER);
-    ui.end_row();
+        });
     pick
 }
 
@@ -313,14 +280,12 @@ fn draw_rigidity_section(ui: &mut egui::Ui, machine: &rs_cam_core::machine::Mach
     .id_salt("machine_rigidity_section")
     .default_open(false)
     .show(ui, |ui| {
-        ui.param_grid("machine_rigidity", |ui| {
-            for row in machine.rigidity.values() {
-                ui.label(row.field);
-                ui.label(format!("{} {}", row.value, row.unit));
-                ui.label(basis.class().label()).on_hover_text(basis.text());
-                ui.end_row();
-            }
+        let rows = machine.rigidity.values().into_iter().map(|row| {
+            DataRow::measured(row.field, row.value.to_string(), row.unit)
+                .source(Source::Setting(basis.class().label().to_owned()))
+                .hover(basis.text())
         });
+        let _ = DataTable::new("machine_rigidity").rows(rows).show(ui);
     });
     crate::ui::automation::drawer(ui, "Rigidity", &section);
     let _ = section.header_response.on_hover_text(basis.text());
@@ -443,24 +408,24 @@ pub(super) fn draw_machine_kinematics(
     let mut changed = false;
 
     let accel_row = |ui: &mut egui::Ui, label: &str, v: &mut f64, hint: &str| -> egui::Response {
-        ValueRow::new(
-            label,
-            v,
-            " mm/s²",
-            5.0,
-            MachineDimension::AxisAcceleration.ui_range(),
-        )
-        .keep_existing()
-        .tooltip(Some(hint))
-        .show(ui)
-        .value_response
+        PropRow::new(label)
+            .unit("mm/s\u{00B2}")
+            .hover(Some(hint))
+            .number(
+                ui,
+                v,
+                &NumberSpec::new(5.0)
+                    .range(MachineDimension::AxisAcceleration.ui_range())
+                    .keep_out_of_range(),
+            )
+            .inner
     };
 
-    ui.param_grid("machine_kinematics", |ui| {
+    {
         for (label, index, hint) in [
-            ("Accel X:", 0_usize, "GRBL $120"),
-            ("Accel Y:", 1, "GRBL $121"),
-            ("Accel Z:", 2, "GRBL $122"),
+            ("Accel X", 0_usize, "GRBL $120"),
+            ("Accel Y", 1, "GRBL $121"),
+            ("Accel Z", 2, "GRBL $122"),
         ] {
             #[expect(
                 clippy::indexing_slicing,
@@ -472,46 +437,54 @@ pub(super) fn draw_machine_kinematics(
         }
 
         // UI-10: `max_decimals(4)` is the reason this row keeps its own
-        // DragValue. `ValueRow` has no decimal-precision dial, and a junction
-        // deviation reads in thousandths of a millimetre.
-        ui.label("Junction dev:");
-        let response = ui
-            .add(
-                egui::DragValue::new(&mut delta)
-                    .speed(0.001)
-                    .range(MachineDimension::JunctionDeviation.ui_range())
-                    .clamp_existing_to_range(false)
-                    .max_decimals(4)
-                    .suffix(" mm"),
-            )
-            .on_hover_text("GRBL $11 — how far the cornering arc may bow from the vertex");
+        // DragValue. `NumberSpec::decimals` fixes the printed decimals, and
+        // a junction deviation reads in thousandths of a millimetre.
+        let response = PropRow::new("Junction dev")
+            .unit("mm")
+            .hover(Some(
+                "GRBL $11 \u{2014} how far the cornering arc may bow from the vertex",
+            ))
+            .numeric()
+            .show(ui, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut delta)
+                        .speed(0.001)
+                        .range(MachineDimension::JunctionDeviation.ui_range())
+                        .clamp_existing_to_range(false)
+                        .max_decimals(4),
+                )
+            })
+            .inner;
         changed |= response.changed();
         edit.drag(&response);
-        ui.end_row();
 
-        ui.label("Jerk limit:");
-        ui.horizontal(|ui| {
-            let response = ui.checkbox(&mut jerk_enabled, "");
-            changed |= response.changed();
-            edit.click(&response);
-            // UI-10: the jerk value shares its cell with the enable
-            // checkbox, so it is not a labelled row of its own.
-            if jerk_enabled {
-                let response = ui.add(
-                    egui::DragValue::new(&mut jerk_val)
-                        .speed(10.0)
+        // The jerk limit is an on/off row; the value row shows while it
+        // is on.
+        let text = if jerk_enabled {
+            ""
+        } else {
+            "off (trapezoidal)"
+        };
+        let response = PropRow::new("Jerk limit")
+            .checkbox(ui, &mut jerk_enabled, text)
+            .inner;
+        changed |= response.changed();
+        edit.click(&response);
+        if jerk_enabled {
+            let response = PropRow::new("Jerk")
+                .unit("mm/s\u{00B3}")
+                .number(
+                    ui,
+                    &mut jerk_val,
+                    &NumberSpec::new(10.0)
                         .range(MachineDimension::Jerk.ui_range())
-                        .clamp_existing_to_range(false)
-                        .suffix(" mm/s³"),
-                );
-                changed |= response.changed();
-                edit.drag(&response);
-            } else {
-                ui.label(egui::RichText::new("off (trapezoidal)").small().weak());
-            }
-        });
-        ui.end_row();
-    });
+                        .keep_out_of_range(),
+                )
+                .inner;
+            changed |= response.changed();
+            edit.drag(&response);
+        }
+    }
 
     if changed {
         kin.acceleration_xyz_mm_s2 = Some(axes);

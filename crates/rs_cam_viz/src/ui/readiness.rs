@@ -96,9 +96,13 @@ pub struct ReadinessPage {
     pub ops_line: String,
     /// `VerdictCounts::ops_stale`: the ops edited since their run.
     pub ops_stale: usize,
-    /// One row per counted to-act-on finding, in the report order
-    /// (`Danger::ALL`: a Machine finding first, ruling R-A).
+    /// One row per counted to-act-on finding, in the report order (core
+    /// `list_rank`: Machine, then Part, then Tool). A cut into the model
+    /// lists above a Tool finding.
     pub to_act_on: Vec<ReadinessRow>,
+    /// One line per check that has not run on the current job
+    /// ([`not_checked`]).
+    pub not_checked: Vec<&'static str>,
     /// One row per counted note, for the folded "Notes" drawer.
     pub notes: Vec<ReadinessRow>,
     /// True when every enabled op has a current result (no op is blocked,
@@ -134,7 +138,35 @@ pub fn rows(state: &AppState) -> ReadinessPage {
         to_act_on: report.counted_to_act_on().map(row).collect(),
         notes: report.counted_notes().map(row).collect(),
         ops_ready,
+        not_checked: not_checked(state),
     }
+}
+
+/// The Readiness line of the rapid check that has not run.
+pub const RAPID_NOT_CHECKED: &str = "Rapid collisions: not checked";
+
+/// One line per check that has not run on the current job (S1C follow-up).
+///
+/// The rapid check runs inside the simulation, so the owner of "did it run"
+/// is `SimFreshness`. The core holds a run for the current inputs in
+/// `Current`, `Ungenerated` (an op with no result has no rapid to check)
+/// and `Released` (the view released the run, the core keeps it). The
+/// holder clearance has no single owner of "did it run", so it has no
+/// line here.
+#[must_use]
+pub fn not_checked(state: &AppState) -> Vec<&'static str> {
+    use crate::state::freshness::SimFreshness;
+    let rapid_checked = match state.simulation_freshness() {
+        SimFreshness::Current | SimFreshness::Ungenerated(_) | SimFreshness::Released { .. } => {
+            true
+        }
+        SimFreshness::NoRun | SimFreshness::Running | SimFreshness::EditedSince(_) => false,
+    };
+    let mut lines = Vec::new();
+    if !rapid_checked {
+        lines.push(RAPID_NOT_CHECKED);
+    }
+    lines
 }
 
 /// `(stale, pending)` over every toolpath, from the one freshness model.
