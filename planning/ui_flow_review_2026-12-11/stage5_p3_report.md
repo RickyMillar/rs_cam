@@ -235,3 +235,16 @@ before (lines 15 and 5616, not mine). No rustfmt cascade.
   not on the memory-budget test. The hang is not tied to one test.
 - Open: `ToolpathTab::parse` still accepts "feeds" and "feeds_speeds";
   only tests call it.
+
+## Captures (lead, 2026-12-16, after the operator put the window in view)
+
+Release build of `2e37f1877`, dome fixture, toolpath 0, Passes, 1400 × 700:
+
+- `s5_p3_passes_top.png`: the top of the tab. Stepover is at y 305 and
+  Feed at y 535 (the header rows take the first 240 points).
+- `s5_p3_charts_open.png`: scrolled; the feeds card, then the "Charts"
+  drawer open with "SAFE CUT" and the nomogram below it.
+- `s5_p3_charts_closed.png`: the drawer closed by a click on its header;
+  the daily rows, the Speed rows, the card and the Rest row are on one
+  screen. The dome op has no envelope caution, so none draws in either
+  state; the harness test covers an op with a caution.
