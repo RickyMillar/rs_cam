@@ -1147,8 +1147,8 @@ pub(crate) fn move_visibility_items<'a>(
     .enabled(viewport.show_cutting);
     if !viewport.show_cutting {
         cutting = cutting.hover(
-            "Cutting moves are hidden globally (Overlays \u{25B8} Toolpath \u{25B8} \
-             Cutting moves). Enable them there to use this per-toolpath filter.",
+            "Cutting moves is off (legend \u{25B8} Moves). Switch it on there to use \
+             this per-toolpath filter.",
         );
     }
     let mut rapids = RowMenuItem::toggle(
@@ -1165,8 +1165,8 @@ pub(crate) fn move_visibility_items<'a>(
     .enabled(viewport.show_rapids);
     if !viewport.show_rapids {
         rapids = rapids.hover(
-            "Rapid moves are hidden globally (Overlays \u{25B8} Toolpath \u{25B8} \
-             Rapids). Enable them there to use this per-toolpath filter.",
+            "Rapids is off (legend \u{25B8} Moves). Switch it on there to use this \
+             per-toolpath filter.",
         );
     }
     vec![cutting, rapids]

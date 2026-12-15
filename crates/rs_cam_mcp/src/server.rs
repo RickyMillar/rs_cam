@@ -1314,8 +1314,9 @@ pub struct SetUiViewParam {
     pub modal: Option<ModalParam>,
     /// Viewport overlays to switch on or off, as `{"<id>": true|false}`.
     ///
-    /// The ids are the rows of the GUI's viewport catalogue (All viewport options) — the same list the
-    /// panel renders, so anything the operator can switch, an agent can:
+    /// The ids are the rows of the GUI's overlay registry — the same list
+    /// that View ▸ Display shows, so anything the operator can switch, an
+    /// agent can:
     /// `grid`, `model`, `stock_box`, `stock_solid`, `origin_axes`, `datum`,
     /// `obstacles`, `alignment_pins`, `flip_axis`, `curves`,
     /// `selection_outline`, `orientation_gizmo`, `cutting_moves`, `rapids`, `entry_markers`,
@@ -1330,7 +1331,7 @@ pub struct SetUiViewParam {
     ///
     /// Nothing is silently dropped. The reply reports every key under
     /// `overlays.applied` or `overlays.refused`, and a refusal carries the
-    /// same reason string the panel prints beside the greyed row — for
+    /// same reason string the GUI shows on the greyed control — for
     /// example `{"tier_map": "previewed on setup 2 — switch setup to see
     /// it"}`. Switching a colour choice OFF is refused (switch a sibling on
     /// instead), an unknown id is refused, and every id is refused in the
@@ -1365,8 +1366,8 @@ pub struct SetUiViewParam {
     /// animation). The reply always carries the `camera` echo.
     pub camera: Option<CameraParam>,
     /// The model look (FOLLOW_UPS §1): `wireframe`, `shaded` or
-    /// `shaded_with_edges`, the three-way control of the dock Scene
-    /// section. It is refused, with the reason the dock prints, in the
+    /// `shaded_with_edges`, the three-way Look control of the dock. It is
+    /// refused, with the reason the dock gives on hover, in the
     /// Readiness and Simulation workspaces, while the model is off and on a
     /// project with no 3D model. The reply echoes `display_mode` (the mode
     /// in force) and `display_mode_refused` (the reason, or null).

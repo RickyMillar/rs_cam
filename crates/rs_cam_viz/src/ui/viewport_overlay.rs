@@ -9,10 +9,13 @@
 //!
 //! - Setup, Toolpaths: "Look" (Wireframe · Shaded · Edges, only with a 3D
 //!   model), "Stock" (Off · Box · Solid), Grid, "Guides ▾".
-//! - Simulation: "Stock", Grid, "Guides ▾", then the simulation block:
-//!   Simulated stock (with its opacity), Stock colour, Tool deflection,
-//!   Generator steps (with Active step).
+//! - Simulation: "Stock", Grid, "Guides ▾"; then a second line, the
+//!   simulation block: Simulated stock (its opacity slider beside it),
+//!   "Colour", Tool deflection, Generator steps (Active step beside it).
 //! - Readiness: no bar.
+//!
+//! The bar is one `horizontal_wrapped` layout, so it is at most two lines
+//! in a wide viewport and wraps in a narrow one (Stage 6 ruling L10).
 //!
 //! The other rows have their homes on the object eyes, the legend chips
 //! and the inspector map rows. View ▸ Display lists every row too.
@@ -192,13 +195,16 @@ fn dock_bar(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.separator();
                 if let Some(grid) = listed(state, "grid") {
                     panel::draw_control(ui, state, grid, grid.label);
+                    ui.separator();
                 }
                 guides_menu(ui, state);
+                if state.workspace == Workspace::Simulation {
+                    // Ruling L10: the simulation block is the second line
+                    // of the same wrapping layout, not a stack of rows.
+                    ui.end_row();
+                    simulation_block(ui, state);
+                }
             });
-            if state.workspace == Workspace::Simulation {
-                ui.separator();
-                simulation_block(ui, state);
-            }
         });
 }
 
@@ -218,7 +224,9 @@ fn shows_look(state: &AppState) -> bool {
             .any(|model| model.mesh.is_some())
 }
 
-/// The "Guides ▾" menu: one check per Guides row that can apply here.
+/// The "Guides ▾" menu: one check per Guides row that can apply here. A
+/// menu of checks stays open after a click, so the operator can set two
+/// rows in one visit; a click outside or Escape closes it.
 fn guides_menu(ui: &mut egui::Ui, state: &mut AppState) {
     let rows: Vec<&'static registry::OverlayRow> = GUIDES_ROWS
         .iter()
@@ -227,7 +235,7 @@ fn guides_menu(ui: &mut egui::Ui, state: &mut AppState) {
     if rows.is_empty() {
         return;
     }
-    automation::menu_button(
+    automation::check_menu_button(
         ui,
         "guides",
         automation::WidgetKind::Menu,
@@ -240,34 +248,35 @@ fn guides_menu(ui: &mut egui::Ui, state: &mut AppState) {
     );
 }
 
-/// The simulation block (§2.5): the layers that exist only in Simulation.
+/// The simulation block (§2.5, ruling L10): the layers that exist only in
+/// Simulation, in one line of the caller's wrapping layout. A child control
+/// sits beside its parent, not one step in under it.
 fn simulation_block(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(row) = listed(state, "simulated_stock") {
         panel::draw_control(ui, state, row, row.label);
         panel::draw_stock_opacity(ui, state);
+        ui.separator();
     }
-    panel::colour_choice(
+    panel::colour_segments(
         ui,
         state,
-        "Stock colour",
-        "dock_stock_colour",
+        "Colour",
+        "stock_colour",
         "The colour of the simulated stock.",
         &STOCK_COLOUR_ROWS,
     );
+    ui.separator();
     if let Some(row) = listed(state, "tool_deflection") {
         panel::draw_control(ui, state, row, row.label);
     }
-    // Ruling Q2: Active step is a child of Generator steps. It shows one
-    // step in, only while Generator steps is on.
+    // Ruling Q2: Active step is a child of Generator steps. It shows
+    // beside its parent, only while Generator steps is on.
     if let Some(steps) = listed(state, "generator_steps") {
         panel::draw_control(ui, state, steps, steps.label);
         if (steps.get)(state)
             && let Some(child) = listed(state, "active_step_highlight")
         {
-            ui.horizontal(|ui| {
-                ui.add_space(tokens::SPACE_5);
-                panel::draw_control(ui, state, child, "Active step");
-            });
+            panel::draw_control(ui, state, child, "Active step");
         }
     }
 }

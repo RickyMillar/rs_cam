@@ -2,8 +2,8 @@
 //!
 //! One list feeds three surfaces, so they cannot disagree:
 //!
-//! - the viewport dock (`crate::ui::viewport_overlay`) and the All viewport
-//!   options catalogue (`super::panel`),
+//! - the viewport dock (`crate::ui::viewport_overlay`), the legend
+//!   (`super::legend_rail`) and View ▸ Display (`crate::ui::actions`),
 //! - the MCP `set_ui_view` `overlays` map ([`apply_overlays`]),
 //! - the completeness sentries (`tests/overlays_registry.rs`).
 //!
@@ -40,13 +40,13 @@ use crate::state::{AppState, Workspace};
 
 // ── the shape of a row ─────────────────────────────────────────────────────
 
-/// The place of a row in `More` and in the catalogue (R6, the More menu
-/// rulings of 2026-10-30). The compiler holds it: every row literal names
-/// one. A group of the Scene section is one object of the scene, so the
-/// rows that draw or colour one object stand together under its caption.
+/// The place of a row in View ▸ Display (R6, Stage 6 §2.6). The compiler
+/// holds it: every row literal names one. A group is one object of the
+/// scene, so the rows that draw or colour one object stand together under
+/// its caption.
 ///
-/// The order of [`DockGroup::ALL`] is the draw order of `More` and the
-/// catalogue. Inside a group the rows keep their order in [`ROWS`].
+/// The order of [`DockGroup::ALL`] is the order of View ▸ Display. Inside
+/// a group the rows keep their order in [`ROWS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockGroup {
     /// The view cube row.
@@ -62,14 +62,14 @@ pub enum DockGroup {
     Obstacles,
     /// The alignment pins, the flip axis and the wrong-orientation ghost.
     Pins,
-    /// A single row of the Scene section, with no caption.
+    /// A row of the scene that is no one object, with no caption.
     Scene,
     /// The toolpath rows.
     Paths,
 }
 
 impl DockGroup {
-    /// Every group, in the order `More` and the catalogue draw them.
+    /// Every group, in the order View ▸ Display draws them.
     pub const ALL: [Self; 8] = [
         Self::View,
         Self::Model,
@@ -158,7 +158,7 @@ const UPLOAD_DETECTOR: &str = "the composite `overlay_upload_key` detector in ap
 
 /// The reason of a drawing overlay while the drawing itself is off: the
 /// three P4.4 rows draw into the polygon buffer, which only `curves` shows.
-const CURVES_OFF: &str = "the drawing is off \u{2014} switch Scene \u{25B8} Curves and edges on";
+const CURVES_OFF: &str = "the drawing is off \u{2014} switch on Curves and edges (Guides)";
 
 /// The reason of a toolpath row in the Setup workspace (R6, ruling Q3):
 /// Setup draws no toolpath moves. The bar's Cutting moves and Rapids are
@@ -263,7 +263,7 @@ pub struct OverlayRow {
     /// Stable id. It is the MCP wire name, so it does not change with a
     /// label.
     pub id: &'static str,
-    /// The place of the row in `More` and the catalogue (R6).
+    /// The place of the row in View ▸ Display (R6).
     pub group: DockGroup,
     pub label: &'static str,
     pub surface: OverlaySurface,
@@ -277,13 +277,9 @@ pub struct OverlayRow {
     /// meaning (Palette, Solid, and their peers). Switching such a row off
     /// is refused rather than silently ignored.
     pub radio: bool,
-    /// `true` for a context row (R6, ruling Q5): a special case that the
-    /// context rail beside the legend offers as a chip with an eye while
-    /// its precondition holds (`super::context_rail`).
-    pub context: bool,
     /// The workspaces in which the row can ever apply (R5c). Out of its
-    /// scope the row is refused ([`OverlayRow::precondition`]) and `More`
-    /// does not list it; the catalogue lists every row.
+    /// scope the row is refused ([`OverlayRow::precondition`]) and no
+    /// surface lists it.
     pub scope: RowScope,
     pub get: fn(&AppState) -> bool,
     /// Writes the flag. A `false` on a radio member is a no-op here; the
@@ -298,8 +294,7 @@ pub struct OverlayRow {
     pub hover: &'static str,
 }
 
-/// The workspaces in which a row can ever apply (R5c, the More menu
-/// review). A row whose renderer draws in one workspace only is out of
+/// The workspaces in which a row can ever apply (R5c). A row whose renderer draws in one workspace only is out of
 /// scope in the others: a greyed row there can never become drawable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowScope {
@@ -346,8 +341,8 @@ impl OverlayRow {
         own
     }
 
-    /// True when `More` lists the row in `ws` (R5c): the row can apply
-    /// there.
+    /// True when a surface (the dock, the legend, View ▸ Display) lists
+    /// the row in `ws` (R5c): the row can apply there.
     #[must_use]
     pub fn listed_in(&self, ws: Workspace) -> bool {
         self.scope.applies(ws)
@@ -749,7 +744,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_grid"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_grid,
         set: |s, on| s.viewport.show_grid = on,
@@ -765,7 +759,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_model"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Simulation),
         get: |s| s.viewport.show_model,
         set: |s, on| s.viewport.show_model = on,
@@ -791,7 +784,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_stock"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_stock,
         set: |s, on| s.viewport.show_stock = on,
@@ -808,7 +800,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_stock_solid"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_stock_solid,
         set: |s, on| s.viewport.show_stock_solid = on,
@@ -824,7 +815,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_origin_axes"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_origin_axes,
         set: |s, on| s.viewport.show_origin_axes = on,
@@ -841,7 +831,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_datum"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_datum,
         set: |s, on| s.viewport.show_datum = on,
@@ -868,7 +857,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_obstacles"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_obstacles,
         set: |s, on| s.viewport.show_obstacles = on,
@@ -894,7 +882,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_alignment_pins"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_alignment_pins,
         set: |s, on| s.viewport.show_alignment_pins = on,
@@ -919,7 +906,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_flip_axis"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_flip_axis,
         set: |s, on| s.viewport.show_flip_axis = on,
@@ -953,7 +939,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_pin_ghost"),
         radio: false,
-        context: true,
         scope: RowScope::Any,
         get: |s| s.viewport.show_pin_ghost,
         set: |s, on| s.viewport.show_pin_ghost = on,
@@ -982,7 +967,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_polygons"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_polygons,
         set: |s, on| s.viewport.show_polygons = on,
@@ -1012,7 +996,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_selection_outline"),
         radio: false,
-        context: false,
         scope: RowScope::Only(Workspace::Toolpaths),
         get: |s| s.viewport.show_selection_outline,
         set: |s, on| s.viewport.show_selection_outline = on,
@@ -1041,7 +1024,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_selection_states"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_selection_states,
         set: |s, on| s.viewport.show_selection_states = on,
@@ -1068,7 +1050,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_open_path_ends"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_open_path_ends,
         set: |s, on| s.viewport.show_open_path_ends = on,
@@ -1101,7 +1082,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_orientation_gizmo"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_orientation_gizmo,
         set: |s, on| s.viewport.show_orientation_gizmo = on,
@@ -1119,7 +1099,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_all_toolpaths"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.show_all_toolpaths,
         set: |s, on| s.viewport.show_all_toolpaths = on,
@@ -1144,7 +1123,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_cutting"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.show_cutting,
         set: |s, on| s.viewport.show_cutting = on,
@@ -1171,7 +1149,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_rapids"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.show_rapids,
         set: |s, on| s.viewport.show_rapids = on,
@@ -1198,7 +1175,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_entry_markers"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.show_entry_markers,
         set: |s, on| s.viewport.show_entry_markers = on,
@@ -1221,7 +1197,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_height_planes"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.show_height_planes,
         set: |s, on| s.viewport.show_height_planes = on,
@@ -1248,7 +1223,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_tool_profile_preview"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.show_tool_profile_preview,
         set: |s, on| s.viewport.show_tool_profile_preview = on,
@@ -1270,7 +1244,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.span_kind_filter.show_entry"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.span_kind_filter.show_entry,
         set: |s, on| s.viewport.span_kind_filter.show_entry = on,
@@ -1286,7 +1259,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.span_kind_filter.show_lead_out"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.span_kind_filter.show_lead_out,
         set: |s, on| s.viewport.span_kind_filter.show_lead_out = on,
@@ -1302,7 +1274,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.span_kind_filter.show_link_bridge"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.span_kind_filter.show_link_bridge,
         set: |s, on| s.viewport.span_kind_filter.show_link_bridge = on,
@@ -1318,7 +1289,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.span_kind_filter.show_dressup"),
         radio: false,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| s.viewport.span_kind_filter.show_dressup,
         set: |s, on| s.viewport.span_kind_filter.show_dressup = on,
@@ -1337,7 +1307,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_rest_heatmap"),
         radio: false,
-        context: true,
         scope: RowScope::Only(Workspace::Toolpaths),
         get: |s| s.viewport.show_rest_heatmap,
         set: |s, on| s.viewport.show_rest_heatmap = on,
@@ -1362,8 +1331,8 @@ pub const ROWS: &[OverlayRow] = &[
         default_for: rest_heatmap_default,
         hover: "How much material this operation leaves. ANY operation \
                 attaches a rest grid once something demands one. Off by \
-                default: switching it on clears Scene \u{25B8} Model \u{25B8} \
-                Reach, which shares the model surface.",
+                default: switching it on clears the Reach colour, which \
+                shares the model surface.",
     },
     OverlayRow {
         id: "tier_map",
@@ -1373,7 +1342,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_tier_preview"),
         radio: false,
-        context: true,
         scope: RowScope::Only(Workspace::Toolpaths),
         get: |s| s.viewport.show_tier_preview,
         set: |s, on| s.viewport.show_tier_preview = on,
@@ -1413,7 +1381,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_area_regions"),
         radio: false,
-        context: true,
         scope: RowScope::Only(Workspace::Toolpaths),
         get: |s| s.viewport.show_area_regions,
         set: |s, on| s.viewport.show_area_regions = on,
@@ -1434,7 +1401,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.show_boundary_outline"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_boundary_outline,
         set: |s, on| s.viewport.show_boundary_outline = on,
@@ -1474,7 +1440,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_reach_map"),
         radio: false,
-        context: true,
         scope: RowScope::Only(Workspace::Toolpaths),
         get: |s| s.viewport.show_reach_map,
         set: |s, on| s.viewport.show_reach_map = on,
@@ -1483,7 +1448,7 @@ pub const ROWS: &[OverlayRow] = &[
                 Precondition::no("the reach map draws in the Toolpaths workspace")
             } else if !s.viewport.show_model {
                 Precondition::no(
-                    "the reach map IS the model, re-coloured \u{2014} switch Scene \u{25B8} Model on",
+                    "the reach map IS the model, re-coloured \u{2014} switch the model eye on",
                 )
             } else if reach_map_wanted(s) {
                 Precondition::Ready
@@ -1509,8 +1474,8 @@ pub const ROWS: &[OverlayRow] = &[
         default_for: toolpaths_only_default,
         hover: "Green where this cutter forms the surface inside the \
                 operation's tolerance, red where it cannot, neutral where not \
-                measured. Clears Scene \u{25B8} Model \u{25B8} Rest \u{2014} both colour \
-                the model.",
+                measured. Clears the Rest colour \u{2014} both colour the \
+                model.",
     },
     OverlayRow {
         id: "simulated_stock",
@@ -1520,7 +1485,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_sim_stock"),
         radio: false,
-        context: false,
         scope: RowScope::Only(Workspace::Simulation),
         get: |s| s.viewport.show_sim_stock,
         set: |s, on| s.viewport.show_sim_stock = on,
@@ -1544,7 +1508,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("simulation.stock_viz_mode.solid"),
         radio: true,
-        context: false,
         scope: RowScope::Only(Workspace::Simulation),
         get: |s| matches!(s.simulation.stock_viz_mode, StockVizMode::Solid),
         set: |s, on| {
@@ -1564,7 +1527,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("simulation.stock_viz_mode.deviation"),
         radio: true,
-        context: true,
         scope: RowScope::Only(Workspace::Simulation),
         get: |s| matches!(s.simulation.stock_viz_mode, StockVizMode::Deviation),
         set: |s, on| {
@@ -1594,7 +1556,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("simulation.stock_viz_mode.by_height"),
         radio: true,
-        context: false,
         scope: RowScope::Only(Workspace::Simulation),
         get: |s| matches!(s.simulation.stock_viz_mode, StockVizMode::ByHeight),
         set: |s, on| {
@@ -1614,7 +1575,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.toolpath_color_mode.normal"),
         radio: true,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| matches!(s.viewport.toolpath_color_mode, ToolpathColorMode::Normal),
         set: |s, on| {
@@ -1635,7 +1595,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.toolpath_color_mode.engagement"),
         radio: true,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| {
             matches!(
@@ -1661,7 +1620,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::UploadTime(UPLOAD_DETECTOR),
         flag: Some("viewport.toolpath_color_mode.advance_per_tooth"),
         radio: true,
-        context: false,
         scope: RowScope::Not(Workspace::Setup),
         get: |s| {
             matches!(
@@ -1698,7 +1656,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_collisions"),
         radio: false,
-        context: false,
         scope: RowScope::Any,
         get: |s| s.viewport.show_collisions,
         set: |s, on| s.viewport.show_collisions = on,
@@ -1725,7 +1682,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("viewport.show_tool_deflection"),
         radio: false,
-        context: true,
         scope: RowScope::Only(Workspace::Simulation),
         get: |s| s.viewport.show_tool_deflection,
         set: |s, on| s.viewport.show_tool_deflection = on,
@@ -1750,7 +1706,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("simulation.debug.enabled"),
         radio: false,
-        context: true,
         scope: RowScope::Only(Workspace::Simulation),
         get: |s| s.simulation.debug.enabled,
         set: |s, on| s.simulation.debug.enabled = on,
@@ -1776,7 +1731,6 @@ pub const ROWS: &[OverlayRow] = &[
         mechanism: OverlayMechanism::DrawTime,
         flag: Some("simulation.debug.highlight_active_item"),
         radio: false,
-        context: false,
         scope: RowScope::Only(Workspace::Simulation),
         get: |s| s.simulation.debug.highlight_active_item,
         set: |s, on| s.simulation.debug.highlight_active_item = on,
@@ -1851,15 +1805,15 @@ pub fn row(id: &str) -> Option<&'static OverlayRow> {
     ROWS.iter().find(|r| r.id == id)
 }
 
-/// Every row, in list order. The dock, the catalogue and the dock sentry
-/// iterate this list.
+/// Every row, in list order. The dock, View ▸ Display and the dock
+/// sentry iterate this list.
 pub fn rows() -> &'static [OverlayRow] {
     ROWS
 }
 
 /// The dock section that is the ONE home of `row`: the section of its
 /// group (R6). One home per row keeps the rule "one state, one writer".
-/// The catalogue lists every row in addition.
+/// View ▸ Display lists every row in addition.
 pub fn dock_section(row: &OverlayRow) -> DockSection {
     row.group.section()
 }
@@ -1889,10 +1843,10 @@ pub fn plain_choice(surface: OverlaySurface) -> Option<&'static OverlayRow> {
     ROWS.iter().find(|r| r.surface == surface && r.radio)
 }
 
-/// Switch `row` to its other state, through [`set_overlay`] (R6, the
-/// context rail). On goes on. A radio member goes off to the plain choice
-/// of its surface; any other row goes off. `More` and the context rail
-/// write through this one setter, so the two give one state.
+/// Switch `row` to its other state, through [`set_overlay`] (R6). On goes
+/// on. A radio member goes off to the plain choice of its surface; any
+/// other row goes off. The legend chips and the inspector map rows write
+/// through this one setter, so the two give one state.
 pub fn toggle_overlay(state: &mut AppState, row: &OverlayRow) {
     if !(row.get)(state) {
         set_overlay(state, row, true);
@@ -2009,7 +1963,7 @@ pub fn apply_overlays(state: &mut AppState, requested: &BTreeMap<String, bool>) 
         let Some(row) = row(id.as_str()) else {
             report.refused.insert(
                 id.clone(),
-                format!("unknown overlay id '{id}' \u{2014} see All viewport options"),
+                format!("unknown overlay id '{id}' \u{2014} see View \u{25B8} Display"),
             );
             continue;
         };
@@ -2082,8 +2036,8 @@ pub fn is_preference_overlay(row: &OverlayRow) -> bool {
 /// row's own per-workspace default.
 ///
 /// THE one answer for every reader: [`apply_workspace_defaults`], the
-/// "changed" count of the dock ([`non_default_count`]) and the catalogue's
-/// Changed filter. Two readers with two answers would make the count lie.
+/// "changed" count ([`non_default_count`]). Two readers with two answers
+/// would make the count lie.
 /// A workspace without a viewport (Readiness) names no default, so the
 /// file's value does not reach it either.
 #[must_use]
@@ -2198,9 +2152,7 @@ pub fn cycle_surface(state: &mut AppState, surface: OverlaySurface) {
 pub const COMMA_SURFACE: OverlaySurface = OverlaySurface::Model;
 pub const PERIOD_SURFACE: OverlaySurface = OverlaySurface::Stock;
 
-/// How many overlays sit away from their workspace default. The dock's
-/// catalogue button carries the count, so a closed catalogue still says that
-/// something is switched on.
+/// How many overlays sit away from their workspace default.
 pub fn non_default_count(state: &AppState) -> usize {
     ROWS.iter()
         .filter(|row| match effective_default(state, row, state.workspace) {

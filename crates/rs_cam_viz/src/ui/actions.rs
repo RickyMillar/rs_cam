@@ -1206,17 +1206,24 @@ pub fn display_caption(group: DockGroup) -> &'static str {
     }
 }
 
-/// Draw View ▸ Display: one submenu per `DockGroup` that holds a row of
-/// the workspace, in `DockGroup::ALL` order.
+/// Draw View ▸ Display, in `DockGroup::ALL` order: one submenu per
+/// `DockGroup` that holds two or more rows of the workspace. A group with
+/// one listed row draws that row as a direct item of Display, with no
+/// submenu (Stage 6 ruling L9); its id is `menu.view.display.<slug(label)>`.
 fn display_menus(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     for group in DockGroup::ALL {
-        let listed = registry::rows_in_group(group).any(|row| row.listed_in(state.workspace));
-        if !listed {
-            continue;
+        let listed = registry::rows_in_group(group)
+            .filter(|row| row.listed_in(state.workspace))
+            .count();
+        match listed {
+            0 => {}
+            1 => display_items(ui, group, state, events),
+            _ => {
+                automation::menu_button(ui, "", WidgetKind::Menu, display_caption(group), |ui| {
+                    display_items(ui, group, state, events);
+                });
+            }
         }
-        automation::menu_button(ui, "", WidgetKind::Menu, display_caption(group), |ui| {
-            display_items(ui, group, state, events);
-        });
     }
 }
 

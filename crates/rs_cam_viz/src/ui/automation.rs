@@ -469,6 +469,42 @@ pub fn menu_button<R>(
     inner
 }
 
+/// [`menu_button`] for a menu of checks: a click on an item does not close
+/// the menu, so the operator can set two items in one visit. A click
+/// outside the menu or Escape closes it. Not for a submenu: the call is a
+/// menu button of its own.
+pub fn check_menu_button<R>(
+    ui: &mut egui::Ui,
+    local: &str,
+    kind: WidgetKind,
+    label: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let local = if local.is_empty() {
+        slug(label)
+    } else {
+        local.to_owned()
+    };
+    let config = egui::containers::menu::MenuConfig::new()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let (response, inner) = egui::containers::menu::MenuButton::new(label)
+        .config(config)
+        .ui(ui, |ui| {
+            let _scope = Scope::child(ui.ctx(), &local);
+            add_contents(ui)
+        });
+    let inner = inner.map(|inner| inner.inner);
+    record_in(
+        ui.ctx(),
+        &local,
+        kind,
+        &response,
+        label,
+        Some(inner.is_some()),
+    );
+    egui::InnerResponse::new(inner, response)
+}
+
 /// Record a raw `CollapsingHeader` as a drawer under the current scope,
 /// with the slug of `label` and its open state.
 pub fn drawer<R>(ui: &egui::Ui, label: &str, section: &egui::CollapsingResponse<R>) {

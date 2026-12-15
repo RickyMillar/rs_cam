@@ -68,8 +68,8 @@ pub fn draw(
         })
     } else {
         cut_resp.on_disabled_hover_text(
-            "Cutting moves are hidden globally (Overlays \u{25B8} Toolpath \u{25B8} \
-             Cutting moves). Enable there to use this per-toolpath toggle.",
+            "Cutting moves is off (legend \u{25B8} Moves). Switch it on there to use this \
+             per-toolpath toggle.",
         )
     };
     if cut_resp.clicked() {
@@ -94,8 +94,8 @@ pub fn draw(
         })
     } else {
         rapid_resp.on_disabled_hover_text(
-            "Rapid moves are hidden globally (Overlays \u{25B8} Toolpath \u{25B8} \
-             Rapids). Enable there to use this per-toolpath toggle.",
+            "Rapids is off (legend \u{25B8} Moves). Switch it on there to use this \
+             per-toolpath toggle.",
         )
     };
     if rapid_resp.clicked() {

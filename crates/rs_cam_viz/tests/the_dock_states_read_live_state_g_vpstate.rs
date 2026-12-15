@@ -11,7 +11,8 @@
 //!   seven distinct encodings;
 //! - (e) at 320 × 600 pt with six legends, the dock stack stays inside its
 //!   height budget and the open Moves chip popover stays inside the
-//!   viewport;
+//!   viewport; in Simulation with results the dock is at most two control
+//!   lines (Stage 6 ruling L10);
 //! - (f) Tab walks the bar controls left to right; a click outside closes
 //!   the chip popover; `Escape` closes one surface at a time (the rest
 //!   confirm, then the chip popover);
@@ -41,7 +42,7 @@ use std::sync::Arc;
 use rs_cam_core::ToolpathId;
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::tool_config::{ToolConfig, ToolId, ToolType};
-use rs_cam_core::geo::P3;
+use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::maps::grid::GridSpec;
 use rs_cam_core::maps::rest_heatmap_mesh::{rest_grid_to_heatmap_mesh, rest_ramp_color};
 use rs_cam_core::polygon::Polygon2;
@@ -50,6 +51,7 @@ use rs_cam_core::session::{
     ProjectSessionBuilder, ToolpathConfig,
 };
 use rs_cam_core::stock::collision::{CollisionEvent, CollisionKind, CollisionReport};
+use rs_cam_core::stock::stock_mesh::StockMesh;
 use rs_cam_core::surface::rest_field::RestGrid;
 use rs_cam_core::toolpath::Toolpath;
 use rs_cam_core::trace::toolpath_spans::AnnotatedToolpath;
@@ -58,6 +60,7 @@ use rs_cam_viz::state::job::{ModelKind, ModelUnits};
 use rs_cam_viz::state::overlays::OverlayPanelState;
 use rs_cam_viz::state::runtime::{ReachStatus, ToolpathRun, ToolpathRuntime};
 use rs_cam_viz::state::selection::Selection;
+use rs_cam_viz::state::simulation::SimulationResults;
 use rs_cam_viz::state::toolpath::ToolpathResult;
 use rs_cam_viz::state::viewport::ToolpathColorMode;
 use rs_cam_viz::state::{AppState, Workspace};
@@ -66,7 +69,7 @@ use rs_cam_viz::ui::overlays::live::{JobLane, Recovery};
 use rs_cam_viz::ui::overlays::panel::{self, ComputeOutcome, RowState, ShowSettle};
 use rs_cam_viz::ui::overlays::registry::{self, OverlaySurface};
 use rs_cam_viz::ui::viewport_overlay::{self, DOCK_AREA_ID};
-use rs_cam_viz::ui::{AppEvent, tokens};
+use rs_cam_viz::ui::{AppEvent, automation, tokens};
 
 // ── fixtures ─────────────────────────────────────────────────────────
 
@@ -916,6 +919,115 @@ fn the_dock_keeps_its_height_budget_at_320_by_600_g_vpstate() {
                 "measured: the Moves popover {popover:?} overflows the 320 × 600 viewport"
             );
         }
+    }
+}
+
+/// A Simulation state with results and the simulated stock drawn.
+fn simulation_fixture() -> AppState {
+    let mut state = fresh_state();
+    add_selected(&mut state, false, true);
+    registry::switch_workspace(&mut state, Workspace::Simulation);
+    state.simulation.results = Some(SimulationResults {
+        mesh: Arc::new(StockMesh::empty()),
+        total_moves: 0,
+        boundaries: Vec::new(),
+        setup_boundaries: Vec::new(),
+        checkpoints: Vec::new(),
+        selected_toolpaths: None,
+        playback_data: Vec::new(),
+        stock_bbox: BoundingBox3::empty(),
+        cut_trace: None,
+        cut_trace_path: None,
+        column_grid_cell_mm: 1.0,
+        prior_stocks: std::collections::HashMap::new(),
+    });
+    state.viewport.show_sim_stock = true;
+    state
+}
+
+/// The recorded `dock.*` widgets of the last frame, grouped into lines: two
+/// widgets share a line when their centres are less than half an action
+/// row apart in y. Each line lists its ids, top line first.
+fn dock_lines(ctx: &egui::Context) -> Vec<Vec<String>> {
+    let snapshot = automation::snapshot(ctx);
+    let mut widgets: Vec<(f32, String)> = snapshot
+        .widgets
+        .iter()
+        .filter(|(id, _)| id.starts_with("dock."))
+        .map(|(id, widget)| (widget.rect.center().y, id.clone()))
+        .collect();
+    widgets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut lines: Vec<(f32, Vec<String>)> = Vec::new();
+    for (y, id) in widgets {
+        match lines.last_mut() {
+            Some((top, ids)) if y - *top < tokens::ROW_ACTION / 2.0 => ids.push(id),
+            _ => lines.push((y, vec![id])),
+        }
+    }
+    lines.into_iter().map(|(_, ids)| ids).collect()
+}
+
+/// Stage 6 ruling L10: in Simulation with results the dock is at most two
+/// control lines. Line 1 holds Stock, Grid and Guides; line 2 holds the
+/// simulation block, the opacity slider beside its check. The viewports:
+/// the whole 1400 × 700 window, and the 857 × 548 pt viewport that the
+/// window gives between the side panels (`s6_p6_simulation.png`, x 240 to
+/// 1097, y 62 to 610).
+#[test]
+fn the_simulation_dock_is_two_lines_g_vpstate() {
+    // The height of the stack: the target line (a caption, at most one
+    // dense row), two control lines (at most one action row each), the
+    // item gap after the target line and between the two lines, the frame
+    // margin on each side and its stroke.
+    let budget = tokens::ROW_DENSE
+        + 2.0 * tokens::ROW_ACTION
+        + 2.0 * tokens::SPACE_2
+        + 2.0 * tokens::SPACE_2
+        + 2.0;
+    for (width, height) in [(1400.0, 700.0), (857.0, 548.0)] {
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+        let mut state = simulation_fixture();
+        assert!(state.simulation.has_results(), "non-vacuity: results");
+        let ctx = ctx(width, height);
+        for _ in 0..3 {
+            let mut sent: Vec<AppEvent> = Vec::new();
+            let mut out = ctx.run_ui(raw_input(width, height, Vec::new()), |ui| {
+                automation::begin_frame(ui.ctx());
+                let _ = viewport_overlay::draw(ui, &mut state, &mut sent, viewport);
+            });
+            out.textures_delta.clear();
+        }
+        let lines = dock_lines(&ctx);
+        let line_of = |id: &str| {
+            lines
+                .iter()
+                .position(|ids| ids.iter().any(|x| x == id))
+                .unwrap_or_else(|| panic!("{width} × {height}: `{id}` is not recorded: {lines:?}"))
+        };
+        assert_eq!(
+            lines.len(),
+            2,
+            "{width} × {height}: the Simulation dock is two control lines: {lines:?}"
+        );
+        for id in ["dock.stock_display.off", "dock.grid", "dock.guides"] {
+            assert_eq!(line_of(id), 0, "{width} × {height}: `{id}` is on line 1");
+        }
+        for id in [
+            "dock.simulated_stock",
+            "dock.stock_opacity",
+            "dock.stock_colour.solid",
+            "dock.tool_deflection",
+            "dock.generator_steps",
+        ] {
+            assert_eq!(line_of(id), 1, "{width} × {height}: `{id}` is on line 2");
+        }
+        let dock = area(&ctx, DOCK_AREA_ID).expect("the dock never drew");
+        assert!(
+            dock.height() <= budget,
+            "measured: the Simulation dock stack is {:.1} pt high at {width} × {height}; \
+             two control lines take at most {budget:.1} pt",
+            dock.height()
+        );
     }
 }
 

@@ -513,35 +513,40 @@ pub fn draw_rest_confirm(ctx: &egui::Context, state: &mut AppState, events: &mut
     }
 }
 
+/// The width of the opacity slider of the dock: a short slider beside its
+/// parent check, with no row of its own (Stage 6 ruling L10).
+pub const STOCK_OPACITY_SLIDER_WIDTH: f32 = 2.0 * tokens::SPACE_7;
+
 /// The simulated stock's opacity, a slider rather than a registry row —
 /// named as the one gap against the audit's KEEP set. The dock draws it
-/// one step in under `Simulated stock`. It records as `stock_opacity`.
+/// beside `Simulated stock`, in the same line (Stage 6 ruling L10). It
+/// records as `stock_opacity`; the hover gives the value.
 pub(crate) fn draw_stock_opacity(ui: &mut egui::Ui, state: &mut AppState) {
     let enabled = state.viewport.show_sim_stock && state.simulation.has_results();
-    ui.horizontal(|ui| {
-        ui.add_space(tokens::SPACE_5);
-        ui.label(
-            egui::RichText::new("Opacity")
-                .size(tokens::SIZE_CAPTION)
-                .color(tokens::TEXT_MUTED),
-        );
-        let hover = "Affects the simulated stock only \u{2014} the solid stock block and the height planes are pinned at 0.15.";
-        let response = ui.add_enabled(
-            enabled,
-            egui::Slider::new(&mut state.simulation.stock_opacity, 0.0..=1.0).show_value(true),
-        );
-        crate::ui::automation::record_in(
-            ui.ctx(),
-            "stock_opacity",
-            crate::ui::automation::WidgetKind::Field,
-            &response,
-            "Opacity",
-            None,
-        );
-        response
-            .on_hover_text(hover)
-            .on_disabled_hover_text(hover);
-    });
+    let hover = format!(
+        "Opacity {:.0} %. Affects the simulated stock only \u{2014} the solid stock block and the height planes are pinned at 0.15.",
+        state.simulation.stock_opacity * 100.0
+    );
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = STOCK_OPACITY_SLIDER_WIDTH;
+            ui.add_enabled(
+                enabled,
+                egui::Slider::new(&mut state.simulation.stock_opacity, 0.0..=1.0).show_value(false),
+            )
+        })
+        .inner;
+    crate::ui::automation::record_in(
+        ui.ctx(),
+        "stock_opacity",
+        crate::ui::automation::WidgetKind::Field,
+        &response,
+        "Opacity",
+        None,
+    );
+    response
+        .on_hover_text(hover.as_str())
+        .on_disabled_hover_text(hover.as_str());
 }
 
 /// The model look (FOLLOW_UPS §1): one segmented control of three short
@@ -645,11 +650,47 @@ pub(crate) fn draw_stock_display(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+/// The offer of one colour choice over the rows `rows` (id, word) of one
+/// surface: each row that can apply here and draw now, plus the row in
+/// force; the hover names the reason of each row it leaves out. `None`
+/// when no row of the set is on.
+struct ColourOffer<'a> {
+    rows: Vec<(&'static OverlayRow, &'a str)>,
+    current: usize,
+    options: Vec<(usize, &'a str)>,
+    hover: String,
+}
+
+fn colour_offer<'a>(
+    state: &AppState,
+    head_hover: &str,
+    rows: &[(&str, &'a str)],
+) -> Option<ColourOffer<'a>> {
+    let rows: Vec<(&'static OverlayRow, &'a str)> = rows
+        .iter()
+        .filter_map(|(id, word)| registry::row(id).map(|row| (row, *word)))
+        .filter(|(row, _)| row.listed_in(state.workspace))
+        .collect();
+    let current = rows.iter().position(|(row, _)| (row.get)(state))?;
+    let mut options: Vec<(usize, &'a str)> = Vec::new();
+    let mut hover = vec![head_hover.to_owned()];
+    for (index, (row, word)) in rows.iter().enumerate() {
+        match row.precondition(state).reason() {
+            Some(reason) if index != current => hover.push(format!("{word}: {reason}")),
+            Some(_) | None => options.push((index, *word)),
+        }
+    }
+    Some(ColourOffer {
+        rows,
+        current,
+        options,
+        hover: hover.join("\n"),
+    })
+}
+
 /// One colour choice over the rows `rows` (id, word) of one surface: the
-/// move colour of the legend and the stock colour of the dock. It offers
-/// each row that can apply here and draw now, plus the row in force; the
-/// hover names the reason of each row it leaves out. It draws nothing when
-/// no row of the set is on. The ids are `<slug(label)>.<slug(word)>`.
+/// move colour of the legend popover. It draws nothing when no row of the
+/// set is on. The ids are `<slug(label)>.<slug(word)>`.
 pub(crate) fn colour_choice(
     ui: &mut egui::Ui,
     state: &mut AppState,
@@ -658,28 +699,62 @@ pub(crate) fn colour_choice(
     head_hover: &str,
     rows: &[(&str, &str)],
 ) {
-    let rows: Vec<(&'static OverlayRow, &str)> = rows
-        .iter()
-        .filter_map(|(id, word)| registry::row(id).map(|row| (row, *word)))
-        .filter(|(row, _)| row.listed_in(state.workspace))
-        .collect();
-    let Some(mut value) = rows.iter().position(|(row, _)| (row.get)(state)) else {
+    let Some(offer) = colour_offer(state, head_hover, rows) else {
         return;
     };
-    let current = value;
-    let mut options: Vec<(usize, &str)> = Vec::new();
-    let mut hover = vec![head_hover.to_owned()];
-    for (index, (row, word)) in rows.iter().enumerate() {
-        match row.precondition(state).reason() {
-            Some(reason) if index != current => hover.push(format!("{word}: {reason}")),
-            Some(_) | None => options.push((index, *word)),
+    let mut value = offer.current;
+    let prop = components::PropRow::new(label).hover(Some(&offer.hover));
+    if components::choice::pick(ui, prop, id_salt, &mut value, &offer.options)
+        && let Some((row, _)) = offer.rows.get(value)
+    {
+        registry::set_overlay(state, row, true);
+    }
+}
+
+/// The same colour choice in one line of a wrapping bar: the caption, then
+/// one segment per offered word, straight into the caller's layout, as
+/// [`draw_stock_display`]. The dock simulation block draws it (Stage 6
+/// ruling L10), so the block stays one line. The choice records as `id`
+/// and each word as `<id>.<slug(word)>`, the ids of `colour_choice`.
+pub(crate) fn colour_segments(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    caption: &str,
+    id: &str,
+    head_hover: &str,
+    rows: &[(&str, &str)],
+) {
+    let Some(offer) = colour_offer(state, head_hover, rows) else {
+        return;
+    };
+    let head = ui
+        .label(components::text::caption(caption))
+        .on_hover_text(offer.hover.as_str());
+    crate::ui::automation::record_in(
+        ui.ctx(),
+        id,
+        crate::ui::automation::WidgetKind::Segmented,
+        &head,
+        caption,
+        None,
+    );
+    let mut chosen = None;
+    for (index, word) in &offer.options {
+        let selected = *index == offer.current;
+        let response = ui.add(egui::Button::selectable(selected, *word));
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            &format!("{id}.{}", crate::ui::automation::slug(word)),
+            crate::ui::automation::WidgetKind::Segmented,
+            &response,
+            word,
+            None,
+        );
+        if response.on_hover_text(offer.hover.as_str()).clicked() && !selected {
+            chosen = Some(*index);
         }
     }
-    let hover = hover.join("\n");
-    let prop = components::PropRow::new(label).hover(Some(&hover));
-    if components::choice::pick(ui, prop, id_salt, &mut value, &options)
-        && let Some((row, _)) = rows.get(value)
-    {
+    if let Some((row, _)) = chosen.and_then(|index| offer.rows.get(index)) {
         registry::set_overlay(state, row, true);
     }
 }

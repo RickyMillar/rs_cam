@@ -11,7 +11,7 @@ The view-side state; the core owns the project, so it is not an alternate data m
 - `simulation.rs`, `job.rs`, `runtime.rs` (`ReachSurface`): sim, job lanes, runtime. `FeedsMemo::refresh` is the one `feeds_result` writer. `SimulationState::cached_limit_rows` holds core rows (`ProjectSession::limit_rows(..).verdict()`), built once per `LoadReportStamp`. `ToolpathRun` is the run and its result as one value; `status()` derives `ComputeStatus`.
 - `simulation/`: `playback_state.rs`, `issue_triage.rs`, `semantic_trace.rs`, `force_field.rs` (`field_top` only; `CutMetricSet::force_plane` comes from `ProjectSession::force_plane` once per load report). `viewport_input.rs`: `DragState`, on `SelectionUi::drag`.
 - `camera.rs`: `CameraState`; the pose is private, `pose()` reads, the methods write (`CameraWrite::Instant` or `Eased`; `advance` once per frame).
-- `viewport.rs`: `drawing_draws`. `overlays.rs`: dock, catalogue, `ModelVisibility`.
+- `viewport.rs`: `drawing_draws`. `overlays.rs`: dock and legend state, `ModelVisibility`.
 - `selection.rs`: the tree focus `Selection`; `focus()` reads, `set_focus()` writes (`FocusChange`).
 - `selection_highlight.rs`: the report the viewport colours, `ReportDetector`, `HoverDetector` (the one hover slot; THE rule `hover_target`), the note keys, open path marks.
 - `pick.rs`: `SelectionUi`; one `ViewportMode { Pick, Tabs }` at a time (by type); THE auto rule `engage_pick_for_focus`; `face_feedback`; Geometry tab state (`offers_for`, `row_hover`, `list_filter`); `PickFilter::effective_kinds`, `cut_kinds`, `held_kinds`.

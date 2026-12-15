@@ -377,6 +377,81 @@ fn the_guides_menu_lists_the_guide_rows_g_vpdock() {
     }
 }
 
+/// `Guides ▾` is a menu of checks: a click on a check leaves the menu
+/// open, so a second click on a second row sets that row too. A click
+/// outside the menu closes it.
+#[test]
+fn the_guides_menu_stays_open_for_a_second_click_g_vpdock() {
+    let mut state = dock_state(Workspace::Toolpaths, true);
+    let width = 1400.0;
+    let height = 900.0;
+    let ctx = ctx(width, height);
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let run = |state: &mut AppState, events: Vec<egui::Event>| {
+        let mut sent: Vec<AppEvent> = Vec::new();
+        let mut input = raw_input(width, height);
+        input.events = events;
+        let mut out = ctx.run_ui(input, |ui| {
+            automation::begin_frame(ui.ctx());
+            let _ = viewport_overlay::draw(ui, state, &mut sent, viewport);
+        });
+        out.textures_delta.clear();
+        automation::snapshot(&ctx)
+    };
+    let click = |state: &mut AppState, at: egui::Pos2| {
+        let _ = run(state, vec![egui::Event::PointerMoved(at)]);
+        let _ = run(state, vec![press(at, true)]);
+        let _ = run(state, vec![press(at, false)]);
+        let _ = run(state, Vec::new());
+        run(state, Vec::new())
+    };
+    for _ in 0..4 {
+        let _ = run(&mut state, Vec::new());
+    }
+    let at = centre_of(&run(&mut state, Vec::new()), "dock.guides");
+    let open = click(&mut state, at);
+    let ready: Vec<&'static str> = viewport_overlay::GUIDES_ROWS
+        .iter()
+        .copied()
+        .filter(|id| {
+            let row = registry::row(id).unwrap();
+            row.listed_in(Workspace::Toolpaths) && RowState::of(&state, row).is_ready()
+        })
+        .collect();
+    assert!(
+        ready.len() >= 2,
+        "non-vacuity: two Guides rows are ready: {ready:?}"
+    );
+    let mut flipped = Vec::new();
+    let mut record = open;
+    for id in &ready[..2] {
+        let row = registry::row(id).unwrap();
+        let before = (row.get)(&state);
+        let at = centre_of(&record, &format!("dock.guides.{id}"));
+        record = click(&mut state, at);
+        assert_ne!(
+            (row.get)(&state),
+            before,
+            "a click on `dock.guides.{id}` sets the row"
+        );
+        assert_eq!(
+            record.widgets.get("dock.guides").and_then(|w| w.open),
+            Some(true),
+            "the Guides menu stays open after a click on `{id}`"
+        );
+        flipped.push(*id);
+    }
+    assert_eq!(flipped.len(), 2);
+    // A click outside the menu (the top-left corner of the viewport, far
+    // from the bottom dock) closes it.
+    let closed = click(&mut state, egui::pos2(20.0, 20.0));
+    assert_eq!(
+        closed.widgets.get("dock.guides").and_then(|w| w.open),
+        Some(false),
+        "a click outside closes the Guides menu"
+    );
+}
+
 /// §2.5 and the 320 pt rule: in each workspace the dock stays inside a
 /// 320 x 600 viewport.
 #[test]
@@ -526,9 +601,9 @@ fn click_menu(ctx: &egui::Context, state: &AppState, id: &str) -> UiAutomationSn
     menu_frame(ctx, state, Vec::new())
 }
 
-/// Open View ▸ Display ▸ `group` in the real menu bar and give back the
+/// Open View ▸ Display in the real menu bar; give back the context and the
 /// record.
-fn open_display_group(state: &AppState, group: &str) -> UiAutomationSnapshot {
+fn open_display(state: &AppState) -> (egui::Context, UiAutomationSnapshot) {
     let ctx = ctx(1400.0, 900.0);
     let _ = menu_frame(&ctx, state, Vec::new());
     let view = click_menu(&ctx, state, "menu.view");
@@ -546,6 +621,13 @@ fn open_display_group(state: &AppState, group: &str) -> UiAutomationSnapshot {
         Some(true),
         "View ▸ Display opens"
     );
+    (ctx, display)
+}
+
+/// Open View ▸ Display ▸ `group` in the real menu bar and give back the
+/// record.
+fn open_display_group(state: &AppState, group: &str) -> UiAutomationSnapshot {
+    let (ctx, _) = open_display(state);
     click_menu(&ctx, state, &format!("menu.view.display.{group}"))
 }
 
@@ -571,45 +653,70 @@ fn state_in(workspace: Workspace) -> AppState {
 
 /// For each workspace the items of View ▸ Display, as the real menu bar
 /// records them, are exactly the registry rows that the workspace lists:
-/// one submenu per group with a listed row, one item per row, the label
-/// of the row (no id text).
+/// one submenu per group with two or more listed rows, one item per row,
+/// the label of the row (no id text). A group with one listed row draws
+/// that row as a direct item of Display, with no submenu (ruling L9); its
+/// id is `menu.view.display.<slug(label)>`.
 #[test]
 fn view_display_lists_every_row_of_the_workspace_g_vpdock() {
     let mut reached: BTreeSet<&str> = BTreeSet::new();
+    let mut direct_items = 0;
     for workspace in VIEWPORT_WORKSPACES {
         let state = state_in(workspace);
-        let mut expected_groups: Vec<String> = Vec::new();
+        let (_, display) = open_display(&state);
+        let mut expected_top: Vec<String> = Vec::new();
         let mut items = 0;
+        let check_item = |record: &UiAutomationSnapshot, id: &str, row: &registry::OverlayRow| {
+            let widget = record
+                .widgets
+                .get(id)
+                .unwrap_or_else(|| panic!("{workspace:?}: `{id}` is not recorded"));
+            assert_eq!(widget.kind, WidgetKind::MenuItem, "`{id}`");
+            assert_eq!(widget.label, row.label, "`{id}` shows the row label");
+            assert!(
+                !widget.label.contains('_'),
+                "`{id}` shows id text: {}",
+                widget.label
+            );
+        };
         for group in DockGroup::ALL {
             let rows: Vec<&registry::OverlayRow> = registry::rows_in_group(group)
                 .filter(|row| row.listed_in(workspace))
                 .collect();
-            if rows.is_empty() {
-                continue;
-            }
-            let slug = automation::slug(actions::display_caption(group));
-            expected_groups.push(slug.clone());
-            let scope = format!("menu.view.display.{slug}");
-            let record = open_display_group(&state, &slug);
-            let mut expected: Vec<String> =
-                rows.iter().map(|row| automation::slug(row.label)).collect();
-            expected.sort_unstable();
-            assert_eq!(
-                children(&record, &scope),
-                expected,
-                "{workspace:?}: `{scope}` records the rows of the group"
-            );
-            for row in &rows {
-                let id = format!("{scope}.{}", automation::slug(row.label));
-                let widget = &record.widgets[&id];
-                assert_eq!(widget.kind, WidgetKind::MenuItem, "`{id}`");
-                assert_eq!(widget.label, row.label, "`{id}` shows the row label");
-                assert!(
-                    !widget.label.contains('_'),
-                    "`{id}` shows id text: {}",
-                    widget.label
-                );
-                reached.insert(row.id);
+            match rows.as_slice() {
+                [] => continue,
+                [row] => {
+                    let slug = automation::slug(row.label);
+                    let id = format!("menu.view.display.{slug}");
+                    check_item(&display, &id, row);
+                    expected_top.push(slug);
+                    reached.insert(row.id);
+                    direct_items += 1;
+                }
+                _ => {
+                    let slug = automation::slug(actions::display_caption(group));
+                    expected_top.push(slug.clone());
+                    let scope = format!("menu.view.display.{slug}");
+                    assert_eq!(
+                        display.widgets.get(&scope).map(|w| w.kind),
+                        Some(WidgetKind::Menu),
+                        "{workspace:?}: `{scope}` is a submenu"
+                    );
+                    let record = open_display_group(&state, &slug);
+                    let mut expected: Vec<String> =
+                        rows.iter().map(|row| automation::slug(row.label)).collect();
+                    expected.sort_unstable();
+                    assert_eq!(
+                        children(&record, &scope),
+                        expected,
+                        "{workspace:?}: `{scope}` records the rows of the group"
+                    );
+                    for row in &rows {
+                        let id = format!("{scope}.{}", automation::slug(row.label));
+                        check_item(&record, &id, row);
+                        reached.insert(row.id);
+                    }
+                }
             }
             items += rows.len();
         }
@@ -618,14 +725,19 @@ fn view_display_lists_every_row_of_the_workspace_g_vpdock() {
             .filter(|row| row.listed_in(workspace))
             .count();
         assert_eq!(items, listed, "{workspace:?}: one item per listed row");
-        // No submenu for a group with no row here.
-        let record = open_display_group(&state, &expected_groups[0]);
-        let mut groups = children(&record, "menu.view.display");
-        groups.sort_unstable();
-        let mut want = expected_groups.clone();
-        want.sort_unstable();
-        assert_eq!(groups, want, "{workspace:?}: the Display groups");
+        // The top level of Display: the submenus and the direct items, and
+        // nothing for a group with no row here.
+        let mut top = children(&display, "menu.view.display");
+        top.sort_unstable();
+        expected_top.sort_unstable();
+        assert_eq!(top, expected_top, "{workspace:?}: the top level of Display");
     }
+    // Non-vacuity of ruling L9: the View group (the view cube row) is one
+    // row in every viewport workspace.
+    assert!(
+        direct_items >= VIEWPORT_WORKSPACES.len(),
+        "non-vacuity: {direct_items} direct items"
+    );
     // Every row is listed in at least one workspace, so every row has its
     // View menu item.
     let all: BTreeSet<&str> = registry::rows().iter().map(|row| row.id).collect();

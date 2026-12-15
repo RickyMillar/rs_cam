@@ -904,7 +904,7 @@ fn draw_display(ui: &mut egui::Ui, prefs: &mut PreferencesState) {
         "Model look",
         &mut prefs.draft.display.display_mode,
         "The model look the viewport starts in: wireframe, shaded, or shaded \
-         with the STEP face edges. The dock Scene section changes it at once.",
+         with the STEP face edges. The dock Look control changes it at once.",
     );
     caption(ui, RESTART_NOTE);
     token_row::<MouseScheme>(
