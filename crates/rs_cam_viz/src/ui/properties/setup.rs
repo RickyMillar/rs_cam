@@ -27,17 +27,15 @@ const Z_ROTATIONS: &[(ZRotation, &str)] = &[
 /// own record. The caller compares the draft against the stored setup and
 /// applies one command per field group that moved. The panel therefore
 /// pushes no `FixtureChanged` event of its own.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the panel takes the scratch draft, the read-only context and the Rename focus flag; a bundle struct would have one caller"
-)]
+///
+/// The rail row menu of the setup is the one Delete control (GUI fix plan
+/// Stage 4 P5); this panel has none.
 pub fn draw(
     ui: &mut egui::Ui,
     setup_id: SetupId,
     setup_data: &mut SetupData,
     pin_count: usize,
     all_models: &[(ModelId, String)],
-    setup_count: usize,
     focus_name: &mut bool,
     events: &mut Vec<AppEvent>,
 ) -> PanelEdit {
@@ -54,14 +52,6 @@ pub fn draw(
     take_name_focus(ui, &name_row, focus_name);
     if name_row.changed() {
         events.push(AppEvent::RenameSetup(setup_id, name));
-    }
-
-    ui.add_space(4.0);
-    if setup_count == 1 {
-        ui.add_enabled(false, egui::Button::new("Delete setup\u{2026}"))
-            .on_disabled_hover_text("The last remaining setup cannot be deleted.");
-    } else if ui.button("Delete setup\u{2026}").clicked() {
-        events.push(AppEvent::RequestRemoveSetup(setup_id));
     }
 
     SectionHeader::new("Orientation").show(ui);

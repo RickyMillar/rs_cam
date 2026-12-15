@@ -43,6 +43,7 @@ use rs_cam_core::machine::MachineProfile;
 use rs_cam_core::material::{Material, WoodSpecies};
 use rs_cam_core::polygon::Polygon2;
 use rs_cam_core::session::{LoadedModel, ProjectSessionBuilder, ToolpathConfig};
+use rs_cam_viz::app::{INSPECTOR_DEFAULT_WIDTH, SIDE_PANEL_MAX_WIDTH};
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::runtime::ToolpathRuntime;
 use rs_cam_viz::state::selection::Selection;
@@ -50,11 +51,6 @@ use rs_cam_viz::ui::{properties, tokens};
 
 /// One tab's worst-case row: its name and how it builds.
 type TabCase<'a> = (&'a str, &'a dyn Fn(&mut egui::Ui));
-
-/// The default and maximum widths the app gives the inspector (`app.rs`;
-/// R4, operator ruling 2026-10-30: the default is 340).
-const PANEL_WIDTH: f32 = 340.0;
-const PANEL_MAX_WIDTH: f32 = 420.0;
 
 /// W7 (2026-10-30) split `toolpath_panel.rs` into the module root and the
 /// children under `toolpath_panel/`. They are one module of the inspector, so
@@ -186,16 +182,16 @@ fn ctx() -> egui::Context {
     ctx
 }
 
-/// The width a block of rows asks for when laid out inside `PANEL_WIDTH`.
+/// The width a block of rows asks for when laid out inside `INSPECTOR_DEFAULT_WIDTH`.
 ///
 /// `Ui::min_rect` is what a `Panel` reads to decide how wide it must be, so
 /// this is the same number the real layout consults.
 fn requested_width(ctx: &egui::Context, build: impl Fn(&mut egui::Ui)) -> f32 {
     let mut width = 0.0_f32;
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-        ui.set_max_width(PANEL_WIDTH);
+        ui.set_max_width(INSPECTOR_DEFAULT_WIDTH);
         let inner = ui.scope(|ui| {
-            ui.set_max_width(PANEL_WIDTH);
+            ui.set_max_width(INSPECTOR_DEFAULT_WIDTH);
             build(ui);
         });
         width = inner.response.rect.width();
@@ -371,7 +367,7 @@ fn painted_left(shape: &egui::epaint::Shape) -> f32 {
 /// vertical ScrollArea used by the app, then report whether any painted text
 /// starts to the left of its clip rectangle — the exact on-screen UR1 defect.
 fn render_feeds_panel(ctx: &egui::Context, state: &mut AppState) -> RenderedFeedsPanel {
-    render_feeds_panel_at(ctx, state, PANEL_WIDTH)
+    render_feeds_panel_at(ctx, state, INSPECTOR_DEFAULT_WIDTH)
 }
 
 /// The same render at an arbitrary panel width. The Simulation workspace's
@@ -386,9 +382,9 @@ fn render_feeds_panel_at(
     let mut content_left = f32::NEG_INFINITY;
     let mut panel_clip = egui::Rect::NOTHING;
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-        egui::Panel::right("ur1_toolpath_properties")
+        egui::Panel::right("inspector")
             .default_size(width)
-            .max_size(width.max(PANEL_MAX_WIDTH))
+            .max_size(width.max(SIDE_PANEL_MAX_WIDTH))
             .resizable(true)
             .show(ui, |ui| {
                 panel_clip = ui.clip_rect();
@@ -556,7 +552,7 @@ fn real_warning_shaped_feeds_tab_stays_inside_its_panel_ur1() {
     assert!(
         rendered.max_left_clip <= 0.5,
         "the real warning-shaped Feeds tab painted text {:.2} points left of its panel clip \
-         (requested width {:.2}; panel maximum {PANEL_MAX_WIDTH}). Its content must not slide \
+         (requested width {:.2}; panel maximum {SIDE_PANEL_MAX_WIDTH}). Its content must not slide \
          off the inspector's left edge.",
         rendered.max_left_clip,
         rendered.requested_width,
@@ -582,7 +578,7 @@ fn real_warning_shaped_feeds_tab_fits_the_240_point_rail_ur4() {
     assert!(
         rendered.requested_width <= SIMULATION_RAIL_WIDTH + 0.5,
         "the Feeds tab asked for {:.2} points inside a {SIMULATION_RAIL_WIDTH} point rail \
-         (panel maximum {PANEL_MAX_WIDTH}). The Simulation workspace's inspector draws at \
+         (panel maximum {SIDE_PANEL_MAX_WIDTH}). The Simulation workspace's inspector draws at \
          this width; content must fit, not overflow under the viewport.",
         rendered.requested_width,
     );
@@ -614,8 +610,8 @@ fn a_wrapping_annotation_stays_inside_the_panel_up4() {
     let ctx = ctx();
     let wrapped = requested_width(&ctx, |ui| annotated_row(ui, true));
     assert!(
-        wrapped <= PANEL_WIDTH + 0.5,
-        "a wrapping annotation asked for {wrapped} inside a {PANEL_WIDTH} \
+        wrapped <= INSPECTOR_DEFAULT_WIDTH + 0.5,
+        "a wrapping annotation asked for {wrapped} inside a {INSPECTOR_DEFAULT_WIDTH} \
          point panel. It must stay inside, or the panel clips it."
     );
 }
@@ -628,8 +624,8 @@ fn the_extend_mode_really_does_overflow_up4() {
     let ctx = ctx();
     let extended = requested_width(&ctx, |ui| annotated_row(ui, false));
     assert!(
-        extended > PANEL_WIDTH,
-        "Extend asked for only {extended} inside {PANEL_WIDTH}, so this test \
+        extended > INSPECTOR_DEFAULT_WIDTH,
+        "Extend asked for only {extended} inside {INSPECTOR_DEFAULT_WIDTH}, so this test \
          no longer reproduces D-16's mechanism and the arm above proves \
          nothing. Re-derive it against the current egui."
     );
@@ -673,8 +669,8 @@ fn every_tab_asks_for_the_same_width_up4() {
     for (name, build) in &tabs {
         let w = requested_width(&ctx, build);
         assert!(
-            w <= PANEL_WIDTH + 0.5,
-            "the {name} tab asked for {w} inside a {PANEL_WIDTH} point panel. \
+            w <= INSPECTOR_DEFAULT_WIDTH + 0.5,
+            "the {name} tab asked for {w} inside a {INSPECTOR_DEFAULT_WIDTH} point panel. \
              A tab is a peer view of one object: a tab that needs more width \
              than its siblings is a tab that will clip, and the operator sees \
              the panel's content slide off its own left edge."

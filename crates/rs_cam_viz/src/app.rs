@@ -213,6 +213,20 @@ pub struct RsCamApp {
 /// one bounds a user drag, that one bounds the arithmetic.
 pub const SIDE_PANEL_MAX_WIDTH: f32 = 420.0;
 
+/// The default width of the inspector, the right panel of the Setup and the
+/// Toolpaths workspaces, in points.
+///
+/// R4 (operator ruling 2026-10-30) set 340 for the Toolpaths inspector. GUI
+/// fix plan Stage 4 P5 (ruling L1, 2026-12-16) gives the Setup inspector the
+/// same width and the same panel id, `"inspector"`. egui stores a panel
+/// width per id, so a drag in one workspace holds in the other.
+pub const INSPECTOR_DEFAULT_WIDTH: f32 = 340.0;
+
+/// The default width of the left rail of each workspace, in points. It names
+/// the width that the three rails had before Stage 4; Stage 4 changes no left
+/// width (ruling L6).
+pub const RAIL_DEFAULT_WIDTH: f32 = 240.0;
+
 /// The default width of the Simulation inspector, in points.
 ///
 /// Measured, not guessed (inspector clean-up round 3). The sentry
@@ -594,16 +608,28 @@ impl RsCamApp {
 
     fn draw_setup_layout(&mut self, ui: &mut egui::Ui) {
         // Left panel: setup list with summary cards
-        side_panel(ui, SidePanelEdge::Left, "setup_tree", 240.0, |ui| {
-            let (state, events) = self.controller.state_ref_and_events_mut();
-            crate::ui::setup_panel::draw(ui, state, events);
-        });
+        side_panel(
+            ui,
+            SidePanelEdge::Left,
+            "setup_tree",
+            RAIL_DEFAULT_WIDTH,
+            |ui| {
+                let (state, events) = self.controller.state_ref_and_events_mut();
+                crate::ui::setup_panel::draw(ui, state, events);
+            },
+        );
 
-        // Right panel: setup properties
-        side_panel(ui, SidePanelEdge::Right, "setup_properties", 280.0, |ui| {
-            let (state, events) = self.controller.state_and_events_mut();
-            crate::ui::properties::draw(ui, state, events);
-        });
+        // Right panel: the inspector, the same panel as in Toolpaths.
+        side_panel(
+            ui,
+            SidePanelEdge::Right,
+            "inspector",
+            INSPECTOR_DEFAULT_WIDTH,
+            |ui| {
+                let (state, events) = self.controller.state_and_events_mut();
+                crate::ui::properties::draw(ui, state, events);
+            },
+        );
 
         let col_count = self
             .controller
@@ -724,18 +750,24 @@ impl RsCamApp {
         };
 
         // Left panel: operation queue
-        side_panel(ui, SidePanelEdge::Left, "toolpath_tree", 240.0, |ui| {
-            let (state, events) = self.controller.state_and_events_mut();
-            crate::ui::toolpath_panel::draw(ui, state, &panel_ctx, events);
-        });
+        side_panel(
+            ui,
+            SidePanelEdge::Left,
+            "toolpath_tree",
+            RAIL_DEFAULT_WIDTH,
+            |ui| {
+                let (state, events) = self.controller.state_and_events_mut();
+                crate::ui::toolpath_panel::draw(ui, state, &panel_ctx, events);
+            },
+        );
 
-        // Right panel: operation/tool parameters. R4 (operator ruling
-        // 2026-10-30): the default width is 340; the maximum stays 420.
+        // Right panel: the inspector, the same panel as in Setup
+        // (`INSPECTOR_DEFAULT_WIDTH`; the maximum is `SIDE_PANEL_MAX_WIDTH`).
         side_panel(
             ui,
             SidePanelEdge::Right,
-            "toolpath_properties",
-            340.0,
+            "inspector",
+            INSPECTOR_DEFAULT_WIDTH,
             |ui| {
                 let (state, events) = self.controller.state_and_events_mut();
                 crate::ui::properties::draw(ui, state, events);
@@ -803,18 +835,24 @@ impl RsCamApp {
         });
 
         // Left panel: operation list
-        side_panel(ui, SidePanelEdge::Left, "sim_op_list", 240.0, |ui| {
-            let (state, events) = self.controller.state_and_events_mut();
-            let parts = state.split_mut();
-            crate::ui::sim_op_list::draw(
-                ui,
-                parts.simulation,
-                parts.session,
-                parts.gui,
-                parts.viewport,
-                events,
-            );
-        });
+        side_panel(
+            ui,
+            SidePanelEdge::Left,
+            "sim_op_list",
+            RAIL_DEFAULT_WIDTH,
+            |ui| {
+                let (state, events) = self.controller.state_and_events_mut();
+                let parts = state.split_mut();
+                crate::ui::sim_op_list::draw(
+                    ui,
+                    parts.simulation,
+                    parts.session,
+                    parts.gui,
+                    parts.viewport,
+                    events,
+                );
+            },
+        );
 
         // Right panel: diagnostics
         side_panel(

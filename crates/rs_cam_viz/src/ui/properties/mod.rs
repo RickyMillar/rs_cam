@@ -1701,14 +1701,12 @@ fn draw_setup_selection(
             Some((id, data)) if id == setup_id => data,
             _ => stored.clone(),
         };
-        let setup_count = state.session().list_setups().len();
         let edit = setup::draw(
             ui,
             setup_id,
             &mut draft,
             pin_count,
             &all_models,
-            setup_count,
             &mut state.panels.focus_name,
             events,
         );

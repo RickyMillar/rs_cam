@@ -1,4 +1,5 @@
-//! Source sentry for the two GUI setup-deletion routes.
+//! Source sentry for the one GUI setup-deletion route (the rail row menu)
+//! and its shared confirmation. The setup inspector has no Delete control.
 
 #![expect(
     clippy::panic,
@@ -53,30 +54,25 @@ fn from_anchor<'a>(text: &'a str, start: &str, file: &str) -> &'a str {
     &text[start_at..]
 }
 
+/// GUI fix plan Stage 4 P5: the rail row menu is the one Delete control of
+/// a setup. The setup inspector holds no Delete control and sends no
+/// remove request.
 #[test]
-fn inspector_requests_shared_confirmation_and_disables_the_last_setup_route() {
+fn the_setup_inspector_has_no_delete_control_s4() {
     let source = strip_comments(INSPECTOR);
-    // K2: `draw` is the last function of the file; the obstacle editor
-    // moved to `obstacles.rs`.
+    // Non-vacuity: the stripped text is the setup inspector.
     let draw = from_anchor(&source, "pub fn draw(", "src/ui/properties/setup.rs");
     assert!(
         draw.contains("ui.heading(\"Setup Properties\")"),
         "the bounded region must be the setup inspector"
     );
-
-    let disabled = between(
-        draw,
-        "if setup_count == 1 {",
-        "} else if ui.button(\"Delete setup\\u{2026}\").clicked() {",
-        "src/ui/properties/setup.rs",
-    );
-    assert!(disabled.contains("ui.add_enabled(false"));
-    assert!(disabled.contains("The last remaining setup cannot be deleted."));
-    assert!(!disabled.contains("AppEvent::RemoveSetup"));
-
-    assert!(draw.contains("AppEvent::RequestRemoveSetup(setup_id)"));
-    assert!(!draw.contains("insert_temp"));
-    assert!(!draw.contains("AppEvent::RemoveSetup(setup_id)"));
+    for needle in ["RequestRemoveSetup", "RemoveSetup", "Delete setup"] {
+        assert!(
+            !source.contains(needle),
+            "src/ui/properties/setup.rs holds `{needle}`; the rail row menu is \
+             the one Delete control of a setup"
+        );
+    }
 }
 
 #[test]

@@ -10,8 +10,9 @@
 //! # What it measures
 //!
 //! The test renders the real inspector (`properties::draw`) in the app's
-//! 340-point panel (R4) for a pocket, a 3D rough and a 3D finish on each tab, and
-//! for the other inspector panels. It reads every painted text galley. Then
+//! inspector panel (`INSPECTOR_DEFAULT_WIDTH`) for a pocket, a 3D rough
+//! and a 3D finish on each tab, and for the other inspector panels. GUI fix
+//! plan Stage 4 P5: the Setup-side panels draw at the same width. It reads every painted text galley. Then
 //! it asserts two rules:
 //!
 //! 1. No galley wraps to more than one row, except a refusal or an error
@@ -46,20 +47,13 @@ use rs_cam_core::compute::stock_config::{ModelKind, ModelUnits, StockConfig};
 use rs_cam_core::compute::tool_config::{ToolConfig, ToolId, ToolType};
 use rs_cam_core::polygon::Polygon2;
 use rs_cam_core::session::{LoadedModel, ProjectSessionBuilder, ToolpathConfig};
+use rs_cam_viz::app::INSPECTOR_DEFAULT_WIDTH;
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::job::ModelId;
 use rs_cam_viz::state::runtime::ToolpathRuntime;
 use rs_cam_viz::state::selection::Selection;
 use rs_cam_viz::ui::properties::{self, ToolpathTab};
 use rs_cam_viz::ui::tokens;
-
-/// The default toolpath inspector width (`app.rs`; R4, operator ruling
-/// 2026-10-30: 340).
-const PANEL_WIDTH: f32 = 340.0;
-
-/// The default width of the setup properties panel (`app.rs`), where the
-/// other inspector panels also draw. It stays 280.
-const SETUP_PANEL_WIDTH: f32 = 280.0;
 
 /// W2b: the height one issue row adds above the tab strip: the row
 /// (`ROW_ACTION`), the space above the stack and the item gap below it.
@@ -484,7 +478,7 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
                 format!("{name} / {tab:?}"),
                 Selection::Toolpath(id),
                 Some(*tab),
-                PANEL_WIDTH,
+                INSPECTOR_DEFAULT_WIDTH,
                 cap,
             ));
             out.push((
@@ -500,7 +494,11 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
     // caps before were the measure plus 3).
     let panels: [(&str, Selection, usize); 7] = [
         ("Stock", Selection::Stock, 16),
-        ("Setup", Selection::Setup(setup), 18),
+        // GUI fix plan Stage 4 P5: 18 -> 17. The "Delete setup…" button
+        // is gone (the rail row menu holds the delete). The Setup-side
+        // panels draw at `INSPECTOR_DEFAULT_WIDTH` (was 280); no other
+        // panel count moved.
+        ("Setup", Selection::Setup(setup), 17),
         // P29-10 (10x): 17 -> 18. Feeds contract P6 commit C (`c7936ddd8`,
         // K3) added the "Cuts at centre:" field row and left the cap. P24a
         // (`910dcf6d5`) then hid the row count: its Helix row ended its grid
@@ -522,7 +520,13 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
         ),
     ];
     for (name, selection, cap) in panels {
-        out.push((name.to_owned(), selection, None, SETUP_PANEL_WIDTH, cap));
+        out.push((
+            name.to_owned(),
+            selection,
+            None,
+            INSPECTOR_DEFAULT_WIDTH,
+            cap,
+        ));
     }
     out
 }
@@ -679,7 +683,10 @@ fn the_face_line_is_bounded_ic1() {
     // points, the face line "stated point · depth 67 % over vendor depth
     // cap" among them (P29-10 review, 2026-11-14). Stage 6 P3
     // (2026-12-15): the "Rest" map row adds one line, 39 -> 40.
-    for (width, cap) in [(PANEL_WIDTH, 40_usize), (RAIL_WIDTH, usize::MAX)] {
+    for (width, cap) in [
+        (INSPECTOR_DEFAULT_WIDTH, 40_usize),
+        (RAIL_WIDTH, usize::MAX),
+    ] {
         let frame = surface(&mut state, Selection::Toolpath(id), Some(passes), width);
         let lines = visible_lines(&frame.painted);
         eprintln!("== Deep Rough / Passes @{width}: {lines} visible lines");
@@ -896,14 +903,14 @@ fn a_generate_refusal_takes_one_line_g_e() {
         &mut state,
         Selection::Toolpath(id),
         Some(ToolpathTab::Passes),
-        PANEL_WIDTH,
+        INSPECTOR_DEFAULT_WIDTH,
     );
     record_refusal(&mut state, id, REFUSAL);
     let refused = surface(
         &mut state,
         Selection::Toolpath(id),
         Some(ToolpathTab::Passes),
-        PANEL_WIDTH,
+        INSPECTOR_DEFAULT_WIDTH,
     );
     // S1C: the verdict word of a failed run (`OpVerdict::Blocked`, the one
     // verdict door), and the reason as ONE issue row. W6: the reason is
@@ -993,7 +1000,7 @@ fn a_rest_refusal_has_a_short_face_and_an_action_g_e() {
         &mut state,
         Selection::Toolpath(finish_id),
         Some(ToolpathTab::Passes),
-        PANEL_WIDTH,
+        INSPECTOR_DEFAULT_WIDTH,
     );
     let face = frame
         .painted
@@ -1042,7 +1049,7 @@ fn a_validation_error_takes_one_line_g_e() {
         &mut state,
         Selection::Toolpath(id),
         Some(ToolpathTab::Passes),
-        PANEL_WIDTH,
+        INSPECTOR_DEFAULT_WIDTH,
     );
     let _ = state
         .apply(Command::SetToolpathModel(SetToolpathModelArgs {
@@ -1054,7 +1061,7 @@ fn a_validation_error_takes_one_line_g_e() {
         &mut state,
         Selection::Toolpath(id),
         Some(ToolpathTab::Passes),
-        PANEL_WIDTH,
+        INSPECTOR_DEFAULT_WIDTH,
     );
     assert!(
         refused

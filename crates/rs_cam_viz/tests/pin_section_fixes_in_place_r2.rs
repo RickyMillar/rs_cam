@@ -39,13 +39,11 @@ use rs_cam_core::compute::transform::FaceUp;
 use rs_cam_core::geo::P2;
 use rs_cam_core::polygon::Polygon2;
 use rs_cam_core::session::{LoadedModel, ProjectSession, ProjectSessionBuilder};
-use rs_cam_viz::app::{SidePanelEdge, side_panel};
+use rs_cam_viz::app::{INSPECTOR_DEFAULT_WIDTH, RAIL_DEFAULT_WIDTH, SidePanelEdge, side_panel};
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::selection::Selection;
 use rs_cam_viz::ui::pin_wizard::{self, PinWizardState};
 use rs_cam_viz::ui::{AppEvent, properties};
-
-const PANEL_WIDTH: f32 = 340.0;
 
 /// Text that sends the operator to another screen. None of it may appear
 /// in the pin wizard or in a pin refusal.
@@ -196,8 +194,8 @@ fn frame(
     let mut app_events = Vec::new();
     let mut out = ctx.run_ui(raw, |ui| {
         egui::Panel::right("pin_block_properties")
-            .default_size(PANEL_WIDTH)
-            .max_size(PANEL_WIDTH)
+            .default_size(INSPECTOR_DEFAULT_WIDTH)
+            .max_size(INSPECTOR_DEFAULT_WIDTH)
             .show(ui, |ui| {
                 properties::draw(ui, state, &mut app_events);
             });
@@ -428,11 +426,12 @@ fn no_pin_text_sends_the_operator_away() {
     }
 }
 
-/// R5b: the pin block stays inside the inspector at the two default
-/// widths, with its warning (two 6 mm pins on the axis) and with no pins.
+/// R5b: the pin block stays inside the inspector at its default width and
+/// at the narrowest default panel width of the app (the rails), with its
+/// warning (two 6 mm pins on the axis) and with no pins.
 #[test]
 fn the_pin_block_fits_the_inspector_r5b() {
-    for width in [240.0_f32, 280.0] {
+    for width in [RAIL_DEFAULT_WIDTH, INSPECTOR_DEFAULT_WIDTH] {
         for pins in [mini_pins(), Vec::new()] {
             let ctx = ctx();
             let state = stock_state(pins.clone());
@@ -444,7 +443,7 @@ fn the_pin_block_fits_the_inspector_r5b() {
             for pass in 0..2 {
                 let (mut inner, mut content) = (0.0_f32, 0.0_f32);
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    side_panel(ui, SidePanelEdge::Right, "setup_properties", width, |ui| {
+                    side_panel(ui, SidePanelEdge::Right, "inspector", width, |ui| {
                         inner = ui.max_rect().width();
                         content = ui
                             .scope(|ui| {

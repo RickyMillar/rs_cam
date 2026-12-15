@@ -66,7 +66,7 @@ use rs_cam_core::session::{
     Command, EditSelectionArgs, ProjectSession, ProjectSessionBuilder, SelectionTarget,
     SetToolpathFloorArgs,
 };
-use rs_cam_viz::app::{SidePanelEdge, side_panel};
+use rs_cam_viz::app::{INSPECTOR_DEFAULT_WIDTH, SidePanelEdge, side_panel};
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::runtime::ToolpathRuntime;
 use rs_cam_viz::state::selection::Selection as UiSelection;
@@ -74,9 +74,6 @@ use rs_cam_viz::ui::properties;
 
 /// The window of the FR-2 screenshots.
 const SCREEN: egui::Vec2 = egui::vec2(1400.0, 900.0);
-/// The default width of the inspector (`app.rs`; R4, operator ruling
-/// 2026-10-30: 340).
-const PANEL_WIDTH: f32 = 340.0;
 
 /// What one frame of the inspector measured.
 #[derive(Debug, Default)]
@@ -103,8 +100,8 @@ fn frame(ctx: &egui::Context, state: &mut AppState) -> Frame {
         side_panel(
             ui,
             SidePanelEdge::Right,
-            "toolpath_properties",
-            PANEL_WIDTH,
+            "inspector",
+            INSPECTOR_DEFAULT_WIDTH,
             |ui| {
                 measured.content = Some(ui.max_rect());
                 properties::draw(ui, state, &mut events);
@@ -146,7 +143,7 @@ fn breaches(case: &str, f: &Frame) -> Vec<String> {
     let used = f.used.expect("the panel draws its content");
     let mut out = Vec::new();
     let panel = SCREEN.x - content.min.x;
-    if panel > PANEL_WIDTH + 1.0 {
+    if panel > INSPECTOR_DEFAULT_WIDTH + 1.0 {
         out.push(format!("{case}: the panel grew to {panel:.1}"));
     }
     if used.max.x > content.max.x + 0.5 {

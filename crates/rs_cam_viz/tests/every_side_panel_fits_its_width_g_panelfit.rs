@@ -16,14 +16,18 @@
 //! # The arms
 //!
 //! 1. Behavioural: each side-panel entry point draws through the real helper
-//!    at 240, 280, 340 and `SIM_DIAGNOSTICS_DEFAULT_WIDTH` points for two frames. Arms 1a and 1b: the stored panel
-//!    width must not grow (the G contract). Arms 1c and 1d: the content must
-//!    not be wider than the inner width. A failure of 1c or 1d names a
+//!    at `RAIL_DEFAULT_WIDTH`, `INSPECTOR_DEFAULT_WIDTH` and
+//!    `SIM_DIAGNOSTICS_DEFAULT_WIDTH` points for two frames. Arms 1a and
+//!    1b: the stored panel width must not grow (the G contract). Arms 1c
+//!    and 1d: the content must not be wider than the inner width. A failure of 1c or 1d names a
 //!    residual row fix of PLAN.md §6.1, not a defect in the helper.
 //! 2. Control: a 600 point row grows a panel in the OLD wrapper, and does not
 //!    grow the same panel in the helper. Without this arm, arm 1 can pass
 //!    because the fixtures draw nothing wide.
 //! 3. Source: `app.rs` builds a left or right panel only in `side_panel`.
+//! 4. Source (GUI fix plan Stage 4 P5, ruling L1): the Setup and the
+//!    Toolpaths layouts draw ONE inspector, the panel id `"inspector"` at
+//!    `INSPECTOR_DEFAULT_WIDTH`, and their rails at `RAIL_DEFAULT_WIDTH`.
 //!
 //! Arms 1a and 1b also hold the right gutter (follow-up 2026-09-24): the
 //! content stops `SIDE_PANEL_GUTTER` short of the visible edge of the
@@ -51,8 +55,8 @@ use rs_cam_core::material::{Material, PlywoodGrade};
 use rs_cam_core::polygon::Polygon2;
 use rs_cam_core::session::{LoadedModel, ProjectSessionBuilder, ToolpathConfig};
 use rs_cam_viz::app::{
-    SIDE_PANEL_GUTTER, SIDE_PANEL_MAX_WIDTH, SIM_DIAGNOSTICS_DEFAULT_WIDTH, SidePanelEdge,
-    side_panel,
+    INSPECTOR_DEFAULT_WIDTH, RAIL_DEFAULT_WIDTH, SIDE_PANEL_GUTTER, SIDE_PANEL_MAX_WIDTH,
+    SIM_DIAGNOSTICS_DEFAULT_WIDTH, SidePanelEdge, side_panel,
 };
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::runtime::ToolpathRuntime;
@@ -62,9 +66,13 @@ use rs_cam_viz::ui::{
 };
 
 /// The default widths that `app.rs` gives a side panel: the rails, the
-/// setup properties panel (280), the toolpath inspector (R4: 340) and the
-/// Simulation inspector (measured, round 3).
-const WIDTHS: [f32; 4] = [240.0, 280.0, 340.0, SIM_DIAGNOSTICS_DEFAULT_WIDTH];
+/// inspector of Setup and Toolpaths, and the Simulation inspector
+/// (measured, round 3).
+const WIDTHS: [f32; 3] = [
+    RAIL_DEFAULT_WIDTH,
+    INSPECTOR_DEFAULT_WIDTH,
+    SIM_DIAGNOSTICS_DEFAULT_WIDTH,
+];
 
 /// The tolerance for layout rounding, in points.
 const SLACK: f32 = 0.5;
@@ -115,8 +123,9 @@ fn draw_sim_diagnostics(ui: &mut egui::Ui, state: &mut AppState) {
     sim_diagnostics::draw(ui, parts.simulation, parts.session, parts.gui, &mut events);
 }
 
-/// The six workspace side panels of `app.rs`, with the same ids and edges.
-fn panel_cases() -> [PanelCase; 6] {
+/// The workspace side panels of `app.rs`, with the same ids and edges. The
+/// Setup and the Toolpaths layouts share the one `"inspector"` panel (arm 4).
+fn panel_cases() -> [PanelCase; 5] {
     [
         PanelCase {
             id: "setup_tree",
@@ -124,17 +133,12 @@ fn panel_cases() -> [PanelCase; 6] {
             draw: draw_setup_tree,
         },
         PanelCase {
-            id: "setup_properties",
-            edge: SidePanelEdge::Right,
-            draw: draw_properties,
-        },
-        PanelCase {
             id: "toolpath_tree",
             edge: SidePanelEdge::Left,
             draw: draw_toolpath_tree,
         },
         PanelCase {
-            id: "toolpath_properties",
+            id: "inspector",
             edge: SidePanelEdge::Right,
             draw: draw_properties,
         },
@@ -514,4 +518,77 @@ fn app_builds_side_panels_only_in_the_helper_g_panelfit() {
         "app.rs must draw its six workspace side panels (setup, toolpaths and \
          simulation, two each) through side_panel; found {calls} calls."
     );
+}
+
+/// The `side_panel` calls of one layout function: each call's edge, id and
+/// default width, as source text.
+fn layout_panels(code: &str, signature: &str) -> Vec<(String, String, String)> {
+    let layout = &code[function_range(code, signature)];
+    layout
+        .split("side_panel(")
+        .skip(1)
+        .map(|call| {
+            let args: Vec<String> = call
+                .split(',')
+                .take(4)
+                .map(|arg| arg.trim().to_owned())
+                .collect();
+            (args[1].clone(), args[2].clone(), args[3].clone())
+        })
+        .collect()
+}
+
+/// Arm 4 (GUI fix plan Stage 4 P5, ruling L1). The Setup and the Toolpaths
+/// layouts draw one inspector: the same panel id and the same default
+/// width, read from the consts. egui stores a panel width per id, so one id
+/// keeps one width in both workspaces. `RsCamApp` needs an
+/// `eframe::CreationContext`, so the arm reads the layout source.
+#[test]
+fn setup_and_toolpaths_share_one_inspector_s4() {
+    let code = code_only(&app_source());
+    let setup = layout_panels(&code, "fn draw_setup_layout(");
+    let toolpaths = layout_panels(&code, "fn draw_toolpath_layout(");
+    let expected = vec![
+        (
+            "SidePanelEdge::Left".to_owned(),
+            String::new(),
+            "RAIL_DEFAULT_WIDTH".to_owned(),
+        ),
+        (
+            "SidePanelEdge::Right".to_owned(),
+            "\"inspector\"".to_owned(),
+            "INSPECTOR_DEFAULT_WIDTH".to_owned(),
+        ),
+    ];
+    for (name, panels) in [("Setup", &setup), ("Toolpaths", &toolpaths)] {
+        // Non-vacuity: each layout draws its rail and its inspector.
+        assert_eq!(
+            panels.len(),
+            2,
+            "the {name} layout draws {} side panels, not 2: {panels:?}",
+            panels.len()
+        );
+        for ((edge, id, width), (want_edge, want_id, want_width)) in panels.iter().zip(&expected) {
+            assert_eq!(
+                edge, want_edge,
+                "{name}: the panel order changed: {panels:?}"
+            );
+            assert_eq!(
+                width, want_width,
+                "{name}: the {edge} panel {id} does not read its width from the const"
+            );
+            if !want_id.is_empty() {
+                assert_eq!(
+                    id, want_id,
+                    "{name}: the inspector panel id is not the one shared id"
+                );
+            }
+        }
+    }
+    for old in ["\"setup_properties\"", "\"toolpath_properties\""] {
+        assert!(
+            !code.contains(old),
+            "app.rs names the old inspector panel id {old}; the inspector has one id"
+        );
+    }
 }
