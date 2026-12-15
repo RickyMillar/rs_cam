@@ -1,5 +1,5 @@
 //! The header of the toolpath inspector: the status line (`HeaderRow`,
-//! `draw_generate_row`) and its verdict word (`status_word`). The name row and the Tool row
+//! `draw_generate_row`) and its verdict text (`status_text`). The name row and the Tool row
 //! call stay in `draw_toolpath_panel`; the Tool row is
 //! `tab_badges::draw_tool_row`.
 
@@ -8,12 +8,12 @@ use crate::ui::components::{Notice, StatusLine};
 /// What the status line of the header shows (FR-2 F22, W2b, S1C).
 pub(in crate::ui::properties) struct HeaderRow<'a> {
     /// THE run state of the toolpath (core `toolpath_run_state`). The
-    /// button and the move count read it; the word does not.
+    /// button and the move count read it; the line does not.
     pub run_state: Option<&'a rs_cam_core::session::RunState>,
-    /// S1C (F11): the verdict and the line of the op from the one verdict
-    /// door (`ToolpathPanelInputs::banner`). The word, its colour and its
-    /// hover come from it.
-    pub banner: Option<(rs_cam_core::session::OpVerdict, &'a str)>,
+    /// S1C (F11): the verdict, the status text and the line of the op from
+    /// the one verdict door (`ToolpathPanelInputs::banner`). The text, its
+    /// colour and its hover come from it.
+    pub banner: Option<&'a crate::ui::verdict::OpBanner>,
     /// The GUI can submit a run: the project has a tool and no validator
     /// refusal stands.
     pub can_run: bool,
@@ -27,35 +27,29 @@ pub(in crate::ui::properties) struct HeaderRow<'a> {
     pub caps: Option<crate::state::runtime::CapFigures>,
 }
 
-/// S1C (F11): the word, the colour and the hover of the status line for
-/// the verdict and the line of the one verdict door. A missing op draws
-/// no word: the header has no second verdict rule.
+/// S1C (F11): the painted text, the colour and the hover of the status
+/// line for the banner of the one verdict door. F07 (L10): the painted
+/// text is the core `OpReport::status_text` (the line when it holds a
+/// reason, else the verdict word); the hover starts with the core line;
+/// the colour is the tone of the verdict. A missing op draws no text: the
+/// header has no second verdict rule.
 #[must_use]
-pub(in crate::ui::properties) fn status_word(
-    banner: Option<(rs_cam_core::session::OpVerdict, &str)>,
-) -> (&'static str, egui::Color32, String) {
+pub(in crate::ui::properties) fn status_text(
+    banner: Option<&crate::ui::verdict::OpBanner>,
+) -> (String, egui::Color32, String) {
     banner.map_or(
-        ("", crate::ui::tokens::TEXT_MUTED, String::new()),
-        |(verdict, line)| {
+        (String::new(), crate::ui::tokens::TEXT_MUTED, String::new()),
+        |banner| {
             (
-                verdict.word(),
-                crate::ui::verdict::tone_color(verdict.tone()),
-                line.to_owned(),
+                banner.text.clone(),
+                crate::ui::verdict::tone_color(banner.verdict.tone()),
+                banner.line.clone(),
             )
         },
     )
 }
 
 impl HeaderRow<'_> {
-    /// True when the verdict asks the operator to act: the word takes its
-    /// full width first (K6).
-    fn keeps_whole(&self) -> bool {
-        matches!(
-            self.banner,
-            Some((rs_cam_core::session::OpVerdict::ActOn, _))
-        )
-    }
-
     /// The move count text: "old: N moves" on a result that is out of date.
     fn moves_text(&self) -> Option<String> {
         let moves = self.moves?;
@@ -104,14 +98,15 @@ impl HeaderRow<'_> {
 ///
 /// From the right: the one button, the notes counter, then the move count
 /// as faint meta (its hover holds the feed stage and the caps). The verdict
-/// word (`status_word`) takes the rest and truncates, except "To act on"
-/// (K6): it takes its full width first and the move count drops.
+/// text (`status_text`) takes the rest. The kit `StatusLine` rule: the move
+/// count draws only when the whole line fits beside it; else the line
+/// truncates at the end, and its hover holds the full line and the figures.
 pub(in crate::ui::properties) fn draw_generate_row(
     ui: &mut egui::Ui,
     row: &HeaderRow<'_>,
     notes: &[Notice],
 ) -> bool {
-    let (word, colour, hover) = status_word(row.banner);
+    let (text, colour, hover) = status_text(row.banner);
     let figures = figures_hover(row);
     let hover = [
         Some(hover),
@@ -123,15 +118,14 @@ pub(in crate::ui::properties) fn draw_generate_row(
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join("\n");
-    StatusLine::new(word, colour, hover)
-        .keep_whole(row.keeps_whole())
+    StatusLine::new(&text, colour, hover)
         .meta(row.moves_text().map(|text| (text, figures)))
         .button(row.button())
         .notes(notes)
         .show(ui)
 }
 
-/// The figures as one hover line, for a state word that may push them
+/// The figures as one hover line, for a status line that may push them
 /// out of the row.
 fn figures_hover(row: &HeaderRow<'_>) -> String {
     let mut parts: Vec<String> = Vec::new();

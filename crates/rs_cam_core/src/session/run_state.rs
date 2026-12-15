@@ -162,6 +162,23 @@ pub fn refuses_generation(d: &Diagnostic) -> bool {
     }
 }
 
+/// THE refusing diagnostics of the toolpath at `index`: the diagnostics of
+/// the gate list (`diagnose_toolpath_gate`) that [`refuses_generation`]
+/// holds, in list order. [`toolpath_run_state`] builds `blocking` from it,
+/// and the verdict (`verdict_report`) reads the face of the first one, so
+/// the two read one list with one filter. An error when the gate list
+/// cannot be built (a tool id that names no tool).
+pub(crate) fn refusing_diagnostics(
+    session: &ProjectSession,
+    index: usize,
+) -> Result<Vec<Diagnostic>, super::SessionError> {
+    Ok(session
+        .diagnose_toolpath_gate(index)?
+        .into_iter()
+        .filter(refuses_generation)
+        .collect())
+}
+
 /// The run record of the session: what [`toolpath_run_state`] needs that
 /// the result cache cannot say. Not saved: a load has no result and no
 /// refusal.
@@ -245,16 +262,12 @@ pub fn toolpath_run_state(
     // A list that cannot be built (a tool id that names no tool) is not
     // ready either: generation refuses the same input. The state names no
     // finding then.
-    let Ok(findings) = session.diagnose_toolpath_gate(index) else {
+    let Ok(refusing) = refusing_diagnostics(session, index) else {
         return Some(RunState::NotReady {
             blocking: Vec::new(),
         });
     };
-    let blocking: Vec<DiagnosticId> = findings
-        .into_iter()
-        .filter(refuses_generation)
-        .map(|d| d.id)
-        .collect();
+    let blocking: Vec<DiagnosticId> = refusing.into_iter().map(|d| d.id).collect();
     if !blocking.is_empty() {
         return Some(RunState::NotReady { blocking });
     }

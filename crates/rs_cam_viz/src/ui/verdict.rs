@@ -32,20 +32,37 @@ pub const fn tone_color(tone: VerdictTone) -> egui::Color32 {
     }
 }
 
-/// The verdict and the line of the toolpath inspector banner for the op
-/// `id` (`OpReport::line`), or `None` for an op that is not enabled.
+/// The verdict of one op as the toolpath inspector status line paints it
+/// (S1C, F07, L10). Every text comes from the core `OpReport`; viz chooses
+/// no text by the verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpBanner {
+    /// The verdict; the colour reads its tone.
+    pub verdict: rs_cam_core::session::OpVerdict,
+    /// The painted text (`OpReport::status_text`).
+    pub text: String,
+    /// The full line (`OpReport::line`); the hover starts with it.
+    pub line: String,
+}
+
+/// The banner of the toolpath inspector for the op `id`, or `None` for an
+/// op that is not enabled.
 ///
 /// The design puts this function in `operations/validate.rs`. That module
 /// is private, and its re-exports live in files of another session, so the
 /// function lives here.
 #[must_use]
-pub fn banner_line(
+pub fn op_banner(
     session: &rs_cam_core::session::ProjectSession,
     gui: &crate::state::runtime::GuiState,
     sim: &crate::state::simulation::SimulationState,
     id: rs_cam_core::ToolpathId,
-) -> Option<(rs_cam_core::session::OpVerdict, String)> {
+) -> Option<OpBanner> {
     crate::state::freshness::verdict_report(session, gui, sim)
         .op(id)
-        .map(|op| (op.verdict, op.line()))
+        .map(|op| OpBanner {
+            verdict: op.verdict,
+            text: op.status_text(),
+            line: op.line(),
+        })
 }

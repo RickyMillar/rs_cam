@@ -13,7 +13,7 @@ mod header;
 pub(super) mod issues;
 pub(super) mod tabs;
 
-pub(super) use header::{HeaderRow, draw_generate_row, status_word};
+pub(super) use header::{HeaderRow, draw_generate_row, status_text};
 pub(super) use issues::panel_diagnostics;
 use issues::{draw_issue_stack, gate_refusals};
 pub(super) use tabs::geometry::draw_geometry_tab;
@@ -128,7 +128,7 @@ pub(super) fn draw_toolpath_panel(
     // a tool finding is its state and its hover.
     draw_tool_row(ui, entry, inputs, &placement.tool, events);
 
-    // S1C (F11): the status line. The word and the line come from the one
+    // S1C (F11): the status line. The text and the line come from the one
     // verdict door (`inputs.banner`); the button comes from core
     // `toolpath_run_state`; the move count is faint meta.
     ui.add_space(4.0);
@@ -136,10 +136,7 @@ pub(super) fn draw_toolpath_panel(
     let notes: Vec<Notice> = placement.note_notices();
     let header = HeaderRow {
         run_state: inputs.run_state.as_ref(),
-        banner: inputs
-            .banner
-            .as_ref()
-            .map(|(verdict, line)| (*verdict, line.as_str())),
+        banner: inputs.banner.as_ref(),
         can_run: !tools.is_empty() && validation_errors.is_empty(),
         waiting_detail: match freshness {
             crate::state::freshness::FreshnessState::WaitingOnUpstream(block) => {

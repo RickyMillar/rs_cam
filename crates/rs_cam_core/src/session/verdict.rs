@@ -141,8 +141,9 @@ pub struct OpReport {
     /// The notes of the op.
     pub notes: usize,
     /// The cause that [`Self::line`] names: the face of the first
-    /// to-act-on finding (`ActOn`), the face of the first blocking id
-    /// (`Blocked`), or the name of the op that a waiting op waits on
+    /// to-act-on finding (`ActOn`), the face of the first refusing
+    /// diagnostic of the op (`Blocked`; the table face of the first
+    /// blocking id when the op has none), or the name of the op that a waiting op waits on
     /// (`NotGenerated`). `None` for every other verdict.
     pub cause: Option<String>,
 }
@@ -152,6 +153,30 @@ impl OpReport {
     #[must_use]
     pub const fn word(&self) -> &'static str {
         self.verdict.word()
+    }
+
+    /// The text of the status line of the toolpath inspector (L10): the
+    /// line ([`Self::line`]) when the line holds a reason (`ActOn`,
+    /// `Blocked`, a `NotGenerated` op that waits); the verdict word for
+    /// every other verdict, so the status line keeps room for the move
+    /// count. L13: a `Blocked` op with a failed run gives the word too; the
+    /// refusal row of the panel owns the refusal (G-E), and the face limit
+    /// of IC1 holds.
+    #[must_use]
+    pub fn status_text(&self) -> String {
+        match self.verdict {
+            OpVerdict::Blocked if matches!(self.run, RunState::Failed { .. }) => {
+                self.word().to_owned()
+            }
+            OpVerdict::ActOn | OpVerdict::Blocked => self.line(),
+            OpVerdict::NotGenerated if self.cause.is_some() => self.line(),
+            OpVerdict::NotGenerated
+            | OpVerdict::Stale
+            | OpVerdict::Working
+            | OpVerdict::Notes
+            | OpVerdict::Clear
+            | OpVerdict::Off => self.word().to_owned(),
+        }
     }
 
     /// The one line that every surface prints for this op.
@@ -463,6 +488,9 @@ struct OpInput {
     run: RunState,
     /// The name of the op that a waiting op waits on.
     waits_on: Option<String>,
+    /// The face of the first refusing diagnostic of a `NotReady` op
+    /// (`run_state::refusing_diagnostics`). `None` for every other run.
+    blocked_by: Option<String>,
 }
 
 /// The severity of an export row that no diagnostic of the same `(id, op)`
@@ -516,7 +544,10 @@ fn assemble(
                 run: op.run,
                 to_act_on,
                 notes,
-                cause: op.waits_on,
+                // At most one of the two is `Some`: `waits_on` for a
+                // waiting op, `blocked_by` for a `NotReady` op. The loop
+                // below keeps or clears it by the verdict.
+                cause: op.waits_on.or(op.blocked_by),
             }
         })
         .collect();
@@ -544,10 +575,16 @@ fn assemble(
                     .map(|f| f.face.clone());
             }
             OpVerdict::Blocked => {
+                // F07 (L9): the face of the first refusing diagnostic of
+                // the op (`OpInput::blocked_by`, "Tool fact not stated")
+                // names the cause. The table face of the first blocking id
+                // ("Value not set") is the fallback.
                 report.cause = match &report.run {
-                    RunState::NotReady { blocking } => blocking
-                        .first()
-                        .map(|id| crate::diagnostics::presentation::face(id.as_str())),
+                    RunState::NotReady { blocking } => report.cause.take().or_else(|| {
+                        blocking
+                            .first()
+                            .map(|id| crate::diagnostics::presentation::face(id.as_str()))
+                    }),
                     RunState::Disabled
                     | RunState::Ready
                     | RunState::Generating
@@ -685,7 +722,8 @@ impl ProjectSession {
         let ops = self
             .toolpath_configs
             .iter()
-            .filter_map(|tc| {
+            .enumerate()
+            .filter_map(|(index, tc)| {
                 let run = toolpath_run_state(self, tc.id, in_flight.contains(&tc.id))?;
                 let waits_on = match &run {
                     RunState::Waiting { on } => on.first().and_then(|id| name_of(*id)),
@@ -697,11 +735,30 @@ impl ProjectSession {
                     | RunState::OutOfDate
                     | RunState::Failed { .. } => None,
                 };
+                // L9: the refusing list is read again only for a `NotReady`
+                // op, so a repaint of a ready project builds no second gate
+                // list.
+                let blocked_by = match &run {
+                    RunState::NotReady { .. } => {
+                        super::run_state::refusing_diagnostics(self, index)
+                            .ok()
+                            .and_then(|list| list.into_iter().next())
+                            .map(|d| d.face)
+                    }
+                    RunState::Disabled
+                    | RunState::Waiting { .. }
+                    | RunState::Ready
+                    | RunState::Generating
+                    | RunState::Done
+                    | RunState::OutOfDate
+                    | RunState::Failed { .. } => None,
+                };
                 Some(OpInput {
                     id: tc.id,
                     name: tc.name.clone(),
                     run,
                     waits_on,
+                    blocked_by,
                 })
             })
             .collect();
@@ -760,6 +817,7 @@ mod tests {
             name: format!("Op {raw}"),
             run,
             waits_on: None,
+            blocked_by: None,
         }
     }
 
@@ -1137,6 +1195,105 @@ mod tests {
                 crate::diagnostics::presentation::face(cut)
             )
         );
+    }
+
+    /// F07 (L9): a Blocked line names the face of the first refusing
+    /// diagnostic of the op (`blocked_by`, "Tool fact not stated"), not
+    /// the table face of its id ("Value not set"). An op with no
+    /// `blocked_by` keeps the table face.
+    #[test]
+    fn a_blocked_line_names_the_finding_face() {
+        let not_set = ids::PRECOND_NOT_SET;
+        let blocked = |raw: usize, face: Option<&str>| {
+            let mut input = op(
+                raw,
+                RunState::NotReady {
+                    blocking: vec![DiagnosticId::from(not_set)],
+                },
+            );
+            input.blocked_by = face.map(str::to_owned);
+            input
+        };
+        let report = assemble(
+            vec![blocked(1, Some("Tool fact not stated")), blocked(2, None)],
+            &VerdictFindings::default(),
+            &[],
+        );
+        let line = |raw: usize| report.op(tp(raw)).unwrap().line();
+        assert_eq!(line(1), "Blocked: Tool fact not stated");
+        assert_ne!(
+            crate::diagnostics::presentation::face(not_set),
+            "Tool fact not stated",
+            "non-vacuity: the table face is another text"
+        );
+        assert_eq!(
+            line(2),
+            format!(
+                "Blocked: {}",
+                crate::diagnostics::presentation::face(not_set)
+            ),
+            "op 2 has no blocked_by: the table face stays"
+        );
+    }
+
+    /// L10: the status text is the line for a verdict whose line holds a
+    /// reason, and the verdict word for every other verdict.
+    #[test]
+    fn the_status_text_is_the_line_only_with_a_reason() {
+        let cut = ids::SAFETY_CUTS_INTO_MODEL;
+        let findings = VerdictFindings {
+            to_act_on: vec![finding(cut, Some(1), Some(Danger::Part))],
+            notes: vec![finding(ids::LOAD_CHIPLOAD_WITHIN, Some(6), None)],
+        };
+        let mut waiting = op(5, RunState::Waiting { on: vec![tp(1)] });
+        waiting.waits_on = Some("Op 1".to_owned());
+        let mut not_ready = op(
+            2,
+            RunState::NotReady {
+                blocking: vec![DiagnosticId::from(ids::PRECOND_NOT_SET)],
+            },
+        );
+        not_ready.blocked_by = Some("Tool fact not stated".to_owned());
+        let report = assemble(
+            vec![
+                op(1, RunState::Done),
+                not_ready,
+                op(
+                    3,
+                    RunState::Failed {
+                        reason: "the planner stopped".to_owned(),
+                    },
+                ),
+                op(4, RunState::OutOfDate),
+                waiting,
+                op(6, RunState::Done),
+                op(7, RunState::Done),
+                op(8, RunState::Generating),
+                op(9, RunState::Disabled),
+                op(10, RunState::Ready),
+            ],
+            &findings,
+            &[],
+        );
+        let text = |raw: usize| report.op(tp(raw)).unwrap().status_text();
+        let line = |raw: usize| report.op(tp(raw)).unwrap().line();
+        // The line: a reason.
+        for raw in [1, 2, 5] {
+            assert_eq!(text(raw), line(raw), "op {raw}");
+        }
+        assert_eq!(text(2), "Blocked: Tool fact not stated");
+        assert_eq!(text(5), "Waits on Op 1");
+        // L13: a failed run paints the word; the refusal row owns the
+        // refusal. The line still names it.
+        assert_eq!(text(3), "Blocked");
+        assert!(line(3).contains("the planner stopped"), "{}", line(3));
+        // The word: no reason in the line.
+        assert_eq!(text(4), "Out of date");
+        assert_eq!(text(6), "Done");
+        assert_eq!(text(7), "Done");
+        assert_eq!(text(8), "Generating");
+        assert_eq!(text(9), "Off");
+        assert_eq!(text(10), "Not generated");
     }
 
     #[test]

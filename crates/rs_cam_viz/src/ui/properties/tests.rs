@@ -1161,31 +1161,32 @@ fn a_field_finding_dots_the_tab_of_its_field_w2b() {
     }
 }
 
-/// FR-2 F22 (coordinator ruling), S1C (F11): the "To act on" verdict word
-/// of the one verdict door is the safety signal and never truncates. The
-/// Generate row gives it its full width first; the move count drops, then
-/// the feed stage, when there is no room. Nothing paints past the row.
+/// FR-2 F22, S1C (F11), F07 (Stage 5 P1, L10): the "to act on" status
+/// text of the one verdict door is the safety signal. It is the core line
+/// ("1 to act on: <face>"), so it starts with the signal words. The line
+/// has priority over the move count: the move count paints only when the
+/// whole line fits beside it. A line that does not fit truncates at its
+/// end and keeps the signal words. Nothing paints past the row.
 ///
-/// - At the inspector width 280, with a move count and a feed stage, the
-///   full word paints, not elided, inside 280.
-/// - At 200 the full word still paints; the move count drops.
-///
-/// Red proof: the F22 first version (the state word truncates in the
-/// width the figures leave): at 280 the word is elided.
+/// Red proof: the meta rule without the line width (the HEAD rule for a
+/// word that truncates): at 280 the move count paints beside a cut line.
 #[test]
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "test: foreign enum egui Shape; the arm skips every shape that this test does not read"
 )]
-fn the_blocked_state_word_fits_its_slot_f22() {
+fn the_act_on_line_has_priority_f22() {
     use rs_cam_core::session::OpVerdict;
     let done = rs_cam_core::session::RunState::Done;
+    let line = "1 to act on: The tool cuts into the model";
+    let banner = crate::ui::verdict::OpBanner {
+        verdict: OpVerdict::ActOn,
+        text: line.to_owned(),
+        line: line.to_owned(),
+    };
     let row = super::toolpath_panel::HeaderRow {
         run_state: Some(&done),
-        banner: Some((
-            OpVerdict::ActOn,
-            "1 to act on: The tool cuts into the model",
-        )),
+        banner: Some(&banner),
         can_run: true,
         waiting_detail: None,
         moves: Some(12_345),
@@ -1195,8 +1196,9 @@ fn the_blocked_state_word_fits_its_slot_f22() {
         }),
         caps: None,
     };
-    // (text, right edge, elided) of each painted text at `width`.
-    let paint = |width: f32| -> Vec<(String, f32, bool)> {
+    // (text, painted face, right edge, elided) of each painted text at
+    // `width`.
+    let paint = |width: f32| -> Vec<(String, String, f32, bool)> {
         let ctx = egui::Context::default();
         crate::ui::tokens::apply(&ctx);
         crate::ui::tokens::apply_fonts(&ctx);
@@ -1212,6 +1214,11 @@ fn the_blocked_state_word_fits_its_slot_f22() {
                 .filter_map(|c| match &c.shape {
                     egui::epaint::Shape::Text(t) => Some((
                         t.galley.job.text.clone(),
+                        t.galley
+                            .rows
+                            .iter()
+                            .map(|r| r.row.text())
+                            .collect::<String>(),
                         c.shape.visual_bounding_rect().max.x,
                         t.galley.elided,
                     )),
@@ -1222,27 +1229,72 @@ fn the_blocked_state_word_fits_its_slot_f22() {
         }
         texts
     };
-    let blocked = OpVerdict::ActOn.word();
-    for width in [280.0, 200.0] {
+    let mut cut = 0;
+    for width in [280.0, 200.0, 600.0] {
         let texts = paint(width);
-        let word: Vec<&(String, f32, bool)> = texts.iter().filter(|t| t.0 == blocked).collect();
-        assert_eq!(word.len(), 1, "at {width}: one state word: {texts:?}");
+        let status: Vec<_> = texts.iter().filter(|t| t.0 == line).collect();
+        assert_eq!(status.len(), 1, "at {width}: one status line: {texts:?}");
+        let (_, face, _, elided) = status[0];
         assert!(
-            !word[0].2,
-            "at {width}: the state word is not elided: {texts:?}"
+            face.starts_with("1 to act on"),
+            "at {width}: the signal words paint: {face:?}"
         );
-        let wide: Vec<&(String, f32, bool)> = texts.iter().filter(|t| t.1 > width + 1.0).collect();
+        let wide: Vec<_> = texts.iter().filter(|t| t.2 > width + 1.0).collect();
         assert!(
             wide.is_empty(),
             "at {width}: nothing past the row: {wide:?}"
         );
-        if width < 250.0 {
+        let moves = texts.iter().any(|t| t.0.ends_with("moves"));
+        if *elided {
+            cut += 1;
             assert!(
-                !texts.iter().any(|t| t.0.ends_with("moves")),
-                "at {width}: the move count drops first: {texts:?}"
+                !moves,
+                "at {width}: the move count paints beside a cut line: {texts:?}"
             );
+        } else if width > 500.0 {
+            assert!(moves, "at {width}: the whole line and the move count fit");
         }
     }
+    assert!(cut > 0, "non-vacuity: the line is cut at some width");
+
+    // L10: a verdict without a reason paints its word ("Done"), and the
+    // move count paints beside it at the inspector width, as at HEAD.
+    let done_banner = crate::ui::verdict::OpBanner {
+        verdict: OpVerdict::Clear,
+        text: OpVerdict::Clear.word().to_owned(),
+        line: "Done · nothing to act on".to_owned(),
+    };
+    let done_row = super::toolpath_panel::HeaderRow {
+        banner: Some(&done_banner),
+        ..row
+    };
+    let ctx = egui::Context::default();
+    crate::ui::tokens::apply(&ctx);
+    crate::ui::tokens::apply_fonts(&ctx);
+    let mut texts: Vec<String> = Vec::new();
+    for _ in 0..3 {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(340.0);
+            let _ = super::toolpath_panel::draw_generate_row(ui, &done_row, &[]);
+        });
+        texts = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect();
+        out.textures_delta.clear();
+    }
+    assert!(
+        texts.iter().any(|t| t == "Done"),
+        "the word paints: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.ends_with("moves")),
+        "at 340 the move count paints beside \"Done\": {texts:?}"
+    );
 }
 
 /// G-B: the Generate row's figures hover names the feed caps of the

@@ -1869,7 +1869,7 @@ impl ProjectSession {
                     .collect(),
                 fix_hint: format!(
                     "Cap plunge feed at {cap:.0} mm/min for this tool geometry. Use \
-                     the Feeds tab Suggest button to repopulate with safe values."
+                     the Passes tab Suggest button to repopulate with safe values."
                 ),
                 evidence: VerdictEvidence {
                     move_index: None,

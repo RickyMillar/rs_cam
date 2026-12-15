@@ -100,19 +100,21 @@ const WORKSPACE_BAR_SRC: &str = include_str!("../src/ui/workspace_bar.rs");
 /// &entry.run.status())`, whose `Done` arm printed a green "Done" directly above
 /// the fields the operator had just changed. F2.2 moved it to the freshness
 /// state; W2b moved it to core `toolpath_run_state`. S1C (F11) moved the word
-/// to the core verdict (`OpVerdict::word`, through `status_word`), the door
-/// that Readiness and the Simulation row read too.
+/// to the core verdict, the door that Readiness and the Simulation row read
+/// too. F07 (Stage 5 P1, L10): the header paints the core
+/// `OpReport::status_text` of that verdict, through `status_text`.
 #[test]
 fn the_inspector_header_reads_the_run_state() {
     let src = properties_src();
     let at = src
-        .find("fn status_word(")
-        .expect("the header's status word moved");
+        .find("fn status_text(")
+        .expect("the header's status text moved");
     let block = &src[at..(at + 1500).min(src.len())];
 
     assert!(
-        block.contains("verdict.word()") && block.contains("tone_color(verdict.tone())"),
-        "the header must print the word and the tone of the core verdict: {block}"
+        block.contains("banner.text.clone()")
+            && block.contains("tone_color(banner.verdict.tone())"),
+        "the header must print the status text and the tone of the core verdict: {block}"
     );
     assert!(
         !block.contains("match self.run_state"),

@@ -456,8 +456,10 @@ fn painted(ctx: &egui::Context, state: &mut AppState) -> Vec<String> {
 /// the selection list. The core finding (field key `selection`; W3h: the
 /// empty selection is "Select the geometry to cut") is its Danger mark and
 /// its hover; no line paints the refusal, the empty list paints its
-/// placeholder, and the issue stack holds no row for it. The status line
-/// reads "Not ready".
+/// placeholder, and the issue stack holds no row for it. F07 (Stage 5
+/// P1, L14): the status line paints the core `status_text` of the op from
+/// the verdict report ("Blocked: <face>"); it is the line of the verdict
+/// door, not a placement.
 #[test]
 fn a_selection_refusal_has_one_owner_p4_3() {
     let ctx = ctx();
@@ -489,10 +491,24 @@ fn a_selection_refusal_has_one_owner_p4_3() {
         texts.iter().any(|t| t == "Selection") && texts.iter().any(|t| t == "Select holes"),
         "the list header owns the state; the placeholder names the pick; painted: {texts:?}"
     );
+    // S1C, F07 (L14): a not-ready op is `OpVerdict::Blocked` at the one
+    // verdict door; the status line paints its core status text.
+    let op_id = state.session().toolpath_configs()[0].id;
+    let status = rs_cam_viz::state::freshness::verdict_report(
+        state.session(),
+        &state.gui,
+        &state.simulation,
+    )
+    .op(op_id)
+    .map(rs_cam_core::session::OpReport::status_text)
+    .expect("the op is in the verdict report");
     assert!(
-        // S1C: a not-ready op is `OpVerdict::Blocked` at the one verdict door.
-        texts.iter().any(|t| t == "Blocked"),
-        "the status line must say why Generate is off in one word; painted: {texts:?}"
+        status.starts_with("Blocked: "),
+        "non-vacuity: the status text names the reason: {status:?}"
+    );
+    assert!(
+        texts.contains(&status),
+        "the status line must paint the status text {status:?}; painted: {texts:?}"
     );
     let face = rs_cam_core::diagnostics::presentation::face(
         rs_cam_core::diagnostics::ids::PRECOND_SELECTION_EMPTY,

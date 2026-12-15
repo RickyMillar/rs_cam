@@ -157,7 +157,7 @@ impl NotSet {
                 self.op
             ),
             NotSetKind::Feeds => format!(
-                "{}: no feed data for this tool. Set the {list} on the Feeds tab.",
+                "{}: no feed data for this tool. Set the {list} on the Passes tab.",
                 self.op
             ),
             NotSetKind::ToolFact => format!(

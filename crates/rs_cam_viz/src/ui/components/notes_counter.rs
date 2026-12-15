@@ -2,8 +2,9 @@
 //!
 //! A note is not a problem, so it takes no row on the panel. The counter is
 //! a small quiet button: the detail glyph (`GLYPH_DETAIL`) and the count. A
-//! click opens a popover with one line per note face; the hover of a line
-//! gives its detail. With no notes the counter draws nothing and takes no
+//! click opens a popover with one entry per note face. Each face wraps at
+//! the popover width and never truncates (M16); the hover of an entry gives
+//! its detail. With no notes the counter draws nothing and takes no
 //! space.
 
 use crate::ui::{
@@ -46,7 +47,7 @@ impl<'a> NotesCounter<'a> {
                             .size(tokens::SIZE_BODY)
                             .color(tokens::TEXT_BODY),
                     )
-                    .truncate(),
+                    .wrap_mode(egui::TextWrapMode::Wrap),
                 );
                 let hover = match note.detail.as_deref() {
                     Some(detail) if !detail.is_empty() => format!("{}\n\n{detail}", note.text),
@@ -63,6 +64,95 @@ impl<'a> NotesCounter<'a> {
 mod tests {
     use super::*;
     use crate::ui::components::Role;
+
+    /// The painted text runs of one frame, without the transparent copy of
+    /// a `Button` label.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "test: foreign enum egui Shape; the arm skips every shape that this test does not read"
+    )]
+    fn texts_of(out: &egui::FullOutput) -> Vec<std::sync::Arc<egui::Galley>> {
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t)
+                    if t.galley
+                        .job
+                        .sections
+                        .iter()
+                        .any(|s| s.format.color != egui::Color32::TRANSPARENT) =>
+                {
+                    Some(std::sync::Arc::clone(&t.galley))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// M16: a long note wraps in the popover; it does not truncate. The
+    /// test opens the popover of a 340-point panel with a click, then reads
+    /// the galley of the note: every word of the face paints, on more than
+    /// one row, and no row is elided.
+    #[test]
+    fn a_note_wraps_not_truncates_m16() {
+        const PANEL: f32 = 340.0;
+        let words: Vec<String> = (0..40).map(|i| format!("w{i:02}")).collect();
+        let text = words.join(" ");
+        assert!(text.chars().count() >= 150, "non-vacuity: a long note");
+        let notes = vec![Notice::new(Role::Info, text.clone())];
+        let ctx = egui::Context::default();
+        tokens::apply(&ctx);
+        tokens::apply_fonts(&ctx);
+        let input = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(PANEL, 600.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let run = |events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(input(events), |ui| {
+                if let Some(r) = NotesCounter::new(&notes).show(ui) {
+                    rect.set(r.rect);
+                }
+            });
+            out.textures_delta.clear();
+            out
+        };
+        let _ = run(Vec::new());
+        let pos = rect.get().center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = run(vec![egui::Event::PointerMoved(pos), press(true)]);
+        let _ = run(vec![press(false)]);
+        let open = run(Vec::new());
+        let galleys = texts_of(&open);
+        let note = galleys.iter().find(|g| g.job.text == text);
+        assert!(
+            note.is_some(),
+            "the click did not open the popover: {:?}",
+            galleys.iter().map(|g| &g.job.text).collect::<Vec<_>>()
+        );
+        let Some(note) = note else { return };
+        assert!(!note.elided, "the note truncates");
+        assert!(note.rows.len() > 1, "the note paints on one row only");
+        let painted: String = note
+            .rows
+            .iter()
+            .flat_map(|r| r.glyphs.iter().map(|g| g.chr))
+            .collect();
+        let last = words.last().map_or("", String::as_str);
+        assert!(
+            painted.contains(last),
+            "the last word {last:?} does not paint: {painted:?}"
+        );
+    }
 
     /// Draw a counter of `notes`; returns whether it drew, the painted
     /// text runs and the cursor movement.

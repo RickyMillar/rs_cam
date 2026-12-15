@@ -530,8 +530,10 @@ fn each_picked_face_shows_the_floor_range_f25() {
 /// F27 (IC1), W2b, W3h: a refusal of the selection is the Danger mark of
 /// the selection list header (field key `selection`:
 /// `placement::drawn_fields`); its text is the mark hover and paints
-/// nowhere. The status line reads "Not ready", and the issue stack holds
-/// no row for it: the placement gives the core finding to the list.
+/// nowhere. The issue stack holds no row for it: the placement gives the
+/// core finding to the list. F07 (Stage 5 P1, L14): the status line paints
+/// the core `status_text` of the op from the verdict report ("Blocked:
+/// <face>"); it is the line of the verdict door, not a placement.
 #[test]
 fn a_refusal_paints_once_f27() {
     let session = refused_hole_drill();
@@ -558,10 +560,24 @@ fn a_refusal_paints_once_f27() {
         "the selection list header paints: {:?}",
         f.texts
     );
+    // S1C, F07 (L14): a refused op is `OpVerdict::Blocked` at the one
+    // verdict door; the status line paints its core status text.
+    let op_id = state.session().toolpath_configs()[0].id;
+    let status = rs_cam_viz::state::freshness::verdict_report(
+        state.session(),
+        &state.gui,
+        &state.simulation,
+    )
+    .op(op_id)
+    .map(rs_cam_core::session::OpReport::status_text)
+    .expect("the op is in the verdict report");
     assert!(
-        // S1C: a refused op is `OpVerdict::Blocked` at the one verdict door.
-        f.texts.iter().any(|(t, _)| t == "Blocked"),
-        "the status line reads one word: {:?}",
+        status.starts_with("Blocked: "),
+        "non-vacuity: the status text names the reason: {status:?}"
+    );
+    assert!(
+        f.texts.iter().any(|(t, _)| *t == status),
+        "the status line paints the status text {status:?}: {:?}",
         f.texts
     );
     let faces = [

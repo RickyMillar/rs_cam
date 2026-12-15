@@ -677,7 +677,10 @@ fn the_raw_rows_are_counted_w0() {
 /// - the issue stack and the notes: a finding face truncates by design
 ///   (W1 `NoticeStack::issues`), and its hover has the text;
 /// - the model file name of the Input row: a file name, with the full name
-///   on the hover.
+///   on the hover;
+/// - the status line of the header (F07, Stage 5 P1, L10): the core line
+///   truncates at its end by the kit `StatusLine` rule, and its hover holds
+///   the full line.
 ///
 /// The 240-point rail may truncate; the test prints that count.
 #[test]
@@ -695,8 +698,9 @@ fn no_field_text_truncates_at_340_w3g() {
             for tab in ToolpathTab::ALL {
                 screens += 1;
                 let painted = screen_at(&mut app, id, *tab, PANEL_WIDTH);
+                let (status, _) = rs_cam_viz::ui::properties::inspector_status_text(id, &app);
                 for p in painted.iter().filter(|p| p.truncated()) {
-                    if allowed_truncation(p) {
+                    if allowed_truncation(p) || p.text == status {
                         allowed += 1;
                     } else {
                         failures.push(format!(
@@ -739,4 +743,140 @@ fn allowed_truncation(p: &Painted) -> bool {
     [".stl", ".dxf", ".svg", ".step"]
         .iter()
         .any(|suffix| p.text.ends_with(suffix))
+}
+
+/// The painted text of the inspector status line of op `id` at the panel
+/// width, as the header gives it (`properties::inspector_status_text`), and
+/// every painted galley of the Passes tab.
+fn status_line_at(
+    state: &mut rs_cam_viz::state::AppState,
+    id: rs_cam_core::ToolpathId,
+    width: f32,
+) -> (String, Vec<Painted>) {
+    let painted = screen_at(state, id, ToolpathTab::Passes, width);
+    let (line, _) = rs_cam_viz::ui::properties::inspector_status_text(id, state);
+    (line, painted)
+}
+
+/// F07 (Stage 5 P1): a tool with no centre-cutting fact blocks the 3D Rough
+/// (the dome fixture). The status line paints the reason, the face of the
+/// finding ("Tool fact not stated"), not the word "Blocked" alone and not
+/// the table face "Value not set".
+#[test]
+fn a_blocked_op_paints_its_reason_f07() {
+    use rs_cam_core::session::{Command, SetToolParamArgs};
+    let (mut state, id) = fixture(Family::Rough3d, State::Clean);
+    let tool = Family::Rough3d.tool();
+    let index = state
+        .session()
+        .tools()
+        .iter()
+        .position(|t| t.id == rs_cam_core::compute::tool_config::ToolId::from_raw(tool))
+        .expect("the fixture tool");
+    let _ = state
+        .apply(Command::SetToolParam(SetToolParamArgs {
+            index,
+            param: "centre_cutting".to_owned(),
+            value: serde_json::Value::Null,
+        }))
+        .expect("the tool edit applies");
+    let (line, painted) = status_line_at(&mut state, id, PANEL_WIDTH);
+    let want = "Blocked: Tool fact not stated";
+    assert!(
+        painted.iter().any(|p| p.text == want),
+        "the status line does not paint {want:?} (the header text is {line:?}): {:?}",
+        painted.iter().map(|p| &p.text).collect::<Vec<_>>()
+    );
+}
+
+/// F07 (Stage 5 P1, L11): a 3D Finish with a flat end mill (the wrong
+/// tool kind). The op has no result, so the status text is the word "Not
+/// generated" (no verdict change).
+///
+/// Open point (L11): at HEAD the face "Wrong tool kind" paints on no tab
+/// of the panel at 340 (Geometry, Passes, Heights, Linking). This test
+/// does not add a path for it; the Stage 5 P1 report names the gap.
+#[test]
+fn a_wrong_tool_paints_its_reason_f07() {
+    let (mut state, id) = fixture(Family::Finish3d, State::WrongTool);
+    let (text, painted) = status_line_at(&mut state, id, PANEL_WIDTH);
+    let texts: Vec<&String> = painted.iter().map(|p| &p.text).collect();
+    assert_eq!(text, "Not generated");
+    assert!(
+        painted.iter().any(|p| p.text == text),
+        "the status text does not paint: {texts:?}"
+    );
+}
+
+/// L10: an out-of-date op paints the word "Out of date" and the move count
+/// ("old: N moves") at the panel width, as at HEAD. A to-act-on op paints
+/// its line; the line has priority over the move count.
+#[test]
+fn the_move_count_paints_beside_a_word_f07() {
+    use rs_cam_core::session::{AdoptResultArgs, Command};
+    use rs_cam_viz::state::runtime::ToolpathRun;
+    let mut table = String::new();
+    for family in Family::ALL {
+        let (mut state, id) = fixture(family, State::StaleAfterEdit);
+        let (text, painted) = status_line_at(&mut state, id, PANEL_WIDTH);
+        let meta = painted.iter().find(|p| p.text.ends_with(" moves"));
+        let _ = writeln!(
+            table,
+            "{} | {text:?} | {:?}",
+            family.name(),
+            meta.map(|p| &p.text)
+        );
+        assert_eq!(text, "Out of date", "{}", family.name());
+        assert!(
+            meta.is_some_and(|p| p.text.starts_with("old: ")),
+            "{}: the move count does not paint: {:?}",
+            family.name(),
+            painted.iter().map(|p| &p.text).collect::<Vec<_>>()
+        );
+
+        // A seeded result that removes no material: a to-act-on op.
+        let (mut state, id) = fixture(family, State::Clean);
+        let index = state
+            .session()
+            .toolpath_configs()
+            .iter()
+            .position(|c| c.id == id)
+            .expect("the target op");
+        let revision = state.session().toolpath_revision_at(index);
+        let path = || inspector_bad_states::sample_toolpath(1000.0);
+        let _ = state
+            .apply(Command::AdoptResult(AdoptResultArgs {
+                index,
+                revision,
+                result: Box::new(inspector_bad_states::core_result(path())),
+            }))
+            .expect("seed the core result");
+        inspector_bad_states::set_run(
+            &mut state,
+            id,
+            ToolpathRun::Done(inspector_bad_states::viz_result(path())),
+        );
+        let (text, painted) = status_line_at(&mut state, id, PANEL_WIDTH);
+        let line = painted.iter().find(|p| p.text == text);
+        let meta = painted.iter().find(|p| p.text.ends_with(" moves"));
+        let _ = writeln!(
+            table,
+            "{} | {text:?} cut={:?} | {:?}",
+            family.name(),
+            line.map(Painted::truncated),
+            meta.map(|p| &p.text)
+        );
+        assert!(
+            text.contains(" to act on: "),
+            "{}: the status text is the line: {text:?}",
+            family.name()
+        );
+        assert!(line.is_some(), "{}: the line paints", family.name());
+        assert!(
+            meta.is_none() || line.is_some_and(|p| !p.truncated()),
+            "{}: the move count paints beside a cut line",
+            family.name()
+        );
+    }
+    eprintln!("F07 meta measure at {PANEL_WIDTH}:\n{table}");
 }

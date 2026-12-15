@@ -247,17 +247,18 @@ fn assert_surfaces(state: &AppState, pass: &str) {
     let report = report_of(state);
     let headline = report.headline();
 
-    // Word parity per op: the "Run order" row word, the inspector banner
-    // and the word that the inspector status line paints are the word of
-    // the report.
+    // Parity per op: the "Run order" row word and the inspector banner are
+    // the word of the report. F07 (Stage 5 P1, L10): the inspector status
+    // line paints the status text of the report (the line when it holds a
+    // reason), and its hover starts with the line.
     for op in &report.ops {
         let row = sim_op_list::op_row_word(session, &state.gui, &state.simulation, op.id);
         let banner = properties::inspector_banner(op.id, state);
-        let (painted, hover) = properties::inspector_status_word(op.id, state);
+        let (painted, hover) = properties::inspector_status_text(op.id, state);
         assert_eq!(
             painted,
-            op.word(),
-            "{pass}: the inspector status line of {} paints another word",
+            op.status_text(),
+            "{pass}: the inspector status line of {} paints another text",
             op.name
         );
         assert!(
@@ -272,15 +273,21 @@ fn assert_surfaces(state: &AppState, pass: &str) {
             op.name
         );
         assert_eq!(
-            banner.as_ref().map(|(word, _)| *word),
+            banner.as_ref().map(|b| b.verdict),
             row,
             "{pass}: the Run order word and the banner word of {} differ",
             op.name
         );
         assert_eq!(
-            banner.map(|(_, line)| line),
+            banner.as_ref().map(|b| b.line.clone()),
             Some(op.line()),
             "{pass}: the banner line of {} is not the report line",
+            op.name
+        );
+        assert_eq!(
+            banner.map(|b| b.text),
+            Some(op.status_text()),
+            "{pass}: the banner text of {} is not the report status text",
             op.name
         );
     }

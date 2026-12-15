@@ -348,8 +348,10 @@ fn mcp_run_state(state: &AppState, id: ToolpathId) -> (String, OpVerdict) {
 }
 
 /// Assert that MCP gives the run state `expected` and its verdict, and that
-/// the header paints the word of that verdict, and no other verdict word,
-/// on the Geometry tab.
+/// the header paints the status text of that verdict, and no other verdict
+/// word, on the Geometry tab. F07 (Stage 5 P1, L14): the status text is the
+/// core `OpReport::status_text` of the one verdict report (the line when it
+/// holds a reason, else the word).
 #[cfg(feature = "mcp")]
 fn assert_header(state: &mut AppState, id: ToolpathId, expected: &str, what: &str) {
     let (mcp, verdict) = mcp_run_state(state, id);
@@ -358,6 +360,16 @@ fn assert_header(state: &mut AppState, id: ToolpathId, expected: &str, what: &st
         verdicts_of_run_state(&mcp).contains(&verdict),
         "{what}: MCP gives the verdict {verdict:?} for the run state `{mcp}`"
     );
+    let op = rs_cam_viz::state::freshness::verdict_report(
+        state.session(),
+        &state.gui,
+        &state.simulation,
+    )
+    .op(id)
+    .cloned()
+    .unwrap_or_else(|| panic!("{what}: the op is in the verdict report"));
+    assert_eq!(op.verdict, verdict, "{what}: one verdict door");
+    let status = op.status_text();
     let painted = screen(state, id, ToolpathTab::Geometry);
     let words: Vec<&str> = VERDICTS.iter().map(|v| v.word()).collect();
     // The header paints above the tab strip. The Geometry tab body paints
@@ -370,11 +382,11 @@ fn assert_header(state: &mut AppState, id: ToolpathId, expected: &str, what: &st
     let shown: Vec<&str> = painted[..tab]
         .iter()
         .map(|p| p.text.as_str())
-        .filter(|t| words.contains(t))
+        .filter(|t| words.contains(t) || *t == status)
         .collect();
     assert_eq!(
         shown,
-        vec![verdict.word()],
+        vec![status.as_str()],
         "{what}: the header word and the MCP verdict {verdict:?} (`{mcp}`) disagree"
     );
 }

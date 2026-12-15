@@ -583,11 +583,12 @@ pub(crate) struct ToolpathPanelInputs {
     /// W2b: THE run state of the toolpath (`freshness::run_state_of`, the
     /// door MCP `list_toolpaths` reads). The status line reads it.
     pub run_state: Option<rs_cam_core::session::RunState>,
-    /// S1C (F11): the verdict and the line of the op from the one verdict
-    /// door ([`inspector_banner`]). The status line prints them. The
+    /// S1C (F11): the verdict, the status text and the line of the op from
+    /// the one verdict door ([`inspector_banner`]). The status line prints
+    /// them. The
     /// builder leaves it `None`: it has no simulation state. The draw site
     /// fills it.
-    pub banner: Option<(rs_cam_core::session::OpVerdict, String)>,
+    pub banner: Option<crate::ui::verdict::OpBanner>,
     /// G-MAXDEPTH (C2): THE read of the max depth of cut of this toolpath
     /// (`ProjectSession::max_depth_of_cut_state`). The Linking tab row
     /// reads the Auto depth and the warning states from it.
@@ -1095,34 +1096,32 @@ pub fn placed_findings(
     })
 }
 
-/// S1C (F11): the verdict and the line of the toolpath inspector status
-/// line for op `id`, from the one verdict door (`ui::verdict::banner_line`).
+/// S1C (F11): the verdict, the status text and the line of the toolpath
+/// inspector status line for op `id`, from the one verdict door
+/// (`ui::verdict::op_banner`).
 /// The draw site fills `ToolpathPanelInputs::banner` from it. `None` when
 /// the report has no op `id`.
 #[must_use]
 pub fn inspector_banner(
     id: crate::state::toolpath::ToolpathId,
     state: &crate::state::AppState,
-) -> Option<(rs_cam_core::session::OpVerdict, String)> {
-    crate::ui::verdict::banner_line(state.session(), &state.gui, &state.simulation, id)
+) -> Option<crate::ui::verdict::OpBanner> {
+    crate::ui::verdict::op_banner(state.session(), &state.gui, &state.simulation, id)
 }
 
-/// S1C (F11): the word and the hover that the toolpath inspector status
-/// line paints for op `id` (`toolpath_panel::status_word` of
-/// [`inspector_banner`]). The S1C sentry reads it beside the other
-/// surfaces.
+/// S1C (F11): the text and the hover that the toolpath inspector status
+/// line paints for op `id` (`toolpath_panel::status_text` of
+/// [`inspector_banner`]). F07 (L10): the text is the core
+/// `OpReport::status_text`; the hover starts with the core line. The S1C
+/// sentry reads it beside the other surfaces.
 #[must_use]
-pub fn inspector_status_word(
+pub fn inspector_status_text(
     id: crate::state::toolpath::ToolpathId,
     state: &crate::state::AppState,
-) -> (&'static str, String) {
+) -> (String, String) {
     let banner = inspector_banner(id, state);
-    let (word, _, hover) = toolpath_panel::status_word(
-        banner
-            .as_ref()
-            .map(|(verdict, line)| (*verdict, line.as_str())),
-    );
-    (word, hover)
+    let (text, _, hover) = toolpath_panel::status_text(banner.as_ref());
+    (text, hover)
 }
 
 /// Test-only entry projection used by the inspector write-back sentries.

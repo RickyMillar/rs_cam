@@ -256,15 +256,15 @@ fn every_sentence_in_the_header_is_wrapped() {
         .map(|at| start + at)
         .expect("the header's end marker moved");
     let header = &src[start..end];
-    // W2b: the status line draws ONE state word, as a truncating label with
+    // W2b: the status line draws ONE state text, as a truncating label with
     // its text on hover. W6: the kit `StatusLine` draws the line; the header
-    // passes the word. S1C (F11): the word is the core verdict word of the
-    // one verdict door (`status_word`).
+    // passes the text. S1C (F11), F07 (L10): the text is the core status
+    // text of the one verdict door (`status_text`).
     let state = function_body(&src, "draw_generate_row");
     assert!(
-        state.contains("status_word(row.banner)")
-            && state.contains("StatusLine::new(word, colour, hover)"),
-        "the header draws its verdict word through the kit StatusLine:\n{state}"
+        state.contains("status_text(row.banner)")
+            && state.contains("StatusLine::new(&text, colour, hover)"),
+        "the header draws its verdict text through the kit StatusLine:\n{state}"
     );
     let line = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/components/status_line.rs"),
@@ -274,12 +274,12 @@ fn every_sentence_in_the_header_is_wrapped() {
         line.contains(".truncate()")
             && line.contains(".on_hover_text(hover)")
             && !line.contains(".wrap()"),
-        "the state word is one truncating label with its text on hover:\n{line}"
+        "the state text is one truncating label with its text on hover:\n{line}"
     );
-    let words = function_body(&src, "status_word");
+    let words = function_body(&src, "status_text");
     assert!(
-        words.contains("verdict.word()"),
-        "the header word is the core verdict word:\n{words}"
+        words.contains("banner.text.clone()"),
+        "the header text is the core status text (`OpBanner::text`):\n{words}"
     );
 
     // No bare `ui.label(` may carry a full stop followed by a space in the

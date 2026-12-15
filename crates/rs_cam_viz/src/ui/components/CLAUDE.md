@@ -11,7 +11,7 @@ One renderer per repeated UI element (`DESIGN_SPEC.md`).
 - `drop_down.rs`: `DropDown`, THE combo box (fills the control column; no arrow glyph in a text; `groups`, `filter`). `choice.rs`: `choice::pick` (2-3 values `ChoiceRow`, more a `DropDown`). `row_menu.rs`: `RowMenu`, THE row menu ("…" button and right click, Delete last after a separator), `take_name_focus`.
 - `eye.rs`: `eye`, `eye_dim`: THE viewport eye (`EYE_*` tokens).
 - `chip.rs`, `pill.rs`: `Role`, `StatusChip`, `CountPill`; `role_of_tone` is THE map from a core `limits::Tone` to a `Role`, `tone_color(tone, ToneSurface)` THE colour of a tone; the only viz matches on a row state.
-- `status_line.rs`: `StatusLine`, the inspector header line (`keep_whole` for "Done · <danger>"). `choice_row.rs`: `ChoiceRow`. `line.rs`: `OneLine`. `freshness.rs`: the staleness cue.
+- `status_line.rs`: `StatusLine`, the inspector header line (meta only beside a whole line). `choice_row.rs`: `ChoiceRow`. `line.rs`: `OneLine`. `freshness.rs`: the staleness cue.
 - `histogram.rs` (the style bar), `sparkline.rs`. `chart.rs`: `PlaneChart`, THE painter-drawn x/y chart (no `egui_plot`; `Axis`, `ChartLine`, `Mark`, `ChartMap`, `nice_steps`); `chart/labels.rs`: the label kit (`place_labels`, `LabelAnchor::LineEnd`, `LabelGround::Ground`). A kit module imports nothing from `ui/feeds`.
 - `provenance.rs`, `precedence.rs`: `ProvKind`, `ProvenanceBadge`, `PrecedenceField`. `suggest.rs`, `compare.rs`: Suggest and the deltas.
 - `tab_strip.rs`: `TabStrip`, ONE row always (overflow to a `»` menu; a dot adds no width). `glyph_tests.rs`: each non-ASCII literal under `ui/` is in the loaded fonts. `focus_ring.rs`, `format.rs`, `button.rs`, `motion.rs`, `text.rs`.
