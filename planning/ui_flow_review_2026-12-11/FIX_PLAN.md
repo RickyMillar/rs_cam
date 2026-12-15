@@ -381,4 +381,32 @@ Design and rulings L1 to L11: `STAGE4_DESIGN.md` (`01fe76075`). Reports:
     the Simulation right width (F30) and the Simulation rail row (F29) go
     to Stage 7;
   - the Setup-side files join the w6 scan after Stage 5.
-- Next: Stage 5 (operation inspector).
+- Next: Stage 5 (operation inspector): see the next section.
+
+### State on 2026-12-16, later (Stage 6 closed; Stage 5 in work)
+
+- `91b639951`: the Stock row of the Setup rail prints an unset thickness
+  as "—", not as 0.
+- Stage 6 is closed. The operator ruled on O1 and O2 on 2026-12-16
+  (`STAGE6_DESIGN.md`, last section). P8 `348b7109f`:
+  - O2: a selected toolpath starts no pick mode; "Pick" starts it.
+  - O1: Reach stays on by default. L11: a workspace keeps the operator's
+    value of each viewport option, so a hidden Reach stays hidden on a
+    workspace round trip. L12: Preferences ▸ Apply shows a moved default
+    at once. L13: the map row action reads "Show".
+- Stage 5: design and rulings L1 to L15 in `STAGE5_DESIGN.md`. Parts:
+  - P1 `641289aec` (built): the status line says the reason ("Blocked:
+    Tool fact not stated"); `OpReport::status_text`; notes wrap.
+  - P2 (in work): a drawer header reads a count with a noun.
+  - P3: the Passes charts go into one drawer after the feeds card.
+  - P4: the 3D Rough entry rows move to Linking.
+  - P5, P6: `PanelTitle`, the M13 rest, the Setup-side files join w6.
+- Questions that wait for the operator:
+  - O3: the Charts drawer of the Passes tab, open or closed by default.
+    It is built open.
+  - O4: a project with no model opens in Toolpaths while the guide says
+    "Import a model". Lead recommendation: open in Setup.
+- Open from Stage 5 P1:
+  - F07 (b): an op with no result and a wrong tool reads "Not generated";
+    the cause is only the hover of the red Tool row (part P1b).
+  - The face "Tool fact not stated" does not name the fact.
