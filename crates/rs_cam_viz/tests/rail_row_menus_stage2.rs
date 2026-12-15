@@ -505,8 +505,9 @@ fn no_rail_file_draws_a_raw_row_menu() {
         let allowed: &[&str] = match rel {
             // The `+` add menu of a setup: not a row menu.
             "ui/toolpath_panel.rs" => &["add"],
-            // The Tools header keeps its "…" (Stage 4) and its submenus.
-            "ui/setup_panel.rs" => &["", "", "", "more"],
+            // The "+ Add tool" line of the Tools tree and its two library
+            // submenus (Stage 4 P1): not a row menu.
+            "ui/setup_panel.rs" => &["add", "", ""],
             _ => &[],
         };
         assert_eq!(

@@ -405,3 +405,7 @@ No key changes.
 - L7 (Q7 to Q10): accepted as recommended.
 - L8: the parts run as four agents, one at a time: A = P6 + P1, B = P2 +
   P3 (both own `machine_panel.rs`), C = P4, D = P5.
+- L9 (2026-12-16, from the capture of a new project): an empty Models or
+  Tools list shows its "+" line at once. An empty list has no tree to
+  open, and the add is the first act of a new project. This reverses the
+  empty-list part of L7 (Q10). Test `an_empty_list_shows_its_add_line`.

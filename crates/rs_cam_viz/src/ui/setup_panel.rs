@@ -11,7 +11,9 @@
 //! Stock, Machine, Models and Tools are the project's RESOURCES. You click
 //! one to open its editor in the right sidebar, so they are NAVIGATION, not
 //! content, and a navigation item is one line. Each is now one
-//! [`tokens::ROW_DENSE`] row: a label, its current value, and a chevron.
+//! [`tokens::ROW_DENSE`] row: a label and its current value. Stage 4 P1: a
+//! row with a tree (Models, Tools) adds a turning triangle, and the last
+//! line of an open tree is a "+" line that names its action.
 //!
 //! Ruling R29 brought the Tool Library here from the Toolpaths workspace. A
 //! tool is a resource, so it joins the resource list rather than taking a
@@ -39,12 +41,6 @@ use crate::ui::tokens;
 use crate::ui_command::{NoArgs, UiCommand};
 use rs_cam_core::session::SetupData;
 use rs_cam_core::session::XYDatum;
-
-/// The chevron that marks a row as navigation.
-const CHEVRON: &str = "\u{203A}";
-
-/// The overflow menu's glyph.
-const ELLIPSIS: &str = "\u{2026}";
 
 /// The label column of a resource row.
 ///
@@ -90,18 +86,19 @@ pub fn draw(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     }
 
     ui.add_space(tokens::SPACE_2);
-    let add = ui.button("+");
-    automation::record_as(
-        ui,
-        "rail.setup.add_setup",
-        WidgetKind::Button,
-        &add,
-        "+",
-        None,
-    );
-    if add.on_hover_text("Add a setup").clicked() {
+    if add_line(ui, "rail.setup.add_setup", "+ Add setup").clicked() {
         events.push(AppEvent::AddSetup);
     }
+}
+
+/// One "+" line: a button whose label names its action, for example
+/// "+ Add setup". It has the look of the "+ Add toolpath" button of the
+/// Toolpaths rail: egui draws a menu button with the same `Button`. The
+/// line records as `id`.
+fn add_line(ui: &mut egui::Ui, id: &str, label: &str) -> egui::Response {
+    let response = ui.button(label);
+    automation::record_as(ui, id, WidgetKind::Button, &response, label, None);
+    response
 }
 
 // ── the resource rows ────────────────────────────────────────────────
@@ -140,7 +137,7 @@ fn draw_stock_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
             "Show the stock box in the viewport."
         },
     };
-    let out = resource_row(ui, "Stock", &value, selected, true, Some(&row_eye), None);
+    let out = resource_row(ui, "Stock", &value, selected, None, Some(&row_eye));
     if out.eye_clicked {
         events.push(AppEvent::View(ViewAction::SetStockDisplay(door)));
     }
@@ -158,7 +155,7 @@ fn draw_stock_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
 fn draw_machine_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     let name = state.session().machine().name.as_str();
     let selected = *state.focus() == Selection::Machine;
-    let row = resource_row(ui, "Machine", name, selected, true, None, None).row;
+    let row = resource_row(ui, "Machine", name, selected, None, None).row;
     if row.on_hover_text("Machine, feeds and kinematics").clicked() {
         events.push(AppEvent::Ui(UiCommand::Select(Selection::Machine)));
     }
@@ -195,8 +192,9 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
             "Show the models in the viewport."
         },
     };
-    let any = !models.is_empty();
-    let out = resource_row(ui, "Models", &value, open, any, Some(&row_eye), None);
+    // An empty list has no tree: a click on the row opens the file dialog.
+    let tree = (!models.is_empty()).then_some(open);
+    let out = resource_row(ui, "Models", &value, open, tree, Some(&row_eye));
     if out.eye_clicked {
         events.push(AppEvent::View(ViewAction::ToggleOverlay(MODEL_ROW)));
     }
@@ -213,7 +211,9 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
         }
     }
 
-    if !open {
+    // Ruling L9: an empty list has no tree to open, so its "+" line shows
+    // at once. It is the first act of a new project.
+    if !open && !models.is_empty() {
         return;
     }
     ui.indent("setup_rail_models", |ui| {
@@ -238,6 +238,11 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
                 )])
                 .delete("Delete", AppEvent::RemoveModel(mid))
                 .attach(ui, &response, events);
+        }
+        // Stage 4 P1: the last line of the open tree (and the only line
+        // of an empty list) imports a model.
+        if add_line(ui, "rail.setup.models.import", "+ Import model").clicked() {
+            import_model_from_disk(events);
         }
     });
 }
@@ -288,40 +293,73 @@ pub(in crate::ui) fn import_model_from_disk(events: &mut Vec<AppEvent>) {
 
 /// The Tools row — the Tool Library's new home (ruling R29).
 ///
-/// It carries the full CRUD set the Toolpaths workspace used to hold:
-/// Duplicate and Delete on each tool, the library manager, and the two add
-/// routes. The row's `…` menu is its only trailing affordance; the nested
-/// list holds the tools and appears while a tool is selected.
+/// The nested list holds the tools and appears while a tool is selected.
+/// Each tool row carries Rename, Duplicate and Delete in its row menu. The
+/// last line of the open tree, "+ Add tool", holds the add routes and the
+/// library manager (Stage 4 P1).
 fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     let open = matches!(*state.focus(), Selection::Tool(_));
     let count = state.session().tools().len();
 
-    let mut menu = |ui: &mut egui::Ui| {
-        if ui
-            .button("Manage library…")
-            .recorded(WidgetKind::MenuItem, "Manage library…")
-            .on_hover_text("Browse, edit, and organise the reusable tool catalogs.")
-            .clicked()
-        {
-            events.push(AppEvent::Ui(UiCommand::OpenToolLibrary(NoArgs)));
-            ui.close();
+    let value = if count == 0 {
+        "none".to_owned()
+    } else {
+        count.to_string()
+    };
+    // An empty list has no tree: a click on the row opens the library.
+    let tree = (count > 0).then_some(open);
+    let row = resource_row(ui, "Tools", &value, open, tree, None).row;
+    if row.on_hover_text("The tool library").clicked() {
+        if open {
+            events.push(AppEvent::Ui(UiCommand::Select(Selection::None)));
+        } else if let Some(first) = state.session().tools().first() {
+            events.push(AppEvent::Ui(UiCommand::Select(Selection::Tool(first.id))));
+        } else {
+            events.push(empty_tools_row_event());
         }
-        ui.separator();
-        automation::menu_button(ui, "", WidgetKind::Menu, "Add tool", |ui| {
-            for &tt in crate::state::job::ToolType::ALL {
-                if ui
-                    .button(tt.label())
-                    .recorded(WidgetKind::MenuItem, tt.label())
-                    .clicked()
-                {
-                    events.push(AppEvent::AddTool(tt));
-                    ui.close();
-                }
+    }
+
+    // Ruling L9: an empty list shows its "+" line at once.
+    if !open && count > 0 {
+        return;
+    }
+    ui.indent("setup_rail_tools", |ui| {
+        for (index, tool) in state.session().tools().iter().enumerate() {
+            let selected = *state.focus() == Selection::Tool(tool.id);
+            let row_id = format!("rail.setup.tools.{index}");
+            let response = list_row(ui, &row_id, selected, &tool.label(), |_| {});
+            if response.clicked() {
+                events.push(AppEvent::Ui(UiCommand::Select(Selection::Tool(tool.id))));
             }
-            let libraries = rs_cam_core::io::tool_library::list_libraries();
-            if libraries.is_empty() {
-                return;
+            RowMenu::new(row_id)
+                .rename(Some(AppEvent::RenameRow(Selection::Tool(tool.id))))
+                .duplicate(Some(AppEvent::DuplicateTool(tool.id)))
+                .delete("Delete", AppEvent::RemoveTool(tool.id))
+                .attach(ui, &response, events);
+        }
+        add_tool_line(ui, events);
+    });
+}
+
+/// The "+ Add tool" line, the last line of the open Tools tree. It records
+/// as `rail.setup.tools.add`, through the same `automation::menu_button`
+/// door as the "+ Add toolpath" button of the Toolpaths rail. The menu
+/// holds each tool type, the "From library" submenu and "Manage library…".
+fn add_tool_line(ui: &mut egui::Ui, events: &mut Vec<AppEvent>) {
+    let _scope = automation::Scope::enter(ui.ctx(), "rail.setup.tools");
+    automation::menu_button(ui, "add", WidgetKind::Menu, "+ Add tool", |ui| {
+        for &tt in crate::state::job::ToolType::ALL {
+            if ui
+                .button(tt.label())
+                .recorded(WidgetKind::MenuItem, tt.label())
+                .clicked()
+            {
+                events.push(AppEvent::AddTool(tt));
+                ui.close();
             }
+        }
+        let libraries = rs_cam_core::io::tool_library::list_libraries();
+        if !libraries.is_empty() {
             ui.separator();
             automation::menu_button(ui, "", WidgetKind::Menu, "From library", |ui| {
                 for lib in &libraries {
@@ -352,41 +390,16 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
                     });
                 }
             });
-        });
-    };
-
-    let value = if count == 0 {
-        "none".to_owned()
-    } else {
-        count.to_string()
-    };
-    let row = resource_row(ui, "Tools", &value, open, count > 0, None, Some(&mut menu)).row;
-    if row.on_hover_text("The tool library").clicked() {
-        if open {
-            events.push(AppEvent::Ui(UiCommand::Select(Selection::None)));
-        } else if let Some(first) = state.session().tools().first() {
-            events.push(AppEvent::Ui(UiCommand::Select(Selection::Tool(first.id))));
-        } else {
-            events.push(empty_tools_row_event());
         }
-    }
-
-    if !open {
-        return;
-    }
-    ui.indent("setup_rail_tools", |ui| {
-        for (index, tool) in state.session().tools().iter().enumerate() {
-            let selected = *state.focus() == Selection::Tool(tool.id);
-            let row_id = format!("rail.setup.tools.{index}");
-            let response = list_row(ui, &row_id, selected, &tool.label(), |_| {});
-            if response.clicked() {
-                events.push(AppEvent::Ui(UiCommand::Select(Selection::Tool(tool.id))));
-            }
-            RowMenu::new(row_id)
-                .rename(Some(AppEvent::RenameRow(Selection::Tool(tool.id))))
-                .duplicate(Some(AppEvent::DuplicateTool(tool.id)))
-                .delete("Delete", AppEvent::RemoveTool(tool.id))
-                .attach(ui, &response, events);
+        ui.separator();
+        if ui
+            .button("Manage library…")
+            .recorded(WidgetKind::MenuItem, "Manage library…")
+            .on_hover_text("Browse, edit, and organise the reusable tool catalogs.")
+            .clicked()
+        {
+            events.push(AppEvent::Ui(UiCommand::OpenToolLibrary(NoArgs)));
+            ui.close();
         }
     });
 }
@@ -477,7 +490,8 @@ pub(crate) fn setup_row_menu<'a>(
     }
 }
 
-/// The empty Tools row opens the same library surface as its menu.
+/// The empty Tools row opens the same library surface as the
+/// "Manage library…" item of "+ Add tool".
 fn empty_tools_row_event() -> AppEvent {
     AppEvent::Ui(UiCommand::OpenToolLibrary(NoArgs))
 }
@@ -499,29 +513,32 @@ struct ResourceRowOut {
     eye_clicked: bool,
 }
 
-/// One resource row: `label · value · affordance`, at [`tokens::ROW_DENSE`].
-/// A row with a [`RowEye`] draws it left of the menu square and records it
+/// One resource row: `label · value · eye · mark`, at [`tokens::ROW_DENSE`].
+/// A row with a [`RowEye`] draws it left of the mark square and records it
 /// as `rail.setup.<label slug>.eye`.
+///
+/// `tree` is `Some(open)` for a row with a tree (Models, Tools): the row
+/// draws a turning triangle in the mark square and records its open state.
+/// The selection is the only disclosure state, so `open` comes from the
+/// focus. A row without a tree (Stock, Machine) leaves the square empty,
+/// so the eyes of the rows stay in one column.
 ///
 /// The row carries NO card frame. A card says "this is an object you read";
 /// a resource row says "this opens somewhere else".
 ///
 /// The row's own click sense is registered through `UiBuilder::sense`, which
-/// egui places BELOW the senses of the widgets inside it. The `…` menu
-/// therefore receives its own clicks and the row receives the rest.
+/// egui places BELOW the senses of the widgets inside it. The eye therefore
+/// receives its own clicks and the row receives the rest.
 fn resource_row(
     ui: &mut egui::Ui,
     label: &str,
     value: &str,
     selected: bool,
-    has_resources: bool,
+    tree: Option<bool>,
     row_eye: Option<&RowEye>,
-    menu: Option<&mut dyn FnMut(&mut egui::Ui)>,
 ) -> ResourceRowOut {
-    // UI flow review Stage 0: the row records as `rail.setup.<label slug>`
-    // and its menu as `rail.setup.<label slug>.more`.
+    // UI flow review Stage 0: the row records as `rail.setup.<label slug>`.
     let row_id = format!("rail.setup.{}", automation::slug(label));
-    let _scope = automation::Scope::enter(ui.ctx(), &row_id);
     let mut eye_clicked = false;
     let response = ui
         .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
@@ -551,23 +568,7 @@ fn resource_row(
                             );
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            match menu {
-                                Some(menu) => {
-                                    automation::menu_button(
-                                        ui,
-                                        "more",
-                                        WidgetKind::RowMenu,
-                                        ELLIPSIS,
-                                        |ui| menu(ui),
-                                    );
-                                }
-                                None if has_resources => {
-                                    ui.label(
-                                        egui::RichText::new(CHEVRON).color(tokens::TEXT_FAINT),
-                                    );
-                                }
-                                None => {}
-                            }
+                            tree_mark(ui, tree);
                             if let Some(row_eye) = row_eye {
                                 let eye_id = format!("{row_id}.eye");
                                 let enabled = row_eye.refusal.is_none();
@@ -602,10 +603,23 @@ fn resource_row(
                 });
         })
         .response;
-    automation::record_as(ui, &row_id, WidgetKind::Row, &response, label, None);
+    automation::record_as(ui, &row_id, WidgetKind::Row, &response, label, tree);
     ResourceRowOut {
         row: response,
         eye_clicked,
+    }
+}
+
+/// The mark square at the right end of a resource row. A row with a tree
+/// paints the egui disclosure triangle: it points right while the tree is
+/// closed and down while it is open. A row without a tree paints nothing.
+/// The square is the egui icon width, so no size is typed here.
+fn tree_mark(ui: &mut egui::Ui, tree: Option<bool>) {
+    let side = ui.spacing().icon_width;
+    let (_, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    if let Some(open) = tree {
+        let openness = if open { 1.0 } else { 0.0 };
+        egui::collapsing_header::paint_default_icon(ui, openness, &response);
     }
 }
 

@@ -173,23 +173,29 @@ fn every_resource_row_is_one_dense_line_dc4() {
          elsewhere. Every colour here is a token."
     );
 
-    let resource_row = between(&src, "fn resource_row", "fn draw_setup_card");
+    // GUI fix plan Stage 4 P1: the row draws ONE trailing mark, the egui
+    // disclosure triangle of a row with a tree. The chevron and the "…"
+    // menu are gone.
+    for gone in ["CHEVRON", "ELLIPSIS", "\\u{203A}"] {
+        assert!(
+            !src.contains(gone),
+            "{PANEL} holds `{gone}`: a resource row draws no chevron and no \
+             \"…\" menu (Stage 4 P1)"
+        );
+    }
+    let resource_row = between(&src, "fn resource_row", "fn tree_mark");
     assert!(
-        resource_row.contains("match menu"),
-        "a resource row chooses exactly one trailing affordance"
+        resource_row.contains("tree_mark(ui, tree)"),
+        "a resource row draws its mark through `tree_mark`"
     );
-    let menu_arm = between(resource_row, "Some(menu) =>", "None if has_resources");
     assert!(
-        // Stage 0 records the "…" button through the automation door.
-        menu_arm.contains("automation::menu_button(")
-            && menu_arm.contains("ELLIPSIS")
-            && !menu_arm.contains("CHEVRON"),
-        "a row with actions exposes its menu as its only trailing affordance"
+        !resource_row.contains("menu_button("),
+        "a resource row carries no menu button"
     );
-    let chevron_arm = between(resource_row, "None if has_resources", "None =>");
+    let mark = between(&src, "fn tree_mark", "fn draw_setup_card");
     assert!(
-        chevron_arm.contains("CHEVRON") && !chevron_arm.contains("ELLIPSIS"),
-        "a resource row draws a chevron only when it has no menu"
+        mark.contains("paint_default_icon("),
+        "the mark of a row with a tree is the egui disclosure triangle"
     );
 }
 

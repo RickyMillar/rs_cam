@@ -508,6 +508,20 @@ pub fn apply_to_style(style: &mut egui::Style) {
     // the worked example.
     style.wrap_mode = None;
 
+    // ---- GUI fix plan Stage 4 P6: a scroll bar shows at rest ----
+    //
+    // The egui default is `ScrollStyle::floating()`: its dormant opacities
+    // are 0, so a list that scrolls shows no bar until the pointer is over
+    // it (M11). `ScrollStyle::thin()` holds the opacities of a bar that
+    // shows at rest. The rest of the style, the allocated width too, stays
+    // `floating()`, so no panel layout moves.
+    let thin = egui::style::ScrollStyle::thin();
+    style.spacing.scroll = egui::style::ScrollStyle {
+        dormant_background_opacity: thin.dormant_background_opacity,
+        dormant_handle_opacity: thin.dormant_handle_opacity,
+        ..egui::style::ScrollStyle::floating()
+    };
+
     let v = &mut style.visuals;
 
     // ---- §2.3 elevation ----
@@ -860,3 +874,40 @@ pub const NUMBER_WELL_WIDTH: f32 = NUMBER_VALUE_WIDTH + SPACE_2 + UNIT_SLOT_WIDT
 /// The fill of a list box (W3g): an inset surface under the field rows, so
 /// a list of items does not read as one more control.
 pub const LIST_FILL: Color32 = SURFACE_SUNKEN;
+
+#[cfg(test)]
+mod tests {
+    use super::apply_to_style;
+    use egui::style::ScrollStyle;
+
+    /// GUI fix plan Stage 4 P6: a scroll bar shows at rest, and the bar
+    /// takes the same width in the layout as the egui default.
+    #[test]
+    fn scroll_bars_show_at_rest_s4() {
+        let mut style = egui::Style::default();
+        apply_to_style(&mut style);
+        let scroll = &style.spacing.scroll;
+        let floating = ScrollStyle::floating();
+        // Non-vacuity: the egui default hides a bar at rest.
+        assert!(
+            floating.dormant_handle_opacity <= 0.0,
+            "the egui `floating()` style shows a bar at rest; this test is stale"
+        );
+        assert!(
+            scroll.dormant_handle_opacity > 0.0,
+            "a scroll bar is hidden at rest (dormant handle opacity {})",
+            scroll.dormant_handle_opacity
+        );
+        assert!(
+            scroll.dormant_background_opacity > 0.0,
+            "a scroll track is hidden at rest (dormant background opacity {})",
+            scroll.dormant_background_opacity
+        );
+        assert_eq!(
+            scroll.floating_allocated_width, floating.floating_allocated_width,
+            "the bar takes a different width in the layout, so a panel moves"
+        );
+        assert_eq!(scroll.floating, floating.floating);
+        assert_eq!(scroll.bar_width, floating.bar_width);
+    }
+}
