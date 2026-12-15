@@ -1678,3 +1678,24 @@ fn each_drawing_act_is_one_undo_step_p4_9() {
     assert_eq!(model(&c).drawing.edits().len(), 2);
     assert_eq!(keys(&model(&c)), closed);
 }
+
+/// Stage 3 P3: New project (and Open, through the same `install_project`)
+/// clears the undo history. Before, an undo after Open wrote a value of the
+/// old project into the new one.
+#[test]
+fn a_new_project_starts_with_no_undo_step_s3() {
+    let (mut controller, _) = controller_ready_for_undo();
+    controller
+        .state
+        .history
+        .push(crate::state::history::UndoAction::StockChange {
+            old: controller.state.session().stock_config().clone(),
+            new: controller.state.session().stock_config().clone(),
+        });
+    assert!(controller.state.history.can_undo(), "the step is in place");
+    controller.new_project();
+    assert!(
+        !controller.state.history.can_undo(),
+        "the new project has no undo step of the old one"
+    );
+}

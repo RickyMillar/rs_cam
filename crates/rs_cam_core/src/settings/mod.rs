@@ -34,6 +34,7 @@
 //! tool_library = "/path"    # RS_CAM_TOOL_DIR overrides it
 //! machine_library = "/path" # RS_CAM_MACHINE_DIR overrides it
 //! screenshots = "/path"     # else the current folder
+//! recent = ["/a.toml"]      # File ▸ Open recent, the newest first
 //!
 //! [diagnostics]
 //! save_cut_trace = false    # operator ruling 2026-10-02: off
@@ -59,6 +60,9 @@
 //! sees half a file. It removes an owned key whose value is the default, so
 //! the file names only what the operator changed. `[memory] limit` is the
 //! exception: the writer always writes it, as it did before.
+//!
+//! `[paths] recent` has a second writer, [`save_recent_projects`]. The GUI
+//! calls it after each open and save, and it writes that one key only.
 
 pub mod paths;
 
@@ -326,6 +330,21 @@ pub struct PathSettings {
     pub machine_library: Option<PathBuf>,
     /// The screenshot folder. `None` is the current folder of the process.
     pub screenshots: Option<PathBuf>,
+    /// `[paths] recent`: the project files of File ▸ Open recent, the
+    /// newest first, with no repeat. A file that does not exist stays in
+    /// the list; the menu shows it off. A file with no key gives an empty
+    /// list, which is the behaviour before the key existed.
+    pub recent_projects: Vec<PathBuf>,
+}
+
+impl PathSettings {
+    /// Put `path` at the front of the recent list. The list then holds
+    /// no repeat of `path` and at most `max` paths: the oldest go.
+    pub fn push_recent_project(&mut self, path: PathBuf, max: usize) {
+        self.recent_projects.retain(|old| *old != path);
+        self.recent_projects.insert(0, path);
+        self.recent_projects.truncate(max);
+    }
 }
 
 /// `[diagnostics]`. Advanced: these change no computed number.
@@ -548,6 +567,29 @@ impl<'a> SectionReader<'a> {
         }
     }
 
+    /// A list of paths. An empty text is no value.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "foreign enum: the reader takes only the named shapes (named: Value::Array, Value::String)"
+    )]
+    fn path_list(&mut self, key: &str) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        match self.value(key) {
+            None => {}
+            Some(toml::Value::Array(items)) => {
+                for item in items {
+                    match item {
+                        toml::Value::String(text) if text.trim().is_empty() => {}
+                        toml::Value::String(text) => out.push(PathBuf::from(text)),
+                        _ => self.warn(key, "an item is not a text value"),
+                    }
+                }
+            }
+            Some(_) => self.warn(key, "not a list"),
+        }
+        out
+    }
+
     /// A table of booleans.
     #[expect(
         clippy::wildcard_enum_match_arm,
@@ -687,6 +729,7 @@ pub fn parse_lenient(text: &str) -> Result<(AppSettings, Vec<String>), String> {
             tool_library: s.path("tool_library"),
             machine_library: s.path("machine_library"),
             screenshots: s.path("screenshots"),
+            recent_projects: s.path_list("recent"),
         }
     };
 
@@ -853,6 +896,15 @@ impl SectionWriter {
         }
     }
 
+    /// Write a list of paths, or remove the key when the list is empty.
+    fn put_path_list(&mut self, key: &str, value: &[PathBuf]) {
+        let items = value
+            .iter()
+            .map(|path| toml::Value::String(path.to_string_lossy().into_owned()))
+            .collect();
+        self.put(key, toml::Value::Array(items), value.is_empty());
+    }
+
     fn put_path(&mut self, key: &str, value: Option<&Path>) {
         match value {
             Some(path) => self.put(
@@ -977,6 +1029,7 @@ pub fn merged_text(existing: &str, settings: &AppSettings) -> Result<String, Str
         w.put_path("tool_library", s.tool_library.as_deref());
         w.put_path("machine_library", s.machine_library.as_deref());
         w.put_path("screenshots", s.screenshots.as_deref());
+        w.put_path_list("recent", &s.recent_projects);
         w.close(&mut root);
     }
 
@@ -1007,13 +1060,55 @@ pub fn merged_text(existing: &str, settings: &AppSettings) -> Result<String, Str
 /// A sentence that names the path and the problem. On an error the file at
 /// `path` does not change.
 pub fn save_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("{} was not read: {error}", path.display())),
-    };
+    let existing = read_existing(path)?;
     let text = merged_text(&existing, settings)
         .map_err(|problem| format!("{}: {problem}", path.display()))?;
+    write_through_rename(path, &text)
+}
+
+/// The new text of a settings file: `existing` with `[paths] recent` set to
+/// `recent`. Every other key and table stays as it is. Pure, so a test can
+/// give it any text.
+///
+/// # Errors
+/// A sentence when `existing` is not valid TOML. The writer then does not
+/// write.
+pub fn merged_recent_text(existing: &str, recent: &[PathBuf]) -> Result<String, String> {
+    let mut root: toml::Table = existing.parse().map_err(|error| {
+        format!("{SETTINGS_FILE} is not valid TOML ({error}); correct or delete it first")
+    })?;
+    let mut w = SectionWriter::open(&mut root, "paths");
+    w.put_path_list("recent", recent);
+    w.close(&mut root);
+    toml::to_string(&root).map_err(|error| format!("{SETTINGS_FILE} was not written: {error}"))
+}
+
+/// Write `[paths] recent` into the settings file at `path`, and no other
+/// key. The GUI calls it after an open or a save, so a key that the
+/// operator changed in the file while the GUI runs stays. The other rules
+/// are those of [`save_to`].
+///
+/// # Errors
+/// A sentence that names the path and the problem. On an error the file at
+/// `path` does not change.
+pub fn save_recent_projects(path: &Path, recent: &[PathBuf]) -> Result<(), String> {
+    let existing = read_existing(path)?;
+    let text = merged_recent_text(&existing, recent)
+        .map_err(|problem| format!("{}: {problem}", path.display()))?;
+    write_through_rename(path, &text)
+}
+
+/// The text of the settings file at `path`; a missing file is empty.
+fn read_existing(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(format!("{} was not read: {error}", path.display())),
+    }
+}
+
+/// Write `text` to `path` through a temporary file and a rename.
+fn write_through_rename(path: &Path, text: &str) -> Result<(), String> {
     let parent = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("{} was not made: {error}", parent.display()))?;

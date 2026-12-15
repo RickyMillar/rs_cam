@@ -555,7 +555,44 @@ impl<B: ComputeBackend> AppController<B> {
             tracing::warn!("{message}");
         }
 
+        // R5a: the pin door drops a pin warning when a pin edit fixes it.
+        let pin_warnings = load_warnings
+            .iter()
+            .filter(|w| matches!(w, ProjectLoadWarning::AlignmentPinsUnkeyed { .. }))
+            .map(ProjectLoadWarning::message)
+            .collect();
+        self.install_project(session, gui, pin_warnings, warning_messages);
+        tracing::info!("Loaded project via unified session path");
+        Ok(())
+    }
+
+    /// File ▸ New project: an empty project with no path, as the app
+    /// starts with no file (`AppState::new`: `ProjectSession::new_empty`
+    /// and `GuiState::new`). The unsaved guard is the caller's job.
+    pub fn new_project(&mut self) {
+        self.install_project(
+            ProjectSession::new_empty(),
+            GuiState::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        tracing::info!("Started a new project");
+    }
+
+    /// Put `session` and `gui` in place of the open project, and reset the
+    /// state that the old project owned. The one reset of the open and the
+    /// new-project doors.
+    fn install_project(
+        &mut self,
+        session: ProjectSession,
+        gui: GuiState,
+        pin_warnings: Vec<String>,
+        warning_messages: Vec<String>,
+    ) {
         self.state.replace_session(session);
+        // The undo steps belong to the old project: an undo after Open or
+        // New project must not write the old project's values into this one.
+        self.state.history = crate::state::history::UndoHistory::new();
         // R1: the S5 prefix snapshot belongs to the old project.
         self.compute.drop_prefix_snapshot();
         self.state.gui = gui;
@@ -570,16 +607,9 @@ impl<B: ComputeBackend> AppController<B> {
             &self.state.app_settings.simulation,
         );
         self.clear_collision_markers();
-        // R5a: the pin door drops a pin warning when a pin edit fixes it.
-        self.load_pin_warnings = load_warnings
-            .iter()
-            .filter(|w| matches!(w, ProjectLoadWarning::AlignmentPinsUnkeyed { .. }))
-            .map(ProjectLoadWarning::message)
-            .collect();
+        self.load_pin_warnings = pin_warnings;
         self.load_warnings = warning_messages;
         self.show_load_warnings = !self.load_warnings.is_empty();
-        tracing::info!("Loaded project via unified session path");
-        Ok(())
     }
     /// The single-file export with every check it ran (F067/F051) and the
     /// finding warnings (K6). The File menu export takes it.

@@ -138,11 +138,15 @@ pub enum AppEvent {
     SaveJob,
     OpenJob,
     /// File ▸ New project: close this project and start an empty one,
-    /// after the unsaved guard (Stage 3, P3 handles it).
+    /// after the unsaved guard. `app/input.rs` handles it
+    /// (`app::project_file_step`).
     NewProject,
     /// File ▸ Save project as…: ask for a path, also when the project has
-    /// one (Stage 3, P3 handles it).
+    /// one. `app/input.rs` handles it (`app::project_file_step`).
     SaveProjectAs,
+    /// File ▸ Open recent ▸ a path: open that project file, after the
+    /// unsaved guard. `app/input.rs` handles it (`app::project_file_step`).
+    OpenRecentProject(PathBuf),
     /// A view action of the action table that writes view state and has no
     /// `UiCommand` row (`actions::ViewAction`): the viewport options
     /// window, an overlay, a colour source, the playback speed.

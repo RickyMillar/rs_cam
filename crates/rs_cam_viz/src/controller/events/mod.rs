@@ -807,10 +807,11 @@ impl<B: ComputeBackend> AppController<B> {
             | AppEvent::FrameModelItems { .. }
             | AppEvent::SaveJob
             | AppEvent::OpenJob
-            // P3: `app/input.rs` handles New project and Save project as.
-            // Until then they reach this arm and do nothing.
+            // `app/input.rs` handles the three: the unsaved guard and the
+            // file dialog are app state (`app::project_file_step`).
             | AppEvent::NewProject
             | AppEvent::SaveProjectAs
+            | AppEvent::OpenRecentProject(_)
             | AppEvent::WizardSetStep(_)
             | AppEvent::WizardSetPost(_)
             | AppEvent::WizardSetOutputLayout(_)

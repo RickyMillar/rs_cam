@@ -26,33 +26,109 @@ use crate::state::Workspace;
 /// G-OPENGUARD (F1.12): the dialog used to guard exactly one action, so it
 /// was a `bool` and every button ended in `ViewportCommand::Close`. File ›
 /// Open / Ctrl+O discards the project just as thoroughly as quitting does
-/// and asked nothing. One dialog, one set of three answers, two things it
-/// can be guarding — rather than a second dialog that would drift from
-/// this one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnsavedGuard {
+/// and asked nothing. One dialog, one set of three answers, one variant for
+/// each thing it can guard — rather than a second dialog that would drift
+/// from this one. Stage 3 P3 adds New project and Open recent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnsavedGuard {
     /// Close the window.
     Quit,
     /// Open another project, replacing this one.
     OpenJob,
+    /// Start an empty project, replacing this one.
+    NewProject,
+    /// Open this project file from File ▸ Open recent, replacing this one.
+    OpenRecent(std::path::PathBuf),
+}
+
+/// The first step of a File event that replaces or writes the project
+/// (GUI fix plan Stage 3, P3). [`project_file_step`] decides it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectFileStep {
+    /// The project has unsaved changes: show the one unsaved-changes
+    /// dialog for this guard. Nothing changes until the operator answers.
+    Ask(UnsavedGuard),
+    /// Nothing is lost: run the guarded action now, through the routine
+    /// that the dialog also runs (`proceed_past_unsaved_guard`).
+    Proceed(UnsavedGuard),
+    /// Open this file dialog off the frame (F218), and run `then` on the
+    /// pick.
+    Dialog {
+        request: file_dialog::FileDialogRequest,
+        then: file_dialog::AfterPick,
+    },
+}
+
+/// The first step of `event`, or `None` for an event that is not
+/// New project, Open recent or Save project as.
+///
+/// - New project and Open recent replace the project. A project with
+///   unsaved changes asks first, as File ▸ Open does (`gui.dirty`).
+/// - Save project as always asks for a path, also when the project has
+///   one, and then saves through the save path (`AfterPick::SaveJob`).
+#[must_use]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "projection: only the named variant(s) carry this (named: AppEvent::NewProject, AppEvent::OpenRecentProject, AppEvent::SaveProjectAs)"
+)]
+pub fn project_file_step(
+    state: &crate::state::AppState,
+    event: &crate::ui::AppEvent,
+) -> Option<ProjectFileStep> {
+    use crate::ui::AppEvent;
+    let replace = |guard: UnsavedGuard| {
+        if state.gui.dirty {
+            ProjectFileStep::Ask(guard)
+        } else {
+            ProjectFileStep::Proceed(guard)
+        }
+    };
+    match event {
+        AppEvent::NewProject => Some(replace(UnsavedGuard::NewProject)),
+        AppEvent::OpenRecentProject(path) => Some(replace(UnsavedGuard::OpenRecent(path.clone()))),
+        AppEvent::SaveProjectAs => Some(ProjectFileStep::Dialog {
+            request: project_save_request(state.gui.file_path.as_deref()),
+            then: file_dialog::AfterPick::SaveJob,
+        }),
+        _ => None,
+    }
+}
+
+/// The save dialog of a project file. It starts in the folder of
+/// `current` and suggests its file name; with no `current` it suggests
+/// `project.toml`. File ▸ Save project, Save project as and the
+/// unsaved-changes dialog use it.
+#[must_use]
+pub fn project_save_request(current: Option<&std::path::Path>) -> file_dialog::FileDialogRequest {
+    let name = current.and_then(std::path::Path::file_name).map_or_else(
+        || "project.toml".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    file_dialog::FileDialogRequest::save_file()
+        .filter("TOML project", &["toml"])
+        .file_name(&name)
+        .directory(current.and_then(std::path::Path::parent))
 }
 
 use crate::ui::components::{Notice, NoticeStack, Role};
 
 impl UnsavedGuard {
     /// The verb the dialog's buttons end in.
-    fn verb(self) -> &'static str {
+    fn verb(&self) -> &'static str {
         match self {
             Self::Quit => "Quit",
             Self::OpenJob => "Open\u{2026}",
+            Self::NewProject => "New project",
+            Self::OpenRecent(_) => "Open project",
         }
     }
 
     /// What the operator is about to lose the project to.
-    fn consequence(self) -> &'static str {
+    fn consequence(&self) -> &'static str {
         match self {
             Self::Quit => "Quitting will close this project.",
-            Self::OpenJob => "Opening another project will replace this one.",
+            Self::OpenJob | Self::OpenRecent(_) => "Opening another project will replace this one.",
+            Self::NewProject => "A new project will replace this one.",
         }
     }
 }
@@ -87,6 +163,12 @@ pub struct RsCamApp {
     /// F218: the one open file dialog. It runs on its own thread, so the
     /// frame and the MCP drain do not stop while it is open.
     file_dialogs: file_dialog::FileDialogSlot,
+    /// The settings file that File ▸ Open recent writes to, or `None` when
+    /// no path resolved (`settings::settings_path`).
+    settings_path: Option<std::path::PathBuf>,
+    /// The project path at the last check of
+    /// [`RsCamApp::remember_recent_project`].
+    recent_seen: Option<std::path::PathBuf>,
     /// Every upload-time overlay dial, as one comparable key. See the
     /// detector in [`RsCamApp::update`].
     last_overlay_upload_key: OverlayUploadKey,
@@ -252,6 +334,7 @@ impl RsCamApp {
         // other sections apply here (`AppController::apply_startup_settings`):
         // the undo depth, the toast durations, the display and simulation
         // defaults, the library folders and the diagnostics switches.
+        let settings_path = settings.path.clone();
         let memory_budget = settings.settings.memory_budget();
         tracing::info!(
             limit = ?memory_budget.limit_bytes,
@@ -420,6 +503,8 @@ impl RsCamApp {
             minimize_after_frames,
             unsaved_guard: None,
             file_dialogs: file_dialog::FileDialogSlot::new(cc.egui_ctx.clone()),
+            settings_path,
+            recent_seen: None,
             last_overlay_upload_key,
             selection_report_detector: Default::default(),
             hover_detector: Default::default(),
@@ -919,6 +1004,39 @@ impl RsCamApp {
     }
 }
 
+impl RsCamApp {
+    /// File ▸ Open recent: put the project path at the front of the recent
+    /// list, and write the list to the settings file.
+    ///
+    /// `gui.file_path` changes only on a successful open
+    /// (`open_job_from_path`) or a successful save to a new path
+    /// (`save_job_to_path`), from any door: the menu, a key, the
+    /// unsaved-changes dialog or MCP. A save to the same path changes
+    /// nothing, and that path is at the front already. A new project sets
+    /// no path and pushes nothing.
+    fn remember_recent_project(&mut self) {
+        let current = self.controller.state().gui.file_path.clone();
+        if current == self.recent_seen {
+            return;
+        }
+        self.recent_seen.clone_from(&current);
+        let Some(path) = current else {
+            return;
+        };
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let paths = &mut self.controller.state_mut().app_settings.paths;
+        paths.push_recent_project(path, crate::ui::actions::RECENT_PROJECTS_MAX);
+        let Some(file) = &self.settings_path else {
+            return;
+        };
+        if let Err(problem) =
+            rs_cam_core::settings::save_recent_projects(file, &paths.recent_projects)
+        {
+            tracing::warn!("the recent project list was not saved: {problem}");
+        }
+    }
+}
+
 impl eframe::App for RsCamApp {
     // eframe 0.34 made `ui` the required entry point (the old `update(ctx)`
     // is deprecated). We draw everything via panels nested in this root
@@ -1256,6 +1374,7 @@ impl RsCamApp {
         }
 
         self.handle_events(ctx);
+        self.remember_recent_project();
 
         // Unsaved-changes confirmation dialog (shown on top of everything)
         self.show_unsaved_changes_dialog(ctx);

@@ -265,6 +265,16 @@ impl RsCamApp {
                         AfterPick::WriteSetupSheet(Contents(html)),
                     );
                 }
+                // Stage 3 P3: New project and Open recent ask through the
+                // unsaved guard; Save project as always asks for a path.
+                // `project_file_step` decides; the dialog's routine runs.
+                event @ (AppEvent::NewProject
+                | AppEvent::OpenRecentProject(_)
+                | AppEvent::SaveProjectAs) => {
+                    if let Some(step) = super::project_file_step(self.controller.state(), &event) {
+                        self.run_project_file_step(ctx, step);
+                    }
+                }
                 AppEvent::SaveJob => {
                     // F218: a project with a path saves now; one without
                     // asks for a path off the frame and saves on the pick.
@@ -272,9 +282,7 @@ impl RsCamApp {
                         Some(path) => self.save_job_to_picked(&path),
                         None => {
                             let _ = self.open_file_dialog(
-                                FileDialogRequest::save_file()
-                                    .filter("TOML Job", &["toml"])
-                                    .file_name("job.toml"),
+                                super::project_save_request(None),
                                 AfterPick::SaveJob,
                             );
                         }
@@ -801,9 +809,28 @@ impl RsCamApp {
     /// [`Self::open_job_from_picked`] when the pick arrives.
     pub(super) fn open_job_interactive(&mut self) {
         let _ = self.open_file_dialog(
-            FileDialogRequest::pick_file().filter("TOML Job", &["toml"]),
+            FileDialogRequest::pick_file().filter("TOML project", &["toml"]),
             AfterPick::OpenJob,
         );
+    }
+
+    /// Run the first step of a File event ([`super::project_file_step`]).
+    fn run_project_file_step(&mut self, ctx: &egui::Context, step: super::ProjectFileStep) {
+        match step {
+            super::ProjectFileStep::Ask(guard) => self.unsaved_guard = Some(guard),
+            super::ProjectFileStep::Proceed(guard) => self.proceed_past_unsaved_guard(ctx, guard),
+            super::ProjectFileStep::Dialog { request, then } => {
+                let _ = self.open_file_dialog(request, then);
+            }
+        }
+    }
+
+    /// File ▸ New project, after the unsaved guard: the empty project of
+    /// the app start (`AppController::new_project`), and the camera of a
+    /// view with no model (the routine of the open door).
+    pub(super) fn new_project(&mut self) {
+        self.controller.new_project();
+        crate::state::camera::fit_to_first_model(self.controller.state_mut(), CameraWrite::Instant);
     }
 
     /// The load and the camera fit of [`Self::open_job_interactive`], after

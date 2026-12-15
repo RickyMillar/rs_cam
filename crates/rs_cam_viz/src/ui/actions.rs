@@ -664,12 +664,77 @@ pub fn shortcut_text(ctx: &egui::Context, row: &ActionRow) -> Option<String> {
     row.keys.first().map(|key| ctx.format_shortcut(key))
 }
 
-/// The recent projects of the File menu.
+/// The window height that the File menu must fit: 700 pt
+/// (`planning/ui_flow_review_2026-12-11/STAGE3_DESIGN.md` §2.3).
+pub const MENU_WINDOW_HEIGHT: f32 = 700.0;
+
+/// The pitch of one menu row: the row height and the item spacing
+/// (`tokens::ROW_ACTION` + `tokens::SPACE_2`, `tokens::apply_style`).
+pub const MENU_ROW_PITCH: f32 = super::tokens::ROW_ACTION + super::tokens::SPACE_2;
+
+/// The most paths that File ▸ Open recent keeps and shows.
 ///
-/// P3: read the recent list of the core settings here. Open recent stays
-/// off while the list is empty.
-fn recent_projects(_state: &AppState) -> &[std::path::PathBuf] {
-    &[]
+/// The number of submenu rows that fit [`MENU_WINDOW_HEIGHT`] with the
+/// File menu open. The submenu starts at the "Open recent" row; above
+/// that row are:
+///
+/// 1. the menu bar row;
+/// 2. the rows "New project" and "Open project…".
+///
+/// The three menu margins (the File menu top, the submenu top and the
+/// submenu bottom, egui `Spacing::menu_margin`) take one more pitch. The
+/// sentry `new_and_save_as_keep_the_guard_s3` checks that the egui margin
+/// fits in that pitch. So (700 − 4 × 30) / 30 = 19.3, and 19 rows fit.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a positive row count far below usize::MAX; the cast floors it"
+)]
+pub const RECENT_PROJECTS_MAX: usize =
+    ((MENU_WINDOW_HEIGHT - 4.0 * MENU_ROW_PITCH) / MENU_ROW_PITCH) as usize;
+
+/// The reason of a recent row whose file is not there.
+pub const RECENT_FILE_MISSING: &str = "File not found.";
+
+/// The recent projects of the File menu, the newest first.
+fn recent_projects(state: &AppState) -> &[std::path::PathBuf] {
+    &state.app_settings.paths.recent_projects
+}
+
+/// The rows of File ▸ Open recent: each path, with `Ok` or the reason
+/// that the row is off. A missing file stays in the list, off, with
+/// [`RECENT_FILE_MISSING`]; the operator can restore the file.
+#[must_use]
+pub fn recent_project_rows(state: &AppState) -> Vec<(&std::path::Path, Result<(), &'static str>)> {
+    recent_projects(state)
+        .iter()
+        .take(RECENT_PROJECTS_MAX)
+        .map(|path| {
+            let allowed = if path.is_file() {
+                Ok(())
+            } else {
+                Err(RECENT_FILE_MISSING)
+            };
+            (path.as_path(), allowed)
+        })
+        .collect()
+}
+
+/// Draw the submenu of File ▸ Open recent: one item for each path.
+fn recent_items(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
+    for (path, allowed) in recent_project_rows(state) {
+        let label = path.display().to_string();
+        let mut response = ui
+            .add_enabled(allowed.is_ok(), egui::Button::new(&label))
+            .recorded(WidgetKind::MenuItem, &label);
+        if let Err(reason) = allowed {
+            response = response.on_disabled_hover_text(reason);
+        }
+        if response.clicked() {
+            ui.close();
+            events.push(AppEvent::OpenRecentProject(path.to_path_buf()));
+        }
+    }
 }
 
 const NEEDS_TOOLPATH: &str = "Select a toolpath first.";
@@ -1025,6 +1090,15 @@ pub fn menu_items(ui: &mut egui::Ui, menu: MenuId, state: &AppState, events: &mu
                 }
                 None => item(ui, row, state, Target::Selection, row.label(), events),
             },
+            ActionId::OpenRecent => {
+                if recent_projects(state).is_empty() {
+                    item(ui, row, state, Target::Selection, row.label(), events);
+                } else {
+                    automation::menu_button(ui, "", WidgetKind::Menu, row.label(), |ui| {
+                        recent_items(ui, state, events);
+                    });
+                }
+            }
             ActionId::ExportSetup => {
                 for setup in state.session().list_setups() {
                     let label = format!("{}: {}", row.label(), setup.name);
@@ -1033,7 +1107,6 @@ pub fn menu_items(ui: &mut egui::Ui, menu: MenuId, state: &AppState, events: &mu
             }
             ActionId::NewProject
             | ActionId::OpenProject
-            | ActionId::OpenRecent
             | ActionId::SaveProject
             | ActionId::SaveProjectAs
             | ActionId::Import

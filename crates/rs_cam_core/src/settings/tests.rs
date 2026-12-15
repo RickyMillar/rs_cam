@@ -69,6 +69,7 @@ fn every_key_changed() -> AppSettings {
             tool_library: Some(PathBuf::from("/lib/tools")),
             machine_library: Some(PathBuf::from("/lib/machines")),
             screenshots: Some(PathBuf::from("/shots")),
+            recent_projects: vec![PathBuf::from("/jobs/b.toml"), PathBuf::from("/jobs/a.toml")],
         },
         diagnostics: DiagnosticsSettings {
             save_cut_trace: true,
@@ -437,6 +438,7 @@ fn a_library_folder_in_the_file_is_used_unless_the_env_overrides_it() {
             tool_library: Some(PathBuf::from("/file/tools")),
             machine_library: Some(PathBuf::from("/file/machines")),
             screenshots: None,
+            recent_projects: Vec::new(),
         },
         ..AppSettings::default()
     };
@@ -462,4 +464,123 @@ fn a_library_folder_in_the_file_is_used_unless_the_env_overrides_it() {
         paths::tool_library_dir_from(env(&home), None),
         Some(Path::new("/h").join(".config").join("rs_cam").join("tools"))
     );
+}
+
+// ── `[paths] recent` (GUI fix plan Stage 3, P3) ────────────────────────────
+
+/// The key is `[paths] recent`, a list of texts, the newest first. The
+/// pin reads the file text, so a rename of the key goes red here.
+#[test]
+fn the_recent_list_round_trips_under_paths_recent() {
+    let recent = vec![PathBuf::from("/jobs/b.toml"), PathBuf::from("/jobs/a.toml")];
+    let settings = AppSettings {
+        paths: PathSettings {
+            recent_projects: recent.clone(),
+            ..PathSettings::default()
+        },
+        ..AppSettings::default()
+    };
+    let text = merged_text("", &settings).unwrap();
+    let table: toml::Table = text.parse().unwrap();
+    let listed = table
+        .get("paths")
+        .and_then(|paths| paths.get("recent"))
+        .and_then(toml::Value::as_array)
+        .unwrap();
+    let listed: Vec<&str> = listed.iter().filter_map(toml::Value::as_str).collect();
+    assert_eq!(listed, ["/jobs/b.toml", "/jobs/a.toml"], "{text}");
+    assert_eq!(parse(&text).unwrap().paths.recent_projects, recent);
+}
+
+/// A settings file from before the key loads with no warning and an
+/// empty list, and its other `[paths]` keys stay.
+#[test]
+fn an_old_file_with_no_recent_key_loads() {
+    let (settings, warnings) = parse_lenient("[paths]\nscreenshots = \"/shots\"\n").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(settings.paths.recent_projects.is_empty());
+    assert_eq!(settings.paths.screenshots, Some(PathBuf::from("/shots")));
+}
+
+/// A bad item gives one warning; the good items stay.
+#[test]
+fn a_bad_recent_item_warns_and_the_others_stay() {
+    let (settings, warnings) =
+        parse_lenient("[paths]\nrecent = [\"/a.toml\", 3, \"/b.toml\"]\n").unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings.iter().all(|w| w.contains("recent")),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        settings.paths.recent_projects,
+        [PathBuf::from("/a.toml"), PathBuf::from("/b.toml")]
+    );
+}
+
+/// A push puts the path at the front, removes its repeat and keeps at
+/// most `max` paths.
+#[test]
+fn a_push_goes_to_the_front_with_no_repeat_and_a_length_cap() {
+    let mut paths = PathSettings::default();
+    for name in ["/a.toml", "/b.toml", "/c.toml"] {
+        paths.push_recent_project(PathBuf::from(name), 3);
+    }
+    assert_eq!(
+        paths.recent_projects,
+        [
+            PathBuf::from("/c.toml"),
+            PathBuf::from("/b.toml"),
+            PathBuf::from("/a.toml")
+        ]
+    );
+    paths.push_recent_project(PathBuf::from("/a.toml"), 3);
+    assert_eq!(
+        paths.recent_projects,
+        [
+            PathBuf::from("/a.toml"),
+            PathBuf::from("/c.toml"),
+            PathBuf::from("/b.toml")
+        ],
+        "a repeat moves to the front"
+    );
+    paths.push_recent_project(PathBuf::from("/d.toml"), 3);
+    assert_eq!(
+        paths.recent_projects,
+        [
+            PathBuf::from("/d.toml"),
+            PathBuf::from("/a.toml"),
+            PathBuf::from("/c.toml")
+        ],
+        "the oldest goes"
+    );
+}
+
+/// The recent writer writes `[paths] recent` and no other key: a key that
+/// the operator changed in the file stays.
+#[test]
+fn the_recent_writer_writes_only_its_key() {
+    let dir = scratch_dir("recent_writer");
+    let path = dir.join("settings.toml");
+    std::fs::write(
+        &path,
+        "[general]\nundo_depth = 7\n[paths]\nscreenshots = \"/shots\"\n",
+    )
+    .unwrap();
+    save_recent_projects(&path, &[PathBuf::from("/jobs/a.toml")]).unwrap();
+    let loaded = load_from(&path);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(loaded.warning, None);
+    assert_eq!(loaded.settings.general.undo_depth, 7, "{text}");
+    assert_eq!(
+        loaded.settings.paths.screenshots,
+        Some(PathBuf::from("/shots"))
+    );
+    assert_eq!(
+        loaded.settings.paths.recent_projects,
+        [PathBuf::from("/jobs/a.toml")]
+    );
+    let table: toml::Table = text.parse().unwrap();
+    assert!(table.get("memory").is_none(), "no other key: {text}");
 }

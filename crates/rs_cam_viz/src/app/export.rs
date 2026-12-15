@@ -489,7 +489,7 @@ impl RsCamApp {
     /// verb and the consequence line change, so the two routes cannot
     /// drift apart the way two dialogs would.
     pub(super) fn show_unsaved_changes_dialog(&mut self, ctx: &egui::Context) {
-        let Some(guard) = self.unsaved_guard else {
+        let Some(guard) = self.unsaved_guard.clone() else {
             return;
         };
         let dialog_open = self.file_dialogs.is_open();
@@ -508,7 +508,7 @@ impl RsCamApp {
                             && self.save_for_unsaved_guard()
                         {
                             self.unsaved_guard = None;
-                            self.proceed_past_unsaved_guard(ctx, guard);
+                            self.proceed_past_unsaved_guard(ctx, guard.clone());
                         }
                         // If the operator cancelled the file dialog,
                         // `save_for_unsaved_guard` returns false and this
@@ -540,9 +540,7 @@ impl RsCamApp {
     fn save_for_unsaved_guard(&mut self) -> bool {
         let Some(path) = self.controller.state().gui.file_path.clone() else {
             let _ = self.open_file_dialog(
-                FileDialogRequest::save_file()
-                    .filter("TOML Job", &["toml"])
-                    .file_name("job.toml"),
+                super::project_save_request(None),
                 AfterPick::SaveJobForUnsavedGuard,
             );
             return false;
@@ -569,6 +567,8 @@ impl RsCamApp {
         match guard {
             super::UnsavedGuard::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             super::UnsavedGuard::OpenJob => self.open_job_interactive(),
+            super::UnsavedGuard::NewProject => self.new_project(),
+            super::UnsavedGuard::OpenRecent(path) => self.open_job_from_picked(&path),
         }
     }
 }
