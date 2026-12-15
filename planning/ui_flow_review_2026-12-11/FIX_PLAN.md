@@ -275,3 +275,32 @@ Open, in this order:
   Escape before Preferences (before P5 too); no capture yet.
 - Next: P5 step 3 of Stage 2 (the compact tool text starts with the tool
   number), the captures, then Stage 4.
+
+## State on 2026-12-15 night (Stage 6 in work)
+
+The operator asked for Stage 6 (viewport options) before Stage 4, after a
+walk through the viewport menus. Stage 2 P5 step 3 and Stage 4 wait.
+
+- Design: `STAGE6_DESIGN.md` (`050c59f90`), seven parts P1 to P7. The
+  rule: a control lives with its owner (an eye on the object row, a legend
+  chip, an inspector map row, the dock, the View menu). P6 deletes the
+  "More" popup and the "All viewport options" window.
+- Lead rulings are in the design file ("Rulings"): L1 to L7. L5: the
+  "Moves" chip shows while a result can draw. L6: "Show all" becomes the
+  row "Draw: Selected | All" (P4 builds it). L7: one row per map; the
+  label is the map name, the one action is "Show on model" / "Hide" or the
+  compute action.
+- WAIT FOR THE OPERATOR: O1 (Reach stops its own start in Toolpaths) and
+  O2 (a toolpath selection no longer starts pick mode). Each reverses an
+  earlier operator request. No part changes these.
+- Done: P1 `76e4d0de9` (the eye component; the glyph scan reads all of
+  `src/ui/` and finds no missing glyph), P2 `77ee2ec4d` (eyes on the Stock,
+  Models and toolpath rows; "Show all" eye), captures `949688ed1`
+  (`s6_p2_*.png`). Reports: `stage6_p1_report.md`, `stage6_p2_report.md`.
+- P1 also removed a stale entry of `component_contracts_up2` (red since
+  Stage 2 P2, `d1ad8962a`). After that, all 89 source-scan test files of
+  viz ran green.
+- Open from Stage 6: the cause of the `*` in "Toolpath * Plan…" (the
+  source holds U+25B8 and the fonts paint it); the stock eye turns off
+  only Solid when MCP set Box and Solid together (P5: one stock display
+  action); `sim_op_list.rs` keeps its own eye (named in the eye sentry).
