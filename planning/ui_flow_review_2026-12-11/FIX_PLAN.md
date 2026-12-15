@@ -316,10 +316,21 @@ walk through the viewport menus. Stage 2 P5 step 3 and Stage 4 wait.
   scale ends (F19); the legend is one line with "+n"; "Draw: Selected |
   All" under Generate All (L6). `b7d9d55a8`: ruling L8, a chip with a
   scale comes before "Moves"; captures `s6_p4_*.png`.
-- Next: P5 (View menu "Display" from the registry; the O key goes; one
-  `SetStockDisplay` action for the stock eye), P6 (delete "More", the "All
-  viewport options" window and the context rail; dock per §2.5), P7 (F20
-  framing, words, MCP texts; NOT O1, O2).
+- P5 `b533dcf1c`: View ▸ Display lists the overlays from the registry
+  (Setup 16, Toolpaths 34, Simulation 35); the O key and
+  `ActionId::ViewportOptions` are deleted; `ViewAction::SetStockDisplay`.
+- P6 `536767aa9`: the dock per §2.5; the "More" popup, the "All viewport
+  options" window and `context_rail.rs` are deleted (2,080 lines out);
+  "Cancel all jobs" in the status bar; the span rows of the Moves popover
+  are one line of switch chips. Captures `2f60511db` (`s6_p6_*.png`).
+- P7a `4a066f2ca`: L10 the Simulation dock is two lines; the Guides menu
+  stays open; L9 a one-row group is a direct item of View ▸ Display; the
+  reason, hover and MCP texts name the new homes; `OverlayRow::context`
+  deleted.
+- In work: P7b (F20, the fit frames the work in the free area). Then a
+  last capture set.
+- WAIT FOR THE OPERATOR, not built: O1 (Reach default) and O2 (pick mode
+  on select).
 - Open: the viz `--lib` hang flake came a third time (2026-12-16, with
   the release GUI idle; the rerun passed 747). The Moves popover clips its
   last key row ("entry, lead-out, link bridge, dressup") at the bottom
