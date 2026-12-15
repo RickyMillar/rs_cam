@@ -29,7 +29,7 @@
 
 ## Words (one word, one meaning)
 
-project (not Job); Simulation (not Verification); Alignment pins (not Dowels, Pin setup); Retract height, Feed height = planes, Feed rate = speed; Delete = destroy a row, Remove = out of a set; limit, over limit (not ceiling, exceeding); budget = memory only; Stock corner (not Origin), work zero = the datum; out of date (an edit), not complete (no result); Run order (not Setup & run).
+project (not Job); Simulation (not Verification); Alignment pins (not Dowels, Pin setup); Retract height, Feed height = planes, Feed rate = speed; Delete = destroy a row, Remove = out of a set; limit, over limit (not ceiling, exceeding); budget = memory, and the core limit "machine force budget"; Stock corner (not Origin), work zero = the datum; out of date (an edit), not complete (no result); Run order (not Setup & run).
 
 ## Sentries (`cargo test -p rs_cam_viz -q --test <name>`)
 
