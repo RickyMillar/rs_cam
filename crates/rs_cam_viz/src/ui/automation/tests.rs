@@ -98,10 +98,10 @@ fn the_menu_bar_records_its_menus_and_an_open_menu_its_items() {
         "menu.file opens"
     );
     for id in [
-        "menu.file.import_stl",
-        "menu.file.open_job_ctrl_o",
-        "menu.file.save_job",
-        "menu.file.export_g_code",
+        "menu.file.import",
+        "menu.file.open_project",
+        "menu.file.save_project",
+        "menu.file.export",
         "menu.file.direct_export_skip_wizard",
         "menu.file.preferences",
         "menu.file.quit",
@@ -118,7 +118,7 @@ fn the_menu_bar_records_its_menus_and_an_open_menu_its_items() {
         );
     }
     assert_eq!(
-        open.widgets["menu.file.save_job"].kind,
+        open.widgets["menu.file.save_project"].kind,
         WidgetKind::MenuItem
     );
     assert_eq!(

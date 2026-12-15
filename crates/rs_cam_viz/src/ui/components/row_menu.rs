@@ -29,6 +29,17 @@ use crate::ui::{
 /// The text of the row menu button.
 pub const ELLIPSIS: &str = "\u{2026}";
 
+/// The kit word of the Rename item.
+pub const RENAME: &str = "Rename";
+
+/// The kit word of the Duplicate item. The action table
+/// (`ui/actions.rs`) reads it for the Toolpath menu.
+pub const DUPLICATE: &str = "Duplicate";
+
+/// The kit word of the Delete item. The action table (`ui/actions.rs`)
+/// reads it for the Edit menu.
+pub const DELETE: &str = "Delete";
+
 /// The local id of the "…" button: the Stage 0 rail id `<row>.more`.
 const BUTTON_LOCAL: &str = "more";
 
@@ -281,8 +292,8 @@ impl<'a> RowMenu<'a> {
             }
         }
         let base = [
-            (self.rename.is_some(), "Rename", Choice::Rename),
-            (self.duplicate.is_some(), "Duplicate", Choice::Duplicate),
+            (self.rename.is_some(), RENAME, Choice::Rename),
+            (self.duplicate.is_some(), DUPLICATE, Choice::Duplicate),
         ];
         if drew && base.iter().any(|(has, _, _)| *has) {
             ui.separator();

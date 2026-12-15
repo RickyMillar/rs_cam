@@ -807,6 +807,10 @@ impl<B: ComputeBackend> AppController<B> {
             | AppEvent::FrameModelItems { .. }
             | AppEvent::SaveJob
             | AppEvent::OpenJob
+            // P3: `app/input.rs` handles New project and Save project as.
+            // Until then they reach this arm and do nothing.
+            | AppEvent::NewProject
+            | AppEvent::SaveProjectAs
             | AppEvent::WizardSetStep(_)
             | AppEvent::WizardSetPost(_)
             | AppEvent::WizardSetOutputLayout(_)
@@ -821,6 +825,9 @@ impl<B: ComputeBackend> AppController<B> {
             | AppEvent::WizardSetSetupPauseMessage { .. }
             | AppEvent::WizardSetAllowValidatorErrors(_)
             | AppEvent::WizardSave => {}
+
+            // --- The view actions of the action table (Stage 3, P2) ---
+            AppEvent::View(action) => crate::ui::actions::apply_view_action(&mut self.state, action),
 
             // --- View commands (WP13) ---
             //

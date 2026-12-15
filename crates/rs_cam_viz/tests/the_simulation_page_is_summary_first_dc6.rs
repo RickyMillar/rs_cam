@@ -394,7 +394,8 @@ fn simulation_workspace_has_one_direct_run_producer_ur3() {
 fn off_workspace_run_producers_hold_their_recorded_ruling_ur3() {
     const ALLOWED: [(&str, usize, &str); 2] = [
         (
-            "ui/menu_bar.rs",
+            // Stage 3 P2: the menu bar draws the rows of the one action table.
+            "ui/actions.rs",
             1,
             "a conventional menu route, not a second visible button",
         ),

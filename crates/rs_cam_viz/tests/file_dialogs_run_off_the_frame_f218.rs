@@ -145,8 +145,9 @@ fn the_helper_holds_the_one_dialog_construction_f218() {
         "the dialog thread wakes the frame, or a parked frame waits for input"
     );
     // The scan must see the sites it once caught: each now names the helper.
+    // Stage 3 P2: the menu bar opens no dialog itself; Import… calls
+    // `setup_panel::import_model_from_disk`.
     for site in [
-        "ui/menu_bar.rs",
         "ui/setup_panel.rs",
         "ui/properties/model_sim_panels.rs",
         "ui/properties/machine_panel.rs",

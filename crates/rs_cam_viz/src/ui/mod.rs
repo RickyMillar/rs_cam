@@ -1,5 +1,6 @@
 #![deny(clippy::indexing_slicing)]
 
+pub mod actions;
 pub mod automation;
 pub mod components;
 pub mod export_wizard;
@@ -136,6 +137,16 @@ pub enum AppEvent {
     ExportSvgPreview,
     SaveJob,
     OpenJob,
+    /// File ▸ New project: close this project and start an empty one,
+    /// after the unsaved guard (Stage 3, P3 handles it).
+    NewProject,
+    /// File ▸ Save project as…: ask for a path, also when the project has
+    /// one (Stage 3, P3 handles it).
+    SaveProjectAs,
+    /// A view action of the action table that writes view state and has no
+    /// `UiCommand` row (`actions::ViewAction`): the viewport options
+    /// window, an overlay, a colour source, the playback speed.
+    View(actions::ViewAction),
     /// File ▸ Preferences: open the settings window. The controller reads
     /// the settings file and the backend budget once, on open.
     OpenPreferences,
