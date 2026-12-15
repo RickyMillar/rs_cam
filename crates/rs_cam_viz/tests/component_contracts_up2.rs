@@ -905,11 +905,6 @@ const RAW_DRAG_VALUE_ALLOWANCE: &[(&str, usize, &str)] = &[
         "the diameter entry takes a custom formatter and parser (inch entry)",
     ),
     (
-        "ui/properties/model_sim_panels.rs",
-        1,
-        "the custom model scale is drawn inside a `push_id` horizontal",
-    ),
-    (
         "ui/feeds/compare.rs",
         1,
         "the feeds surfaces are the power session's; UI-10 does not edit them",

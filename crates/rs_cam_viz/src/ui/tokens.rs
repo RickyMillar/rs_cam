@@ -249,6 +249,12 @@ pub const GLYPH_UNKNOWN: &str = "—";
 /// operator learns it once.
 pub const GLYPH_DETAIL: &str = "\u{24D8}";
 
+/// The glyph of an eye that shows its object in the viewport. Only
+/// `components::eye` paints it (Stage 6 §2.2).
+pub const EYE_SHOWN: &str = "\u{1F441}";
+/// The glyph of an eye that hides its object in the viewport.
+pub const EYE_HIDDEN: &str = "\u{2298}";
+
 // ===========================================================================
 // §2.7 Structure
 // ===========================================================================

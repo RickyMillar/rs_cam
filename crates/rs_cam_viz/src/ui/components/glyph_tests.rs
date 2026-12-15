@@ -4,9 +4,10 @@
 //! "□". Its text was U+22EF, and no font of `tokens::apply_fonts` has that
 //! glyph. egui then paints the replacement box and no other gate sees it.
 //!
-//! The test reads the string literals of the source files of the kit
-//! (`ui/components/`), the inspector (`ui/properties/`) and the token
-//! module. It asks the real font set for each character that is not ASCII.
+//! The test reads the string literals of every source file under `src/ui/`
+//! (GUI fix plan Stage 6 P1; it read the kit, the inspector and the token
+//! module before). It asks the real font set for each character that is
+//! not ASCII.
 
 use crate::ui::tokens;
 
@@ -14,7 +15,7 @@ use crate::ui::tokens;
 fn sources() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
     let mut out = Vec::new();
-    let mut dirs = vec![root.join("components"), root.join("properties")];
+    let mut dirs = vec![root];
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -29,10 +30,6 @@ fn sources() -> Vec<(String, String)> {
                 out.push((path.display().to_string(), text));
             }
         }
-    }
-    let token_path = root.join("tokens.rs");
-    if let Ok(text) = std::fs::read_to_string(&token_path) {
-        out.push((token_path.display().to_string(), text));
     }
     out
 }
@@ -169,8 +166,8 @@ fn the_literal_reader_skips_comments_and_decodes_escapes() {
     );
 }
 
-/// Every character that is not ASCII in a string literal of the kit, the
-/// inspector or the token module has a glyph in each text family of
+/// Every character that is not ASCII in a string literal under `src/ui/`
+/// has a glyph in each text family of
 /// `tokens::apply_fonts`. Red proof: the menu act `MENU` was U+22EF.
 #[test]
 fn every_painted_glyph_is_in_the_loaded_fonts() {
@@ -188,6 +185,18 @@ fn every_painted_glyph_is_in_the_loaded_fonts() {
     ];
     let files = sources();
     assert!(files.len() > 40, "fixture: read {} files", files.len());
+    // Stage 6 P1: the scan reads all of `src/ui/`, not the kit alone.
+    for anchor in [
+        "tokens.rs",
+        "registry.rs",
+        "viewport_overlay.rs",
+        "setup_panel.rs",
+    ] {
+        assert!(
+            files.iter().any(|(path, _)| path.ends_with(anchor)),
+            "fixture: the scan does not read {anchor}"
+        );
+    }
     let mut checked = std::collections::BTreeSet::new();
     let mut missing = Vec::new();
     for (path, text) in &files {
