@@ -329,3 +329,31 @@ machine_panel 18, stock_changes 11, tool 8, model_sim_panels 7, head 5, obstacle
 - L7 (Q7): the closed XY datum text is `corner.label()`.
 - L8: one implementer agent per part, in the order P1 to P6, one at a
   time. The lead runs every source-scan test file of viz after each part.
+
+## Rulings on the P1 stops (lead, 2026-12-16)
+
+The P1 agent stopped on two stop rules (`stage5_p1_report.md`).
+
+- L9 (Stop A, the blocking face). A `NOT_READY` row is no finding
+  (`class_of`), so the merged list never holds it. The design lookup in
+  section 2.1 is void. The door is the one that `waits_on` uses:
+  - `OpInput` gets `blocked_by: Option<String>`: the `face` of the first
+    diagnostic of the gate list (`diagnose_toolpath_gate`) that
+    `refuses_generation` holds. `run_state.rs` owns ONE helper that gives
+    the refusing diagnostics; `toolpath_run_state` and `verdict_report`
+    both read it.
+  - `assemble`, Blocked arm: `blocked_by`, else the table face.
+  - `RunState::NotReady` and its wire shape do not change.
+  - The line is the same on the GUI, MCP and the CLI (one core owner).
+- L10 (Stop B, the move count). L1 is narrowed. Core gets
+  `OpReport::status_text()`: the line for `ActOn`, for `Blocked` and for
+  a `NotGenerated` op that waits; the verdict word for every other
+  verdict. The status line paints it. So "Done" and "Out of date" keep
+  the move count as at HEAD. An `ActOn` or `Blocked` line has priority
+  over the move count (the HEAD rule K6 for "To act on"); the hover holds
+  the count.
+- L11 (Finding C). No verdict changes. A `Ready` op with a to-act-on
+  finding reads "Not generated". The F07 (b) proof is: the face "Wrong
+  tool kind" paints on the panel (the issue stack).
+- L12. `PropertiesTabParam::Feeds` (the MCP alias of `passes`) is a
+  legacy shape. P3 deletes it with its MCP edits and states the break.
