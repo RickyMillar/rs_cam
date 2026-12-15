@@ -178,6 +178,7 @@ Lead rulings 2026-12-15 (the operator approved the direction "a control lives wi
 - L7 (P3): ONE row per map: the label is the map name, the value is its reading, the one action is "Show on model" / "Hide" or the compute action. This replaces the "Show on model" row label of §2.3.
 - L8 (P4 capture, `s6_p4_simulation_legend.png`): legend chip order: the chips that paint a scale first, then "Moves", then the rest. The first chip never folds, so a scale stays on the legend line in a narrow window (F19). "Moves" stays reachable through "+n" (L5).
 - L9 (P5 capture, `s6_p5_view_display_paths.png`): View ▸ Display shows eight submenus, and "View" and "Obstacles" hold one item each. Rule: a group with one listed row draws that row as a direct item of Display, with no submenu. To build after P6 (the lead, or P7).
+- L10 (P6 capture, `s6_p6_simulation.png`): in Simulation the dock draws its simulation block as five stacked rows; the dock covers the lower third of the viewport. §2.5 says at most two lines. Rule: line 1 "Stock … | Grid | Guides", line 2 "Simulated stock [opacity] | Colour Solid · Deviation · By height | Tool deflection | Generator steps" (the child "Active step" beside its parent when the parent is on). A test pins the dock height in Simulation at 1400 × 700. P7a builds it.
 - O1 and O2 reverse earlier operator requests. They WAIT for the operator. P7 builds F20 and the words only; it does not change the Reach default and it does not change `engage_pick_for_focus`.
 
 
