@@ -1182,23 +1182,25 @@ impl ToolConfig {
         }
     }
 
-    /// The short label of the tool for a closed dropdown (W3g): the type
-    /// and the size that sets the cut, in the unit of
-    /// [`Self::effective_size_units`]. [`Self::summary`] is the full text.
+    /// The short label of the tool for a closed dropdown (W3g): the M6
+    /// number, the type and the size that sets the cut, in the unit of
+    /// [`Self::effective_size_units`]. [`Self::label`] is the full text.
+    /// Both start with `T{tool_number}`, so the tool number is the same on
+    /// each surface (Stage 2 P5 step 3).
     ///
-    /// - End mill: `End mill Ø6.00` (with ` R0.50` for a corner radius)
-    /// - Ball nose: `Ball nose Ø6.00`
-    /// - Bull nose: `Bull nose Ø6.00 R1.00`
-    /// - V-bit: `V-bit Ø12.70 60°`
-    /// - Tapered ball: `Tapered ball R1.00 · 5.7°` (the tip radius and the
-    ///   taper half-angle)
+    /// - End mill: `T1 End mill Ø6.00` (with ` R0.50` for a corner radius)
+    /// - Ball nose: `T1 Ball nose Ø6.00`
+    /// - Bull nose: `T1 Bull nose Ø6.00 R1.00`
+    /// - V-bit: `T1 V-bit Ø12.70 60°`
+    /// - Tapered ball: `T1 Tapered ball R1.00 · 5.7°` (the tip radius and
+    ///   the taper half-angle)
     pub fn short_label(&self) -> String {
         let length = |mm: f64| match self.effective_size_units() {
             SizeUnits::Metric => format!("{mm:.2}"),
             SizeUnits::Imperial => size_units::inch_text(mm),
         };
         let d = self.diameter;
-        match self.tool_type {
+        let body = match self.tool_type {
             ToolType::EndMill if self.corner_radius_mm > 0.0 => format!(
                 "End mill \u{00D8}{} R{}",
                 length(d),
@@ -1221,7 +1223,8 @@ impl ToolConfig {
                 length(d / 2.0),
                 self.taper_half_angle_planning_deg()
             ),
-        }
+        };
+        format!("T{} {body}", self.tool_number)
     }
 
     /// The unit this tool's size is shown and entered in: the stored
@@ -2979,9 +2982,10 @@ product_id = ""
             "Tapered Ball Nose tip \u{00D8}2.00 mm (R1.00), shank \u{00D8}6.00, 5.7\u{00B0} half-angle"
         );
         assert_eq!(taper.diameter_field_label(), "Tip \u{00D8}");
+        taper.tool_number = 12;
         assert_eq!(
             taper.short_label(),
-            "Tapered ball R1.00 \u{00B7} 5.7\u{00B0}"
+            "T12 Tapered ball R1.00 \u{00B7} 5.7\u{00B0}"
         );
         assert_eq!(taper.derived_tip_radius_text().as_deref(), Some("= R1.00"));
 
@@ -2997,10 +3001,17 @@ product_id = ""
         assert_eq!(vbit.size_label(), "\u{00D8}12.70 mm, 60\u{00B0}");
         assert_eq!(vbit.summary(), "V-Bit \u{00D8}12.70 mm, 60\u{00B0}");
         assert_eq!(vbit.diameter_field_label(), "Diameter \u{00D8}");
-        assert_eq!(vbit.short_label(), "V-bit \u{00D8}12.70 60\u{00B0}");
-        assert_eq!(bull.short_label(), "Bull nose \u{00D8}6.00 R1.00");
-        assert_eq!(ball.short_label(), "Ball nose \u{00D8}6.00");
-        assert_eq!(end_mill.short_label(), "End mill \u{00D8}6.00 R0.50");
+        // Stage 2 P5 step 3: the short label starts with the M6 number of
+        // the tool, as `label()` does.
+        vbit.tool_number = 4;
+        bull.tool_number = 3;
+        ball.tool_number = 2;
+        end_mill.tool_number = 1;
+        assert_eq!(vbit.short_label(), "T4 V-bit \u{00D8}12.70 60\u{00B0}");
+        assert_eq!(bull.short_label(), "T3 Bull nose \u{00D8}6.00 R1.00");
+        assert_eq!(ball.short_label(), "T2 Ball nose \u{00D8}6.00");
+        assert_eq!(end_mill.short_label(), "T1 End mill \u{00D8}6.00 R0.50");
+        assert!(ball.label().starts_with("T2 "), "{}", ball.label());
     }
 
     /// Stage 2 P5: `label()` is `T{n} {name} · {summary}`, and each tool
