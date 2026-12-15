@@ -264,3 +264,14 @@ Open, in this order:
   `short_label`: it makes the compact form start with the tool number
   ("T3 Ball nose Ø6.00"), so the tool number is the same on each surface.
   IC1 cap Pocket Passes 42 -> 43: the envelope caution takes its own line.
+- Stage 3 done (P1 `b709aa436`, P2 `1bacd8e04`, P3 `fd293475f`, P4
+  `d2b86e0fb`, P5 next commit; `STAGE3_DESIGN.md`, `stage3_p*_report.md`).
+  Lead fixes in it: Ctrl+S/O and export keys run while a text field has
+  focus; Open and New project clear the undo history. Open: a full viz
+  `--lib` run hung 2 times in 9 (stuck in
+  `compute::worker::tests::with_no_settings_the_budget_is_half_of_the_system_memory`
+  with `app::mcp::commands` threads waiting; ptrace is off, so no stacks);
+  the Geodesic template hover is about 150 characters; pick mode takes
+  Escape before Preferences (before P5 too); no capture yet.
+- Next: P5 step 3 of Stage 2 (the compact tool text starts with the tool
+  number), the captures, then Stage 4.

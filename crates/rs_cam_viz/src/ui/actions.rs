@@ -7,9 +7,14 @@
 //! predicate ([`enabled`]) and one door ([`event`]) serve all three, so a
 //! menu item and its key cannot disagree.
 //!
-//! Stage 3 P2 dispatches the [`KeyScope::Global`] keys only (from
-//! `menu_bar::draw`). `app/input.rs` still reads the keys of the other
-//! scopes; P5 moves them onto [`dispatch_keys`].
+//! The keys (Stage 3 P5): `menu_bar::draw` dispatches the
+//! [`KeyScope::Global`] rows. `app/input.rs` calls
+//! [`dispatch_workspace_keys`] for the other scopes of the workspace
+//! ([`workspace_scopes`]). Two key readers stay outside the dispatch:
+//! the pick mode keys (`app/input.rs` reads the keys of the
+//! [`KeyScope::PickMode`] rows) and F12 ([`ActionId::Screenshot`], read in
+//! `app.rs`). Escape closes one surface and never changes the workspace
+//! (R5); each surface owns its own Escape.
 
 use std::borrow::Cow;
 
@@ -81,7 +86,11 @@ pub enum ActionId {
     ShowShortcuts,
     /// Space in an authoring workspace: open Simulation.
     GoToSimulation,
-    /// Pick mode: Escape ends the mode (`app/input.rs` sends the event).
+    /// F12: save a screenshot. `app.rs` reads the key; the row has no
+    /// event.
+    Screenshot,
+    /// Pick mode: Escape cancels the box, else ends the mode
+    /// (`app/input.rs` sends the event).
     PickEnd,
     /// Pick mode: Tab steps the candidates (`app/input.rs`).
     PickCycle,
@@ -112,7 +121,7 @@ pub enum MenuId {
 pub enum KeyScope {
     /// Every workspace.
     Global,
-    /// The Setup and Toolpaths workspaces.
+    /// The Setup, Toolpaths and Readiness workspaces.
     Authoring,
     /// Each workspace that draws the viewport.
     Viewport,
@@ -152,11 +161,14 @@ pub enum ViewAction {
 }
 
 /// The factor of one Slower or Faster step. Value from the `[` and `]`
-/// arms of `app/input.rs` (`handle_simulation_shortcuts`).
+/// arms of `handle_simulation_shortcuts` in `app/input.rs` at commit
+/// `d2b86e0fb`; Stage 3 P5 deleted the arms and these rows replace them.
 pub const PLAYBACK_SPEED_STEP: f32 = 2.0;
-/// The lowest playback speed. Value from the `[` arm of `app/input.rs`.
+/// The lowest playback speed. Value from the `[` arm (see
+/// [`PLAYBACK_SPEED_STEP`]).
 pub const PLAYBACK_SPEED_MIN: f32 = 10.0;
-/// The highest playback speed. Value from the `]` arm of `app/input.rs`.
+/// The highest playback speed. Value from the `]` arm (see
+/// [`PLAYBACK_SPEED_STEP`]).
 pub const PLAYBACK_SPEED_MAX: f32 = 50000.0;
 
 /// One row of the table.
@@ -495,7 +507,7 @@ pub const ACTIONS: &[ActionRow] = &[
         M::View,
         "Fit selection",
         &[key(NONE, Key::F)],
-        S::Authoring,
+        S::Viewport,
     ),
     ActionRow::new(
         A::Preset(ViewPreset::Top),
@@ -629,9 +641,16 @@ pub const ACTIONS: &[ActionRow] = &[
         S::Authoring,
     ),
     ActionRow::new(
+        A::Screenshot,
+        M::None,
+        "Screenshot",
+        &[key(NONE, Key::F12)],
+        S::Global,
+    ),
+    ActionRow::new(
         A::PickEnd,
         M::None,
-        "End the pick mode",
+        "Cancel the box or end picking",
         &[key(NONE, Key::Escape)],
         S::PickMode,
     ),
@@ -915,6 +934,7 @@ pub fn enabled(id: ActionId, state: &AppState, target: Target) -> Result<(), Cow
         | ActionId::Preset(_)
         | ActionId::ShowAllToolpaths
         | ActionId::ShowShortcuts
+        | ActionId::Screenshot
         | ActionId::PickEnd
         | ActionId::PickCycle
         | ActionId::PickSelectAll => Ok(()),
@@ -922,8 +942,8 @@ pub fn enabled(id: ActionId, state: &AppState, target: Target) -> Result<(), Cow
 }
 
 /// The event of the action. `None`: the action has no event here (a
-/// submenu, a pick mode key that `app/input.rs` handles, or a target that
-/// names nothing).
+/// submenu, a pick mode key that `app/input.rs` handles, the F12 key that
+/// `app.rs` handles, or a target that names nothing).
 #[must_use]
 pub fn event(id: ActionId, state: &AppState, target: Target) -> Option<AppEvent> {
     let toolpath = toolpath_of(state, target);
@@ -987,6 +1007,7 @@ pub fn event(id: ActionId, state: &AppState, target: Target) -> Option<AppEvent>
         ActionId::OpenRecent
         | ActionId::DirectExport
         | ActionId::AddToolpath
+        | ActionId::Screenshot
         | ActionId::PickEnd
         | ActionId::PickCycle
         | ActionId::PickSelectAll => None,
@@ -1057,6 +1078,7 @@ fn checked(id: ActionId, state: &AppState, target: Target) -> Option<bool> {
         | ActionId::NextStockColour
         | ActionId::ShowShortcuts
         | ActionId::GoToSimulation
+        | ActionId::Screenshot
         | ActionId::PickEnd
         | ActionId::PickCycle
         | ActionId::PickSelectAll => None,
@@ -1148,6 +1170,7 @@ pub fn menu_items(ui: &mut egui::Ui, menu: MenuId, state: &AppState, events: &mu
             | ActionId::NextStockColour
             | ActionId::ShowShortcuts
             | ActionId::GoToSimulation
+            | ActionId::Screenshot
             | ActionId::PickEnd
             | ActionId::PickCycle
             | ActionId::PickSelectAll => {
@@ -1243,6 +1266,42 @@ pub fn dispatch_keys(
             };
             ctx.input_mut(|i| i.consume_shortcut(shortcut));
             events.push(event);
+        }
+    }
+}
+
+/// The key scopes that `workspace` runs. A key is unique inside the
+/// scopes of one workspace (the sentry
+/// `the_shortcut_window_scrolls_and_lists_each_key_once_s3`). Space is "Go
+/// to Simulation" in [`KeyScope::Authoring`] and "Play or pause" in
+/// [`KeyScope::Simulation`]; no workspace runs both scopes.
+///
+/// Readiness draws no viewport, so it runs no [`KeyScope::Viewport`] row.
+/// It runs the pick mode keys, because `app/input.rs` reads them in the
+/// three authoring workspaces.
+#[must_use]
+pub const fn workspace_scopes(workspace: Workspace) -> &'static [KeyScope] {
+    match workspace {
+        Workspace::Setup | Workspace::Toolpaths => &[
+            KeyScope::Global,
+            KeyScope::Authoring,
+            KeyScope::Viewport,
+            KeyScope::PickMode,
+        ],
+        Workspace::Readiness => &[KeyScope::Global, KeyScope::Authoring, KeyScope::PickMode],
+        Workspace::Simulation => &[KeyScope::Global, KeyScope::Viewport, KeyScope::Simulation],
+    }
+}
+
+/// Dispatch the keys of the scopes of the current workspace, except
+/// [`KeyScope::Global`] (`menu_bar::draw` dispatches that scope in every
+/// workspace). `app/input.rs` calls this once per frame, before the
+/// layout draws. A [`KeyScope::PickMode`] row has no event, so this sends
+/// nothing for it; `app/input.rs` reads those keys itself.
+pub fn dispatch_workspace_keys(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) {
+    for scope in workspace_scopes(state.workspace) {
+        if *scope != KeyScope::Global {
+            dispatch_keys(ctx, state, *scope, events);
         }
     }
 }

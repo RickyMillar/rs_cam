@@ -876,13 +876,16 @@ fn the_open_button_opens_the_trace_modal_g_cutcards() {
     let guard = shortcuts
         .find("open_trace.is_some()")
         .expect("the simulation shortcuts must stand down while the trace modal is open");
+    // Stage 3 P5 (R5): Escape no longer switches the workspace; in
+    // Simulation it closes a surface (`close_on_escape`). The modal owns
+    // Escape while it is open, so the guard comes first.
     let escape = shortcuts
-        .find("Key::Escape")
-        .expect("the workspace Escape arm is gone; the sentry is stale");
+        .find("close_on_escape(")
+        .expect("the Simulation handler no longer closes a surface on Escape");
     assert!(
         guard < escape,
-        "with the modal open, Escape must close the modal, not switch the \
-         workspace: the guard must come before the Escape arm"
+        "with the modal open, Escape must close the modal and nothing \
+         behind it: the guard must come before the Escape close"
     );
 
     // The state: one door opens it and closes the others; exclusivity

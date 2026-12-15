@@ -50,14 +50,10 @@ hand. Each click point is the centre of a rect from `get_ui_widgets`.
 
 ## The Escape rule
 
-- In every workspace except Simulation, Escape closes the open popup.
-- In Simulation, Escape also switches the workspace to Toolpaths.
-  `app/input.rs` `handle_simulation_shortcuts` reads
-  `key_pressed(Escape)` and sends `SwitchWorkspace(Toolpaths)`. Verify
-  this with `rg -n "Key::Escape" crates/rs_cam_viz/src/app/input.rs`
-  before a run; a later stage can change it.
-- In Simulation, close a popup with a second click on its opener. Then
-  check that `workspace` in the reply is still `simulation`.
+- In every workspace, Escape closes the open popup. Escape never changes
+  the workspace (R5, Stage 3 P5). The sentry
+  `escape_never_changes_the_workspace_r5` holds this rule.
+- Check that `workspace` in the reply is the same after each Escape.
 - A text field takes Escape first. Click outside the field first.
 
 ## File names

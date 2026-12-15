@@ -286,12 +286,13 @@ fn escape_is_consumed_before_the_workspace_handler_g_vpdock() {
     let guard_at = sim
         .find(guard)
         .expect("the Simulation handler lost the guard");
+    // Stage 3 P5: the Simulation keys come from the action table.
     let escape_at = sim
-        .find("egui::Key::Escape")
-        .expect("the Simulation Escape arm is gone");
+        .find("self.dispatch_workspace_keys(ctx);")
+        .expect("the Simulation handler no longer reads the action table");
     assert!(
         guard_at < escape_at,
-        "the popover guard must run before the Simulation Escape arm"
+        "the popover guard must run before the Simulation keys"
     );
     let main_start = input
         .find("fn handle_keyboard_shortcuts(")
@@ -346,41 +347,58 @@ fn the_dock_constructs_the_three_strip_commands_g_vpdock() {
 
 #[test]
 fn o_opens_the_catalogue_and_shift_o_is_retired_g_vpdock() {
-    let input = code_only(&source("src/app/input.rs"));
-    let arms: Vec<&str> = input
+    // Stage 3 P5: the keys live in the one action table.
+    let table = code_only(&source("src/ui/actions.rs"));
+    let rows: Vec<&str> = table
         .lines()
-        .filter(|line| line.contains("egui::Key::O)"))
+        .filter(|line| line.contains("key(NONE, Key::O)"))
         .collect();
     assert_eq!(
-        arms.len(),
+        rows.len(),
         1,
-        "input.rs must bind the bare `O` once; found {arms:?}"
+        "the table must bind the bare `O` once; found {rows:?}"
+    );
+    let at = table.find(rows[0]).unwrap();
+    let before: String = table[..at]
+        .lines()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        before.contains("A::ViewportOptions"),
+        "the bare `O` row is not the Viewport options row:\n{before}"
     );
     assert!(
-        arms[0].contains("!modifiers.shift"),
-        "the `O` arm must refuse Shift, or Shift+O keeps a meaning: {}",
-        arms[0]
+        table.contains(
+            "ActionId::ViewportOptions => Some(AppEvent::View(ViewAction::ToggleViewportOptions))"
+        ) && table.contains(
+            "ViewAction::ToggleViewportOptions => state.overlays.open = !state.overlays.open"
+        ),
+        "`O` no longer toggles the catalogue"
     );
-    let at = input.find(arms[0]).unwrap();
-    let body: String = input[at..].lines().take(4).collect::<Vec<_>>().join("\n");
+    // A key matches its exact modifiers, so Shift+O has no meaning.
     assert!(
-        body.contains("overlays.open = !overlays.open"),
-        "`O` no longer toggles the catalogue:\n{body}"
+        table.contains("i.modifiers.matches_exact(shortcut.modifiers)"),
+        "the dispatch no longer matches exact modifiers; Shift+O would fire `O`"
     );
+    let input = code_only(&source("src/app/input.rs"));
     assert!(
         !input.contains("pinned"),
         "input.rs still writes a pinned panel; Shift+O pinned the retired column"
     );
 
-    // Nowhere else binds a bare or shifted O. The menu's Ctrl+O opens a
-    // project and refuses Shift.
-    let menu = code_only(&source("src/ui/menu_bar.rs"));
-    for line in menu.lines().filter(|line| line.contains("Key::O)")) {
-        assert!(
-            line.contains("modifiers.ctrl") && line.contains("!modifiers.shift"),
-            "menu_bar.rs binds O without Ctrl, or with Shift: {line}"
-        );
-    }
+    // Nowhere else binds a bare or shifted O. The only other O row is
+    // Ctrl+O (Open project), with no Shift.
+    let other: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains("Key::O)") && !line.contains("key(NONE, Key::O)"))
+        .collect();
+    assert_eq!(
+        other,
+        vec!["        &[key(COMMAND, Key::O)],"],
+        "a second O binding is in the table"
+    );
     let state = code_only(&source("src/state/overlays.rs"));
     assert!(
         !state.contains("pub pinned"),

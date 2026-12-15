@@ -298,7 +298,12 @@ fn ur5_has_no_isolate_routes() {
             source("src/ui_command.rs"),
             "ToggleToolpathVisibility",
         ),
-        ("input", source("src/app/input.rs"), "show_all_toolpaths"),
+        // Stage 3 P5: the keys live in the one action table.
+        (
+            "action table",
+            source("src/ui/actions.rs"),
+            "show_all_toolpaths",
+        ),
         (
             "event dispatch",
             source("src/controller/events/mod.rs"),

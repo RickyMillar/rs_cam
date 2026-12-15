@@ -1,5 +1,4 @@
 use crate::state::Workspace;
-use crate::state::selection::Selection;
 use crate::ui::AppEvent;
 use crate::ui_command::{NoArgs, SimJumpToMoveArgs, SimJumpToOpStartArgs, UiCommand};
 
@@ -441,17 +440,28 @@ impl RsCamApp {
         }
     }
 
-    /// Handle keyboard shortcuts for the viewport and application.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "projection: only the named variant(s) carry this (named: Selection::Toolpath, Selection::Tool)"
-    )]
+    /// The keys of Setup, Toolpaths and Readiness.
+    ///
+    /// Escape closes one surface, top first: the shortcuts window, then a
+    /// dock surface, then the pick mode box or the pick mode. It never
+    /// changes the workspace (R5). Every other key comes from the action
+    /// table (`ui::actions::dispatch_workspace_keys`).
     pub(super) fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+        crate::ui::shortcuts_window::close_on_escape(
+            ctx,
+            &mut self.controller.state_mut().show_shortcuts,
+        );
         self.escape_closes_a_viewport_surface(ctx);
-        // Only process shortcuts when no text edit is focused
-        if ctx.memory(|m| m.focused().is_some()) {
-            return;
+        // A focused widget owns the pick mode keys too.
+        if !ctx.memory(|m| m.focused().is_some()) {
+            self.handle_pick_mode_keys(ctx);
         }
+        self.dispatch_workspace_keys(ctx);
+    }
+
+    /// The pick mode keys: the keys of the `KeyScope::PickMode` rows of
+    /// `ui/actions.rs`. The rows have no event; the logic stays here.
+    fn handle_pick_mode_keys(&mut self, ctx: &egui::Context) {
         // Geometry selection P4.5: Escape ends the pick mode, after the
         // dock surfaces above took theirs. The key is consumed. P4.6: it
         // ends the tab editor too (a drag in progress sends nothing).
@@ -532,160 +542,14 @@ impl RsCamApp {
                     .push_notification(refusal, crate::controller::Severity::Warning),
             }
         }
-
-        ctx.input(|i| {
-            let modifiers = i.modifiers;
-
-            // Delete: remove the selected toolpath or tool (W1.1 — the tool
-            // arm was missing, so Del never fired on a selected tool).
-            if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) {
-                match *self.controller.state().focus() {
-                    Selection::Toolpath(id) => {
-                        self.controller
-                            .events_mut()
-                            .push(AppEvent::RemoveToolpath(id));
-                    }
-                    Selection::Tool(id) => {
-                        self.controller.events_mut().push(AppEvent::RemoveTool(id));
-                    }
-                    _ => {}
-                }
-            }
-
-            // G: generate selected toolpath, Shift+G: generate all
-            if i.key_pressed(egui::Key::G) {
-                if modifiers.shift {
-                    self.controller.events_mut().push(AppEvent::GenerateAll);
-                } else if let Selection::Toolpath(id) = *self.controller.state().focus() {
-                    self.controller
-                        .events_mut()
-                        .push(AppEvent::GenerateToolpath(id));
-                }
-            }
-
-            // Space: switch to simulation workspace if results exist
-            if i.key_pressed(egui::Key::Space) && self.controller.state().simulation.has_results() {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SwitchWorkspace(
-                        Workspace::Simulation,
-                    )));
-            }
-
-            // H: toggle visibility of selected toolpath
-            if self.controller.state().viewport.show_all_toolpaths
-                && i.key_pressed(egui::Key::H)
-                && let Selection::Toolpath(id) = *self.controller.state().focus()
-            {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(id)));
-            }
-
-            // 1-4: view presets
-            if i.key_pressed(egui::Key::Num1) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SetViewPreset(
-                        crate::render::camera::ViewPreset::Top,
-                    )));
-            }
-            if i.key_pressed(egui::Key::Num2) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SetViewPreset(
-                        crate::render::camera::ViewPreset::Front,
-                    )));
-            }
-            if i.key_pressed(egui::Key::Num3) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SetViewPreset(
-                        crate::render::camera::ViewPreset::Right,
-                    )));
-            }
-            if i.key_pressed(egui::Key::Num4) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SetViewPreset(
-                        crate::render::camera::ViewPreset::Isometric,
-                    )));
-            }
-            // F: fit the selection (A C6, CAM-6).
-            if i.key_pressed(egui::Key::F) && !modifiers.any() {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::FitSelection(NoArgs)));
-            }
-            self.handle_overlay_shortcuts(i);
-        });
     }
 
-    /// The overlay shortcuts (UX §6.8). Bound in every workspace that renders
-    /// a viewport, because the overlays they reach are wanted in all of them.
-    ///
-    /// Before P6 no overlay had a shortcut at all. `I`, `H`, `G` and `1`-`4`
-    /// keep their meanings; none of `O`, `S`, `P`, `R`, `X`, `,` or `.` was
-    /// bound in either handler.
-    ///
-    /// Each toggle goes through the registry, so a key cannot switch on
-    /// something that cannot draw, and cannot break per-surface exclusivity.
-    ///
-    /// Every binding refuses a command / control / alt modifier. `Ctrl+O`
-    /// opens a project and `Ctrl+S` saves one (`ui/menu_bar.rs`), so a bare
-    /// `key_pressed` here would fire the overlay action alongside the file
-    /// action.
-    fn handle_overlay_shortcuts(&mut self, i: &egui::InputState) {
-        use crate::ui::overlays::registry;
-
-        // Readiness renders no viewport, so a key there would flip a flag
-        // the operator cannot see.
-        if self.controller.state().workspace == Workspace::Readiness {
-            return;
-        }
-        let modifiers = i.modifiers;
-        if modifiers.command || modifiers.ctrl || modifiers.alt {
-            return;
-        }
-
-        // O: open or close the All viewport options catalogue. Shift+O
-        // pinned the old Overlays column. The dock has no column, so the
-        // viewport redesign retired that key (MOCKUPS §11.4).
-        if i.key_pressed(egui::Key::O) && !modifiers.shift {
-            let overlays = &mut self.controller.state_mut().overlays;
-            overlays.open = !overlays.open;
-        }
-
-        for (key, id) in [
-            (egui::Key::S, "stock_box"),
-            (egui::Key::P, "cutting_moves"),
-            (egui::Key::R, "rapids"),
-            (egui::Key::X, "collisions"),
-        ] {
-            if !i.key_pressed(key) || modifiers.any() {
-                continue;
-            }
-            let Some(row) = registry::row(id) else {
-                continue;
-            };
-            let state = self.controller.state_mut();
-            let on = (row.get)(state);
-            // Switching OFF needs no precondition; switching ON does.
-            if on || row.precondition(state).is_ready() {
-                registry::set_overlay(state, row, !on);
-            }
-        }
-
-        // `,` / `.`: step the active model / stock colour source.
-        if modifiers.any() {
-            return;
-        }
-        if i.key_pressed(egui::Key::Comma) {
-            registry::cycle_surface(self.controller.state_mut(), registry::COMMA_SURFACE);
-        }
-        if i.key_pressed(egui::Key::Period) {
-            registry::cycle_surface(self.controller.state_mut(), registry::PERIOD_SURFACE);
-        }
+    /// The keys of the action table for the scopes of the current
+    /// workspace (`ui::actions::workspace_scopes`). `menu_bar::draw`
+    /// dispatches the global scope.
+    fn dispatch_workspace_keys(&mut self, ctx: &egui::Context) {
+        let (state, events) = self.controller.state_ref_and_events_mut();
+        crate::ui::actions::dispatch_workspace_keys(ctx, state, events);
     }
 
     /// Escape closes the `Compute rest` confirm first, then the open dock
@@ -693,15 +557,15 @@ impl RsCamApp {
     /// The key is consumed, so no workspace handler sees it.
     ///
     /// The shortcut handlers run BEFORE the layout draws, so this guard must
-    /// sit here. A check inside the dock's own draw would come too late: in
-    /// Simulation the Escape arm would already have switched the workspace.
+    /// sit here. A check inside the dock's own draw would come too late: the
+    /// pick mode would already have taken the key.
     ///
     /// The `Compute rest` confirm closes first, then the popover; each
     /// closes whatever has focus. With only the catalogue open, a focused
     /// widget keeps its own Escape: the search field clears its query and
     /// gives up focus, and the next Escape closes the window. With nothing
-    /// open, Escape keeps the meaning the workspace gives it (in Simulation,
-    /// back to Toolpaths).
+    /// open, the key goes on to the next surface (the pick mode). No Escape
+    /// changes the workspace (R5).
     fn escape_closes_a_viewport_surface(&mut self, ctx: &egui::Context) {
         let state = self.controller.state();
         if state.workspace == Workspace::Readiness {
@@ -720,81 +584,24 @@ impl RsCamApp {
         }
     }
 
-    /// Handle keyboard shortcuts for the simulation workspace.
+    /// The keys of the Simulation workspace.
+    ///
+    /// Escape closes one surface and never changes the workspace (R5):
+    /// the shortcuts window first, then a dock surface. Every other key
+    /// comes from the action table.
     pub(super) fn handle_simulation_shortcuts(&mut self, ctx: &egui::Context) {
         // The trace modal owns the keys while it is open. Its Escape closes
-        // the modal (`egui::Modal::should_close`); here it would switch the
-        // workspace, and the arrows and Space would move the playhead
-        // behind the modal.
+        // the modal (`egui::Modal::should_close`), and the arrows and Space
+        // would move the playhead behind the modal.
         if self.controller.state().simulation.open_trace.is_some() {
             return;
         }
-        // Before the Escape arm below: with a dock popover or the catalogue
-        // open, Escape closes that surface and does not leave the workspace.
+        crate::ui::shortcuts_window::close_on_escape(
+            ctx,
+            &mut self.controller.state_mut().show_shortcuts,
+        );
         self.escape_closes_a_viewport_surface(ctx);
-        // Record whether a text field (or any widget) has focus *before*
-        // processing key events.  Escape causes egui to clear focus, so
-        // checking inside the input closure would miss the just-cleared
-        // widget and fire the workspace-switch shortcut unexpectedly.
-        let has_focus = ctx.memory(|m| m.focused().is_some());
-
-        if has_focus {
-            return;
-        }
-
-        ctx.input(|i| {
-            // Left/Right: step back/forward
-            if i.key_pressed(egui::Key::ArrowLeft) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SimStepBackward(NoArgs)));
-            }
-            if i.key_pressed(egui::Key::ArrowRight) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SimStepForward(NoArgs)));
-            }
-
-            // Home/End: jump to start/end
-            if i.key_pressed(egui::Key::Home) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SimJumpToStart(NoArgs)));
-            }
-            if i.key_pressed(egui::Key::End) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SimJumpToEnd(NoArgs)));
-            }
-
-            // Space: play/pause
-            if i.key_pressed(egui::Key::Space) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::ToggleSimPlayback(NoArgs)));
-            }
-
-            // Escape: back to toolpaths workspace
-            if i.key_pressed(egui::Key::Escape) {
-                self.controller
-                    .events_mut()
-                    .push(AppEvent::Ui(UiCommand::SwitchWorkspace(
-                        Workspace::Toolpaths,
-                    )));
-            }
-
-            self.handle_overlay_shortcuts(i);
-
-            // [ / ]: speed down/up
-            if i.key_pressed(egui::Key::OpenBracket) {
-                let pb = &mut self.controller.state_mut().simulation.playback;
-                pb.speed = (pb.speed * 0.5).max(10.0);
-            }
-            if i.key_pressed(egui::Key::CloseBracket) {
-                let pb = &mut self.controller.state_mut().simulation.playback;
-                pb.speed = (pb.speed * 2.0).min(50000.0);
-            }
-        });
+        self.dispatch_workspace_keys(ctx);
     }
 
     /// Pick a project file and open it, fitting the camera on success.
