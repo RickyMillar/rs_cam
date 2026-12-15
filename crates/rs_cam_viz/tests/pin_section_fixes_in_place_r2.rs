@@ -277,13 +277,20 @@ fn the_pin_block_is_one_line_and_one_button() {
     // The pin block is the last part of the stock panel.
     assert_eq!(
         block_texts(&texts),
+        // GUI fix plan Stage 6 P3 (2026-12-15): the header carries the
+        // eye of the `alignment_pins` row, and a pin pair adds the ONE
+        // "Pin ghost" map row (its state and its action).
         vec![
             "Alignment pins".to_owned(),
+            rs_cam_viz::ui::tokens::EYE_SHOWN.to_owned(),
             "2 pins \u{00B7} do not key".to_owned(),
             "Not keyed: the part also seats turned 180 deg.".to_owned(),
+            "Pin ghost".to_owned(),
+            "shown".to_owned(),
+            "Hide".to_owned(),
             "Edit pins\u{2026}".to_owned(),
         ],
-        "the block paints its status, one warning and one button"
+        "the block paints its eye, status, one warning, the ghost row and one button"
     );
 
     // The one button opens the wizard on the stored pins.
@@ -307,8 +314,11 @@ fn the_pin_block_is_one_line_and_one_button() {
     let (texts, _) = frame(&ctx, &mut state, Vec::new());
     assert_eq!(
         block_texts(&texts),
+        // Stage 6 P3 (2026-12-15): the header eye paints its dim face
+        // (the row is on, and no pin draws).
         vec![
             "Alignment pins".to_owned(),
+            rs_cam_viz::ui::tokens::EYE_SHOWN.to_owned(),
             "No pins".to_owned(),
             "Set up pins\u{2026}".to_owned(),
         ]
@@ -438,7 +448,11 @@ fn the_pin_block_fits_the_inspector_r5b() {
                         inner = ui.max_rect().width();
                         content = ui
                             .scope(|ui| {
-                                let _ = properties::pins::draw(ui, &summary);
+                                let _ = properties::pins::draw(
+                                    ui,
+                                    &summary,
+                                    &mut properties::pins::PinView::default(),
+                                );
                             })
                             .response
                             .rect

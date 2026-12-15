@@ -5,6 +5,7 @@
 use crate::state::toolpath::{BoundaryContainment, BoundarySource};
 use crate::ui::AppEvent;
 use crate::ui::components::{DropDown, PropRow, Role};
+use crate::ui::properties::map_row::MapView;
 use crate::ui::properties::tab_badges::rest_region_pathology_line;
 use crate::ui::properties::{ReachPanelSummary, ToolpathPanelInputs, boundary_summary_line};
 
@@ -31,7 +32,7 @@ pub(in crate::ui::properties) fn draw_geometry_tab(
     inputs: &ToolpathPanelInputs,
     selection_ui: &mut crate::state::pick::SelectionUi,
     containment_autocorrect: &mut crate::state::panels::ContainmentAutoCorrect,
-    reach_view: &mut ReachView,
+    reach_view: Option<&mut MapView>,
     selection_findings: &[crate::ui::properties::placement::Finding<'_>],
     events: &mut Vec<AppEvent>,
 ) {
@@ -53,10 +54,12 @@ pub(in crate::ui::properties) fn draw_geometry_tab(
         selection_ui,
         events,
     );
+    // Stage 6 P3: the Reach map row shows only for an op that can make
+    // the map, and only where the registry lists the map.
     if entry.operation.op_type().supports_reach_map()
-        && draw_reach_row(ui, &inputs.reach, reach_view)
+        && let Some(view) = reach_view
     {
-        reach_view.toggle = true;
+        draw_reach_row(ui, &inputs.reach, view);
     }
 }
 
@@ -548,12 +551,12 @@ fn draw_containment_row(
     }
 }
 
-/// The Reach row of the Geometry tab (R3): one read-only `PropRow`. The
-/// value is the unreachable share of the reach overlay (CAUTION above
-/// zero), or "computing…". The quiet action Show/Hide asks the caller to
-/// switch the overlay; the dock and the legend own the rest. True when the
-/// action was clicked.
-fn draw_reach_row(ui: &mut egui::Ui, reach: &ReachPanelSummary, view: &ReachView) -> bool {
+/// The Reach row of the Geometry tab (R3; Stage 6 P3: the map row of
+/// `reach_map`): one read-only `PropRow`. The value is the unreachable
+/// share of the reach overlay (CAUTION above zero), or "computing…". The
+/// ONE action comes from the map view ("Show on model", "Hide" or
+/// "Retry"); the caller applies the click through the registry.
+fn draw_reach_row(ui: &mut egui::Ui, reach: &ReachPanelSummary, view: &mut MapView) {
     let (value, state, detail): (String, Option<Role>, Option<String>) = match reach {
         ReachPanelSummary::Measured {
             unreachable_pct,
@@ -590,46 +593,28 @@ fn draw_reach_row(ui: &mut egui::Ui, reach: &ReachPanelSummary, view: &ReachView
             Some(message.clone()),
         ),
         ReachPanelSummary::Idle => {
-            let value = if view.on { "waiting" } else { "off" };
+            let value = if view.state().draws() {
+                "waiting"
+            } else {
+                "off"
+            };
             (value.to_owned(), None, None)
         }
     };
-    let action = if view.on { "Hide" } else { "Show" };
     let row = PropRow::new("Reach")
         .state(state)
         .hover(Some(REACH_ROW_HOVER))
         .detail(detail.as_deref());
-    // A refused switch has no action; the reason is the hover.
-    let row = match (&view.refusal, view.on) {
-        (Some(_), false) => row,
-        _ => row.action(action),
-    };
-    let out = row.show_read_only(ui, value);
-    if let Some(reason) = view.refusal.as_ref().filter(|_| !view.on) {
-        let _ = out
-            .response
-            .on_hover_text(format!("Show is not available: {reason}."));
-    }
-    out.action_clicked
+    // The view gives the ONE action; a row that cannot switch has none,
+    // and its reason is the hover.
+    let out = view.dress(row).show_read_only(ui, value);
+    view.finish(ui, out);
 }
 
 /// The hover of the Reach row.
 const REACH_ROW_HOVER: &str = "The share of the surface that the cutter of this toolpath \
-    cannot form within its tolerance. Show colours the model; the legend explains the colours.";
-
-/// R3: the reach overlay as the Reach row reads it, and the Show/Hide
-/// request of the row. The caller fills `on` and `refusal` from the overlay
-/// registry row `reach_map` and, when `toggle` is set after the draw,
-/// switches the overlay through `registry::set_overlay`.
-#[derive(Default)]
-pub(crate) struct ReachView {
-    /// The reach overlay is on.
-    pub on: bool,
-    /// Why the overlay cannot go on now (the registry precondition).
-    pub refusal: Option<String>,
-    /// The row asked to switch the overlay this frame.
-    pub toggle: bool,
-}
+    cannot form within its tolerance. Show on model colours the model; the legend explains \
+    the colours.";
 
 /// G-C (D-2, ruled yes): the `Rest Regions` pick of `source` writes
 /// `Inside` when this op's tool is larger than the source's (`pick`), the

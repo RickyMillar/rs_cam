@@ -42,13 +42,17 @@ use crate::state::multitool_planner::{
     MAX_PLAN_CELL_MM, MIN_PLAN_CELL_MM, MultitoolPlannerState, MultitoolPreviewStatus,
     PREVIEW_DEBOUNCE, PlannerRowFeeds, PlannerToolRow,
 };
-use crate::ui::components::{DropDown, NumberSpec, optional_number_field};
+use crate::ui::components::{DropDown, NumberSpec, PropRow, optional_number_field};
+use crate::ui::properties::map_row::{MapView, draw_map_row};
 use crate::ui_command::{NoArgs, UiCommand};
 
 /// Draw the planner dialog if it is open.
 pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent>) {
     let lane_busy = state.is_job_running();
     let names = PlannerNames::of(state);
+    // Stage 6 P3: the tier map row of the preview reads the registry row
+    // `tier_map`; its click applies after the window, through the registry.
+    let mut tier_view = crate::ui::properties::map_row::MapView::of(state, "tier_map");
     let Some(planner) = state.multitool_planner.as_mut() else {
         return;
     };
@@ -65,7 +69,7 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
         .default_width(700.0)
         .open(&mut still_open)
         .show(ctx, |ui| {
-            draw_body(ui, planner, &names, lane_busy, events);
+            draw_body(ui, planner, &names, lane_busy, tier_view.as_mut(), events);
         });
     if let Some(window) = &automation_window {
         crate::ui::automation::modal(ctx, "Plan multi-tool finishing", &window.response);
@@ -87,6 +91,9 @@ pub fn draw(ctx: &egui::Context, state: &mut AppState, events: &mut Vec<AppEvent
             // debounce would only fire on the next unrelated repaint.
             ctx.request_repaint_after(PREVIEW_DEBOUNCE);
         }
+    }
+    if let Some(view) = &tier_view {
+        view.apply(state, events);
     }
 }
 
@@ -141,6 +148,7 @@ fn draw_body(
     planner: &mut MultitoolPlannerState,
     names: &PlannerNames,
     lane_busy: bool,
+    tier_view: Option<&mut MapView>,
     events: &mut Vec<AppEvent>,
 ) {
     // M21: the setup reads its label; an index that no setup has prints
@@ -167,7 +175,7 @@ fn draw_body(
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(6.0);
-            draw_status(ui, planner);
+            draw_status(ui, planner, tier_view);
         });
 
     ui.add_space(8.0);
@@ -697,7 +705,15 @@ fn optional_dial(
 
 // ── Status / preview ────────────────────────────────────────────────────
 
-fn draw_status(ui: &mut egui::Ui, planner: &MultitoolPlannerState) {
+/// The hover of the Tiers map row.
+const TIER_ROW_HOVER: &str = "One colour per tool tier over the surface that the tier owns, \
+    on the model.";
+
+fn draw_status(
+    ui: &mut egui::Ui,
+    planner: &MultitoolPlannerState,
+    tier_view: Option<&mut MapView>,
+) {
     match &planner.status {
         MultitoolPreviewStatus::Idle => {
             ui.label(
@@ -732,7 +748,7 @@ fn draw_status(ui: &mut egui::Ui, planner: &MultitoolPlannerState) {
             );
             ui.label(egui::RichText::new(message.clone()).small());
         }
-        MultitoolPreviewStatus::Ready(preview) => draw_ready(ui, planner, preview),
+        MultitoolPreviewStatus::Ready(preview) => draw_ready(ui, planner, preview, tier_view),
     }
 
     if let Some(error) = planner.apply_error.as_ref() {
@@ -745,7 +761,12 @@ fn draw_status(ui: &mut egui::Ui, planner: &MultitoolPlannerState) {
     }
 }
 
-fn draw_ready(ui: &mut egui::Ui, planner: &MultitoolPlannerState, preview: &MultitoolPreview) {
+fn draw_ready(
+    ui: &mut egui::Ui,
+    planner: &MultitoolPlannerState,
+    preview: &MultitoolPreview,
+    tier_view: Option<&mut MapView>,
+) {
     ui.horizontal(|ui| {
         section_heading(ui, "TERRITORY");
         ui.add_space(8.0);
@@ -762,6 +783,18 @@ fn draw_ready(ui: &mut egui::Ui, planner: &MultitoolPlannerState, preview: &Mult
             );
     });
     ui.add_space(4.0);
+    // Stage 6 P3: the Tiers map row sits beside the preview that makes the
+    // map. Its ONE action shows or hides the map on the model.
+    if let Some(view) = tier_view {
+        let reading = format!("{} tiers", preview.map.tier_count);
+        draw_map_row(
+            ui,
+            view,
+            PropRow::new("Tiers").hover(Some(TIER_ROW_HOVER)),
+            &reading,
+        );
+        ui.add_space(4.0);
+    }
 
     // UI-02: 7 columns and striped, so `param_grid` does not fit.
     egui::Grid::new("multitool_planner_tiers")

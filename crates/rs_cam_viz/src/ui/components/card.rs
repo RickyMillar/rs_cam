@@ -82,22 +82,51 @@ impl SectionHeader {
     /// inspector at the looser rhythm "looks a bit too spaced apart" and
     /// should "retain some density".
     pub fn show(self, ui: &mut egui::Ui) {
+        let _ = self.draw(ui, None::<fn(&mut egui::Ui)>);
+    }
+
+    /// Draw the header with a control in the trailing slot (GUI fix plan
+    /// Stage 6: the eye of a section). `trailing` draws at the right end,
+    /// right of the trailing caption. Returns what `trailing` returns.
+    pub fn show_with<R: Default>(
+        self,
+        ui: &mut egui::Ui,
+        trailing: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> R {
+        self.draw(ui, Some(trailing)).unwrap_or_default()
+    }
+
+    /// The one body of [`Self::show`] and [`Self::show_with`]. The
+    /// right-to-left slot opens only when a caption or a control fills it.
+    fn draw<R>(
+        self,
+        ui: &mut egui::Ui,
+        trailing: Option<impl FnOnce(&mut egui::Ui) -> R>,
+    ) -> Option<R> {
         ui.add_space(tokens::SPACE_4);
-        ui.horizontal(|ui| {
-            let title = if self.small_caps {
-                ui.label(small_caps_job(&self.title))
-            } else {
-                ui.label(text::subhead(&self.title))
-            };
-            if let Some(hover) = &self.hover {
-                title.on_hover_text(hover);
-            }
-            if let Some(trailing) = &self.trailing {
+        let out = ui
+            .horizontal(|ui| {
+                let title = if self.small_caps {
+                    ui.label(small_caps_job(&self.title))
+                } else {
+                    ui.label(text::subhead(&self.title))
+                };
+                if let Some(hover) = &self.hover {
+                    title.on_hover_text(hover);
+                }
+                if self.trailing.is_none() && trailing.is_none() {
+                    return None;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(text::caption(trailing));
-                });
-            }
-        });
+                    let out = trailing.map(|draw| draw(ui));
+                    if let Some(caption) = &self.trailing {
+                        ui.label(text::caption(caption));
+                    }
+                    out
+                })
+                .inner
+            })
+            .inner;
         if self.rule {
             // Ruling R5: the semantic token, never the ramp position.
             let y = ui.cursor().top();
@@ -106,6 +135,7 @@ impl SectionHeader {
                 .hline(x, y, egui::Stroke::new(1.0, tokens::HAIRLINE));
         }
         ui.add_space(tokens::SPACE_2);
+        out
     }
 }
 

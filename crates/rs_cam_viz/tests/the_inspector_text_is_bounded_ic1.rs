@@ -464,10 +464,14 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
     // "⚠ Assumes chips clear, no wear model" no longer fits on the SAFE CUT
     // header row and takes its own line (`ui/feeds/envelope.rs`, W3g: no
     // text truncates). The operator reads that line. Pocket Passes 42 -> 43.
+    // GUI fix plan Stage 6 P3 (2026-12-15): the ONE "Rest" map row heads
+    // the rest analysis on every Passes tab (`map_row.rs`, the registry
+    // row `rest_heatmap`). Pocket Passes 43 -> 44, 3D Rough 39 -> 40,
+    // 3D Finish 31 -> 32.
     let caps: [(&str, [usize; 4]); 3] = [
-        ("Pocket", [10, 43, 17, 22]),
-        ("3D Rough", [7, 39, 15, 15]),
-        ("3D Finish", [9, 31, 16, 15]),
+        ("Pocket", [10, 44, 17, 22]),
+        ("3D Rough", [7, 40, 15, 15]),
+        ("3D Finish", [9, 32, 16, 15]),
     ];
     for (name, tab_caps) in caps {
         let id = configs
@@ -669,8 +673,9 @@ fn the_face_line_is_bounded_ic1() {
     let mut failures = Vec::new();
     // The cap is the measure with no margin (W6 rule): 39 lines at 340
     // points, the face line "stated point · depth 67 % over vendor depth
-    // cap" among them (P29-10 review, 2026-11-14).
-    for (width, cap) in [(PANEL_WIDTH, 39_usize), (RAIL_WIDTH, usize::MAX)] {
+    // cap" among them (P29-10 review, 2026-11-14). Stage 6 P3
+    // (2026-12-15): the "Rest" map row adds one line, 39 -> 40.
+    for (width, cap) in [(PANEL_WIDTH, 40_usize), (RAIL_WIDTH, usize::MAX)] {
         let frame = surface(&mut state, Selection::Toolpath(id), Some(passes), width);
         let lines = visible_lines(&frame.painted);
         eprintln!("== Deep Rough / Passes @{width}: {lines} visible lines");

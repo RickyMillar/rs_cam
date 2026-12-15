@@ -10,7 +10,10 @@
 //!    selected one paints the shown eye;
 //! 3. a click on a toolpath eye flips `ToolpathRuntime::visible` through the
 //!    controller, and a click on the stock eye flips the stock display;
-//! 4. no file under `src/ui/` other than `tokens.rs` holds an eye glyph.
+//! 4. no file under `src/ui/` other than `tokens.rs` holds an eye glyph;
+//! 5. (Stage 6 P3) the inspector's Obstacles header and Alignment pins
+//!    header carry an eye (`obstacles.eye`, `pins.eye`), the eye face reads
+//!    the registry row, and a click sends `ViewAction::ToggleOverlay`.
 
 #![expect(
     clippy::expect_used,
@@ -35,9 +38,10 @@ use rs_cam_viz::state::overlays::StockDisplay;
 use rs_cam_viz::state::runtime::ToolpathRuntime;
 use rs_cam_viz::state::selection::Selection;
 use rs_cam_viz::state::{AppState, Workspace};
+use rs_cam_viz::ui::actions::ViewAction;
 use rs_cam_viz::ui::automation::{self, WidgetKind};
 use rs_cam_viz::ui::overlays::registry;
-use rs_cam_viz::ui::{AppEvent, setup_panel, tokens, toolpath_panel};
+use rs_cam_viz::ui::{AppEvent, properties, setup_panel, tokens, toolpath_panel};
 use rs_cam_viz::ui_command::UiCommand;
 
 /// The width of the rail panel in the harness.
@@ -321,6 +325,105 @@ fn every_toolpath_card_has_an_eye_with_show_all_off_e6() {
         settle(&ctx, &mut draw);
     }
     assert_eq!(eye_of(&ctx, "rail.toolpaths.1.eye").0, HIDDEN);
+}
+
+// ── the inspector header eyes (Stage 6 P3) ───────────────────────────
+
+/// The width of the inspector in the application (STAGE6_DESIGN §1).
+const INSPECTOR_WIDTH: f32 = 340.0;
+
+/// One inspector frame of `state` at the application width.
+fn inspector_frame(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    events: Vec<egui::Event>,
+    sent: &mut Vec<AppEvent>,
+) {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| {
+        automation::begin_frame(ui.ctx());
+        egui::Panel::right("eye_inspector")
+            .default_size(INSPECTOR_WIDTH)
+            .show(ui, |ui| properties::draw(ui, state, sent));
+    });
+    out.textures_delta.clear();
+}
+
+/// The face that the header eye of the registry row `row` must paint.
+fn face_of(state: &AppState, row: &str) -> &'static str {
+    let row = registry::row(row).expect("the row is registered");
+    match ((row.get)(state), row.precondition(state).is_ready()) {
+        (true, true) => SHOWN,
+        (true, false) => DIM,
+        (false, _) => HIDDEN,
+    }
+}
+
+/// Render the inspector page of `focus`, check the header eye `eye` against
+/// the registry row `row`, click it, and return the events of the click.
+fn header_eye_click(focus: impl Fn(&AppState) -> Selection, eye: &str, row: &str) -> Vec<AppEvent> {
+    let ctx = ctx();
+    let mut state = AppState::new();
+    let selection = focus(&state);
+    let _ = state.set_focus(selection);
+    let mut sent = Vec::new();
+    inspector_frame(&ctx, &mut state, Vec::new(), &mut sent);
+    inspector_frame(&ctx, &mut state, Vec::new(), &mut sent);
+    let (label, rect) = eye_of(&ctx, eye);
+    assert_eq!(label, face_of(&state, row), "`{eye}` reads the row `{row}`");
+    sent.clear();
+    let pos = rect.center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    inspector_frame(
+        &ctx,
+        &mut state,
+        vec![egui::Event::PointerMoved(pos), press(true)],
+        &mut sent,
+    );
+    inspector_frame(&ctx, &mut state, vec![press(false)], &mut sent);
+    sent
+}
+
+/// The Obstacles header of the setup page carries the eye of the
+/// `obstacles` row, and a click sends its toggle.
+#[test]
+fn the_obstacles_header_carries_an_eye_e6() {
+    let sent = header_eye_click(
+        |state| {
+            let setups = state.session().list_setups();
+            Selection::Setup(setups.first().expect("the project has a setup").id)
+        },
+        "obstacles.eye",
+        "obstacles",
+    );
+    assert!(
+        sent.iter()
+            .any(|e| matches!(e, AppEvent::View(ViewAction::ToggleOverlay("obstacles")))),
+        "a click on the obstacles eye toggles the `obstacles` row: {sent:?}"
+    );
+}
+
+/// The Alignment pins header of the stock page carries the eye of the
+/// `alignment_pins` row, and a click sends its toggle.
+#[test]
+fn the_pins_header_carries_an_eye_e6() {
+    let sent = header_eye_click(|_| Selection::Stock, "pins.eye", "alignment_pins");
+    assert!(
+        sent.iter().any(|e| matches!(
+            e,
+            AppEvent::View(ViewAction::ToggleOverlay("alignment_pins"))
+        )),
+        "a click on the pins eye toggles the `alignment_pins` row: {sent:?}"
+    );
 }
 
 // ── the source scan ──────────────────────────────────────────────────

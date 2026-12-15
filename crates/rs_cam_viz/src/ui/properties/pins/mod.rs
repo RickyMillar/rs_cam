@@ -22,7 +22,9 @@ pub use status::{Chip, PinSummary, chip_words, summary};
 use rs_cam_core::compute::alignment_pins::{NOMINAL_DOWEL_MM, PinObstacle, PinPlacementError};
 
 use crate::state::job::{AlignmentPin, FaceUp, StockConfig, ZRotation};
-use crate::ui::components::{Button, text};
+use crate::ui::automation;
+use crate::ui::components::{Button, PropRow, SectionHeader, eye, text};
+use crate::ui::properties::map_row::{MapView, draw_map_row};
 
 /// Why the door cannot create the pin-drill operation of one pin size
 /// (`controller::pin_drill_blocker`, the door's own check).
@@ -160,11 +162,42 @@ impl PartModelRow {
     }
 }
 
-/// Draw the stock panel's "Alignment pins" block: the status line, at
-/// most one warning line, and the button that opens the wizard. Returns
-/// `true` when the operator clicks the button.
-pub fn draw(ui: &mut egui::Ui, summary: &PinSummary) -> bool {
-    ui.label(text::body_strong("Alignment pins"));
+/// The whole automation id of the eye on the "Alignment pins" header.
+pub const EYE_ID: &str = "pins.eye";
+
+/// Stage 6 P3: the overlay state the pin block reads, and its clicks. The
+/// caller fills it from the registry rows `alignment_pins` and
+/// `pin_ghost`, and applies the clicks after the draw.
+#[derive(Debug, Clone, Default)]
+pub struct PinView {
+    /// The `alignment_pins` overlay row is on.
+    pub shown: bool,
+    /// The `alignment_pins` overlay row draws now.
+    pub drawn: bool,
+    /// The operator clicked the header eye this frame.
+    pub eye_clicked: bool,
+    /// The wrong-orientation ghost map row, when a pin pair exists.
+    pub ghost: Option<MapView>,
+}
+
+/// Draw the stock panel's "Alignment pins" block: the header with its
+/// eye, the status line, at most one warning line, the ghost map row
+/// when a pin pair exists, and the button that opens the wizard. Returns
+/// `true` when the operator clicks the button; the clicks of the eye and
+/// the ghost row go into `view`.
+pub fn draw(ui: &mut egui::Ui, summary: &PinSummary, view: &mut PinView) -> bool {
+    view.eye_clicked |= SectionHeader::new("Alignment pins").show_with(ui, |ui| {
+        let response = match (view.shown, view.drawn) {
+            (true, true) => eye::eye(ui, EYE_ID, true, "Hide the pins in the viewport."),
+            (true, false) => eye::eye_dim(
+                ui,
+                EYE_ID,
+                "The pins draw when the stock has a pin. Click to hide them.",
+            ),
+            (false, _) => eye::eye(ui, EYE_ID, false, "Show the pins in the viewport."),
+        };
+        response.clicked()
+    });
     wrapped(ui, text::caption(&summary.status));
     if let Some(warning) = &summary.warning {
         wrapped(
@@ -172,6 +205,16 @@ pub fn draw(ui: &mut egui::Ui, summary: &PinSummary) -> bool {
             egui::RichText::new(warning)
                 .small()
                 .color(crate::ui::tokens::DANGER),
+        );
+    }
+    if let Some(ghost) = view.ghost.as_mut() {
+        let _scope = automation::Scope::child(ui.ctx(), "pins");
+        let reading = ghost.state_text();
+        draw_map_row(
+            ui,
+            ghost,
+            PropRow::new("Pin ghost").hover(Some(GHOST_ROW_HOVER)),
+            reading,
         );
     }
     let label = if summary.has_pins {
@@ -183,6 +226,10 @@ pub fn draw(ui: &mut egui::Ui, summary: &PinSummary) -> bool {
         .on_hover_text("Opens the pin wizard.")
         .clicked()
 }
+
+/// The hover of the ghost map row.
+const GHOST_ROW_HOVER: &str = "The pin holes at the nearest wrong seating of the part, drawn \
+    when the pins do not key its orientation.";
 
 /// A label that wraps at the panel width (R5b).
 ///

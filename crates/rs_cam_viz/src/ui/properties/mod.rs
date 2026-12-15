@@ -5,6 +5,7 @@ pub mod head;
 pub mod lineage;
 mod linking_dressup;
 mod machine_panel;
+pub mod map_row;
 mod model_sim_panels;
 pub mod obstacles;
 pub mod operations;
@@ -267,7 +268,7 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, events: &mut Vec<AppEvent>)
     let _scope = crate::ui::automation::Scope::enter(ui.ctx(), state.focus().wire_kind());
     match state.focus().clone() {
         Selection::None => draw_nothing_selected(ui, state, events),
-        Selection::Stock => draw_stock_selection(ui, state),
+        Selection::Stock => draw_stock_selection(ui, state, events),
         Selection::PostProcessor => draw_post_selection(ui, state),
         Selection::Machine => draw_machine_selection(ui, state, events),
         Selection::Model(id) => draw_model_selection(ui, state, events, id),
@@ -1455,7 +1456,7 @@ fn draw_nothing_selected(ui: &mut egui::Ui, state: &mut AppState, events: &mut V
 }
 
 /// The `Stock` arm of [`draw`]'s selection dispatch.
-fn draw_stock_selection(ui: &mut egui::Ui, state: &mut AppState) {
+fn draw_stock_selection(ui: &mut egui::Ui, state: &mut AppState, events: &mut Vec<AppEvent>) {
     // Capture snapshot for undo before editing
     if state.history.stock_snapshot.is_none() {
         state.history.stock_snapshot = Some(state.session().stock_config().clone());
@@ -1489,7 +1490,26 @@ fn draw_stock_selection(ui: &mut egui::Ui, state: &mut AppState) {
     {
         state.panels.selected_pin = None;
     }
-    let out = stock::draw(ui, &mut draft, has_model, &pin_summary);
+    // Stage 6 P3: the header eye reads the `alignment_pins` row; the ghost
+    // map row shows when a pin pair exists.
+    let pins_row = crate::ui::overlays::registry::row("alignment_pins");
+    let mut pin_view = pins::PinView {
+        shown: pins_row.is_some_and(|row| (row.get)(state)),
+        drawn: pins_row.is_some_and(|row| row.precondition(state).is_ready()),
+        eye_clicked: false,
+        ghost: (draft.alignment_pins.len() >= 2)
+            .then(|| map_row::MapView::of(state, "pin_ghost"))
+            .flatten(),
+    };
+    let out = stock::draw(ui, &mut draft, has_model, &pin_summary, &mut pin_view);
+    if pin_view.eye_clicked {
+        events.push(AppEvent::View(
+            crate::ui::actions::ViewAction::ToggleOverlay("alignment_pins"),
+        ));
+    }
+    if let Some(ghost) = &pin_view.ghost {
+        ghost.apply(state, events);
+    }
     if out.open_pin_wizard {
         state.panels.pin_wizard =
             Some(crate::ui::pin_wizard::PinWizardState::open(state.session()));
@@ -1763,12 +1783,15 @@ fn draw_obstacle_list(
         Selection::Obstacle(sid, oid) if sid == setup_id => Some(oid),
         _ => None,
     };
+    let obstacle_row = crate::ui::overlays::registry::row("obstacles");
     let inputs = obstacles::ObstacleListInputs {
         setup_id,
         obstacles: &setup.obstacles,
         models: &models,
         errors: &errors,
         selected,
+        shown: obstacle_row.is_some_and(|row| (row.get)(state)),
+        drawn: obstacle_row.is_some_and(|row| row.precondition(state).is_ready()),
     };
     if obstacles::draw_list(ui, &inputs, events) {
         use rs_cam_core::compute::obstacle::{Obstacle, next_obstacle_id};
@@ -1970,16 +1993,11 @@ fn draw_toolpath_selection(
         _ => None,
     };
 
-    // R3: the Reach row reads the overlay registry row and asks for a
-    // switch; the switch below goes through `registry::set_overlay`, so
-    // the per-surface exclusivity holds (F5). The panel never writes
-    // `show_reach_map`.
-    let reach_row = crate::ui::overlays::registry::row("reach_map");
-    let mut reach_view = toolpath_panel::ReachView {
-        on: reach_row.is_some_and(|row| (row.get)(state)),
-        refusal: reach_row.and_then(|row| row.precondition(state).reason().map(str::to_owned)),
-        toggle: false,
-    };
+    // Stage 6 P3 (R3 before it): the map rows read the overlay registry
+    // rows and record a click; `ToolpathMaps::apply` below switches through
+    // `registry::set_overlay` (so the per-surface exclusivity holds, F5) or
+    // runs the compute action. The panel never writes a map flag.
+    let mut maps = map_row::ToolpathMaps::of(state);
     // P4.3: the pick mode and the `+ Rule` draft belong to the toolpath
     // on screen. A change of the selected toolpath ends both.
     state.gui.selection_ui.keep_only(Some(id));
@@ -2024,7 +2042,7 @@ fn draw_toolpath_selection(
             ui,
             &mut snapshot,
             &inputs,
-            &mut reach_view,
+            &mut maps,
             &mut selection_ui,
             &mut heights_refusal,
             &mut containment_autocorrect,
@@ -2034,11 +2052,7 @@ fn draw_toolpath_selection(
             events,
         );
 
-        if reach_view.toggle
-            && let Some(row) = reach_row
-        {
-            crate::ui::overlays::registry::set_overlay(state, row, !reach_view.on);
-        }
+        maps.apply(state, events);
         state.gui.active_toolpath_tab = Some((id, active_tab));
         state.gui.selection_ui = selection_ui;
         state.panels.heights_refusal = heights_refusal;

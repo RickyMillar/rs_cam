@@ -22,6 +22,8 @@ use crate::state::job::SetupId;
 use crate::state::panels::ObstacleEditor;
 use crate::state::selection::Selection;
 use crate::ui::AppEvent;
+use crate::ui::actions::ViewAction;
+use crate::ui::components::eye;
 use crate::ui::components::{
     Banner, Button, NumberSpec, PropRow, Role, RowMenu, RowMenuItem, SectionHeader, choice,
 };
@@ -90,7 +92,14 @@ pub struct ObstacleListInputs<'a> {
     pub errors: &'a [(ObstacleId, String)],
     /// The selected obstacle of this setup, if any.
     pub selected: Option<ObstacleId>,
+    /// Stage 6 P3: the `obstacles` overlay row is on.
+    pub shown: bool,
+    /// The `obstacles` overlay row draws now (its precondition holds).
+    pub drawn: bool,
 }
+
+/// The whole automation id of the eye on the Obstacles header.
+pub const EYE_ID: &str = "obstacles.eye";
 
 /// What the editor reads.
 pub struct ObstacleEditorInputs<'a> {
@@ -205,9 +214,25 @@ pub fn draw_list(
     events: &mut Vec<AppEvent>,
 ) -> bool {
     ui.add_space(8.0);
-    SectionHeader::new("Obstacles")
+    // Stage 6 P3: the eye of the section shows or hides every obstacle of
+    // the setup through the `obstacles` overlay row.
+    let eye_clicked = SectionHeader::new("Obstacles")
         .hover(SECTION_HOVER)
-        .show(ui);
+        .show_with(ui, |ui| {
+            let response = match (inputs.shown, inputs.drawn) {
+                (true, true) => eye::eye(ui, EYE_ID, true, "Hide the obstacles in the viewport."),
+                (true, false) => eye::eye_dim(
+                    ui,
+                    EYE_ID,
+                    "The obstacles draw when the setup has an enabled obstacle. Click to hide them.",
+                ),
+                (false, _) => eye::eye(ui, EYE_ID, false, "Show the obstacles in the viewport."),
+            };
+            response.clicked()
+        });
+    if eye_clicked {
+        events.push(AppEvent::View(ViewAction::ToggleOverlay("obstacles")));
+    }
     for obstacle in inputs.obstacles {
         draw_row(ui, inputs, obstacle, events);
     }

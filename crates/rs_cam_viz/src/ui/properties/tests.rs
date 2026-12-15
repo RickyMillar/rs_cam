@@ -385,7 +385,7 @@ fn a_setup_map_op_draws_no_boundary_controls_d3() {
                 &inputs,
                 &mut crate::state::pick::SelectionUi::default(),
                 &mut crate::state::panels::ContainmentAutoCorrect::default(),
-                &mut super::toolpath_panel::ReachView::default(),
+                None,
                 &[],
                 &mut events,
             );
@@ -480,6 +480,7 @@ fn tab_texts(
             &session.suggest_slots(tc),
             &mut crate::state::panels::EnvelopeCandidates::default(),
             &mut false,
+            &mut super::map_row::ToolpathMaps::default(),
             &mut events,
         ),
         // R2: the whole Geometry tab: the Input row, the selection, the
@@ -490,7 +491,7 @@ fn tab_texts(
             &inputs,
             &mut crate::state::pick::SelectionUi::default(),
             &mut crate::state::panels::ContainmentAutoCorrect::default(),
-            &mut super::toolpath_panel::ReachView::default(),
+            None,
             &[],
             &mut events,
         ),
@@ -1633,6 +1634,7 @@ fn the_tool_picker_greys_refused_tools_r2() {
                     &slots,
                     &mut crate::state::panels::EnvelopeCandidates::default(),
                     &mut false,
+                    &mut super::map_row::ToolpathMaps::default(),
                     &mut events,
                 );
             } else {
@@ -1795,7 +1797,7 @@ fn the_boundary_summary_is_the_source_hover_d1() {
                 &inputs,
                 &mut crate::state::pick::SelectionUi::default(),
                 &mut crate::state::panels::ContainmentAutoCorrect::default(),
-                &mut super::toolpath_panel::ReachView::default(),
+                None,
                 &[],
                 &mut events,
             );
@@ -2184,7 +2186,7 @@ fn use_inside_sits_on_the_containment_row_g_c() {
                     &inputs,
                     &mut crate::state::pick::SelectionUi::default(),
                     &mut badge,
-                    &mut super::toolpath_panel::ReachView::default(),
+                    None,
                     &[],
                     &mut events,
                 );
@@ -2369,7 +2371,7 @@ fn the_selection_source_button_drops_the_diameter_offset_r7a() {
                     inputs,
                     &mut crate::state::pick::SelectionUi::default(),
                     &mut crate::state::panels::ContainmentAutoCorrect::default(),
-                    &mut super::toolpath_panel::ReachView::default(),
+                    None,
                     &[],
                     &mut events,
                 );
@@ -2532,7 +2534,7 @@ fn painted_fields(
                     ui,
                     &mut snapshot,
                     &inputs,
-                    &mut super::toolpath_panel::ReachView::default(),
+                    &mut super::map_row::ToolpathMaps::default(),
                     &mut crate::state::pick::SelectionUi::default(),
                     &mut crate::state::panels::HeightsRefusal::default(),
                     &mut crate::state::panels::ContainmentAutoCorrect::default(),
@@ -2854,7 +2856,7 @@ fn draw_linking(session: &rs_cam_core::session::ProjectSession) -> LinkingFrame 
                     ui,
                     &mut snapshot,
                     &inputs,
-                    &mut super::toolpath_panel::ReachView::default(),
+                    &mut super::map_row::ToolpathMaps::default(),
                     &mut crate::state::pick::SelectionUi::default(),
                     &mut crate::state::panels::HeightsRefusal::default(),
                     &mut crate::state::panels::ContainmentAutoCorrect::default(),
@@ -3102,7 +3104,7 @@ fn a_max_depth_edit_reaches_the_session_and_stales_g_maxdepth() {
                 ui,
                 &mut snapshot,
                 &inputs,
-                &mut super::toolpath_panel::ReachView::default(),
+                &mut super::map_row::ToolpathMaps::default(),
                 &mut crate::state::pick::SelectionUi::default(),
                 &mut crate::state::panels::HeightsRefusal::default(),
                 &mut crate::state::panels::ContainmentAutoCorrect::default(),

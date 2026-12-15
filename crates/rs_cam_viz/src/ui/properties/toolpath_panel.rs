@@ -16,7 +16,7 @@ pub(super) mod tabs;
 pub(super) use header::{HeaderRow, draw_generate_row, status_word};
 pub(super) use issues::panel_diagnostics;
 use issues::{draw_issue_stack, gate_refusals};
-pub(super) use tabs::geometry::{ReachView, draw_geometry_tab};
+pub(super) use tabs::geometry::draw_geometry_tab;
 use tabs::heights::draw_heights_tab;
 use tabs::linking::draw_linking_tab;
 pub(super) use tabs::passes::draw_passes_tab;
@@ -45,13 +45,13 @@ pub(super) fn draw_toolpath_panel(
     // UI-01: every read-only value the panel draws from, built once by
     // `toolpath_panel_inputs`. These were 21 separate parameters.
     inputs: &ToolpathPanelInputs,
-    // R3: the reach overlay as the Reach row reads it, and the row's
-    // Show/Hide request. The caller switches the overlay through the
-    // overlay registry (`set_overlay`); this panel takes no state
-    // reference.
-    reach_view: &mut ReachView,
+    // Stage 6 P3: the map rows (Reach, Rest, Regions) as the tabs read
+    // them, and the click of each row. The caller applies the clicks
+    // through the overlay registry (`MapView::apply`); this panel takes no
+    // state reference.
+    maps: &mut super::map_row::ToolpathMaps,
     // P4.3: the pick mode and the `+ Rule` draft of the Selection
-    // sections, threaded in as `reach_view` is.
+    // sections, threaded in as `maps` is.
     selection_ui: &mut crate::state::pick::SelectionUi,
     // F033 / UI-09: the last refused heights edit (`state.panels`), threaded
     // in as `selection_ui` is.
@@ -239,7 +239,7 @@ pub(super) fn draw_toolpath_panel(
                 inputs,
                 selection_ui,
                 containment_autocorrect,
-                reach_view,
+                maps.reach.as_mut(),
                 placement
                     .by_field
                     .get(rs_cam_core::diagnostics::presentation::SELECTION_KEY)
@@ -258,6 +258,7 @@ pub(super) fn draw_toolpath_panel(
                 suggest_slots,
                 envelope_candidates,
                 card_limits_open,
+                maps,
                 events,
             );
         }

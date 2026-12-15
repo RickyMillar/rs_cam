@@ -405,9 +405,15 @@ impl<'a> PropRow<'a> {
                 .unwrap_or_default();
             text_width(ui, text, font) + 2.0 * ui.spacing().button_padding.x
         });
+        let label_width = text_width(
+            ui,
+            self.label,
+            egui::FontId::proportional(tokens::SIZE_BODY),
+        );
         let mut rects = layout(
             ui,
             row,
+            label_width,
             self.unit,
             action_width,
             self.numeric.then_some(self.unit_slot),
@@ -604,9 +610,15 @@ fn child(ui: &mut egui::Ui, rect: egui::Rect) -> egui::Ui {
 /// unit slot of `UNIT_SLOT_WIDTH` whether it has a unit or not.
 /// `numeric` is `None` for a row that is not numeric, else whether the row
 /// keeps the unit slot.
+///
+/// A row with an action that is not numeric keeps a well of
+/// `INSPECTOR_COMBO_WIDTH` in a narrow rail (the 240-point rail): the label
+/// column gives up the width its text does not use, never more. `label_width`
+/// is the width of the label text.
 fn layout(
     ui: &egui::Ui,
     row: egui::Rect,
+    label_width: f32,
     unit: Option<&str>,
     action_width: Option<f32>,
     numeric: Option<bool>,
@@ -614,16 +626,22 @@ fn layout(
     let slot = numeric == Some(true);
     let numeric = numeric.is_some();
     let gap = tokens::SPACE_3;
-    let label = egui::Rect::from_min_size(
-        row.min,
-        egui::vec2(tokens::LABEL_COL_WIDTH, tokens::ROW_ACTION),
-    );
     let mut right = row.right();
     let action_rect = action_width.map(|w| {
         let rect = egui::Rect::from_min_max(egui::pos2(right - w, row.top()), row.right_bottom());
         right = rect.left() - gap;
         rect
     });
+    let label_col = if action_rect.is_some() && !numeric {
+        let well = right - (row.left() + tokens::LABEL_COL_WIDTH + gap);
+        let short = (tokens::INSPECTOR_COMBO_WIDTH - well).max(0.0);
+        (tokens::LABEL_COL_WIDTH - short)
+            .max(label_width)
+            .min(tokens::LABEL_COL_WIDTH)
+    } else {
+        tokens::LABEL_COL_WIDTH
+    };
+    let label = egui::Rect::from_min_size(row.min, egui::vec2(label_col, tokens::ROW_ACTION));
     let well_left = label.right() + gap;
     let well_right = if numeric {
         right.min(well_left + tokens::NUMBER_WELL_WIDTH)
@@ -783,6 +801,38 @@ mod tests {
             let [a, b] = pair else { continue };
             assert!(b.row.top() >= a.row.bottom() - 0.01, "{a:?} / {b:?}");
         }
+    }
+
+    /// Stage 6 P3: in the 240-point rail a read-only row with an action
+    /// keeps a well of `INSPECTOR_COMBO_WIDTH`, and its value paints whole.
+    /// At 340 points the label column stays `LABEL_COL_WIDTH`.
+    #[test]
+    fn a_row_with_an_action_keeps_its_well_in_the_narrow_rail_e6() {
+        let row = |ui: &mut egui::Ui| {
+            vec![
+                PropRow::new("Rest")
+                    .action("Compute\u{2026}")
+                    .show_read_only(ui, "no map")
+                    .rects,
+            ]
+        };
+        let (rows, texts) = draw(217.0, row);
+        let r = rows.first().unwrap();
+        assert!(
+            r.well.width() + 0.01 >= tokens::INSPECTOR_COMBO_WIDTH,
+            "the well is {} points wide",
+            r.well.width()
+        );
+        assert!(r.label.width() < tokens::LABEL_COL_WIDTH);
+        let (_, rect, elided) = texts.iter().find(|(t, ..)| t == "no map").unwrap();
+        assert!(!elided, "the value is cut");
+        assert!(rect.right() <= r.well.right() + 0.01, "{rect:?} / {r:?}");
+        let (_, label, label_elided) = texts.iter().find(|(t, ..)| t == "Rest").unwrap();
+        assert!(!label_elided && label.right() <= r.well.left());
+
+        let (rows, _) = draw(340.0, row);
+        let r = rows.first().unwrap();
+        assert!((r.label.width() - tokens::LABEL_COL_WIDTH).abs() < 0.01);
     }
 
     /// Rule 4: one label width. The label column is `LABEL_COL_WIDTH` and

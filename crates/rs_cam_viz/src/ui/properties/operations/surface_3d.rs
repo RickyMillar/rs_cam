@@ -11,7 +11,11 @@ use super::super::linking_dressup::{
     Fields, check_in_row, check_param, count_in_row, keyed_row, param_row, plain_row,
 };
 use super::super::{advanced, dv, dv_narrowed, dv_opt, dv_pill_opt, p};
-use crate::ui::components::{DataRow, DataTable, DropDown, ProvKind, Role, SuggestButton, choice};
+use crate::state::toolpath::OperationConfig;
+use crate::ui::components::{
+    DataRow, DataTable, DropDown, PropRow, ProvKind, Role, SuggestButton, choice,
+};
+use crate::ui::properties::map_row::{MapView, draw_map_row};
 use rs_cam_core::compute::catalog::OperationType;
 
 /// The hover of the Entry style row of a 3D Rough.
@@ -352,6 +356,35 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
             ],
         );
     });
+}
+
+/// The hover of the Regions map row of a 3D Rough.
+const A3D_REGIONS_HOVER: &str = "The regions that By Area order cuts one after another, \
+    each in its own colour on the model, with its order number.";
+
+/// GUI fix plan Stage 6 P3: the Regions map row (`area_regions`) of a 3D
+/// Rough. The row shows only for By Area order, the one order that makes
+/// the region map. `reading` is the region count, or the state word of
+/// the view. The Passes tab draws it under the op parameters and the panel
+/// host applies the click through the registry.
+pub(in crate::ui::properties) fn draw_area_regions_row(
+    ui: &mut egui::Ui,
+    operation: &OperationConfig,
+    view: &mut MapView,
+    reading: &str,
+) {
+    let OperationConfig::Adaptive3d(cfg) = operation else {
+        return;
+    };
+    if cfg.region_ordering != RegionOrdering::ByArea {
+        return;
+    }
+    draw_map_row(
+        ui,
+        view,
+        PropRow::new("Regions").hover(Some(A3D_REGIONS_HOVER)),
+        reading,
+    );
 }
 
 /// The label of a clearing strategy in the Strategy drop-down and its Suggest hover.

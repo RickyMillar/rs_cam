@@ -67,7 +67,8 @@ pub fn reconcile_auto_from_model(
 /// the caption under the checkbox, because "refit to the model" is not
 /// an offer the panel can keep without one.
 ///
-/// `pins` holds the words of the "Alignment pins" block (`super::pins`).
+/// `pins` holds the words of the "Alignment pins" block (`super::pins`),
+/// and `pin_view` its overlay state and clicks (Stage 6 P3).
 /// The block only opens the pin wizard; the wizard edits the pins. The
 /// answer carries the panel's edit and the block's request.
 pub fn draw(
@@ -75,6 +76,7 @@ pub fn draw(
     stock: &mut StockConfig,
     has_model: bool,
     pins: &PinSummary,
+    pin_view: &mut super::pins::PinView,
 ) -> StockPanelOut {
     ui.heading("Stock Setup");
     ui.separator();
@@ -224,7 +226,7 @@ pub fn draw(
     }
 
     ui.add_space(12.0);
-    let open_pin_wizard = super::pins::draw(ui, pins);
+    let open_pin_wizard = super::pins::draw(ui, pins, pin_view);
     StockPanelOut {
         edit,
         open_pin_wizard,

@@ -13,14 +13,19 @@ use super::geometry::regions_phrase;
 use super::op_report;
 use crate::state::toolpath::{OperationConfig, StockSource};
 use crate::ui::AppEvent;
-use crate::ui::components::{DropDown, OneLine, UiExt as _};
+use crate::ui::components::{DropDown, OneLine, PropRow, UiExt as _};
 use crate::ui::properties::feeds_speeds::{
     FeedsBlock, draw_feeds_chart, draw_feeds_recommendation, draw_speed_controls,
 };
 use crate::ui::properties::linking_dressup::{Fields, num_in_row, plain_row};
+use crate::ui::properties::map_row::{ToolpathMaps, draw_map_row};
 use crate::ui::properties::pills::PillSuggestions;
 use crate::ui::properties::tab_badges::{draw_start_from, rest_region_pathology_line};
 use crate::ui::properties::{ToolpathPanelInputs, operations, rest_grid_footprint_area};
+
+/// The hover of the Rest map row.
+const REST_ROW_HOVER: &str = "The material this operation leaves, as a colour on the model. \
+    Show on model colours the model; the legend explains the colours.";
 
 /// The hover of the Reference row of the rest analysis.
 const REST_REFERENCE_HOVER: &str = "The reference the gate measures 'deeper than'. Unset = prefer \
@@ -47,6 +52,9 @@ pub(in crate::ui::properties) fn draw_passes_tab(
     // P29-10 10f: the open state of the card's "Limits" drawer
     // (`state.panels.card_limits_open`), threaded in as `candidates` is.
     limits_open: &mut bool,
+    // Stage 6 P3: the map rows of the tab (Rest, Regions) and their
+    // clicks; the panel host applies the clicks through the registry.
+    maps: &mut ToolpathMaps,
     events: &mut Vec<AppEvent>,
 ) {
     let tools = inputs.tools.as_slice();
@@ -187,6 +195,20 @@ pub(in crate::ui::properties) fn draw_passes_tab(
         fields,
     };
     operations::registry::draw_editor_and_diagram(ui, &mut entry.operation, &mut draw_ctx);
+    // Stage 6 P3: the Regions map row sits under the op parameters, beside
+    // the Ordering row that makes the map. It shows only for a 3D Rough
+    // with By Area order.
+    if let Some(view) = maps.area.as_mut() {
+        let reading = entry
+            .run
+            .result()
+            .and_then(|result| result.annotated.produced.area_regions.as_ref())
+            .map_or_else(
+                || view.state_text().to_owned(),
+                |map| regions_phrase(map.regions.len()),
+            );
+        operations::draw_area_regions_row(ui, &entry.operation, view, &reading);
+    }
     // G-PILLCLAMP: a pill wrote its field this frame — stamp the
     // recommendation's provenance (the value is the funnel's, not a hand
     // edit) and remember it for the flush.
@@ -238,6 +260,26 @@ pub(in crate::ui::properties) fn draw_passes_tab(
         OperationConfig::Pencil(cfg)
             if cfg.detector == rs_cam_core::finish::pencil::PencilDetector::RestDepth
     );
+    // Stage 6 P3: the Rest map row heads the rest analysis, for every op
+    // (any op can attach a rest grid). With no grid its ONE action is
+    // "Compute…", which opens the confirm.
+    if let Some(view) = maps.rest.as_mut() {
+        let reading = entry
+            .run
+            .result()
+            .and_then(|result| result.annotated.produced.rest_grid.as_ref())
+            .map_or_else(
+                || view.state_text().to_owned(),
+                |grid| format!("deeper than {:.2} mm", grid.threshold),
+            );
+        ui.add_space(8.0);
+        draw_map_row(
+            ui,
+            view,
+            PropRow::new("Rest").hover(Some(REST_ROW_HOVER)),
+            &reading,
+        );
+    }
     if !rest_region_consumers.is_empty() || rest_heatmap_on {
         let title = if rest_region_consumers.is_empty() {
             "Rest heatmap overlay".to_owned()
