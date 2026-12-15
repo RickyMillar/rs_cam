@@ -6,7 +6,8 @@
 //! is the map name, the value is the reading or the state word, and the
 //! row has ONE action. The action by [`RowState`]:
 //!
-//! - `Off`: "Show on model". `Showing` and `Stale`: "Hide".
+//! - `Off`: "Show". `Showing` and `Stale`: "Hide". Both are one word, so
+//!   the reading keeps its width ("Unreachable 9 %" does not truncate).
 //! - `NeedsCompute`: the compute action of the row ("Compute…",
 //!   "Generate", "Plan…"), never a greyed "Show".
 //! - `Failed`: "Retry" (`panel::run_recovery`).
@@ -31,7 +32,7 @@ use crate::ui::overlays::registry::{self, OverlayAction};
 pub const ACTION_ID: &str = "show_on_model";
 
 /// The action label that shows a map that can draw now.
-pub const SHOW: &str = "Show on model";
+pub const SHOW: &str = "Show";
 
 /// The action label that hides a map that draws now.
 pub const HIDE: &str = "Hide";

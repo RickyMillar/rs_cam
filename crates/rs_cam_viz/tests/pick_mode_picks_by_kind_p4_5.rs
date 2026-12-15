@@ -1247,60 +1247,70 @@ fn tab_reaches_the_gesture_translation_e_q6() {
     );
 }
 
-/// Round 4 (operator ruling): a focused toolpath in Toolpaths is in pick
-/// mode at once, through THE rule `engage_pick_for_focus` that the focus
-/// door and the workspace switch reach. Escape pauses it: nothing engages
-/// again until the next focus or workspace change. A 3D op picks its
-/// boundary when the boundary source is a selection, else nothing.
+/// Operator ruling O2 (2026-12-16; it reverses the round 4 rule "a focused
+/// toolpath is in pick mode at once"): a focus on a toolpath and a switch to
+/// Toolpaths start no pick mode. A mode starts from an explicit act (here
+/// `SelectionUi::set_pick`, the call of the "Pick" control of the Geometry
+/// tab and of the selection section). THE end rule `end_pick_off_focus`
+/// keeps that mode while the focus stays on its toolpath, and ends it on a
+/// focus change or on a workspace switch.
 #[test]
-fn a_focused_toolpath_is_in_pick_mode_at_once_round4() {
-    use rs_cam_core::compute::config::BoundarySource;
+fn a_focus_starts_no_pick_mode_and_ends_a_mode_off_it_o2() {
     use rs_cam_core::session::AddToolpathArgs;
-    use rs_cam_viz::state::pick::{ViewportMode, engage_pick_for_focus};
-    use rs_cam_viz::ui_command::{NoArgs, UiCommand};
+    use rs_cam_viz::state::pick::{ViewportMode, target_item_use};
+    use rs_cam_viz::ui::overlays::registry::switch_workspace;
     let mut c = controller(
         OperationConfig::Pocket(Default::default()),
         FaceUp::Top,
         ZRotation::Deg0,
     );
     let pocket = c.state().session().toolpath_configs()[0].id;
+    let tc = c.state().session().toolpath_configs()[0].clone();
     let select = |c: &mut AppController<SilentBackend>, s: UiSelection| {
         c.handle_internal_event(AppEvent::Ui(UiCommand::Select(s)));
     };
     let mode_of = |c: &AppController<SilentBackend>| match &c.state().gui.selection_ui.mode {
         Some(ViewportMode::Pick(m)) => Some((m.toolpath_id, m.target)),
-        _ => None,
+        Some(ViewportMode::Tabs(_)) | None => None,
     };
+    // The "Pick" control: the same call as `geometry_tab` and
+    // `selection_section`.
+    let pick = |c: &mut AppController<SilentBackend>, id, target| {
+        let (_, tc) = c.state().session().find_toolpath_config_by_id(id).unwrap();
+        let item_use = target_item_use(tc, target);
+        c.state_mut()
+            .gui
+            .selection_ui
+            .set_pick(Some(PickMode::new(id, target, item_use)));
+    };
+
+    // No auto start: not on a focus, not on a switch to Toolpaths.
     select(&mut c, UiSelection::None);
     assert_eq!(mode_of(&c), None, "no toolpath focus, no mode");
     select(&mut c, UiSelection::Toolpath(pocket));
-    assert_eq!(
-        mode_of(&c),
-        Some((pocket, SelectionTarget::Op)),
-        "engaged at once"
-    );
-    // Every served kind is on.
-    let tc = c.state().session().toolpath_configs()[0].clone();
+    assert_eq!(mode_of(&c), None, "a focus starts no pick mode");
+    switch_workspace(c.state_mut(), Workspace::Setup);
+    switch_workspace(c.state_mut(), Workspace::Toolpaths);
+    assert_eq!(mode_of(&c), None, "a switch to Toolpaths starts no mode");
+
+    // The explicit door starts it, with every served kind on.
+    pick(&mut c, pocket, SelectionTarget::Op);
+    assert_eq!(mode_of(&c), Some((pocket, SelectionTarget::Op)));
     let served = PickFilter::served(tc.operation.capabilities().item_use);
     assert_eq!(
         c.state().gui.selection_ui.pick_mode(pocket).unwrap().filter,
         served
     );
-
-    // Escape pauses: the mode ends and the same focus does not engage it.
-    c.handle_internal_event(AppEvent::Ui(UiCommand::EndViewportMode(NoArgs)));
-    assert_eq!(mode_of(&c), None);
+    // The mode stays while the focus stays.
     select(&mut c, UiSelection::Toolpath(pocket));
-    assert_eq!(mode_of(&c), None, "paused until the next change");
+    switch_workspace(c.state_mut(), Workspace::Toolpaths);
+    assert_eq!(
+        mode_of(&c),
+        Some((pocket, SelectionTarget::Op)),
+        "the same focus keeps the mode"
+    );
 
-    // The workspace switch: leaving Toolpaths ends it, coming back engages.
-    rs_cam_viz::ui::overlays::registry::switch_workspace(c.state_mut(), Workspace::Setup);
-    assert_eq!(mode_of(&c), None);
-    rs_cam_viz::ui::overlays::registry::switch_workspace(c.state_mut(), Workspace::Toolpaths);
-    assert_eq!(mode_of(&c), Some((pocket, SelectionTarget::Op)));
-
-    // A 3D op: no mode on a stock boundary; the boundary target on a
-    // selection boundary.
+    // A focus change ends it, and the new focus starts none.
     let mut drop = toolpath(OperationConfig::DropCutter(Default::default()));
     drop.model_id = tc.model_id;
     let _ = c
@@ -1312,30 +1322,20 @@ fn a_focused_toolpath_is_in_pick_mode_at_once_round4() {
         .unwrap();
     let drop_id = c.state().session().toolpath_configs()[1].id;
     select(&mut c, UiSelection::Toolpath(drop_id));
-    assert_eq!(
-        mode_of(&c),
-        None,
-        "a 3D op on a stock boundary has no pick mode"
-    );
-    let mut with_selection = c.state().session().toolpath_configs()[1].clone();
-    with_selection.boundary.source = BoundarySource::Selection {
-        selection: rs_cam_core::selection::Selection::drawing(),
-        holes: false,
-    };
-    let _ = c
-        .state_mut()
-        .apply(Command::ReplaceToolpathConfig(
-            rs_cam_core::session::ReplaceToolpathConfigArgs {
-                index: 1,
-                config: Box::new(with_selection),
-            },
-        ))
-        .unwrap();
-    select(&mut c, UiSelection::None);
+    assert_eq!(mode_of(&c), None, "a focus change ends the mode");
+    select(&mut c, UiSelection::Toolpath(pocket));
+    assert_eq!(mode_of(&c), None, "a focus back starts no mode");
+
+    // A workspace switch ends it; the switch back starts none.
+    pick(&mut c, pocket, SelectionTarget::Op);
+    switch_workspace(c.state_mut(), Workspace::Setup);
+    assert_eq!(mode_of(&c), None, "leaving Toolpaths ends the mode");
+    switch_workspace(c.state_mut(), Workspace::Toolpaths);
+    assert_eq!(mode_of(&c), None, "the switch back starts no mode");
+
+    // A 3D op picks its boundary through the same door.
     select(&mut c, UiSelection::Toolpath(drop_id));
-    assert_eq!(mode_of(&c), Some((drop_id, SelectionTarget::Boundary)));
-    // The rule runs on demand too; a mode of the focused toolpath is kept.
-    engage_pick_for_focus(c.state_mut());
+    pick(&mut c, drop_id, SelectionTarget::Boundary);
     assert_eq!(mode_of(&c), Some((drop_id, SelectionTarget::Boundary)));
 }
 

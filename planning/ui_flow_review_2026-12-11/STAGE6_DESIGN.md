@@ -340,3 +340,13 @@ Callers to update: `controller/tests/smoke.rs:39-40` (keep `overlay_cancel_all`;
   - Break: a row that the operator changed no longer goes back to its
     default on a workspace round trip.
 - Built as Stage 6 P8 (one implementer agent, after Stage 5 P1).
+- L12 (lead, 2026-12-16, from the P8 report). File ▸ Preferences ▸ Apply
+  shows each overlay default that moved at once in the current workspace
+  (`registry::adopt_new_defaults`), and `kept` forgets the row. Without
+  the write, the exit from the workspace records the old value on the
+  screen as a kept value, and the new default never shows there.
+- L13 (lead, 2026-12-16, from the P8 capture). The action of a map row
+  that is off reads "Show", not "Show on model". The long label cut the
+  reading to "Unreach…" at 340, so the number was not on the screen.
+- `kept` has the life of `displaced`: it lives across a project open in
+  one session and resets at the next start of the GUI.

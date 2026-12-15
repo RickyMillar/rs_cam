@@ -25,7 +25,7 @@ use crate::ui::properties::{ToolpathPanelInputs, operations, rest_grid_footprint
 
 /// The hover of the Rest map row.
 const REST_ROW_HOVER: &str = "The material this operation leaves, as a colour on the model. \
-    Show on model colours the model; the legend explains the colours.";
+    \"Show\" colours the model; the legend explains the colours.";
 
 /// The hover of the Reference row of the rest analysis.
 const REST_REFERENCE_HOVER: &str = "The reference the gate measures 'deeper than'. Unset = prefer \

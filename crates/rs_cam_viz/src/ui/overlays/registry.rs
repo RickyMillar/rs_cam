@@ -2068,22 +2068,85 @@ pub fn switch_workspace(state: &mut AppState, target: Workspace) {
     if state.workspace == target && state.overlays.defaults_applied_for == Some(target) {
         return;
     }
+    // L11: the workspace that the operator leaves keeps the operator's
+    // values. Before the first switch no default record exists, and the
+    // constructed state is the default column of its workspace.
+    let left = state
+        .overlays
+        .defaults_applied_for
+        .unwrap_or(state.workspace);
+    keep_operator_values(state, left);
     state.workspace = target;
     apply_workspace_defaults(state, target);
-    // Round 4: entering Toolpaths with a toolpath focus engages its pick
-    // mode; leaving Toolpaths ends it (`state::pick::engage_pick_for_focus`).
-    crate::state::pick::engage_pick_for_focus(state);
+    // O2: leaving Toolpaths ends the viewport mode; entering Toolpaths
+    // starts none (`state::pick::end_pick_off_focus`).
+    crate::state::pick::end_pick_off_focus(state);
+}
+
+/// Record in `kept` the rows of `workspace` that the operator holds
+/// different from the default of `workspace` (lead ruling L11). The record
+/// replaces the old record of `workspace`. Call it before the exit from
+/// `workspace` restores `displaced`.
+fn keep_operator_values(state: &mut AppState, workspace: Workspace) {
+    let values: Vec<(&'static str, bool)> = ROWS
+        .iter()
+        .filter_map(|row| {
+            let default = effective_default(state, row, workspace)?;
+            let current = (row.get)(state);
+            (current != default).then_some((row.id, current))
+        })
+        .collect();
+    state.overlays.kept.retain(|(ws, _)| *ws != workspace);
+    if !values.is_empty() {
+        state.overlays.kept.push((workspace, values));
+    }
+}
+
+/// File ▸ Preferences ▸ Apply moved `[display.overlays]`: `before` is the
+/// map before the Apply, and `state.app_settings` holds the new map. For
+/// each row whose value moved, the operator set a new default (lead ruling
+/// L11, L12):
+///
+/// - `kept` forgets the row in every workspace, so an old kept value does
+///   not hide the new default;
+/// - the current workspace shows the new default at once, through
+///   [`set_overlay`]. Without this write, the exit from the workspace
+///   would record the old value on the screen as a kept value. A default
+///   "on" whose precondition does not hold now is skipped.
+pub(crate) fn adopt_new_defaults(state: &mut AppState, before: &BTreeMap<String, bool>) {
+    let changed: Vec<&'static OverlayRow> = ROWS
+        .iter()
+        .filter(|row| before.get(row.id) != state.app_settings.display.overlays.get(row.id))
+        .collect();
+    for (_, values) in &mut state.overlays.kept {
+        values.retain(|(id, _)| !changed.iter().any(|row| row.id == *id));
+    }
+    state.overlays.kept.retain(|(_, values)| !values.is_empty());
+    let workspace = state.workspace;
+    for row in changed {
+        let Some(default) = effective_default(state, row, workspace) else {
+            continue;
+        };
+        if default && !row.precondition(state).is_ready() {
+            continue;
+        }
+        set_overlay(state, row, default);
+    }
 }
 
 /// Apply `target`'s per-workspace defaults, restoring whatever the previous
-/// workspace displaced first.
+/// workspace displaced first, then apply the operator's kept values of
+/// `target` (lead ruling L11).
 ///
 /// This generalises the ad-hoc three-flag save/restore that
-/// `UiCommand::SwitchWorkspace` used to carry (audit §3.4). Two properties
+/// `UiCommand::SwitchWorkspace` used to carry (audit §3.4). Three properties
 /// matter. A row the target workspace names no default for is untouched, so
 /// an operator override survives a round trip through a workspace that does
-/// not care about it. And the write goes through [`set_overlay`], so a
-/// default can never break per-surface exclusivity.
+/// not care about it. A row that the operator changed in `target` comes
+/// back with the operator's value, not the default. And every write goes
+/// through [`set_overlay`], so neither a default nor a kept value can break
+/// per-surface exclusivity. A kept "on" whose precondition does not hold
+/// now is skipped and stays in `kept` for the next entry.
 pub(crate) fn apply_workspace_defaults(state: &mut AppState, target: Workspace) {
     let displaced = std::mem::take(&mut state.overlays.displaced);
     for (id, value) in displaced {
@@ -2104,6 +2167,22 @@ pub(crate) fn apply_workspace_defaults(state: &mut AppState, target: Workspace) 
     }
     state.overlays.displaced = newly_displaced;
     state.overlays.defaults_applied_for = Some(target);
+    let kept = state
+        .overlays
+        .kept
+        .iter()
+        .find(|(ws, _)| *ws == target)
+        .map(|(_, values)| values.clone())
+        .unwrap_or_default();
+    for (id, value) in kept {
+        let Some(row) = row(id) else {
+            continue;
+        };
+        if value && !row.precondition(state).is_ready() {
+            continue;
+        }
+        set_overlay(state, row, value);
+    }
 }
 
 /// Step the active scalar-field choice on one surface, skipping any member

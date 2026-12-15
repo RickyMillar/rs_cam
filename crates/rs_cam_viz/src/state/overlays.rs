@@ -127,6 +127,13 @@ pub struct OverlayPanelState {
     pub defaults_applied_for: Option<Workspace>,
     /// `(registry id, value before the default was applied)`.
     pub displaced: Vec<(&'static str, bool)>,
+    /// Per workspace, the `(registry id, value)` pairs that the operator
+    /// held different from the default of that workspace when the
+    /// operator left it (lead ruling L11). The entry to that workspace
+    /// applies them after its defaults, so a hidden row stays hidden on a
+    /// round trip. One entry per workspace; an exit replaces it. It has
+    /// the life of `displaced`.
+    pub kept: Vec<(Workspace, Vec<(&'static str, bool)>)>,
     /// The toolpath whose `Compute rest` confirm is open. The confirm
     /// states the consequence before any work starts (MOCKUPS §4, B2).
     pub rest_confirm: Option<ToolpathId>,
@@ -150,6 +157,7 @@ impl OverlayPanelState {
         Self {
             defaults_applied_for: None,
             displaced: Vec::new(),
+            kept: Vec::new(),
             rest_confirm: None,
             pending_show: None,
             legend_collapsed: false,

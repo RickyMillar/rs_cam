@@ -13,7 +13,8 @@
 //!    backend ([`ComputeBackend::set_memory_budget`]; a job that runs keeps
 //!    its old guard), the undo depth, the library folders, and the
 //!    `AppState::app_settings` that the toasts, the quit guard, the overlay
-//!    defaults and the next job read.
+//!    defaults and the next job read. An overlay default that moved shows
+//!    at once in the current workspace (`registry::adopt_new_defaults`).
 //! 3. It closes the window and posts an Info toast. The toast says when a
 //!    value takes effect only after a restart.
 //!
@@ -89,7 +90,12 @@ impl<B: ComputeBackend> AppController<B> {
         let restart = needs_restart(&self.state.app_settings, &settings);
         self.compute
             .set_memory_budget(budget, settings.memory_limit);
-        self.state.app_settings = settings;
+        let overlays_before = std::mem::replace(&mut self.state.app_settings, settings)
+            .display
+            .overlays;
+        // L11, L12: a new overlay default shows at once in this workspace
+        // and wins over a value that the operator kept in another one.
+        crate::ui::overlays::registry::adopt_new_defaults(&mut self.state, &overlays_before);
         self.state.apply_live_settings();
         self.state.preferences = None;
         tracing::info!(
@@ -317,5 +323,57 @@ mod tests {
         // A reopen starts from the file, not from the discarded draft.
         open_on(&mut controller, &path);
         assert_eq!(prefs(&mut controller).texts.undo_depth, "100");
+    }
+
+    /// L12 (GUI fix plan Stage 6 P8): a new overlay default from
+    /// Preferences shows at once in the current workspace, and `kept`
+    /// forgets the row. Without the write, the exit from the workspace
+    /// would record the old value on the screen as a kept value, and the
+    /// new default would never show there.
+    #[test]
+    fn a_new_overlay_default_shows_at_once_and_is_not_kept_l12() {
+        use crate::state::{AppState, Workspace};
+        use crate::ui::overlays::registry;
+
+        let mut state = AppState::new();
+        assert_eq!(state.workspace, Workspace::Toolpaths);
+        assert!(state.viewport.show_grid, "fixture: the grid default is on");
+        // The operator kept "origin axes off" in Toolpaths before the
+        // Apply. The row has no precondition.
+        let axes = registry::row("origin_axes").unwrap();
+        assert!((axes.get)(&state), "fixture: the origin axes default is on");
+        registry::set_overlay(&mut state, axes, false);
+        registry::switch_workspace(&mut state, Workspace::Simulation);
+        registry::switch_workspace(&mut state, Workspace::Toolpaths);
+        assert!(!(axes.get)(&state), "fixture: the kept value holds");
+
+        // Preferences ▸ Apply: the grid default goes off, and the origin
+        // axes default is stated (on).
+        let before = state.app_settings.display.overlays.clone();
+        let _ = state
+            .app_settings
+            .display
+            .overlays
+            .insert("grid".to_owned(), false);
+        let _ = state
+            .app_settings
+            .display
+            .overlays
+            .insert("origin_axes".to_owned(), true);
+        registry::adopt_new_defaults(&mut state, &before);
+        assert!(
+            !state.viewport.show_grid,
+            "the new grid default shows at once"
+        );
+        assert!((axes.get)(&state), "the new axes default shows at once");
+
+        // The round trip keeps the new defaults: no old value is kept.
+        registry::switch_workspace(&mut state, Workspace::Simulation);
+        registry::switch_workspace(&mut state, Workspace::Toolpaths);
+        assert!(
+            !state.viewport.show_grid,
+            "the grid default holds on return"
+        );
+        assert!((axes.get)(&state), "the old kept axes value is forgotten");
     }
 }

@@ -32,10 +32,10 @@ impl<B: ComputeBackend> AppController<B> {
         if change.changed || change.setup_changed {
             self.pending_upload = true;
         }
-        // Round 4: a focused toolpath in Toolpaths is in pick mode at once
-        // (`state::pick::engage_pick_for_focus`, THE rule).
+        // O2: a focus change ends a mode of another toolpath; it starts no
+        // mode (`state::pick::end_pick_off_focus`, THE rule).
         if change.changed {
-            crate::state::pick::engage_pick_for_focus(&mut self.state);
+            crate::state::pick::end_pick_off_focus(&mut self.state);
         }
     }
 

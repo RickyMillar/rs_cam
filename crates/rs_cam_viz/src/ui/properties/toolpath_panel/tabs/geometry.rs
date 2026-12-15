@@ -554,7 +554,7 @@ fn draw_containment_row(
 /// The Reach row of the Geometry tab (R3; Stage 6 P3: the map row of
 /// `reach_map`): one read-only `PropRow`. The value is the unreachable
 /// share of the reach overlay (CAUTION above zero), or "computing…". The
-/// ONE action comes from the map view ("Show on model", "Hide" or
+/// ONE action comes from the map view ("Show", "Hide" or
 /// "Retry"); the caller applies the click through the registry.
 fn draw_reach_row(ui: &mut egui::Ui, reach: &ReachPanelSummary, view: &mut MapView) {
     let (value, state, detail): (String, Option<Role>, Option<String>) = match reach {
@@ -613,7 +613,7 @@ fn draw_reach_row(ui: &mut egui::Ui, reach: &ReachPanelSummary, view: &mut MapVi
 
 /// The hover of the Reach row.
 const REACH_ROW_HOVER: &str = "The share of the surface that the cutter of this toolpath \
-    cannot form within its tolerance. Show on model colours the model; the legend explains \
+    cannot form within its tolerance. \"Show\" colours the model; the legend explains \
     the colours.";
 
 /// G-C (D-2, ruled yes): the `Rest Regions` pick of `source` writes

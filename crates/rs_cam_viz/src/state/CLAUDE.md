@@ -14,7 +14,7 @@ The view-side state; the core owns the project, so it is not an alternate data m
 - `viewport.rs`: `drawing_draws`. `overlays.rs`: dock and legend state, `ModelVisibility`.
 - `selection.rs`: the tree focus `Selection`; `focus()` reads, `set_focus()` writes (`FocusChange`).
 - `selection_highlight.rs`: the report the viewport colours, `ReportDetector`, `HoverDetector` (the one hover slot; THE rule `hover_target`), the note keys, open path marks.
-- `pick.rs`: `SelectionUi`; one `ViewportMode { Pick, Tabs }` at a time (by type); THE auto rule `engage_pick_for_focus`; `face_feedback`; Geometry tab state (`offers_for`, `row_hover`, `list_filter`); `PickFilter::effective_kinds`, `cut_kinds`, `held_kinds`.
+- `pick.rs`: `SelectionUi`; one `ViewportMode { Pick, Tabs }` at a time (by type); THE end rule `end_pick_off_focus` (O2: it ends a mode off the focus, starts none); `face_feedback`; Geometry tab state (`offers_for`, `row_hover`, `list_filter`); `PickFilter::effective_kinds`, `cut_kinds`, `held_kinds`.
 - `tab_edit.rs`: `tab_layout` per toolpath revision, `TabMarksDetector`.
 - `history.rs` (undo; `rebind_bore` after a redo), `wizard.rs`, `multitool_planner.rs`.
 - `panels.rs`: panel drafts (`number_drafts`: the value in flight of `committed_number`). `app_settings.rs`, `pin_view.rs`, `shoe_plan.rs`. `display_frame.rs` (`drawing_plane_z`, `item_display_point`, `selection_frame_bounds`); `state/` imports no `interaction/`.

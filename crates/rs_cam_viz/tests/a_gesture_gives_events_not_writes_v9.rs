@@ -13,11 +13,10 @@
 //!    `AddPicks` (or `RemovePicks`); no key gives nothing.
 //! 4. Escape in a viewport mode gives `EndViewportMode`; with no mode,
 //!    nothing.
-//! 6. Round 4 (pick mode engages with the toolpath): in pick mode a click
-//!    on nothing, an item or a model face gives nothing (the pick mode
-//!    judged them); a click on another toolpath's path gives
-//!    `Select(Toolpath)`, which engages its pick mode; the stock keeps its
-//!    meaning.
+//! 6. Round 4: in pick mode a click on nothing, an item or a model face
+//!    gives nothing (the pick mode judged them); a click on another
+//!    toolpath's path gives `Select(Toolpath)`, which ends the pick mode
+//!    (O2, `end_pick_off_focus`); the stock keeps its meaning.
 //! 5. Source arm (anchor `gesture_events(`): `app/viewport.rs` holds no
 //!    `set_focus(` call. The click path sends `UiCommand::Select` and the
 //!    controller writes the focus (the F2 door).

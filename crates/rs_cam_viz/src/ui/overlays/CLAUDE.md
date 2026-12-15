@@ -23,6 +23,9 @@ the legend, View ▸ Display and MCP read it. Entry: `ui::overlays::mod`.
   renderer.
 - Every dock control works: a control that cannot apply is disabled, and
   its reason is the hover, never a second line.
+- A workspace keeps the operator's value (L11): an exit records in
+  `overlays.kept` each row away from its default; the entry applies it
+  after the defaults, through `set_overlay`.
 - An unavailable overlay is refused with a reason, never silently accepted.
 - A row state is derived each frame; never store a computing, stale or
   failed flag. `live.rs` names the field that answers.

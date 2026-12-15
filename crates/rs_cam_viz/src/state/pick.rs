@@ -125,60 +125,34 @@ impl PickMode {
     }
 }
 
-/// THE auto pick rule (operator ruling, round 4, 2026-10-29: "when I select
-/// something like profile mode, the picker should already be engaged"). In
-/// the Toolpaths workspace with a toolpath focus, the pick mode of that
-/// toolpath is on:
+/// THE end rule of the viewport mode (operator ruling O2, 2026-12-16; it
+/// reverses the round 4 rule "a focused toolpath is in pick mode at once").
+/// The rule ends a mode and never starts one:
 ///
-/// - a mode of the focused toolpath (a pick or the tab editor) is kept, so
-///   the chip memory of the toolpath stays while it is focused;
-/// - else the op target, for an op that holds a selection;
-/// - else the boundary target, for an op whose boundary source is
-///   `Selection` (a 3D op);
-/// - else no mode (a 3D op with another boundary source: the L-8 click
-///   still switches its boundary).
+/// - a mode (a pick or the tab editor) whose toolpath is the focused
+///   toolpath in the Toolpaths workspace stays, with its chip memory;
+/// - any other focus or workspace ends the mode (L-3: one mode).
 ///
-/// Any other focus or workspace ends the mode (L-3: one mode). The chips
-/// start with every kind the op serves (`PickMode::new`). Escape PAUSES
-/// picking: `EndViewportMode` ends the mode, and nothing engages it again
-/// until the next focus or workspace change; the Pick button resumes it.
+/// A pick mode starts only from an explicit act: the "Pick" control of the
+/// Geometry tab, the "Pick" of the selection section, or the hand-tab
+/// editor. MCP edits a selection with no mode. With no mode, a viewport
+/// click on a face still edits the default target (L-8).
 /// The two callers are the controller focus door (`AppController::set_focus`)
 /// and the workspace switch (`registry::switch_workspace`).
-pub fn engage_pick_for_focus(state: &mut super::AppState) {
-    let target = match (state.workspace, state.focus().clone()) {
+pub fn end_pick_off_focus(state: &mut super::AppState) {
+    let focused = match (state.workspace, state.focus().clone()) {
         (super::Workspace::Toolpaths, super::selection::Selection::Toolpath(id)) => Some(id),
         _ => None,
     };
-    let Some(id) = target else {
-        state.gui.selection_ui.end_mode();
-        return;
-    };
-    let keeps = state
+    let stays = state
         .gui
         .selection_ui
         .mode
         .as_ref()
-        .is_some_and(|mode| mode.toolpath_id() == id);
-    if keeps {
-        return;
+        .is_some_and(|mode| Some(mode.toolpath_id()) == focused);
+    if !stays {
+        state.gui.selection_ui.end_mode();
     }
-    let mode = state
-        .session()
-        .find_toolpath_config_by_id(id)
-        .and_then(|(_, tc)| {
-            let target = if tc.operation.selection().is_some() {
-                SelectionTarget::Op
-            } else if matches!(
-                tc.boundary.source,
-                rs_cam_core::compute::config::BoundarySource::Selection { .. }
-            ) {
-                SelectionTarget::Boundary
-            } else {
-                return None;
-            };
-            Some(PickMode::new(id, target, target_item_use(tc, target)))
-        });
-    state.gui.selection_ui.set_pick(mode);
 }
 
 /// How the viewport shows a face of the selection `target` of `tc` (round

@@ -1263,3 +1263,212 @@ fn the_stock_control_owns_the_two_stock_rows() {
     let panel = source("src/ui/overlays/panel.rs");
     assert!(panel.contains("registry::set_stock_display(state, mode)"));
 }
+
+// ── L11: a workspace keeps the operator's value ────────────────────────────
+
+/// Lead ruling L11 (operator O1, 2026-12-16: Reach stays on and "should be
+/// easy to disable"): a row that the operator changed in a workspace keeps
+/// the operator's value on a workspace round trip. Reach is ON by default
+/// in Toolpaths; the operator hides it (and the grid and the rapids) through
+/// the door of the legend and the dock (`toggle_overlay`). A switch OFF
+/// needs no precondition, so the reach row itself serves here.
+#[test]
+fn a_workspace_keeps_the_operators_value() {
+    let mut state = AppState::new();
+    let reach = registry::row("reach_map").unwrap();
+    let grid = registry::row("grid").unwrap();
+    let rapids = registry::row("rapids").unwrap();
+    assert!((reach.get)(&state), "Reach starts on in Toolpaths");
+    for row in [reach, grid, rapids] {
+        registry::toggle_overlay(&mut state, row);
+        assert!(!(row.get)(&state), "`{}` hides", row.id);
+    }
+    assert_eq!(registry::non_default_count(&state), 3);
+
+    for _ in 0..2 {
+        registry::switch_workspace(&mut state, Workspace::Simulation);
+        registry::switch_workspace(&mut state, Workspace::Toolpaths);
+        for row in [reach, grid, rapids] {
+            assert!(
+                !(row.get)(&state),
+                "`{}` keeps the operator's value on the round trip",
+                row.id
+            );
+        }
+        // A kept value IS a changed value: the count stays true to the
+        // screen.
+        assert_eq!(registry::non_default_count(&state), 3);
+    }
+}
+
+/// L11: the kept values of Toolpaths do not leak into Simulation. Every row
+/// that Toolpaths names a default for is set away from it (an "on" only
+/// where its precondition holds, as the dock does); Simulation then shows
+/// its own default column, and the return to Toolpaths shows the
+/// operator's values again.
+#[test]
+fn a_kept_value_does_not_leak_into_another_workspace() {
+    let mut state = AppState::new();
+    for row in ROWS {
+        let Some(default) = (row.default_for)(Workspace::Toolpaths) else {
+            continue;
+        };
+        if row.radio || (!default && !row.precondition(&state).is_ready()) {
+            continue;
+        }
+        registry::set_overlay(&mut state, row, !default);
+    }
+    let operator: Vec<bool> = ROWS.iter().map(|row| (row.get)(&state)).collect();
+    assert!(registry::non_default_count(&state) > 0);
+
+    registry::switch_workspace(&mut state, Workspace::Simulation);
+    for row in ROWS {
+        let Some(default) = registry::effective_default(&state, row, Workspace::Simulation) else {
+            continue;
+        };
+        assert_eq!(
+            (row.get)(&state),
+            default,
+            "`{}` shows its Simulation default, not the kept Toolpaths value",
+            row.id
+        );
+    }
+    assert_eq!(registry::non_default_count(&state), 0);
+
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
+    let back: Vec<bool> = ROWS.iter().map(|row| (row.get)(&state)).collect();
+    assert_eq!(
+        back, operator,
+        "Toolpaths shows the operator's values again"
+    );
+}
+
+/// L11: a row that the operator did not change takes its default on each
+/// entry, and an exit REPLACES the kept record: a row that the operator
+/// puts back to its default is not held at the old value.
+#[test]
+fn a_row_the_operator_did_not_change_takes_its_default_on_each_entry() {
+    let mut state = AppState::new();
+    let reach = registry::row("reach_map").unwrap();
+    let grid = registry::row("grid").unwrap();
+    let rapids = registry::row("rapids").unwrap();
+    let cutting = registry::row("cutting_moves").unwrap();
+    registry::toggle_overlay(&mut state, reach);
+
+    for workspace in [
+        Workspace::Simulation,
+        Workspace::Setup,
+        Workspace::Toolpaths,
+        Workspace::Simulation,
+        Workspace::Toolpaths,
+    ] {
+        registry::switch_workspace(&mut state, workspace);
+        for row in [grid, rapids, cutting] {
+            assert_eq!(
+                Some((row.get)(&state)),
+                (row.default_for)(workspace),
+                "`{}` takes its {workspace:?} default",
+                row.id
+            );
+        }
+    }
+    assert!(!(reach.get)(&state), "the changed row keeps its value");
+
+    // The operator puts the grid off, then on again: the record follows.
+    registry::set_overlay(&mut state, grid, false);
+    registry::switch_workspace(&mut state, Workspace::Simulation);
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
+    assert!(!(grid.get)(&state));
+    registry::set_overlay(&mut state, grid, true);
+    registry::switch_workspace(&mut state, Workspace::Simulation);
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
+    assert!((grid.get)(&state), "the new exit replaced the old record");
+    assert_eq!(registry::non_default_count(&state), 1, "Reach only");
+}
+
+/// A toolpath focus whose run holds a rest grid: the rest heatmap row is
+/// Ready (`registry::rest_grid_info`).
+fn focus_with_rest_grid(state: &mut AppState) {
+    use rs_cam_core::maps::grid::GridSpec;
+    use rs_cam_core::surface::rest_field::RestGrid;
+    use rs_cam_core::trace::toolpath_spans::AnnotatedToolpath;
+    use rs_cam_viz::state::runtime::{ToolpathRun, ToolpathRuntime};
+    use rs_cam_viz::state::toolpath::{ToolpathId, ToolpathResult};
+    use std::sync::Arc;
+    let id = ToolpathId::from_raw(1);
+    let _ = state.set_focus(rs_cam_viz::state::selection::Selection::Toolpath(id));
+    let mut annotated = AnnotatedToolpath::new(rs_cam_core::toolpath::Toolpath::new());
+    annotated.produced.rest_grid = Some(Arc::new(RestGrid {
+        grid: GridSpec {
+            nx: 2,
+            ny: 2,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            cell_mm: 1.0,
+        },
+        rest: vec![0.5; 4],
+        surface_z: vec![0.0; 4],
+        threshold: 0.3,
+    }));
+    let mut rt = ToolpathRuntime::new(true);
+    rt.run = ToolpathRun::Done(ToolpathResult {
+        annotated: Arc::new(annotated),
+        stats: Default::default(),
+        debug_trace: None,
+        semantic_trace: None,
+        debug_trace_path: None,
+        drill_op: None,
+        lineage: Arc::new(rs_cam_core::trace::lineage::Lineage::unrecorded()),
+    });
+    state.gui.toolpath_rt.insert(id, rt);
+}
+
+/// L11: `kept` never breaks the exclusivity of a surface. The kept values
+/// go through `set_overlay`, so a kept rest heatmap clears the Reach that
+/// the Toolpaths default switched on. A kept "on" whose precondition does
+/// not hold now is skipped and stays in the record.
+#[test]
+fn a_kept_value_never_breaks_exclusivity() {
+    let reach = registry::row("reach_map").unwrap();
+    let rest = registry::row("rest_heatmap").unwrap();
+
+    // The operator's choice: the rest heatmap in place of Reach.
+    let mut state = AppState::new();
+    focus_with_rest_grid(&mut state);
+    assert!(rest.precondition(&state).is_ready());
+    registry::toggle_overlay(&mut state, rest);
+    assert!((rest.get)(&state) && !(reach.get)(&state));
+    registry::switch_workspace(&mut state, Workspace::Simulation);
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
+    assert!((rest.get)(&state), "the kept rest heatmap is back");
+    assert_eq!(surface_on_count(&state, OverlaySurface::Model), 1);
+
+    // A record that holds the rest heatmap only: the entry default puts
+    // Reach on, and the kept value must clear it.
+    let mut state = AppState::new();
+    focus_with_rest_grid(&mut state);
+    registry::switch_workspace(&mut state, Workspace::Simulation);
+    state.overlays.kept = vec![(Workspace::Toolpaths, vec![("rest_heatmap", true)])];
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
+    assert!((rest.get)(&state) && !(reach.get)(&state));
+    for surface in OverlaySurface::EXCLUSIVE {
+        assert!(surface_on_count(&state, surface) <= 1, "{surface:?}");
+    }
+
+    // No rest grid now: the kept value is skipped and stays in the record.
+    let mut state = AppState::new();
+    registry::switch_workspace(&mut state, Workspace::Simulation);
+    state.overlays.kept = vec![(Workspace::Toolpaths, vec![("rest_heatmap", true)])];
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
+    assert!(!(rest.get)(&state), "a refused kept value is skipped");
+    assert_eq!(surface_on_count(&state, OverlaySurface::Model), 1);
+    assert!(
+        state
+            .overlays
+            .kept
+            .iter()
+            .any(|(ws, values)| *ws == Workspace::Toolpaths
+                && values.contains(&("rest_heatmap", true))),
+        "the skipped value stays in `kept`"
+    );
+}
