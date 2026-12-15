@@ -310,3 +310,33 @@ Callers to update: `controller/tests/smoke.rs:39-40` (keep `overlay_cancel_all`;
 - Eye on the setup card for Obstacles and Pins: the card already carries the state dot; a second mark on one card breaks "one mark, one meaning".
 - Store a per-op map choice: a stored flag per op adds background state; the registry flag stays global and the inspector row reads it.
 - Keep `fit_pose` and add a margin factor: a factor stays wrong when the dock band or the aspect changes; the derivation from `fov` and the free rect has no typed constant.
+
+## Operator rulings on O1 and O2 (2026-12-16) and lead ruling L11
+
+- O1, operator: "I want to keep reach showing, but should be easy to
+  disable". Reach stays ON by default in Toolpaths. The `reach_map`
+  default does not change. Section 2.7 ("`reach_map` default becomes
+  `no_default`") is void.
+- O2, operator: agreed. A selected toolpath does not start pick mode, and
+  a switch to Toolpaths does not start it. Pick mode starts from the
+  "Pick" control of the Geometry tab, the selection section, or MCP. The
+  focus rule keeps its "end" half: the mode ends when the focus leaves
+  its toolpath or the workspace leaves Toolpaths. This reverses the
+  round 4 rule ("a focused toolpath is in pick mode at once").
+- L11 (lead, "easy to disable"). State at HEAD [C]:
+  - one click hides Reach on the Geometry tab (the Reach row, "Hide");
+  - two clicks hide it from the viewport (the "Reach" legend chip, then
+    "Hide");
+  - the hide does NOT hold: `apply_workspace_defaults` writes the
+    Toolpaths default again on each entry, so Toolpaths → Simulation →
+    Toolpaths turns Reach on again. The same fault holds for every row
+    that a workspace names a default for (the grid, the rapids).
+  - Rule: a workspace keeps the operator's value. On exit from workspace
+    W, each row whose value differs from `effective_default(W)` goes to
+    `kept[W]`. On entry to W the order is: restore `displaced`, apply the
+    defaults of W, then apply `kept[W]` through `set_overlay`. `kept` has
+    the life of `displaced` (it resets where `displaced` resets).
+  - One mechanism for every row; no special case for `reach_map`.
+  - Break: a row that the operator changed no longer goes back to its
+    default on a workspace round trip.
+- Built as Stage 6 P8 (one implementer agent, after Stage 5 P1).
