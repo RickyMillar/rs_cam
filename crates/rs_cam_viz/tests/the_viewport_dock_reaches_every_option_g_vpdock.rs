@@ -39,8 +39,9 @@ use rs_cam_viz::compute::{ComputeLane, LaneSnapshot, LaneState};
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::overlays::{DockSection, OverlayPanelState};
 use rs_cam_viz::ui::overlays::context_rail;
+use rs_cam_viz::ui::overlays::legend_rail::POPOVER_AREA_ID;
 use rs_cam_viz::ui::overlays::registry::{self, DockGroup};
-use rs_cam_viz::ui::viewport_overlay::{self, BAR_ROWS, DOCK_AREA_ID, POPOVER_AREA_ID};
+use rs_cam_viz::ui::viewport_overlay::{self, BAR_ROWS, DOCK_AREA_ID};
 use rs_cam_viz::ui::{AppEvent, tokens};
 
 // ── fixtures ─────────────────────────────────────────────────────────

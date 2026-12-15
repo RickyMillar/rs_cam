@@ -1,8 +1,10 @@
 //! The viewport legend: one small chip per active colour encoding, in the
 //! bottom-right corner of the 3D view (operator ruling 2026-10-02).
 //!
-//! The legend reads derived state each frame. It writes only its own fold
-//! flag, `OverlayPanelState::legend_collapsed`, and it starts no compute.
+//! The legend reads derived state each frame. It writes its own view state
+//! (`OverlayPanelState::legend_collapsed`, `legend_open`) and, through the
+//! switches of a chip popover, the overlay rows by `registry::set_overlay`
+//! and `registry::toggle_overlay` only. It starts no compute.
 //!
 //! "Active" means the RENDERED result, not the flag. Three kinds of line
 //! exist:
@@ -17,14 +19,18 @@
 //!
 //! # The layout
 //!
-//! - A chip holds a small swatch and the short name with its target (`#n`,
-//!   `all drawn`, a count). The reach chip also gives the unreachable share
-//!   as an upper bound. A chip with a stale or under-the-floor caveat
-//!   carries the caution glyph.
-//! - The full legend of a line — the scale, every category and every caveat
-//!   line — shows only while the pointer is on its chip
-//!   ([`LEGEND_DETAIL_AREA_ID`]). No caveat is deleted; each one moved from
-//!   the old rail into this hover detail.
+//! - A [`Chip`] holds the lines of one overlay. It paints a small swatch,
+//!   the two end labels of a gradient ([`chip_ends`]) and the short name
+//!   with its target (`#n`, `all drawn`, a count). The reach chip also
+//!   gives the unreachable share as an upper bound. A chip with a stale or
+//!   under-the-floor caveat carries the caution glyph.
+//! - A chip is a button (Stage 6 P4). A click opens its popover
+//!   ([`POPOVER_AREA_ID`]): the switches of the chip, then the full legend
+//!   of each line — the scale, every category and every caveat line. The
+//!   "Moves" chip holds the move switches, the "Collisions" chip its check;
+//!   every other chip holds one "Hide". One popover shows at a time.
+//! - The legend is ONE line. The chips that do not fit fold into one "+n"
+//!   chip; its popover lists them.
 //! - The legend sits beside the dock when the viewport has the width, and
 //!   above the dock when it does not ([`LegendPlacement`]). It never covers
 //!   the dock bar or the view cube corner.
@@ -34,12 +40,13 @@
 use crate::render::colors;
 use crate::state::AppState;
 use crate::state::viewport::ToolpathColorMode;
-use crate::ui::components::Button;
+use crate::ui::automation;
+use crate::ui::components::{Button, PropRow, choice};
 use crate::ui::tokens;
-use crate::ui::viewport_overlay::DOCK_GUTTER;
+use crate::ui::viewport_overlay::{DOCK_AREA_ID, DOCK_GUTTER};
 
 use super::live;
-use super::panel::{COMPUTING_WORD, FAILED_WORD, RowState};
+use super::panel::{self, COMPUTING_WORD, FAILED_WORD, RowControl, RowState};
 use super::registry::{self, Legend};
 
 // ── the layout ─────────────────────────────────────────────────────────────
@@ -47,9 +54,9 @@ use super::registry::{self, Legend};
 /// The egui id of the legend area.
 pub const LEGEND_AREA_ID: &str = "viewport_legend";
 
-/// The egui id of the hover detail area. It shows only while the pointer is
-/// on a chip.
-pub const LEGEND_DETAIL_AREA_ID: &str = "viewport_legend_detail";
+/// The egui id of the one popover area: a legend chip popover, or the
+/// dock's "More" popover. The state keeps one of them open at a time.
+pub const POPOVER_AREA_ID: &str = "viewport_dock_popover";
 
 /// The widest legend.
 pub const LEGEND_MAX_WIDTH: f32 = 300.0;
@@ -58,11 +65,11 @@ pub const LEGEND_MAX_WIDTH: f32 = 300.0;
 /// legend goes above the dock at its full width.
 pub const LEGEND_MIN_WIDTH_BESIDE: f32 = 200.0;
 
-/// The widest hover detail.
-pub const DETAIL_MAX_WIDTH: f32 = 320.0;
+/// The widest legend chip popover.
+pub const LEGEND_POPOVER_MAX_WIDTH: f32 = 320.0;
 
-/// The highest share of the viewport height that the legend may take. A
-/// taller chip list scrolls; it never drops a line.
+/// The highest share of the viewport height that the legend may take. The
+/// legend is one chip row, so it stays far under this bound.
 pub const LEGEND_MAX_HEIGHT_FRACTION: f32 = 0.25;
 
 /// The space kept free under the top edge of the viewport for the view
@@ -224,6 +231,8 @@ pub struct StatusLine {
     /// What the operator sees instead, and why.
     pub text: String,
     pub tone: StatusTone,
+    /// The key of the [`Chip`] that holds the line.
+    pub chip: &'static str,
 }
 
 /// Is the row switched on AND able to draw now?
@@ -271,19 +280,27 @@ fn collision_count(state: &AppState) -> usize {
     clippy::wildcard_enum_match_arm,
     reason = "projection: only the named variant(s) carry this (named: RowState::Computing, RowState::Failed)"
 )]
-fn live_status(state: &AppState, id: &str, name: String, instead: &str) -> Option<StatusLine> {
+fn live_status(
+    state: &AppState,
+    id: &str,
+    chip: &'static str,
+    name: String,
+    instead: &str,
+) -> Option<StatusLine> {
     match row_state(state, id)? {
         RowState::Computing { .. } => Some(StatusLine {
             name,
             glyph: super::panel::GLYPH_COMPUTING,
             text: format!("{COMPUTING_WORD} {instead} until it is done"),
             tone: StatusTone::Muted,
+            chip,
         }),
         RowState::Failed { .. } => Some(StatusLine {
             name,
             glyph: tokens::GLYPH_DANGER,
             text: format!("{FAILED_WORD} \u{2014} {instead}"),
             tone: StatusTone::Danger,
+            chip,
         }),
         _ => None,
     }
@@ -301,6 +318,7 @@ pub fn active_lines(state: &AppState) -> Vec<RailLine> {
         status.extend(live_status(
             state,
             "reach_map",
+            "reach",
             format!("Reach \u{00B7} {}", selected_tag(state)),
             "the model draws plain",
         ));
@@ -309,6 +327,7 @@ pub fn active_lines(state: &AppState) -> Vec<RailLine> {
         status.extend(live_status(
             state,
             "rest_heatmap",
+            "rest",
             format!("Rest \u{00B7} {}", selected_tag(state)),
             "the model draws plain",
         ));
@@ -326,6 +345,7 @@ pub fn active_lines(state: &AppState) -> Vec<RailLine> {
             text: "no deviation data \u{2014} the stock draws in a plain colour; run a simulation"
                 .to_owned(),
             tone: StatusTone::Muted,
+            chip: "deviation",
         });
     }
     // F4 (render review 2026-10-09): the deviations belong to the final
@@ -344,6 +364,7 @@ pub fn active_lines(state: &AppState) -> Vec<RailLine> {
             )
             .to_owned(),
             tone: StatusTone::Muted,
+            chip: "deviation",
         });
     }
     if flag_on(state, "move_colour_advance_per_tooth")
@@ -359,6 +380,7 @@ pub fn active_lines(state: &AppState) -> Vec<RailLine> {
             glyph: tokens::GLYPH_UNKNOWN,
             text: "needs a simulation \u{2014} the moves draw grey".to_owned(),
             tone: StatusTone::Muted,
+            chip: MOVES_CHIP,
         });
     }
 
@@ -415,16 +437,10 @@ fn stock_draws_materials(state: &AppState) -> bool {
 
 // ── drawing ────────────────────────────────────────────────────────────────
 
-/// The egui id of the chip for the line named `name`. The name is the
-/// [`line_name`] of the line, so each chip id is stable from frame to frame.
-pub fn chip_id(name: &str) -> egui::Id {
-    egui::Id::new(("viewport_legend_chip", name))
-}
-
 /// The short text on the chip of `line`: the name with its target, and for
 /// the reach map the unreachable share as an upper bound. The grid's bias is
-/// non-negative, so the true share is AT OR BELOW the figure; the hover
-/// detail gives the full sentence.
+/// non-negative, so the true share is AT OR BELOW the figure; the chip
+/// popover gives the full sentence.
 pub fn chip_text(state: &AppState, line: &RailLine) -> String {
     let name = line_name(state, line);
     match line {
@@ -440,7 +456,7 @@ pub fn chip_text(state: &AppState, line: &RailLine) -> String {
     }
 }
 
-/// Every caveat line of `line`, in the order the hover detail draws them.
+/// Every caveat line of `line`, in the order the chip popover draws them.
 /// A status line gives its reason here.
 pub fn caveat_lines(state: &AppState, line: &RailLine) -> Vec<(String, egui::Color32)> {
     let mut caveats = Caveats::default();
@@ -458,24 +474,266 @@ pub fn caveat_lines(state: &AppState, line: &RailLine) -> Vec<(String, egui::Col
     caveats.lines
 }
 
-/// Draw the legend when at least one line is active, beside or above the
+// ── the chips ──────────────────────────────────────────────────────────────
+
+/// The key of the "Moves" chip. It holds the move switches.
+pub const MOVES_CHIP: &str = "moves";
+
+/// The key of the "Collisions" chip. It holds the `collisions` check.
+pub const COLLISIONS_CHIP: &str = "collisions";
+
+/// The key of the "+n" chip that holds the chips that do not fit the one
+/// line of the legend.
+pub const FOLDED_CHIP: &str = "folded";
+
+/// The rows that the "Hide" of a chip switches off, by chip key. A radio
+/// row goes back to the plain choice of its surface
+/// (`registry::toggle_overlay`). The "Moves" and "Collisions" chips have
+/// their own checks, so they have no "Hide".
+const HIDE_ROWS: [(&str, &[&str]); 9] = [
+    ("reach", &["reach_map"]),
+    ("rest", &["rest_heatmap"]),
+    ("tier_map", &["tier_map"]),
+    ("area_regions", &["area_regions"]),
+    ("height_planes", &["height_planes"]),
+    ("deviation", &["stock_colour_deviation"]),
+    ("by_height", &["stock_colour_by_height"]),
+    (
+        "selection",
+        &["selection_states", "open_path_ends", "boundary_outline"],
+    ),
+    ("stock_materials", &["simulated_stock"]),
+];
+
+/// The move colour rows of the "Colour" choice, with the word of each.
+const MOVE_COLOUR_ROWS: [(&str, &str); 3] = [
+    ("move_colour_palette", "Palette"),
+    ("move_colour_engagement", "Engagement"),
+    ("move_colour_advance_per_tooth", "Advance per tooth"),
+];
+
+/// The span rows. They change the Palette colours only.
+const SPAN_ROWS: [&str; 4] = [
+    "span_entry",
+    "span_lead_out",
+    "span_link_bridge",
+    "span_dressup",
+];
+
+/// One chip of the legend: a switch that also shows its key (Stage 6 P4).
+/// A chip holds the rail lines of one overlay. With Cutting moves and Rapids
+/// both off, the "Moves" chip stays and paints dim, so its switches stay in
+/// reach (ruling L5).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chip {
+    /// The stable key. `legend.chip.<key>` is the automation id.
+    pub key: &'static str,
+    /// The rail lines of the chip, in rail order.
+    pub lines: Vec<RailLine>,
+    /// True for the "Moves" chip with Cutting moves and Rapids both off,
+    /// and for a chip with no line on screen.
+    pub dim: bool,
+}
+
+impl Chip {
+    /// True when the chip paints dim (ruling L5).
+    pub fn is_dim(&self) -> bool {
+        self.dim || self.lines.is_empty()
+    }
+}
+
+/// The chip that holds `line`.
+fn chip_key(line: &RailLine) -> &'static str {
+    match line {
+        RailLine::Scale(legend) => match legend {
+            Legend::RestHeatmap(..) => "rest",
+            Legend::Reach(_) => "reach",
+            Legend::TierMap(_) => "tier_map",
+            Legend::Deviation => "deviation",
+            Legend::ByHeight => "by_height",
+            Legend::Engagement | Legend::AdvancePerTooth => MOVES_CHIP,
+        },
+        RailLine::Categories(kind) => match kind {
+            Categories::ToolpathPalette | Categories::Moves | Categories::EntryMarkers => {
+                MOVES_CHIP
+            }
+            Categories::HeightPlanes => "height_planes",
+            Categories::Collisions => COLLISIONS_CHIP,
+            Categories::AreaRegions => "area_regions",
+            Categories::StockMaterials => "stock_materials",
+            Categories::Selection => "selection",
+        },
+        RailLine::Status(status) => status.chip,
+    }
+}
+
+/// Can a toolpath result draw in this workspace? Then the "Moves" chip
+/// shows, also with Cutting moves and Rapids both off (ruling L5).
+fn moves_can_draw(state: &AppState) -> bool {
+    registry::row("cutting_moves")
+        .is_some_and(|row| row.listed_in(state.workspace) && row.precondition(state).is_ready())
+}
+
+/// Every chip, in legend order: the "Moves" chip first, then the other
+/// chips in rail order.
+pub fn active_chips(state: &AppState) -> Vec<Chip> {
+    let mut chips: Vec<Chip> = Vec::new();
+    if moves_can_draw(state) {
+        chips.push(Chip {
+            key: MOVES_CHIP,
+            lines: Vec::new(),
+            dim: !(ready_on(state, "cutting_moves") || ready_on(state, "rapids")),
+        });
+    }
+    for line in active_lines(state) {
+        let key = chip_key(&line);
+        match chips.iter_mut().find(|chip| chip.key == key) {
+            Some(chip) => chip.lines.push(line),
+            None => chips.push(Chip {
+                key,
+                lines: vec![line],
+                dim: false,
+            }),
+        }
+    }
+    if let Some(index) = chips.iter().position(|chip| chip.key == MOVES_CHIP)
+        && index > 0
+    {
+        let moves = chips.remove(index);
+        chips.insert(0, moves);
+    }
+    chips
+}
+
+/// The text on `chip`: the name with its target.
+pub fn chip_label(state: &AppState, chip: &Chip) -> String {
+    if chip.key == MOVES_CHIP {
+        return format!(
+            "{} \u{00B7} {}",
+            Categories::Moves.name(),
+            moves_target(state)
+        );
+    }
+    chip.lines
+        .first()
+        .map_or_else(String::new, |line| chip_text(state, line))
+}
+
+/// The two end labels that the chip of `legend` paints beside its swatch
+/// (F19). They come from the gradient labels of [`scale_key`], the source
+/// of the full key, through one shortening rule ([`short_end`]). A legend
+/// with no two-ended gradient on its chip gives `None`: Reach (its chip
+/// text gives the unreachable share), the tier map and advance per tooth
+/// (classes).
+pub fn chip_ends(state: &AppState, legend: &Legend) -> Option<(String, String)> {
+    match legend {
+        Legend::Reach(_) | Legend::TierMap(_) | Legend::AdvancePerTooth => None,
+        Legend::RestHeatmap(..) | Legend::Deviation | Legend::ByHeight | Legend::Engagement => {
+            match scale_key(state, *legend) {
+                Key::Ramp { left, right, .. } => Some((short_end(&left), short_end(&right))),
+                Key::Entries(_) => None,
+            }
+        }
+    }
+}
+
+/// The short form of one gradient label: the first number (a digit, or a
+/// sign and a digit) and its unit (`mm` or `%`) when the unit follows it.
+/// A label with no number stays whole ("low", "high").
+fn short_end(label: &str) -> String {
+    let is_number = |word: &str| {
+        let mut chars = word.chars();
+        match chars.next() {
+            Some(first) if first.is_ascii_digit() => true,
+            Some('+' | '-' | '\u{2212}') => chars.next().is_some_and(|c| c.is_ascii_digit()),
+            Some(_) | None => false,
+        }
+    };
+    let words: Vec<&str> = label.split_whitespace().collect();
+    let Some(at) = words.iter().position(|word| is_number(word)) else {
+        return label.to_owned();
+    };
+    let number = words.get(at).copied().unwrap_or(label);
+    match words
+        .get(at + 1)
+        .filter(|unit| matches!(**unit, "mm" | "%"))
+    {
+        Some(unit) => format!("{number} {unit}"),
+        None => number.to_owned(),
+    }
+}
+
+/// The egui id of the chip with the key `key`. The key is stable from frame
+/// to frame.
+pub fn chip_id(key: &str) -> egui::Id {
+    egui::Id::new(("viewport_legend_chip", key))
+}
+
+/// Close an open popover, "More" or a legend chip popover, when a click
+/// lands outside it and outside the control that opened it. Returns `true`
+/// when it closed one. The rects are those of the frame before, the frame
+/// that the operator saw. The click still reaches whatever is under it;
+/// the viewport does not select with it (`DockOutcome`).
+pub fn close_on_outside_click(ctx: &egui::Context, state: &mut AppState) -> bool {
+    if !state.overlays.more_open && state.overlays.legend_open.is_none() {
+        return false;
+    }
+    let (clicked, pos) = ctx.input(|i| (i.pointer.any_click(), i.pointer.interact_pos()));
+    let Some(pos) = pos.filter(|_| clicked) else {
+        return false;
+    };
+    let inside = |ids: [&str; 2]| {
+        ctx.memory(|m| {
+            ids.iter().any(|id| {
+                m.area_rect(egui::Id::new(*id))
+                    .is_some_and(|r| r.contains(pos))
+            })
+        })
+    };
+    let mut closed = false;
+    if state.overlays.more_open && !inside([DOCK_AREA_ID, POPOVER_AREA_ID]) {
+        state.overlays.close_more();
+        closed = true;
+    }
+    if state.overlays.legend_open.is_some() && !inside([LEGEND_AREA_ID, POPOVER_AREA_ID]) {
+        state.overlays.legend_open = None;
+        closed = true;
+    }
+    closed
+}
+
+/// What the operator did on the legend this frame.
+#[derive(Default)]
+struct LegendClicks {
+    /// The chip that was clicked.
+    chip: Option<&'static str>,
+    /// The fold button or the folded chip was clicked.
+    fold: Option<bool>,
+    /// The rect of each chip drawn, by key.
+    rects: Vec<(&'static str, egui::Rect)>,
+}
+
+/// Draw the legend when at least one chip is active, beside or above the
 /// dock rect `dock` of this frame. Returns the legend rect when it drew.
 ///
-/// While the pointer is on a chip, the hover detail of that line draws
-/// above the legend.
+/// The legend is ONE line. The chips that do not fit fold into one "+n"
+/// chip. A click on a chip opens its popover above the legend; one popover
+/// shows at a time ([`POPOVER_AREA_ID`]).
 pub fn draw(
     ctx: &egui::Context,
     state: &mut AppState,
     viewport: egui::Rect,
     dock: egui::Rect,
 ) -> Option<egui::Rect> {
-    let lines = active_lines(state);
-    if lines.is_empty() {
+    let chips = active_chips(state);
+    if chips.is_empty() {
+        state.overlays.legend_open = None;
         return None;
     }
     let place = LegendPlacement::new(viewport, dock);
-    let mut collapsed = state.overlays.legend_collapsed;
-    let mut hovered: Option<usize> = None;
+    let collapsed = state.overlays.legend_collapsed;
+    let open = state.overlays.legend_open;
+    let mut shown_count = chips.len();
     let shown: &AppState = state;
     let area = egui::Area::new(egui::Id::new(LEGEND_AREA_ID))
         .order(egui::Order::Middle)
@@ -483,12 +741,9 @@ pub fn draw(
         .fixed_pos(place.anchor)
         .constrain_to(viewport)
         .show(ctx, |ui| {
-            // An area gives its content the rect of the frame before as
-            // its max rect. A scroll area inside it then grows by the
-            // spare space only, one frame at a time, and the legend creeps
-            // up the viewport. Set the full budget each frame.
+            let _scope = automation::Scope::enter(ui.ctx(), "legend");
+            let mut clicks = LegendClicks::default();
             ui.set_max_width(place.max_width);
-            ui.set_max_height(place.max_height);
             egui::Frame::default()
                 .fill(tokens::SURFACE_OVERLAY)
                 .stroke(egui::Stroke::new(1.0, tokens::HAIRLINE))
@@ -496,24 +751,20 @@ pub fn draw(
                 .inner_margin(egui::Margin::same(tokens::SPACE_2 as i8))
                 .show(ui, |ui| {
                     if collapsed {
-                        let text = format!("{COLLAPSED_WORD} ({})", lines.len());
+                        let text = format!("{COLLAPSED_WORD} ({})", chips.len());
                         if ui
                             .add(Button::quiet(text))
                             .on_hover_text("Show the legend: one chip for each colour on screen")
                             .clicked()
                         {
-                            collapsed = false;
+                            clicks.fold = Some(false);
                         }
                         return;
                     }
                     // The width comes from the chips of THIS frame, not from
-                    // the area size of the frame before, so a wrapped row
-                    // cannot change the width that wraps it.
-                    let chip_width = place.max_width - 2.0 * tokens::SPACE_2 - 2.0;
-                    let chips: Vec<ChipLayout> = lines
-                        .iter()
-                        .map(|line| chip_layout(ui, shown, line, chip_width))
-                        .collect();
+                    // the area size of the frame before. The frame adds its
+                    // margin and a 1 pt stroke on each side.
+                    let inner = place.max_width - 2.0 * tokens::SPACE_2 - 2.0;
                     let gap = tokens::SPACE_2;
                     let fold_width = ui
                         .painter()
@@ -525,45 +776,315 @@ pub fn draw(
                         .size()
                         .x
                         + 2.0 * ui.spacing().button_padding.x;
-                    let row_width: f32 =
-                        chips.iter().map(|chip| chip.size.x + gap).sum::<f32>() + fold_width;
-                    ui.set_width(row_width.min(chip_width));
-                    // The frame adds its margin and a 1 pt stroke on each
-                    // side. The list scrolls inside the budget: egui's own
-                    // 64 pt floor (`min_scrolled_height`) would grow it over
-                    // the view cube corner in a short viewport (R5b).
-                    let list_height =
-                        (place.max_height - 2.0 * tokens::SPACE_2 - 2.0).max(tokens::ROW_ACTION);
+                    let plus = plain_chip(ui, FOLDED_CHIP, format!("+{}", chips.len()));
+                    // The first chip always shows; it truncates so that the
+                    // "+n" chip and the fold button fit beside it.
+                    let chip_width = (inner - fold_width - plus.size.x - 2.0 * gap).max(1.0);
+                    let mut layouts: Vec<ChipLayout> = chips
+                        .iter()
+                        .map(|chip| chip_layout(ui, shown, chip, chip_width))
+                        .collect();
+                    while shown_count > 1 {
+                        let used: f32 = layouts
+                            .iter()
+                            .take(shown_count)
+                            .map(|chip| chip.size.x + gap)
+                            .sum();
+                        let fold = if shown_count < layouts.len() {
+                            plus.size.x + gap
+                        } else {
+                            0.0
+                        };
+                        if used + fold + fold_width <= inner {
+                            break;
+                        }
+                        shown_count -= 1;
+                    }
+                    layouts.truncate(shown_count);
+                    if shown_count < chips.len() {
+                        layouts.push(plain_chip(
+                            ui,
+                            FOLDED_CHIP,
+                            format!("+{}", chips.len() - shown_count),
+                        ));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                        for layout in layouts {
+                            let key = layout.key;
+                            let label = layout.label.clone();
+                            let is_open = open == Some(key)
+                                || (key == FOLDED_CHIP
+                                    && open.is_some_and(|open| {
+                                        chips.iter().skip(shown_count).any(|chip| chip.key == open)
+                                    }));
+                            let response = paint_chip(ui, layout, is_open)
+                                .on_hover_text(format!("{label}: click for its key and switches"));
+                            automation::record_in(
+                                ui.ctx(),
+                                &format!("chip.{key}"),
+                                automation::WidgetKind::Button,
+                                &response,
+                                &label,
+                                Some(is_open),
+                            );
+                            if response.clicked() {
+                                clicks.chip = Some(key);
+                            }
+                            clicks.rects.push((key, response.rect));
+                        }
+                        if ui
+                            .add(Button::quiet(FOLD_GLYPH))
+                            .on_hover_text("Fold the legend to one chip")
+                            .clicked()
+                        {
+                            clicks.fold = Some(true);
+                        }
+                    });
+                });
+            clicks
+        });
+    let rect = area.response.rect;
+    let clicks = area.inner;
+    if let Some(fold) = clicks.fold {
+        state.overlays.legend_collapsed = fold;
+        state.overlays.legend_open = None;
+    }
+    if let Some(key) = clicks.chip {
+        state.overlays.toggle_legend(key);
+    }
+    let Some(open) = state.overlays.legend_open else {
+        return Some(rect);
+    };
+    let folded: Vec<&'static str> = chips
+        .iter()
+        .skip(shown_count)
+        .map(|chip| chip.key)
+        .collect();
+    let anchor_key = if folded.contains(&open) {
+        FOLDED_CHIP
+    } else {
+        open
+    };
+    match clicks
+        .rects
+        .iter()
+        .find(|(key, _)| *key == anchor_key)
+        .map(|(_, anchor)| *anchor)
+    {
+        Some(anchor) => {
+            let at = PopoverPlace {
+                viewport,
+                legend: rect,
+                anchor,
+            };
+            draw_popover(ctx, state, &chips, open, &folded, at);
+        }
+        // The chip went away (its layer went off): the popover closes too.
+        None => state.overlays.legend_open = None,
+    }
+    Some(rect)
+}
+
+/// The rects that place a legend popover.
+#[derive(Debug, Clone, Copy)]
+struct PopoverPlace {
+    viewport: egui::Rect,
+    /// The legend frame.
+    legend: egui::Rect,
+    /// The chip that opened the popover.
+    anchor: egui::Rect,
+}
+
+/// The popover of the chip `open`, above its chip: the switches, then the
+/// full key and every caveat. For the "+n" chip, the list of the folded
+/// chips.
+fn draw_popover(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    chips: &[Chip],
+    open: &'static str,
+    folded: &[&'static str],
+    at: PopoverPlace,
+) {
+    let width = LEGEND_POPOVER_MAX_WIDTH
+        .min(at.viewport.width() - 2.0 * DOCK_GUTTER)
+        .max(1.0);
+    let bottom = at.legend.top() - tokens::SPACE_2;
+    // The popover never grows above the viewport top: the content scrolls
+    // inside the frame. The frame margin and its stroke are taken off.
+    let frame_extra = 2.0 * tokens::SPACE_3 + 2.0;
+    let max_height =
+        (bottom - at.viewport.top() - tokens::SPACE_3 - frame_extra).max(tokens::ROW_ACTION);
+    let right = at
+        .anchor
+        .right()
+        .max(at.viewport.left() + DOCK_GUTTER + width)
+        .min(at.viewport.right() - DOCK_GUTTER);
+    egui::Area::new(egui::Id::new(POPOVER_AREA_ID))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::RIGHT_BOTTOM)
+        .fixed_pos(egui::pos2(right, bottom))
+        .constrain_to(at.viewport)
+        .show(ctx, |ui| {
+            egui::Frame::default()
+                .fill(tokens::SURFACE_OVERLAY)
+                .stroke(egui::Stroke::new(1.0, tokens::HAIRLINE))
+                .corner_radius(tokens::RADIUS_MD)
+                .shadow(tokens::SHADOW_OVERLAY)
+                .inner_margin(egui::Margin::same(tokens::SPACE_3 as i8))
+                .show(ui, |ui| {
+                    ui.set_width(width - frame_extra);
                     egui::ScrollArea::vertical()
-                        .id_salt("viewport_legend_chips")
-                        .auto_shrink([false, true])
-                        .max_height(list_height)
-                        .min_scrolled_height(list_height)
+                        .id_salt("viewport_legend_popover_scroll")
+                        .max_height(max_height)
                         .show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                                for (index, chip) in chips.into_iter().enumerate() {
-                                    if paint_chip(ui, chip).hovered() {
-                                        hovered = Some(index);
-                                    }
-                                }
-                                if ui
-                                    .add(Button::quiet(FOLD_GLYPH))
-                                    .on_hover_text("Fold the legend to one chip")
-                                    .clicked()
-                                {
-                                    collapsed = true;
-                                }
-                            });
+                            ui.spacing_mut().item_spacing.y = tokens::SPACE_1;
+                            let _scope =
+                                automation::Scope::enter(ui.ctx(), &format!("legend.{open}"));
+                            if open == FOLDED_CHIP {
+                                folded_list(ui, state, chips, folded);
+                            } else if let Some(chip) = chips.iter().find(|chip| chip.key == open) {
+                                chip_popover(ui, state, chip);
+                            }
                         });
                 });
         });
-    let rect = area.response.rect;
-    if let Some(line) = hovered.and_then(|index| lines.get(index)) {
-        draw_detail(ctx, shown, line, viewport, rect);
+}
+
+/// The list of the folded chips. A click on one opens its own popover.
+fn folded_list(ui: &mut egui::Ui, state: &mut AppState, chips: &[Chip], folded: &[&'static str]) {
+    for chip in chips.iter().filter(|chip| folded.contains(&chip.key)) {
+        let label = chip_label(state, chip);
+        let response = ui.add(Button::quiet(label.clone()));
+        automation::record_in(
+            ui.ctx(),
+            chip.key,
+            automation::WidgetKind::Button,
+            &response,
+            &label,
+            None,
+        );
+        if response.clicked() {
+            state.overlays.legend_open = Some(chip.key);
+        }
     }
-    state.overlays.legend_collapsed = collapsed;
-    Some(rect)
+}
+
+/// The content of one chip popover: its switches, then the key and the
+/// caveats of each line of the chip.
+fn chip_popover(ui: &mut egui::Ui, state: &mut AppState, chip: &Chip) {
+    match chip.key {
+        MOVES_CHIP => moves_switches(ui, state),
+        COLLISIONS_CHIP => switch(ui, state, "collisions"),
+        key => hide_button(ui, state, key),
+    }
+    if chip.lines.is_empty() {
+        return;
+    }
+    ui.separator();
+    let shown: &AppState = state;
+    for line in &chip.lines {
+        name_label(ui, &line_name(shown, line));
+        if let Some(key) = line_key(shown, line) {
+            draw_key(ui, &key);
+        }
+        for (text, colour) in caveat_lines(shown, line) {
+            ui.label(caption(text, colour));
+        }
+    }
+}
+
+/// One check of the registry row `id`, when the row applies in this
+/// workspace. It writes through `registry::set_overlay`.
+fn switch(ui: &mut egui::Ui, state: &mut AppState, id: &str) {
+    if let Some(row) = registry::row(id).filter(|row| row.listed_in(state.workspace)) {
+        panel::draw_control(ui, state, row, row.label, RowControl::Check);
+    }
+}
+
+/// The switches of the "Moves" chip: Cutting moves, Rapids, the Colour
+/// choice, the span checks (Palette only), Entry markers and the
+/// tool-profile ghost.
+fn moves_switches(ui: &mut egui::Ui, state: &mut AppState) {
+    switch(ui, state, "cutting_moves");
+    switch(ui, state, "rapids");
+    move_colour_choice(ui, state);
+    if matches!(
+        state.viewport.toolpath_color_mode,
+        ToolpathColorMode::Normal
+    ) {
+        for id in SPAN_ROWS {
+            switch(ui, state, id);
+        }
+    }
+    switch(ui, state, "entry_markers");
+    switch(ui, state, "tool_profile_ghost");
+}
+
+/// The "Colour" choice of the moves. It offers each `move_colour_*` row
+/// that can draw now, and the current one; the hover names the reason of
+/// each row it does not offer.
+fn move_colour_choice(ui: &mut egui::Ui, state: &mut AppState) {
+    let rows: Vec<(&'static registry::OverlayRow, &str)> = MOVE_COLOUR_ROWS
+        .iter()
+        .filter_map(|(id, word)| registry::row(id).map(|row| (row, *word)))
+        .filter(|(row, _)| row.listed_in(state.workspace))
+        .collect();
+    let Some(mut value) = rows.iter().position(|(row, _)| (row.get)(state)) else {
+        return;
+    };
+    let current = value;
+    let mut options: Vec<(usize, &str)> = Vec::new();
+    let mut hover = vec!["The colour of the moves.".to_owned()];
+    for (index, (row, word)) in rows.iter().enumerate() {
+        let precondition = row.precondition(state);
+        match precondition.reason() {
+            Some(reason) if index != current => hover.push(format!("{word}: {reason}")),
+            Some(_) | None => options.push((index, *word)),
+        }
+    }
+    let hover = hover.join("\n");
+    let row = PropRow::new("Colour").hover(Some(&hover));
+    if choice::pick(ui, row, "legend_moves_colour", &mut value, &options)
+        && let Some((row, _)) = rows.get(value)
+    {
+        registry::set_overlay(state, row, true);
+    }
+}
+
+/// The one "Hide" of a chip whose choice lives in its home. It switches
+/// the rows of the chip off; it draws nothing when none of them is on
+/// (the Heights tab draws the planes without the row, for example).
+fn hide_button(ui: &mut egui::Ui, state: &mut AppState, key: &str) {
+    let rows: Vec<&'static registry::OverlayRow> = HIDE_ROWS
+        .iter()
+        .filter(|(chip, _)| *chip == key)
+        .flat_map(|(_, ids)| ids.iter())
+        .filter_map(|id| registry::row(id))
+        .filter(|row| (row.get)(state))
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let names: Vec<&str> = rows.iter().map(|row| row.label).collect();
+    let response = ui
+        .add(Button::new("Hide"))
+        .on_hover_text(format!("Switch off: {}", names.join(", ")));
+    automation::record_in(
+        ui.ctx(),
+        "hide",
+        automation::WidgetKind::Button,
+        &response,
+        "Hide",
+        None,
+    );
+    if response.clicked() {
+        for row in rows {
+            registry::toggle_overlay(state, row);
+        }
+        state.overlays.legend_open = None;
+    }
 }
 
 /// The width of one single-colour cell in a chip swatch.
@@ -641,71 +1162,142 @@ fn chip_glyph(state: &AppState, line: &RailLine) -> Option<(&'static str, egui::
 
 /// One chip, laid out but not yet placed.
 struct ChipLayout {
-    name: String,
+    key: &'static str,
+    label: String,
     swatch: Swatch,
     swatch_width: f32,
+    /// The two end labels of the swatch, when the chip has a gradient.
+    ends: Option<(std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>)>,
     text: std::sync::Arc<egui::Galley>,
     glyph: Option<std::sync::Arc<egui::Galley>>,
     size: egui::Vec2,
 }
 
-/// Lay out one chip: a swatch, the short text and an optional glyph, on one
-/// row of `ROW_DENSE` height. A long text truncates at `max_width`.
-fn chip_layout(ui: &egui::Ui, state: &AppState, line: &RailLine, max_width: f32) -> ChipLayout {
-    let font = egui::FontId::proportional(tokens::SIZE_CAPTION);
+/// The font of the chip texts.
+fn chip_font() -> egui::FontId {
+    egui::FontId::proportional(tokens::SIZE_CAPTION)
+}
+
+/// Lay out one chip on one row of `ROW_DENSE` height: the swatch between
+/// its end labels, the short text and an optional glyph. A long text
+/// truncates at `max_width`. A dim chip (no line on screen) has no swatch
+/// and paints its text in the muted colour.
+fn chip_layout(ui: &egui::Ui, state: &AppState, chip: &Chip, max_width: f32) -> ChipLayout {
+    let font = chip_font();
     let pad = tokens::SPACE_2;
-    let swatch = chip_swatch(state, line);
+    let swatch = chip
+        .lines
+        .iter()
+        .find(|line| line.is_encoding() && !chip.is_dim())
+        .map_or(Swatch::None, |line| chip_swatch(state, line));
     let swatch_width = match &swatch {
         Swatch::None => 0.0,
         Swatch::Cells(_) => swatch.width() + pad,
     };
-    let glyph = chip_glyph(state, line).map(|(glyph, colour)| {
-        ui.painter()
-            .layout_no_wrap(glyph.to_owned(), font.clone(), colour)
+    let ends = chip
+        .lines
+        .iter()
+        .find_map(|line| match line {
+            RailLine::Scale(legend) => chip_ends(state, legend),
+            RailLine::Categories(_) | RailLine::Status(_) => None,
+        })
+        .map(|(left, right)| {
+            let painter = ui.painter();
+            (
+                painter.layout_no_wrap(left, font.clone(), tokens::TEXT_MUTED),
+                painter.layout_no_wrap(right, font.clone(), tokens::TEXT_MUTED),
+            )
+        });
+    let ends_width = ends.as_ref().map_or(0.0, |(left, right)| {
+        left.size().x + right.size().x + 2.0 * pad
     });
+    let glyph = chip
+        .lines
+        .iter()
+        .find_map(|line| chip_glyph(state, line))
+        .map(|(glyph, colour)| {
+            ui.painter()
+                .layout_no_wrap(glyph.to_owned(), font.clone(), colour)
+        });
     let glyph_width = glyph.as_ref().map_or(0.0, |g| g.size().x + pad);
-    let text_width = (max_width - 2.0 * pad - swatch_width - glyph_width).max(tokens::SPACE_7);
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(chip_text(state, line), font, tokens::TEXT_BODY);
+    let text_width =
+        (max_width - 2.0 * pad - swatch_width - ends_width - glyph_width).max(tokens::SPACE_7);
+    let label = chip_label(state, chip);
+    let colour = if chip.is_dim() {
+        tokens::TEXT_MUTED
+    } else {
+        tokens::TEXT_BODY
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(label.clone(), font, colour);
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let text = ui.painter().layout_job(job);
 
     let size = egui::vec2(
-        2.0 * pad + swatch_width + text.size().x + glyph_width,
+        2.0 * pad + ends_width + swatch_width + text.size().x + glyph_width,
         tokens::ROW_DENSE,
     );
     ChipLayout {
-        name: line_name(state, line),
+        key: chip.key,
+        label,
         swatch,
         swatch_width,
+        ends,
         text,
         glyph,
         size,
     }
 }
 
-/// Place and paint one chip. The chip senses hover only.
-fn paint_chip(ui: &mut egui::Ui, chip: ChipLayout) -> egui::Response {
+/// Lay out a chip with a text only: the "+n" chip.
+fn plain_chip(ui: &egui::Ui, key: &'static str, label: String) -> ChipLayout {
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.clone(), chip_font(), tokens::TEXT_BODY);
+    let size = egui::vec2(2.0 * tokens::SPACE_2 + text.size().x, tokens::ROW_DENSE);
+    ChipLayout {
+        key,
+        label,
+        swatch: Swatch::None,
+        swatch_width: 0.0,
+        ends: None,
+        text,
+        glyph: None,
+        size,
+    }
+}
+
+/// Place and paint one chip. The chip is a button: a click opens or closes
+/// its popover. An open chip keeps the hover fill.
+fn paint_chip(ui: &mut egui::Ui, chip: ChipLayout, open: bool) -> egui::Response {
     let ChipLayout {
-        name,
+        key,
         swatch,
         swatch_width,
+        ends,
         text,
         glyph,
         size,
+        ..
     } = chip;
     let pad = tokens::SPACE_2;
     let (_, rect) = ui.allocate_space(size);
-    let response = ui.interact(rect, chip_id(&name), egui::Sense::hover());
+    let response = ui.interact(rect, chip_id(key), egui::Sense::click());
 
     let painter = ui.painter();
-    let fill = if response.hovered() {
+    let fill = if response.hovered() || open {
         tokens::hover_lift(tokens::SURFACE_RAISED)
     } else {
         tokens::SURFACE_RAISED
     };
     painter.rect_filled(rect, tokens::RADIUS_SM, fill);
     let mut x = rect.left() + pad;
+    let (left, right) = ends.map_or((None, None), |(left, right)| (Some(left), Some(right)));
+    if let Some(left) = left {
+        let top = rect.center().y - left.size().y * 0.5;
+        let width = left.size().x;
+        painter.galley(egui::pos2(x, top), left, tokens::TEXT_MUTED);
+        x += width + pad;
+    }
     if let Swatch::Cells(cells) = &swatch {
         let top = rect.center().y - CHIP_SWATCH_HEIGHT * 0.5;
         let mut left = x;
@@ -719,6 +1311,12 @@ fn paint_chip(ui: &mut egui::Ui, chip: ChipLayout) -> egui::Response {
         }
         x += swatch_width;
     }
+    if let Some(right) = right {
+        let top = rect.center().y - right.size().y * 0.5;
+        let width = right.size().x;
+        painter.galley(egui::pos2(x, top), right, tokens::TEXT_MUTED);
+        x += width + pad;
+    }
     let text_top = rect.center().y - text.size().y * 0.5;
     let text_right = x + text.size().x;
     painter.galley(egui::pos2(x, text_top), text, tokens::TEXT_BODY);
@@ -727,47 +1325,6 @@ fn paint_chip(ui: &mut egui::Ui, chip: ChipLayout) -> egui::Response {
         painter.galley(egui::pos2(text_right + pad, top), glyph, tokens::TEXT_BODY);
     }
     response
-}
-
-/// The full legend of one line, above the legend rect. The area takes no
-/// pointer input, so it can never take the hover from the chip under it.
-fn draw_detail(
-    ctx: &egui::Context,
-    state: &AppState,
-    line: &RailLine,
-    viewport: egui::Rect,
-    legend: egui::Rect,
-) {
-    let width = DETAIL_MAX_WIDTH
-        .min(viewport.width() - 2.0 * DOCK_GUTTER)
-        .max(1.0);
-    egui::Area::new(egui::Id::new(LEGEND_DETAIL_AREA_ID))
-        .order(egui::Order::Foreground)
-        .interactable(false)
-        .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(egui::pos2(legend.right(), legend.top() - tokens::SPACE_2))
-        .constrain_to(viewport)
-        .show(ctx, |ui| {
-            ui.set_max_width(width);
-            egui::Frame::default()
-                .fill(tokens::SURFACE_OVERLAY)
-                .stroke(egui::Stroke::new(1.0, tokens::HAIRLINE))
-                .corner_radius(tokens::RADIUS_MD)
-                .shadow(tokens::SHADOW_OVERLAY)
-                .inner_margin(egui::Margin::same(tokens::SPACE_3 as i8))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = tokens::SPACE_1;
-                    name_label(ui, &line_name(state, line));
-                    match line {
-                        RailLine::Scale(legend) => draw_key(ui, &scale_key(state, *legend)),
-                        RailLine::Categories(kind) => draw_key(ui, &categories_key(state, *kind)),
-                        RailLine::Status(_) => {}
-                    }
-                    for (text, colour) in caveat_lines(state, line) {
-                        ui.label(caption(text, colour));
-                    }
-                });
-        });
 }
 
 /// The caveat lines of one legend.
@@ -973,13 +1530,13 @@ fn line_key(state: &AppState, line: &RailLine) -> Option<Key> {
     }
 }
 
-/// Every colour the hover detail of `line` shows, in key order. A status
+/// Every colour the chip popover of `line` shows, in key order. A status
 /// line shows none.
 pub fn key_colours(state: &AppState, line: &RailLine) -> Vec<[f32; 3]> {
     line_key(state, line).map_or_else(Vec::new, |key| key.colours())
 }
 
-/// Every label the hover detail of `line` shows in its key, in key order:
+/// Every label the chip popover of `line` shows in its key, in key order:
 /// the lead, the gradient end labels, the tail, or each entry. A status
 /// line shows none.
 pub fn key_labels(state: &AppState, line: &RailLine) -> Vec<String> {

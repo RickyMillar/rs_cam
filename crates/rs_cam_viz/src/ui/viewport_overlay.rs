@@ -53,17 +53,15 @@ use crate::state::viewport::ToolpathColorMode;
 use crate::state::{AppState, Workspace};
 use crate::ui::automation;
 use crate::ui::components;
+use crate::ui::overlays::context_rail;
+use crate::ui::overlays::legend_rail::{self, POPOVER_AREA_ID};
 use crate::ui::overlays::panel::{self, RowControl, RowState};
 use crate::ui::overlays::registry::{self, DockGroup, OverlayRow, OverlaySurface};
-use crate::ui::overlays::{context_rail, legend_rail};
 use crate::ui::tokens;
 use crate::ui_command::{NoArgs, UiCommand};
 
 /// The egui id of the dock area. It also holds the target line.
 pub const DOCK_AREA_ID: &str = "viewport_dock";
-
-/// The egui id of the popover area.
-pub const POPOVER_AREA_ID: &str = "viewport_dock_popover";
 
 /// The rows the bar owns (DOCK_DECLUTTER). Each has its home on the bar
 /// and is not listed in `More`; the catalogue still lists it.
@@ -227,7 +225,7 @@ pub fn draw(
     registry::settle_exclusive_surfaces(state);
     panel::settle_pending_show(state);
     let outcome = DockOutcome {
-        closed_popover_on_click: close_on_outside_click(&ctx, state),
+        closed_popover_on_click: legend_rail::close_on_outside_click(&ctx, state),
     };
     let max_width = (viewport_rect.width() - 2.0 * DOCK_GUTTER).max(1.0);
 
@@ -414,32 +412,6 @@ fn compute_activity(ui: &mut egui::Ui, lanes: &[LaneSnapshot; 4], events: &mut V
     if cancel.clicked() {
         events.push(AppEvent::Ui(UiCommand::CancelCompute(NoArgs)));
     }
-}
-
-/// Close the popover when a click lands outside the dock and the popover.
-///
-/// The rects are last frame's, which is the frame the operator saw. The
-/// click still reaches whatever is under it, except that the viewport does
-/// not select with it (see [`DockOutcome`]).
-fn close_on_outside_click(ctx: &egui::Context, state: &mut AppState) -> bool {
-    if !state.overlays.more_open {
-        return false;
-    }
-    let (clicked, pos) = ctx.input(|i| (i.pointer.any_click(), i.pointer.interact_pos()));
-    let Some(pos) = pos.filter(|_| clicked) else {
-        return false;
-    };
-    let inside = ctx.memory(|m| {
-        [DOCK_AREA_ID, POPOVER_AREA_ID].iter().any(|id| {
-            m.area_rect(egui::Id::new(*id))
-                .is_some_and(|r| r.contains(pos))
-        })
-    });
-    if inside {
-        return false;
-    }
-    state.overlays.close_more();
-    true
 }
 
 /// The three rects that place a popover.

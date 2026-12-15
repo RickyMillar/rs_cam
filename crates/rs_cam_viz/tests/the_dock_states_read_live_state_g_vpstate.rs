@@ -16,8 +16,8 @@
 //!   surface at a time;
 //! - (g) the compact legend (operator ruling 2026-10-02): it never covers
 //!   the dock or the view cube corner at any common viewport size, its
-//!   caveat lines paint only while the pointer is on a chip, and folded it
-//!   is one `Legend (n)` chip;
+//!   caveat lines paint only in the popover that a click on a chip opens
+//!   (Stage 6 P4), and folded it is one `Legend (n)` chip;
 //! - (h) R5b: the projection toggle under the view cube reads the camera
 //!   projection: a click on the choice not in force sends one
 //!   `ToggleProjection`, a click on the choice in force sends nothing.
@@ -61,11 +61,11 @@ use rs_cam_viz::state::selection::Selection;
 use rs_cam_viz::state::toolpath::ToolpathResult;
 use rs_cam_viz::state::viewport::ToolpathColorMode;
 use rs_cam_viz::state::{AppState, Workspace};
-use rs_cam_viz::ui::overlays::legend_rail::{self, RailLine, mirrored};
+use rs_cam_viz::ui::overlays::legend_rail::{self, POPOVER_AREA_ID, RailLine, mirrored};
 use rs_cam_viz::ui::overlays::live::{JobLane, Recovery};
 use rs_cam_viz::ui::overlays::panel::{self, ComputeOutcome, RowState, ShowSettle};
 use rs_cam_viz::ui::overlays::registry::{self, OverlaySurface};
-use rs_cam_viz::ui::viewport_overlay::{self, DOCK_AREA_ID, POPOVER_AREA_ID};
+use rs_cam_viz::ui::viewport_overlay::{self, DOCK_AREA_ID};
 use rs_cam_viz::ui::{AppEvent, tokens};
 
 // ── fixtures ─────────────────────────────────────────────────────────
@@ -1043,6 +1043,14 @@ fn escape_closes_one_surface_at_a_time_g_vpstate() {
     assert!(overlays.close_one_for_escape());
     assert_eq!(overlays.rest_confirm, None, "the confirm closes first");
     assert!(overlays.more_open);
+    // Stage 6 P4: a chip popover and More share one popover slot; opening
+    // one closes the other, and Escape closes the chip popover first.
+    overlays.toggle_legend("rest");
+    assert!(!overlays.more_open, "a chip popover closes More");
+    assert!(overlays.takes_escape_first());
+    assert!(overlays.close_one_for_escape());
+    assert_eq!(overlays.legend_open, None, "then the chip popover");
+    overlays.toggle_more();
     assert!(overlays.close_one_for_escape());
     assert!(!overlays.more_open, "then More");
     assert!(!overlays.takes_escape_first());
@@ -1192,9 +1200,11 @@ fn the_legend_never_covers_the_dock_or_the_gizmo_g_legend() {
     );
 }
 
-/// The chip text is short and the caveats paint only on hover.
+/// The chip text is short and the caveats paint only in the chip popover:
+/// a click on the chip opens it, a second click closes it (Stage 6 P4; the
+/// hover detail is gone).
 #[test]
-fn hover_reveals_the_long_text_and_only_hover_g_legend() {
+fn a_chip_click_opens_its_long_text_g_legend() {
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
     let mut state = legend_fixture();
     let lines = legend_rail::active_lines(&state);
@@ -1214,16 +1224,18 @@ fn hover_reveals_the_long_text_and_only_hover_g_legend() {
         "non-vacuity: only {caveat_count} caveat lines"
     );
 
-    let heights = lines
-        .iter()
-        .find(|line| {
-            matches!(
-                line,
-                RailLine::Categories(legend_rail::Categories::HeightPlanes)
-            )
+    let chip = legend_rail::active_chips(&state)
+        .into_iter()
+        .find(|chip| {
+            chip.lines.iter().any(|line| {
+                matches!(
+                    line,
+                    RailLine::Categories(legend_rail::Categories::HeightPlanes)
+                )
+            })
         })
         .expect("the fixture draws height planes");
-    let name = legend_rail::line_name(&state, heights);
+    let key = chip.key;
     let caveat = "the Heights tab of the inspector gives each Z in mm";
 
     let ctx = ctx(viewport.width(), viewport.height());
@@ -1232,43 +1244,91 @@ fn hover_reveals_the_long_text_and_only_hover_g_legend() {
         texts = painted_frame(&ctx, &mut state, viewport, Vec::new());
     }
     assert!(
-        painted_contains(&texts, &name),
-        "the chip `{name}` never painted"
-    );
-    assert!(
         !painted_contains(&texts, caveat),
-        "a caveat painted without a hover"
+        "a caveat painted with no popover"
     );
-    assert!(area(&ctx, legend_rail::LEGEND_DETAIL_AREA_ID).is_none());
+    assert!(area(&ctx, POPOVER_AREA_ID).is_none());
 
-    let chip = ctx
-        .read_response(legend_rail::chip_id(&name))
-        .expect("the chip has a response")
-        .rect;
+    // At the design width the height planes chip can fold into the "+n"
+    // chip; then the "+n" popover lists it, and a click there opens it.
+    let label = legend_rail::chip_label(&state, &chip);
+    let (chip_rect, folded) = match ctx.read_response(legend_rail::chip_id(key)) {
+        Some(response) => (response.rect, false),
+        None => (
+            ctx.read_response(legend_rail::chip_id(legend_rail::FOLDED_CHIP))
+                .expect("the height planes chip is neither drawn nor folded")
+                .rect,
+            true,
+        ),
+    };
+    // A hover alone opens nothing.
     for _ in 0..2 {
         texts = painted_frame(
             &ctx,
             &mut state,
             viewport,
-            vec![egui::Event::PointerMoved(chip.center())],
+            vec![egui::Event::PointerMoved(chip_rect.center())],
         );
     }
     assert!(
+        !painted_contains(&texts, caveat),
+        "a hover painted the caveat"
+    );
+    for events in click_at(chip_rect.center()) {
+        painted_frame(&ctx, &mut state, viewport, events);
+    }
+    if folded {
+        assert_eq!(
+            state.overlays.legend_open,
+            Some(legend_rail::FOLDED_CHIP),
+            "the click on the \"+n\" chip opened no list"
+        );
+        for _ in 0..2 {
+            texts = painted_frame(&ctx, &mut state, viewport, Vec::new());
+        }
+        let entry = texts
+            .iter()
+            .find(|(text, _)| *text == label)
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("the \"+n\" list does not name `{label}`"));
+        for events in click_at(entry.center()) {
+            painted_frame(&ctx, &mut state, viewport, events);
+        }
+    }
+    assert_eq!(
+        state.overlays.legend_open,
+        Some(key),
+        "the click opened no popover"
+    );
+    for _ in 0..2 {
+        texts = painted_frame(&ctx, &mut state, viewport, Vec::new());
+    }
+    assert!(
         painted_contains(&texts, caveat),
-        "the hover on `{name}` did not paint its caveat"
+        "the popover of `{key}` did not paint its caveat"
     );
-    let detail = area(&ctx, legend_rail::LEGEND_DETAIL_AREA_ID).expect("no detail area");
+    let popover = area(&ctx, POPOVER_AREA_ID).expect("no popover area");
     assert!(
-        viewport.contains_rect(detail.shrink(0.5)),
-        "the detail {detail:?} leaves the viewport"
+        viewport.contains_rect(popover.shrink(0.5)),
+        "the popover {popover:?} leaves the viewport"
     );
     assert!(
-        !detail.contains(chip.center()),
-        "the detail {detail:?} lies under the pointer"
+        !popover.contains(chip_rect.center()),
+        "the popover {popover:?} lies on its chip"
     );
-    // The hover must hold from frame to frame: the detail takes no input.
-    texts = painted_frame(&ctx, &mut state, viewport, Vec::new());
-    assert!(painted_contains(&texts, caveat), "the detail flickered off");
+    for events in click_at(chip_rect.center()) {
+        painted_frame(&ctx, &mut state, viewport, events);
+    }
+    let after = if folded {
+        // A click on the "+n" chip goes back to the list of folded chips.
+        Some(legend_rail::FOLDED_CHIP)
+    } else {
+        None
+    };
+    assert_eq!(
+        state.overlays.legend_open, after,
+        "a second click on the chip keeps its popover open"
+    );
 }
 
 /// Folded, the legend is one chip; the chip and the fold glyph switch it.
@@ -1276,12 +1336,12 @@ fn hover_reveals_the_long_text_and_only_hover_g_legend() {
 fn a_folded_legend_is_one_chip_g_legend() {
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
     let mut state = legend_fixture();
-    let lines = legend_rail::active_lines(&state);
-    let names: Vec<String> = lines
+    let chips = legend_rail::active_chips(&state);
+    let names: Vec<String> = chips
         .iter()
-        .map(|line| legend_rail::line_name(&state, line))
+        .map(|chip| legend_rail::chip_label(&state, chip))
         .collect();
-    let folded = format!("{} ({})", legend_rail::COLLAPSED_WORD, lines.len());
+    let folded = format!("{} ({})", legend_rail::COLLAPSED_WORD, chips.len());
     state.overlays.legend_collapsed = true;
 
     let ctx = ctx(viewport.width(), viewport.height());
@@ -1318,12 +1378,13 @@ fn a_folded_legend_is_one_chip_g_legend() {
     for _ in 0..4 {
         texts = painted_frame(&ctx, &mut state, viewport, Vec::new());
     }
-    for name in &names {
-        assert!(
-            painted_contains(&texts, name),
-            "the open legend lost `{name}`"
-        );
-    }
+    // Stage 6 P4: the open legend is one line; a chip that does not fit
+    // goes to the "+n" chip, so the first chip ("Moves") always paints.
+    let first = names.first().expect("the fixture has chips");
+    assert!(
+        painted_contains(&texts, first),
+        "the open legend lost `{first}`"
+    );
     let fold = texts
         .iter()
         .find(|(text, _)| text == legend_rail::FOLD_GLYPH)
@@ -1369,21 +1430,24 @@ fn the_legend_settles_without_a_slide_g_legend() {
         );
         // Stable is not enough: a scroll area held to the old rect is
         // stable and clips. Every chip must lie inside the legend.
-        for line in legend_rail::active_lines(&state) {
-            let name = legend_rail::line_name(&state, &line);
-            let chip = ctx
-                .read_response(legend_rail::chip_id(&name))
-                .unwrap_or_else(|| panic!("the chip `{name}` has no response"))
-                .rect;
+        // Stage 6 P4: a chip that does not fit goes to the "+n" chip and
+        // has no response; each drawn chip lies inside the legend.
+        let mut drawn = 0;
+        for chip in legend_rail::active_chips(&state) {
+            let Some(response) = ctx.read_response(legend_rail::chip_id(chip.key)) else {
+                continue;
+            };
+            drawn += 1;
+            let rect = response.rect;
             assert!(
-                late.contains_rect(chip),
-                "measured at {width} × {height}: the chip `{name}` {chip:?} lies outside the legend {late:?}"
+                late.contains_rect(rect),
+                "measured at {width} × {height}: the chip `{}` {rect:?} lies outside the legend {late:?}",
+                chip.key
             );
         }
         assert!(
-            early.height() > tokens::ROW_DENSE * 2.0,
-            "non-vacuity: the open legend is only {:.1} pt high",
-            early.height()
+            drawn >= 1,
+            "non-vacuity: at {width} × {height} no chip drew"
         );
     }
 }

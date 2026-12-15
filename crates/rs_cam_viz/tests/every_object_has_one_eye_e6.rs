@@ -3,9 +3,10 @@
 //!
 //! The sentry renders the Setup rail and the Toolpaths rail and checks:
 //!
-//! 1. with "Show all" off, the rails record `rail.setup.models.eye`,
-//!    `rail.setup.stock.eye`, `rail.toolpaths.<i>.eye` and
-//!    `rail.toolpaths.show_all`;
+//! 1. with "Draw" on "Selected", the rails record `rail.setup.models.eye`,
+//!    `rail.setup.stock.eye` and `rail.toolpaths.<i>.eye`; the draw scope
+//!    is the labelled choice `rail.toolpaths.draw` (Stage 6 P4, ruling L6),
+//!    not an eye;
 //! 2. a visible toolpath that does not draw now paints the dim eye, and the
 //!    selected one paints the shown eye;
 //! 3. a click on a toolpath eye flips `ToolpathRuntime::visible` through the
@@ -249,8 +250,8 @@ fn the_setup_rail_rows_carry_an_eye_e6() {
     );
 }
 
-/// The Toolpaths rail with "Show all" off: each card eye and the "Show
-/// all" eye draw. A visible card that does not draw now is dim; the
+/// The Toolpaths rail with "Draw" on "Selected": each card eye draws, and
+/// the draw scope is the "Draw" choice, not an eye (ruling L6). A visible card that does not draw now is dim; the
 /// selected card is shown; a click hides a toolpath.
 #[test]
 fn every_toolpath_card_has_an_eye_with_show_all_off_e6() {
@@ -275,7 +276,27 @@ fn every_toolpath_card_has_an_eye_with_show_all_off_e6() {
         settle(&ctx, &mut draw);
     }
     assert!(!controller.state.viewport.show_all_toolpaths);
-    let _ = eye_of(&ctx, "rail.toolpaths.show_all");
+    let snap = automation::snapshot(&ctx);
+    let scope = snap
+        .widgets
+        .get("rail.toolpaths.draw")
+        .unwrap_or_else(|| panic!("the rail records no `rail.toolpaths.draw` choice"));
+    assert_eq!(
+        scope.kind,
+        WidgetKind::Segmented,
+        "the draw scope is a choice"
+    );
+    for option in ["selected", "all"] {
+        assert!(
+            snap.widgets
+                .contains_key(&format!("rail.toolpaths.draw.{option}")),
+            "the draw scope offers `{option}`"
+        );
+    }
+    assert!(
+        !snap.widgets.contains_key("rail.toolpaths.show_all"),
+        "the Show all eye is gone (ruling L6)"
+    );
     for index in [0, 1] {
         let (label, _) = eye_of(&ctx, &format!("rail.toolpaths.{index}.eye"));
         assert_eq!(label, DIM, "card {index} with no selection");

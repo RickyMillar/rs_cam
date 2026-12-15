@@ -14,7 +14,7 @@ use crate::state::toolpath::{OperationType, ToolpathId};
 use crate::state::viewport::{ToolpathDrawFilter, ViewportState, toolpaths_to_draw};
 use crate::ui::actions;
 use crate::ui::automation::{self, Recorded, WidgetKind};
-use crate::ui::components::{Role, RowMenu, RowMenuItem, eye, eye_dim, row_menu};
+use crate::ui::components::{PropRow, Role, RowMenu, RowMenuItem, choice, eye, eye_dim, row_menu};
 use crate::ui::overlays::registry;
 use crate::ui::theme;
 use crate::ui::tokens;
@@ -248,7 +248,8 @@ pub fn draw(
     // same idea, and the rule separated that word from nothing. The one
     // action this panel is FOR takes the space, at the full section width.
     ui.add_space(tokens::SPACE_2);
-    draw_generate_all(ui, ctx, &show_all_eye(state), events);
+    draw_generate_all(ui, ctx, events);
+    draw_scope_row(ui, &draw_scope(state), events);
 
     ui.add_space(tokens::SPACE_4);
 
@@ -488,18 +489,10 @@ pub fn draw(
 /// disabled control with no route would leave a long plan unstoppable from
 /// the panel. It IS disabled while a plan waits on the resolution question,
 /// because a second plan would be refused, and the hover names the question.
-fn draw_generate_all(
-    ui: &mut egui::Ui,
-    ctx: &PanelContext,
-    show_all: &ShowAllEye,
-    events: &mut Vec<AppEvent>,
-) {
+fn draw_generate_all(ui: &mut egui::Ui, ctx: &PanelContext, events: &mut Vec<AppEvent>) {
     let label = "Generate All";
-    // Stage 6 P2: the "Show all" eye sits right of the button, so the
-    // button leaves one eye square and one gap.
-    let eye_slot = tokens::ROW_DENSE + ui.spacing().item_spacing.x;
     let mut button = crate::ui::components::Button::primary(label)
-        .min_width((ui.available_width() - eye_slot).max(0.0))
+        .min_width(ui.available_width())
         .enabled(ctx.pending_confirm.is_none());
     if let Some(plan) = ctx.plan.as_ref() {
         #[expect(
@@ -509,13 +502,7 @@ fn draw_generate_all(
         let fraction = plan.step as f32 / plan.of.max(1) as f32;
         button = button.progress(fraction);
     }
-    let response = ui
-        .horizontal(|ui| {
-            let response = ui.add(button);
-            draw_show_all_eye(ui, show_all, events);
-            response
-        })
-        .inner;
+    let response = ui.add(button);
     if let Some(status) = ctx.plan.as_ref().map(plan_status_line) {
         ui.add(
             egui::Label::new(
@@ -552,47 +539,49 @@ fn draw_generate_all(
     }
 }
 
-/// The state of the "Show all" eye: the `all_toolpaths` registry row.
-struct ShowAllEye {
-    shown: bool,
-    /// Why the row cannot switch on now. A shown eye has none.
+/// The draw scope of the rail: the `all_toolpaths` registry row.
+struct DrawScope {
+    all: bool,
+    /// Why the row cannot switch on now. An "All" scope has none.
     refusal: Option<String>,
 }
 
-/// Read the "Show all" eye from its registry row.
-fn show_all_eye(state: &AppState) -> ShowAllEye {
-    let row = registry::row(SHOW_ALL_ROW);
-    let shown = row.is_some_and(|r| (r.get)(state));
-    let refusal = if shown {
+/// Read the draw scope from its registry row.
+fn draw_scope(state: &AppState) -> DrawScope {
+    let row = registry::row(DRAW_SCOPE_ROW);
+    let all = row.is_some_and(|r| (r.get)(state));
+    let refusal = if all {
         None
     } else {
         row.and_then(|r| r.precondition(state).reason().map(str::to_owned))
     };
-    ShowAllEye { shown, refusal }
+    DrawScope { all, refusal }
 }
 
-/// The registry row of the "Show all" eye.
-const SHOW_ALL_ROW: &str = "all_toolpaths";
+/// The registry row of the "Draw" row.
+const DRAW_SCOPE_ROW: &str = "all_toolpaths";
 
-/// The "Show all" eye (Stage 6 P2): ON draws every visible toolpath, OFF
-/// draws the selected one only. One eye for the panel; the flag is global.
-/// It records as `rail.toolpaths.show_all`.
-fn draw_show_all_eye(ui: &mut egui::Ui, show_all: &ShowAllEye, events: &mut Vec<AppEvent>) {
-    let hover = if show_all.shown {
-        "Draw the selected toolpath only."
-    } else {
-        "Draw every visible toolpath."
-    };
-    let response = ui
-        .add_enabled_ui(show_all.refusal.is_none(), |ui| {
-            eye(ui, "rail.toolpaths.show_all", show_all.shown, hover)
-        })
-        .inner;
-    let response = match &show_all.refusal {
-        Some(reason) => response.on_disabled_hover_text(reason),
-        None => response,
-    };
-    if response.clicked() {
+/// The "Draw" row under Generate All (Stage 6 P4, ruling L6): a two-value
+/// choice "Selected" | "All". "All" draws every visible toolpath,
+/// "Selected" the selected one only; the flag is global. It records as
+/// `rail.toolpaths.draw` and sends `UiCommand::ToggleShowAllToolpaths`.
+fn draw_scope_row(ui: &mut egui::Ui, scope: &DrawScope, events: &mut Vec<AppEvent>) {
+    let _scope = automation::Scope::enter(ui.ctx(), "rail.toolpaths");
+    let mut all = scope.all;
+    let hover = "Which toolpaths the viewport draws: the selected one only, or every visible one.";
+    let inner = ui.add_enabled_ui(scope.refusal.is_none(), |ui| {
+        choice::pick(
+            ui,
+            PropRow::new("Draw").hover(Some(hover)),
+            "rail_toolpaths_draw",
+            &mut all,
+            &[(false, "Selected"), (true, "All")],
+        )
+    });
+    if let Some(reason) = &scope.refusal {
+        inner.response.on_disabled_hover_text(reason);
+    }
+    if inner.inner && all != scope.all {
         events.push(AppEvent::Ui(UiCommand::ToggleShowAllToolpaths(
             crate::ui_command::NoArgs,
         )));
@@ -962,7 +951,7 @@ fn draw_sim_ring(ui: &mut egui::Ui, rect: egui::Rect) {
 
 /// The eye of a card (Stage 6 P2). It always draws and means "this
 /// toolpath may draw". A visible toolpath that does not draw now (it is
-/// not selected and "Show all" is off) paints the dim eye. It records as
+/// not selected and "Draw" is "Selected") paints the dim eye. It records as
 /// `<row_id>.eye`.
 fn draw_eye(
     ui: &mut egui::Ui,
@@ -978,7 +967,7 @@ fn draw_eye(
     } else if draws_now {
         eye(ui, &id, true, "Hide this toolpath in the 3D viewport.")
     } else {
-        eye_dim(ui, &id, "Draws when selected, or with Show all.")
+        eye_dim(ui, &id, "Draws when selected, or with Draw: All.")
     };
     if response.clicked() {
         events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)));

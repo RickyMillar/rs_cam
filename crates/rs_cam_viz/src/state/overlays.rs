@@ -159,6 +159,11 @@ pub struct OverlayPanelState {
     /// It is the operator's view choice for this window: no project file,
     /// setup sheet or MCP reply reads it.
     pub legend_collapsed: bool,
+    /// The key of the legend chip whose popover is open (Stage 6 P4), or
+    /// `"folded"` for the list of the chips that do not fit the one line.
+    /// One popover at a time: opening it closes "More", and "More" closes
+    /// it. A view choice of this window, as `legend_collapsed` is.
+    pub legend_open: Option<&'static str>,
     /// The models the viewport draws (geometry selection P4.D).
     pub model_visibility: ModelVisibility,
 }
@@ -175,13 +180,27 @@ impl OverlayPanelState {
             rest_confirm: None,
             pending_show: None,
             legend_collapsed: false,
+            legend_open: None,
             model_visibility: ModelVisibility::default(),
         }
     }
 
     /// A click on "More": open the popover, or close it when it is open.
+    /// It closes an open legend popover (one popover at a time).
     pub fn toggle_more(&mut self) {
         self.more_open = !self.more_open;
+        self.legend_open = None;
+    }
+
+    /// A click on the legend chip `key`: open its popover, or close it when
+    /// it is open. It closes "More" (one popover at a time).
+    pub fn toggle_legend(&mut self, key: &'static str) {
+        self.legend_open = if self.legend_open == Some(key) {
+            None
+        } else {
+            Some(key)
+        };
+        self.more_open = false;
     }
 
     /// Close the "More" popover.
@@ -191,20 +210,23 @@ impl OverlayPanelState {
 
     /// Is a surface open that takes `Escape` before any other handler?
     ///
-    /// The `Compute rest` confirm and a dock popover take it even when a
-    /// widget has focus. The catalogue takes it only when no widget has
+    /// The `Compute rest` confirm, a legend popover and a dock popover take
+    /// it even when a widget has focus. The catalogue takes it only when no widget has
     /// focus, so its search field keeps its own `Escape`.
     pub fn takes_escape_first(&self) -> bool {
-        self.rest_confirm.is_some() || self.more_open
+        self.rest_confirm.is_some() || self.legend_open.is_some() || self.more_open
     }
 
-    /// Escape closes the `Compute rest` confirm first, then the open
-    /// popover, then the catalogue. Returns `true` when it closed
+    /// Escape closes the `Compute rest` confirm first, then the open legend
+    /// popover, then the "More" popover, then the catalogue. Returns `true` when it closed
     /// something, so the caller consumes the key. With nothing open, the
     /// key keeps the meaning that the workspace gives it.
     pub fn close_one_for_escape(&mut self) -> bool {
         if self.rest_confirm.is_some() {
             self.rest_confirm = None;
+            true
+        } else if self.legend_open.is_some() {
+            self.legend_open = None;
             true
         } else if self.more_open {
             self.more_open = false;
