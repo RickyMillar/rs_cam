@@ -2,9 +2,10 @@ use super::super::pills::PillSuggestions;
 
 use crate::state::toolpath::{ChamferConfig, ChamferSide, TraceCompensation, TraceConfig};
 
-use super::super::linking_dressup::{Fields, combo_in_row, combo_param, plain_row};
+use super::super::linking_dressup::{Fields, pick_param, plain_row};
 use super::super::{dv, dv_opt, p};
 use super::DepthBeyondStock;
+use crate::ui::components::choice;
 use rs_cam_core::compute::catalog::OperationType;
 
 /// The label of a Trace compensation (P6.7, O-1): the tool on the line,
@@ -16,6 +17,10 @@ pub(super) fn trace_compensation_label(compensation: TraceCompensation) -> &'sta
         TraceCompensation::Right => "Right of the drawn direction",
     }
 }
+
+/// The hover of the Trace Compensation row.
+const TRACE_COMPENSATION_HOVER: &str =
+    "Left and Right are relative to the drawn direction of each line, closed loops included.";
 
 pub(in crate::ui::properties) fn draw_trace_params(
     ui: &mut egui::Ui,
@@ -31,29 +36,17 @@ pub(in crate::ui::properties) fn draw_trace_params(
     // Feed/plunge are edited on the Feeds & Speeds tab (W3.2).
     // P6.7 (O-1): Left and Right are relative to the drawn direction
     // of each line, closed loops included.
-    combo_in_row(
+    let _ = choice::pick(
         ui,
-        plain_row(
-            "Compensation",
-            Some(
-                "Left and Right are relative to the drawn direction of each line, closed loops included.",
-            ),
-        ),
+        plain_row("Compensation", Some(TRACE_COMPENSATION_HOVER)),
         "trace_comp",
-        trace_compensation_label(cfg.compensation),
-        |ui| {
-            for compensation in [
-                TraceCompensation::None,
-                TraceCompensation::Left,
-                TraceCompensation::Right,
-            ] {
-                ui.selectable_value(
-                    &mut cfg.compensation,
-                    compensation,
-                    trace_compensation_label(compensation),
-                );
-            }
-        },
+        &mut cfg.compensation,
+        &[
+            TraceCompensation::None,
+            TraceCompensation::Left,
+            TraceCompensation::Right,
+        ]
+        .map(|c| (c, trace_compensation_label(c))),
     );
     dv_opt(
         ui,
@@ -90,19 +83,15 @@ pub(in crate::ui::properties) fn draw_chamfer_params(
     // plunge are edited on the Feeds & Speeds tab (W3.2).
     // W1.3b: the side says where the material is; the bevel goes into it
     // at every ring of the outline, holes included.
-    combo_param(
+    let _ = pick_param(
         ui,
         p(OperationType::Chamfer, "side", "Side"),
+        &mut cfg.side,
+        &[
+            (ChamferSide::Outside, "Outside"),
+            (ChamferSide::Inside, "Inside"),
+        ],
         fields,
-        "chamfer_side",
-        match cfg.side {
-            ChamferSide::Outside => "Outside",
-            ChamferSide::Inside => "Inside",
-        },
-        |ui| {
-            ui.selectable_value(&mut cfg.side, ChamferSide::Outside, "Outside");
-            ui.selectable_value(&mut cfg.side, ChamferSide::Inside, "Inside");
-        },
     );
     dv(
         ui,

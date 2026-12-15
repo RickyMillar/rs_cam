@@ -12,8 +12,8 @@ use crate::state::toolpath::{
     ToolpathEntry,
 };
 use crate::ui::automation;
-use crate::ui::components::PropRow;
 use crate::ui::components::UiExt as _;
+use crate::ui::components::{DropDown, PropRow, choice};
 use rs_cam_core::compute::catalog::OperationType;
 use rs_cam_core::compute::config::MaxDepthOfCut;
 
@@ -253,49 +253,18 @@ pub(super) fn check_in_row(ui: &mut egui::Ui, row: PropRow<'_>, on: &mut bool) -
     row.checkbox(ui, on, "").inner
 }
 
-/// One dropdown parameter row. `menu` adds the entries.
-pub(super) fn combo_param<R>(
+/// One value-pick parameter row (UI flow review Stage 2): the kit choice
+/// rule (`choice::pick`) draws 2 or 3 values segmented and more values as
+/// a `DropDown`. True when the value changed this frame.
+pub(super) fn pick_param<T: PartialEq + Copy>(
     ui: &mut egui::Ui,
     param: Param,
+    value: &mut T,
+    options: &[(T, &str)],
     fields: Fields<'_>,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    selected: impl Into<egui::WidgetText>,
-    menu: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::Response {
+) -> bool {
     let state = fields.state(param.name);
-    combo_in_row(ui, param_row(param, &state), id_salt, selected, menu)
-}
-
-/// One dropdown row of a `PropRow` the caller built ([`plain_row`]).
-pub(super) fn combo_in_row<R>(
-    ui: &mut egui::Ui,
-    row: PropRow<'_>,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    selected: impl Into<egui::WidgetText>,
-    menu: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::Response {
-    let out = row.show(ui, |ui| combo_control(ui, id_salt, selected, menu));
-    out.inner.on_hover_text(&out.hover)
-}
-
-/// The dropdown control of a row: it fills the control area.
-pub(super) fn combo_control<R>(
-    ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    selected: impl Into<egui::WidgetText>,
-    menu: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::Response {
-    crate::ui::automation::combo(
-        ui,
-        "",
-        "",
-        egui::ComboBox::from_id_salt(id_salt)
-            .width(ui.available_width())
-            .truncate()
-            .selected_text(selected),
-        menu,
-    )
-    .response
+    choice::pick(ui, param_row(param, &state), param.name, value, options)
 }
 
 /// The `PropRow` of a parameter whose registry entry states no help: the
@@ -747,33 +716,30 @@ fn check_row(
     resp.changed()
 }
 
-/// The hover of the Entry style row.
+/// The hover of the Entry style row. It names each value, because the
+/// segmented row has one hover.
 const ENTRY_STYLE_HOVER: &str = "How the tool enters the material. None plunges straight \
-     down. Ramp descends at an angle and prevents plunge burns. Helix descends in a \
-     spiral, for deep pockets and hard materials.";
+     down: fast, but it can burn in hard materials. Ramp descends at an angle and prevents \
+     plunge burns; it suits most operations. Helix descends in a spiral, for deep pockets \
+     and hard materials, and spreads the heat and the load.";
 
-/// The Entry style row: a `PropRow` with a dropdown. Its field state is the
-/// state of the `entry_style` field in `fields`.
+/// The values of the Entry style row.
+const ENTRY_STYLES: [(DressupEntryStyle, &str); 3] = [
+    (DressupEntryStyle::None, "None"),
+    (DressupEntryStyle::Ramp, "Ramp"),
+    (DressupEntryStyle::Helix, "Helix"),
+];
+
+/// The Entry style row: a `PropRow` with the kit choice rule. Its field
+/// state is the state of the `entry_style` field in `fields`.
 fn entry_style_row(ui: &mut egui::Ui, style: &mut DressupEntryStyle, fields: Fields<'_>) {
     let state = fields.state("entry_style");
-    let selected = match *style {
-        DressupEntryStyle::None => "None",
-        DressupEntryStyle::Ramp => "Ramp",
-        DressupEntryStyle::Helix => "Helix",
-    };
-    let _ = combo_in_row(
+    let _ = choice::pick(
         ui,
         keyed_row("Entry style", ENTRY_STYLE_HOVER, &state),
         "dressup_entry",
-        selected,
-        |ui| {
-            ui.selectable_value(style, DressupEntryStyle::None, "None")
-                .on_hover_text("Plunge straight down. Fast but can burn in hard materials.");
-            ui.selectable_value(style, DressupEntryStyle::Ramp, "Ramp")
-                .on_hover_text("Angled descent into material. Prevents plunge burns. Recommended for most operations.");
-            ui.selectable_value(style, DressupEntryStyle::Helix, "Helix")
-                .on_hover_text("Spiral descent. Best for deep pockets and hard materials. Spreads heat and load evenly.");
-        },
+        style,
+        &ENTRY_STYLES,
     );
 }
 
@@ -884,20 +850,15 @@ fn max_depth_row(
             })
             .fold(0.0_f32, f32::max);
         let width = widest + ui.spacing().icon_width + 2.0 * ui.spacing().button_padding.x;
-        let combo = crate::ui::automation::combo(
-            ui,
-            "",
-            "",
-            egui::ComboBox::from_id_salt(FIELD)
-                .width(width)
-                .selected_text(mode.text()),
-            |ui| {
-                for (value, text) in MaxDepthMode::ALL {
-                    let _ = crate::ui::automation::selectable_value(ui, &mut mode, value, text);
-                }
-            },
-        )
-        .response;
+        // The kit drop-down fills its column; a cell of `width` holds it, so
+        // the value well keeps the rest of the row.
+        let combo = ui
+            .allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
+                DropDown::new(FIELD, mode.text())
+                    .items(ui, &mut mode, &MaxDepthMode::ALL)
+                    .response
+            })
+            .inner;
         match *setting {
             MaxDepthOfCut::Off => combo,
             MaxDepthOfCut::Auto => {

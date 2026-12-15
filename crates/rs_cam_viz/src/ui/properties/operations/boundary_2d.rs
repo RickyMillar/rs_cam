@@ -7,12 +7,11 @@ use crate::state::toolpath::{
 };
 
 use super::super::linking_dressup::{
-    Fields, check_in_row, check_param, combo_control, combo_in_row, combo_param, count_in_row,
-    count_param, plain_row,
+    Fields, check_in_row, check_param, count_in_row, count_param, pick_param, plain_row,
 };
 use super::super::{advanced, dv, dv_opt, dv_pill_opt, p, through_cut_line};
 use super::{DepthBeyondStock, ThroughCut, draw_tab_diagram};
-use crate::ui::components::{Button, OneLine, PropRow};
+use crate::ui::components::{Button, DropDown, OneLine, PropRow, choice};
 use rs_cam_core::compute::catalog::OperationType;
 use rs_cam_core::compute::operation_configs::OpenPaths;
 
@@ -27,21 +26,18 @@ pub(in crate::ui::properties) fn draw_face_params(
     let dpp_sugg = pills.map(PillSuggestions::depth_per_pass);
     // G-DEPTHSTOCK: the caution is the outline of the Depth row.
     let fields = fields.with_depth_caution("depth", depth_caution);
-    combo_in_row(
+    let _ = choice::pick(
         ui,
         plain_row(
             "Direction",
             Some("One way cuts every pass in one direction. Zigzag cuts in both directions."),
         ),
         "face_dir",
-        match cfg.direction {
-            FaceDirection::OneWay => "One way",
-            FaceDirection::Zigzag => "Zigzag",
-        },
-        |ui| {
-            ui.selectable_value(&mut cfg.direction, FaceDirection::OneWay, "One way");
-            ui.selectable_value(&mut cfg.direction, FaceDirection::Zigzag, "Zigzag");
-        },
+        &mut cfg.direction,
+        &[
+            (FaceDirection::OneWay, "One way"),
+            (FaceDirection::Zigzag, "Zigzag"),
+        ],
     );
     dv_pill_opt(
         ui,
@@ -90,21 +86,18 @@ pub(in crate::ui::properties) fn draw_pocket_params(
 ) {
     let stepover_sugg = pills.map(PillSuggestions::stepover);
     let dpp_sugg = pills.map(PillSuggestions::depth_per_pass);
-    combo_in_row(
+    let _ = choice::pick(
         ui,
         plain_row(
             "Pattern",
             Some("Contour follows the outline inward. Zigzag cuts parallel lines."),
         ),
         "pocket_pat",
-        match cfg.pattern {
-            PocketPattern::Contour => "Contour",
-            PocketPattern::Zigzag => "Zigzag",
-        },
-        |ui| {
-            ui.selectable_value(&mut cfg.pattern, PocketPattern::Contour, "Contour");
-            ui.selectable_value(&mut cfg.pattern, PocketPattern::Zigzag, "Zigzag");
-        },
+        &mut cfg.pattern,
+        &[
+            (PocketPattern::Contour, "Contour"),
+            (PocketPattern::Zigzag, "Zigzag"),
+        ],
     );
     dv_pill_opt(
         ui,
@@ -179,25 +172,22 @@ fn flipped(open_paths: OpenPaths) -> OpenPaths {
 /// `ReplaceToolpathConfig`. The counts and a refusal are in the Selection
 /// section, which owns the report.
 fn open_paths_rows(ui: &mut egui::Ui, open_paths: &mut OpenPaths, fields: Fields<'_>) {
-    let extend = *open_paths != OpenPaths::Skip;
-    combo_param(
+    let mut extend = *open_paths != OpenPaths::Skip;
+    if pick_param(
         ui,
         p(OperationType::Pocket, "open_paths", "Open paths"),
+        &mut extend,
+        &[(false, "Skip"), (true, "Extend to stock")],
         fields,
-        "pocket_open_paths",
-        if extend { "Extend to stock" } else { "Skip" },
-        |ui| {
-            if ui.selectable_label(!extend, "Skip").clicked() {
-                *open_paths = OpenPaths::Skip;
-            }
-            // O-2: the area on the left of the drawn direction first; Flip
-            // gives the right.
-            if ui.selectable_label(extend, "Extend to stock").clicked() && !extend {
-                *open_paths = OpenPaths::ExtendLeft;
-            }
-        },
-    )
-    .on_hover_text(open_paths.label());
+    ) {
+        // O-2: the area on the left of the drawn direction first; Flip
+        // gives the right.
+        *open_paths = if extend {
+            OpenPaths::ExtendLeft
+        } else {
+            OpenPaths::Skip
+        };
+    }
     if *open_paths == OpenPaths::Skip {
         return;
     }
@@ -205,11 +195,17 @@ fn open_paths_rows(ui: &mut egui::Ui, open_paths: &mut OpenPaths, fields: Fields
     let out = plain_row("Side", Some(OPEN_SIDE_HOVER))
         .action(FLIP_LABEL)
         .show(ui, |ui| {
-            combo_control(ui, "pocket_open_side", open_side_label(*open_paths), |ui| {
-                for side in [OpenPaths::ExtendLeft, OpenPaths::ExtendRight] {
-                    ui.selectable_value(open_paths, side, open_side_label(side));
-                }
-            })
+            // The kit drop-down in the control cell: the row keeps its Flip
+            // action, which `choice::pick` has no slot for.
+            let selected = open_side_label(*open_paths);
+            DropDown::new("pocket_open_side", selected)
+                .items(
+                    ui,
+                    open_paths,
+                    &[OpenPaths::ExtendLeft, OpenPaths::ExtendRight]
+                        .map(|s| (s, open_side_label(s))),
+                )
+                .response
         });
     let _ = out.inner.on_hover_text(&out.hover);
     if out.action_clicked {
@@ -262,6 +258,12 @@ fn finishing_passes_row(ui: &mut egui::Ui, op: OperationType, passes: &mut usize
     );
 }
 
+/// The hover of the Ordering row. It names each value, because the
+/// segmented row has one hover.
+const ORDERING_HOVER: &str = "The order of the outlines and the depths. By Area cuts each \
+    outline to full depth before the next. Global cuts every outline at one depth before \
+    the next depth.";
+
 /// The "Ordering" row of a Layered 2.5D op (ruling R4): Pocket, Zigzag,
 /// Trace and Profile. Region-first (By Area) is the default.
 pub(in crate::ui::properties) fn region_ordering_row(
@@ -269,25 +271,21 @@ pub(in crate::ui::properties) fn region_ordering_row(
     salt: &str,
     ordering: &mut RegionOrdering,
 ) {
-    combo_in_row(
+    let _ = choice::pick(
         ui,
-        plain_row(
-            "Ordering",
-            Some("The order of the outlines and the depths."),
-        ),
+        plain_row("Ordering", Some(ORDERING_HOVER)),
         salt,
-        match ordering {
-            RegionOrdering::Global => "Global",
-            RegionOrdering::ByArea => "By Area",
-        },
-        |ui| {
-            ui.selectable_value(ordering, RegionOrdering::ByArea, "By Area")
-                .on_hover_text("Cut each outline to full depth before the next.");
-            ui.selectable_value(ordering, RegionOrdering::Global, "Global")
-                .on_hover_text("Cut every outline at one depth before the next depth.");
-        },
+        ordering,
+        &[
+            (RegionOrdering::ByArea, "By Area"),
+            (RegionOrdering::Global, "Global"),
+        ],
     );
 }
+
+/// The hover of the Compensation row of Profile.
+const COMPENSATION_HOVER: &str = "In Computer offsets the path in the G-code. In Control \
+    writes G41/G42, and the controller offsets the path.";
 
 /// The hover of the greyed "In Control" entry under side On (P6.7).
 const IN_CONTROL_UNDER_ON: &str = "side On has no side for G41/G42";
@@ -342,17 +340,25 @@ fn side_on_refusal(cfg: &ProfileConfig) -> Option<String> {
 fn profile_side_row(ui: &mut egui::Ui, cfg: &mut ProfileConfig) {
     let on_refusal = side_on_refusal(cfg);
     let before = cfg.side;
-    combo_in_row(
-        ui,
-        plain_row("Side", Some("The side of the outline that the tool cuts.")),
-        "prof_side",
-        profile_side_label(cfg.side),
-        |ui| {
+    // A `DropDown`, not `choice::pick`: the On entry greys with the core
+    // refusal as its hover, and a segmented row has no greyed value.
+    let _ = DropDown::new("prof_side", profile_side_label(cfg.side))
+        .in_row(plain_row(
+            "Side",
+            Some("The side of the outline that the tool cuts."),
+        ))
+        .show_ui(ui, |ui| {
             for side in [ProfileSide::Outside, ProfileSide::Inside] {
-                ui.selectable_value(&mut cfg.side, side, profile_side_label(side));
+                crate::ui::automation::selectable_value(
+                    ui,
+                    &mut cfg.side,
+                    side,
+                    profile_side_label(side),
+                );
             }
             ui.add_enabled_ui(on_refusal.is_none(), |ui| {
-                ui.selectable_value(
+                crate::ui::automation::selectable_value(
+                    ui,
                     &mut cfg.side,
                     ProfileSide::On,
                     profile_side_label(ProfileSide::On),
@@ -360,8 +366,7 @@ fn profile_side_row(ui: &mut egui::Ui, cfg: &mut ProfileConfig) {
                 .on_hover_text(SIDE_ON_HOVER)
                 .on_disabled_hover_text(on_refusal.as_deref().unwrap_or_default());
             });
-        },
-    );
+        });
     if cfg.side == ProfileSide::On
         && before != ProfileSide::On
         && cfg.compensation == CompensationType::InControl
@@ -435,35 +440,30 @@ pub(in crate::ui::properties) fn draw_profile_params(
         // at every door (`domain::side_on_in_control`), so the combo reads
         // that predicate and does not state a second rule.
         let in_control_refused = in_control_refused(cfg);
-        combo_in_row(
-            ui,
-            plain_row(
-                "Compensation",
-                Some(
-                    "In Computer offsets the path in the G-code. In Control writes G41/G42, and the controller offsets the path.",
-                ),
-            ),
-            "prof_comp",
-            match cfg.compensation {
-                CompensationType::InComputer => "In Computer",
-                CompensationType::InControl => "In Control",
-            },
-            |ui| {
-                ui.selectable_value(
+        // A `DropDown`, not `choice::pick`: In Control greys under side On.
+        let selected = match cfg.compensation {
+            CompensationType::InComputer => "In Computer",
+            CompensationType::InControl => "In Control",
+        };
+        let _ = DropDown::new("prof_comp", selected)
+            .in_row(plain_row("Compensation", Some(COMPENSATION_HOVER)))
+            .show_ui(ui, |ui| {
+                crate::ui::automation::selectable_value(
+                    ui,
                     &mut cfg.compensation,
                     CompensationType::InComputer,
                     "In Computer",
                 );
                 ui.add_enabled_ui(!in_control_refused, |ui| {
-                    ui.selectable_value(
+                    crate::ui::automation::selectable_value(
+                        ui,
                         &mut cfg.compensation,
                         CompensationType::InControl,
                         "In Control",
                     )
                     .on_disabled_hover_text(IN_CONTROL_UNDER_ON);
                 });
-            },
-        );
+            });
         finishing_passes_row(ui, OperationType::Profile, &mut cfg.finishing_passes);
         // P35: an optional key. Empty cuts on the line that Side gives.
         dv_opt(
@@ -643,34 +643,30 @@ pub(in crate::ui::properties) fn draw_adaptive_params(
             0.1,
             fields,
         );
-        combo_in_row(
-            ui,
-            plain_row(
-                "Cleanup",
-                Some("How the adaptive clears the material that its passes leave."),
-            ),
-            "adaptive_cleanup_strategy",
-            format!("{:?}", cfg.cleanup_strategy),
-            |ui| {
-                use rs_cam_core::adaptive::CleanupStrategy;
-                ui.selectable_value(
-                    &mut cfg.cleanup_strategy,
-                    CleanupStrategy::ContourParallelHybrid,
-                    "ContourParallelHybrid (default)",
-                );
-                ui.selectable_value(
-                    &mut cfg.cleanup_strategy,
-                    CleanupStrategy::ContourParallelNarrow,
-                    "ContourParallelNarrow",
-                );
-                ui.selectable_value(
-                    &mut cfg.cleanup_strategy,
-                    CleanupStrategy::ResidueMop,
-                    "ResidueMop",
-                );
-                ui.selectable_value(&mut cfg.cleanup_strategy, CleanupStrategy::Legacy, "Legacy");
-            },
-        );
+        {
+            use rs_cam_core::adaptive::CleanupStrategy;
+            let _ = choice::pick(
+                ui,
+                plain_row(
+                    "Cleanup",
+                    Some("How the adaptive clears the material that its passes leave."),
+                ),
+                "adaptive_cleanup_strategy",
+                &mut cfg.cleanup_strategy,
+                &[
+                    (
+                        CleanupStrategy::ContourParallelHybrid,
+                        "ContourParallelHybrid (default)",
+                    ),
+                    (
+                        CleanupStrategy::ContourParallelNarrow,
+                        "ContourParallelNarrow",
+                    ),
+                    (CleanupStrategy::ResidueMop, "ResidueMop"),
+                    (CleanupStrategy::Legacy, "Legacy"),
+                ],
+            );
+        }
     });
 }
 

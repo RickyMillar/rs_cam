@@ -144,50 +144,42 @@ pub(super) fn draw_model_properties(
             let current_units = model.units.unwrap_or(ModelUnits::Millimeters);
             let current_label = current_units.label();
 
-            ui.horizontal(|ui| {
-                ui.label("Import as:");
-                crate::ui::automation::combo(
-                    ui,
-                    "",
-                    "Import as",
-                    egui::ComboBox::from_id_salt("model_units")
-                        .truncate()
-                        .selected_text(&current_label),
-                    |ui| {
-                        for &(units, label) in ModelUnits::PRESETS {
-                            if crate::ui::automation::selectable_label(
-                                ui,
-                                std::mem::discriminant(&units)
-                                    == std::mem::discriminant(&current_units)
-                                    && units.scale_factor() == current_units.scale_factor(),
-                                label,
-                            )
-                            .clicked()
-                            {
-                                events.push(AppEvent::RescaleModel(id, units));
-                            }
+            let _ = crate::ui::components::DropDown::new("model_units", &current_label)
+                .in_row(crate::ui::components::PropRow::new("Import as"))
+                .show_ui(ui, |ui| {
+                    for &(units, label) in ModelUnits::PRESETS {
+                        if crate::ui::automation::selectable_label(
+                            ui,
+                            std::mem::discriminant(&units)
+                                == std::mem::discriminant(&current_units)
+                                && units.scale_factor() == current_units.scale_factor(),
+                            label,
+                        )
+                        .clicked()
+                        {
+                            events.push(AppEvent::RescaleModel(id, units));
                         }
-                    },
-                );
-            });
+                    }
+                });
 
             // Custom scale
             let mut custom_scale = current_units.scale_factor();
-            ui.horizontal(|ui| {
-                ui.label("Custom scale:");
-                ui.push_id(("custom_scale", id), |ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut custom_scale)
-                                .speed(0.1)
-                                .range(0.001..=100000.0),
-                        )
-                        .changed()
-                    {
-                        events.push(AppEvent::RescaleModel(id, ModelUnits::Custom(custom_scale)));
-                    }
-                });
-            });
+            let changed = ui
+                .push_id(("custom_scale", id), |ui| {
+                    super::linking_dressup::num_in_row(
+                        ui,
+                        crate::ui::components::PropRow::new("Custom scale"),
+                        &mut custom_scale,
+                        "",
+                        0.1,
+                        0.001..=100000.0,
+                    )
+                    .changed()
+                })
+                .inner;
+            if changed {
+                events.push(AppEvent::RescaleModel(id, ModelUnits::Custom(custom_scale)));
+            }
         }
     }
 

@@ -4,7 +4,7 @@
 
 use crate::state::toolpath::{BoundaryContainment, BoundarySource};
 use crate::ui::AppEvent;
-use crate::ui::components::{PropRow, Role};
+use crate::ui::components::{DropDown, PropRow, Role};
 use crate::ui::properties::tab_badges::rest_region_pathology_line;
 use crate::ui::properties::{ReachPanelSummary, ToolpathPanelInputs, boundary_summary_line};
 
@@ -87,15 +87,8 @@ fn draw_input_row(
             "BREP topology not loaded: the face picker is unavailable. Reload the model.",
         ))
         .show(ui, |ui| {
-            crate::ui::automation::combo(
-                ui,
-                "",
-                "",
-                egui::ComboBox::from_id_salt("tp_model")
-                    .truncate()
-                    .width(ui.available_width())
-                    .selected_text(model_label),
-                |ui| {
+            DropDown::new("tp_model", model_label)
+                .show_ui(ui, |ui| {
                     for (id, name) in models {
                         crate::ui::automation::selectable_value(
                             ui,
@@ -104,9 +97,8 @@ fn draw_input_row(
                             name.as_str(),
                         );
                     }
-                },
-            )
-            .response
+                })
+                .response
         });
     let _ = out.inner.on_hover_text(&out.hover);
 }
@@ -203,15 +195,8 @@ fn draw_machining_boundary(
                 "The source toolpath is not in the project. Pick another.",
             ))
             .show(ui, |ui| {
-                crate::ui::automation::combo(
-                    ui,
-                    "",
-                    "",
-                    egui::ComboBox::from_id_salt("boundary_rest_source")
-                        .truncate()
-                        .width(ui.available_width())
-                        .selected_text(current_label),
-                    |ui| {
+                DropDown::new("boundary_rest_source", &current_label)
+                    .show_ui(ui, |ui| {
                         for (candidate_id, name, _, regions, _, _) in &sorted {
                             let label = rest_source_label(name, regions.as_deref());
                             let selected = *source_toolpath_id == *candidate_id;
@@ -221,9 +206,8 @@ fn draw_machining_boundary(
                                 *source_toolpath_id = *candidate_id;
                             }
                         }
-                    },
-                )
-                .response
+                    })
+                    .response
             });
         let _ = out.inner.on_hover_text(&out.hover);
 
@@ -308,15 +292,8 @@ fn draw_boundary_row(
         BOUNDARY_HOVER.to_owned()
     };
     let out = PropRow::new("Boundary").hover(Some(&hover)).show(ui, |ui| {
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "",
-            egui::ComboBox::from_id_salt("boundary_source")
-                .truncate()
-                .width(ui.available_width())
-                .selected_text(selected_text),
-            |ui| {
+        DropDown::new("boundary_source", selected_text)
+            .show_ui(ui, |ui| {
                 if crate::ui::automation::selectable_label(ui, !enabled, BOUNDARY_OFF)
                     .on_hover_text("No boundary: the operation cuts its whole territory.")
                     .clicked()
@@ -443,9 +420,8 @@ fn draw_boundary_row(
                         );
                     }
                 }
-            },
-        )
-        .response
+            })
+            .response
     });
     let _ = out.inner.on_hover_text(&out.hover);
 }
@@ -496,59 +472,61 @@ fn draw_containment_row(
         } else {
             0.0
         };
-        let response = crate::ui::automation::combo(
-            ui,
-            "",
-            "",
-            egui::ComboBox::from_id_salt("boundary_contain")
-                .truncate()
-                .width((ui.available_width() - badge_w).max(0.0))
-                .selected_text(match entry.boundary.containment {
-                    BoundaryContainment::Center => "Center",
-                    BoundaryContainment::Inside => "Inside",
-                    BoundaryContainment::Outside => "Outside",
-                }),
-            |ui| {
-                let mut option = |ui: &mut egui::Ui,
-                                  value: BoundaryContainment,
-                                  label: &str,
-                                  hover: &str| {
-                    let enabled = refused.is_none() || value == BoundaryContainment::Inside;
-                    let response = ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::selectable(entry.boundary.containment == value, label),
-                        )
-                        .on_hover_text(hover);
-                    let response = match refused {
-                        Some(check) => response.on_disabled_hover_text(check.hover()),
-                        None => response,
-                    };
-                    if response.clicked() {
-                        entry.boundary.containment = value;
-                    }
-                };
-                option(
-                    ui,
-                    BoundaryContainment::Center,
-                    "Center",
-                    "Tool center stays inside boundary",
-                );
-                option(
-                    ui,
-                    BoundaryContainment::Inside,
-                    "Inside",
-                    "Entire tool stays inside boundary (shrinks by tool radius)",
-                );
-                option(
-                    ui,
-                    BoundaryContainment::Outside,
-                    "Outside",
-                    "Tool edge can extend outside boundary",
-                );
-            },
-        )
-        .response;
+        let selected = match entry.boundary.containment {
+            BoundaryContainment::Center => "Center",
+            BoundaryContainment::Inside => "Inside",
+            BoundaryContainment::Outside => "Outside",
+        };
+        // The drop-down takes the width that the badge leaves.
+        let width = (ui.available_width() - badge_w).max(0.0);
+        let response = ui
+            .allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
+                DropDown::new("boundary_contain", selected)
+                    .show_ui(ui, |ui| {
+                        let mut option = |ui: &mut egui::Ui,
+                                          value: BoundaryContainment,
+                                          label: &str,
+                                          hover: &str| {
+                            let enabled = refused.is_none() || value == BoundaryContainment::Inside;
+                            let response = ui
+                                .add_enabled(
+                                    enabled,
+                                    egui::Button::selectable(
+                                        entry.boundary.containment == value,
+                                        label,
+                                    ),
+                                )
+                                .on_hover_text(hover);
+                            let response = match refused {
+                                Some(check) => response.on_disabled_hover_text(check.hover()),
+                                None => response,
+                            };
+                            if response.clicked() {
+                                entry.boundary.containment = value;
+                            }
+                        };
+                        option(
+                            ui,
+                            BoundaryContainment::Center,
+                            "Center",
+                            "Tool center stays inside boundary",
+                        );
+                        option(
+                            ui,
+                            BoundaryContainment::Inside,
+                            "Inside",
+                            "Entire tool stays inside boundary (shrinks by tool radius)",
+                        );
+                        option(
+                            ui,
+                            BoundaryContainment::Outside,
+                            "Outside",
+                            "Tool edge can extend outside boundary",
+                        );
+                    })
+                    .response
+            })
+            .inner;
         if let Some(hover) = &autocorrect_hover {
             ui.add(
                 crate::ui::components::ProvenanceBadge::new(

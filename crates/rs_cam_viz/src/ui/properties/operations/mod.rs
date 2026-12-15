@@ -51,7 +51,9 @@ pub(in crate::ui::properties) use validate::{hole_refusal, rest_consumer_refusal
 use crate::state::toolpath::{
     HeightContext, HeightMode, HeightReference, HeightsConfig, OperationType, ReferenceOffset,
 };
-use crate::ui::components::{NumberSpec, PropRow, Role, number_field, optional_number_field};
+use crate::ui::components::{
+    DropDown, NumberSpec, PropRow, Role, number_field, optional_number_field,
+};
 use crate::ui::properties::placement;
 use rs_cam_core::compute::floor::{Floor, FloorRefusal};
 
@@ -253,45 +255,37 @@ fn draw_height_row(
                     .unit("mm"),
                 height_value_size(ui),
             );
-            let combo = crate::ui::automation::combo(
-                ui,
-                "",
-                "",
-                egui::ComboBox::from_id_salt(("height_ref", row.key))
-                    .truncate()
-                    .width(ui.available_width())
-                    .selected_text(selected),
-                |ui| {
+            let id_salt = format!("height_ref_{}", row.key);
+            let combo = DropDown::new(&id_salt, selected).show_ui(ui, |ui| {
+                if ui
+                    .add(egui::Button::selectable(auto, "Auto"))
+                    .on_hover_text(AUTO_HINT)
+                    .clicked()
+                {
+                    picked = Some(HeightMode::Auto);
+                }
+                for &href in HeightReference::ALL {
+                    let href_z = href.resolve_z(ctx);
+                    // `.clicked()`: a pick of the reference that an
+                    // Auto row only displays is still an explicit pin.
                     if ui
-                        .add(egui::Button::selectable(auto, "Auto"))
-                        .on_hover_text(AUTO_HINT)
+                        .add(egui::Button::selectable(
+                            !auto && display.reference == href,
+                            href.label(),
+                        ))
+                        .on_hover_text(format!(
+                            "{} is at Z {href_z:.2}. The height keeps its Z.",
+                            href.label()
+                        ))
                         .clicked()
                     {
-                        picked = Some(HeightMode::Auto);
+                        picked = Some(HeightMode::FromReference(ReferenceOffset {
+                            reference: href,
+                            offset: z - href_z,
+                        }));
                     }
-                    for &href in HeightReference::ALL {
-                        let href_z = href.resolve_z(ctx);
-                        // `.clicked()`: a pick of the reference that an
-                        // Auto row only displays is still an explicit pin.
-                        if ui
-                            .add(egui::Button::selectable(
-                                !auto && display.reference == href,
-                                href.label(),
-                            ))
-                            .on_hover_text(format!(
-                                "{} is at Z {href_z:.2}. The height keeps its Z.",
-                                href.label()
-                            ))
-                            .clicked()
-                        {
-                            picked = Some(HeightMode::FromReference(ReferenceOffset {
-                                reference: href,
-                                offset: z - href_z,
-                            }));
-                        }
-                    }
-                },
-            );
+                }
+            });
             (value, combo.response)
         });
     let (value, combo) = out.inner;
@@ -808,48 +802,38 @@ fn draw_bottom_height(
                 .inner;
             let _ = ui
                 .add_enabled_ui(refs.is_some(), |ui| {
-                    crate::ui::automation::combo(
-                        ui,
-                        "",
-                        "",
-                        egui::ComboBox::from_id_salt(("floor_from", op.name()))
-                            .truncate()
-                            .width(ui.available_width())
-                            .selected_text(floor_display_label(&current)),
-                        |ui| {
-                            // UX-8: "A picked face" is not offered here.
-                            // "Use as floor" in the Geometry tab is its one
-                            // door (L-R5); a change away from it is offered.
-                            for template in Floor::row_references(op.capabilities().item_use) {
-                                let selected = current.same_reference(&template);
-                                let next = match refs {
-                                    Some(refs) if !selected => {
-                                        Some(refs.re_express(&current, template.clone()))
-                                    }
-                                    Some(_) | None => None,
-                                };
-                                let enabled = selected || matches!(next, Some(Ok(_)));
-                                let response = ui
-                                    .add_enabled(
-                                        enabled,
-                                        egui::Button::selectable(
-                                            selected,
-                                            template.reference_label(),
-                                        ),
-                                    )
-                                    .on_hover_text(template.reference_help())
-                                    .on_disabled_hover_text(match next {
-                                        Some(Err(refusal)) => floor_reason(refusal),
-                                        Some(Ok(_)) | None => "",
-                                    });
-                                if response.clicked()
-                                    && let Some(Ok(re_expressed)) = next
-                                {
-                                    picked = Some(re_expressed);
+                    let id_salt = format!("floor_from_{}", op.name());
+                    let selected = floor_display_label(&current);
+                    DropDown::new(&id_salt, selected).show_ui(ui, |ui| {
+                        // UX-8: "A picked face" is not offered here.
+                        // "Use as floor" in the Geometry tab is its one
+                        // door (L-R5); a change away from it is offered.
+                        for template in Floor::row_references(op.capabilities().item_use) {
+                            let selected = current.same_reference(&template);
+                            let next = match refs {
+                                Some(refs) if !selected => {
+                                    Some(refs.re_express(&current, template.clone()))
                                 }
+                                Some(_) | None => None,
+                            };
+                            let enabled = selected || matches!(next, Some(Ok(_)));
+                            let response = ui
+                                .add_enabled(
+                                    enabled,
+                                    egui::Button::selectable(selected, template.reference_label()),
+                                )
+                                .on_hover_text(template.reference_help())
+                                .on_disabled_hover_text(match next {
+                                    Some(Err(refusal)) => floor_reason(refusal),
+                                    Some(Ok(_)) | None => "",
+                                });
+                            if response.clicked()
+                                && let Some(Ok(re_expressed)) = next
+                            {
+                                picked = Some(re_expressed);
                             }
-                        },
-                    );
+                        }
+                    });
                 })
                 .response
                 .on_disabled_hover_text(

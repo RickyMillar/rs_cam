@@ -14,9 +14,12 @@
 //! 1. No inspector file draws a raw row: no `ui.label(`, `ui.horizontal(`,
 //!    `egui::Grid`, `DragValue::new(`, raw checkbox, `ValueRow`,
 //!    `OptionalValueRow`, `KeyValueRow`, `param_grid` or `label_cell`, in
-//!    code (a comment or a string literal does not count). The kit rows are
-//!    `PropRow`, `ListBox`, `DataTable`, `Details`, `SectionHeader`,
-//!    `Notice`, `OneLine` and `StatusLine` (`ui/components/`).
+//!    code (a comment or a string literal does not count). Stage 2 (GUI
+//!    fix plan, P2) adds the raw menus: no `ComboBox::`, `.context_menu(`
+//!    or `menu_button(`. The kit rows are `PropRow`, `ListBox`,
+//!    `DataTable`, `Details`, `SectionHeader`, `Notice`, `OneLine` and
+//!    `StatusLine`; the kit menus are `DropDown`, `choice::pick` and
+//!    `RowMenu` (`ui/components/`).
 //!    [`RAW_ALLOWED`] holds the exceptions; it may only shrink. W3h
 //!    emptied it.
 //! 2. Only `placement.rs` reads a finding. The placement output holds
@@ -31,6 +34,8 @@
 //! changes, post, head, pins) take the same doors in a later pass.
 //!
 //! Red proof: add `ui.label("x");` to `toolpath_panel/tabs/feeds.rs`, or
+//! `egui::ComboBox::from_id_salt("x").show_ui(ui, |_| {});` to
+//! `operations/drill.rs`, or
 //! read `d.face` of a `Diagnostic` in `tab_badges.rs`: claim 1 or claim 2
 //! fails (the second one fails to compile first).
 //!
@@ -107,6 +112,9 @@ const RAW: &[&str] = &[
     "param_grid",
     "label_cell",
     "label_cell_sized",
+    "ComboBox::",
+    ".context_menu(",
+    "menu_button(",
 ];
 
 /// An exception to claim 1: the file, the pattern, the count and the

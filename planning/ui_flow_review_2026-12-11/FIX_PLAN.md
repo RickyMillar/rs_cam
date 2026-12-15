@@ -257,3 +257,10 @@ Open, in this order:
 - Uncommitted partial work: Stage 2 P2 inspector (`ui/feeds/envelope.rs`,
   `toolpath_panel.rs`, red test w3g) and Stage 3 (`OpGroup` in
   `compute/catalog.rs`, emptyadd test).
+- Committed Stage 2 P2 (`stage2_p2_report.md`). Lead ruling on the tool
+  box: the closed box keeps a compact form, because `ToolConfig::label()`
+  ("T3 Ball Nose Ø6.00 mm (R3.00)") truncates at 340 points (W3g). The
+  list and the hover show `label()`. P5 step 3 does NOT delete
+  `short_label`: it makes the compact form start with the tool number
+  ("T3 Ball nose Ø6.00"), so the tool number is the same on each surface.
+  IC1 cap Pocket Passes 42 -> 43: the envelope caution takes its own line.

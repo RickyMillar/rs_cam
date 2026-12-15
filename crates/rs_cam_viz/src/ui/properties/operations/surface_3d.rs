@@ -8,12 +8,42 @@ use crate::state::toolpath::{
 };
 
 use super::super::linking_dressup::{
-    Fields, check_in_row, check_param, combo_control, combo_in_row, combo_param, count_in_row,
-    keyed_row, plain_row,
+    Fields, check_in_row, check_param, count_in_row, keyed_row, param_row, plain_row,
 };
 use super::super::{advanced, dv, dv_narrowed, dv_opt, dv_pill_opt, p};
-use crate::ui::components::{DataRow, DataTable, ProvKind, Role, SuggestButton};
+use crate::ui::components::{DataRow, DataTable, DropDown, ProvKind, Role, SuggestButton, choice};
 use rs_cam_core::compute::catalog::OperationType;
+
+/// The hover of the Entry style row of a 3D Rough.
+const A3D_ENTRY_STYLE_HOVER: &str = "How the planner enters each level: Plunge, Helix or Ramp. \
+    The planner plans these entries itself.";
+
+/// The hover of the Geodesic Adaptive entry of the Strategy drop-down.
+const GEODESIC_HOVER: &str = "Geodesic-wavefront roughing per slice: spiral wraps that hold \
+    the pass load, with each tight turn fed down to that load. It clears the body only; \
+    follow it with a Contour Parallel rest op for the edges. New, not yet machine-tested.";
+
+/// The hover of the Ordering row of a 3D Rough.
+const A3D_ORDERING_HOVER: &str = "Global cuts every region at one level before the next level. \
+    By Area cuts each region before the next.";
+
+/// The hover of the Detector row of Pencil.
+const DETECTOR_HOVER: &str = "How pencil finds its valleys: the rest depth, the mesh creases \
+    or the curvature crests.";
+
+/// The hover of the Rest reference row: the row hover and the three item
+/// hovers of the old combo, in one text.
+const REST_REFERENCE_HOVER: &str = "What the claims pipeline measures rest against.\n\n\
+    Auto (derive): use the machined prior stock when one is in scope, and the analytic \
+    self-probe when none is. Pin the self-probe instead if the previous pass was a ROUGHING \
+    pass — a stock-referenced detector reads roughing terraces as phantom creases.\n\n\
+    Analytic self-probe: derive rest from the design surface: where can this cutter not \
+    reach the model. Right for a FIRST finish pass and for a rough-referenced chain; wrong \
+    for a same-tool rest pass, where it names precisely what the pass cannot fix (measured \
+    −88.7% cutting once corrected).\n\n\
+    Machined prior stock: measure rest against the material the previous pass actually \
+    left. Needs this operation's stock source set to remaining stock, and an upstream pass \
+    that has been generated AND simulated.";
 
 pub(in crate::ui::properties) fn draw_dropcutter_params(
     ui: &mut egui::Ui,
@@ -111,24 +141,17 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
     // plans its own entries from these rows (`rough_3d.rs`), and the
     // registry row takes no dressup entry (K4 `EntryContract::Planner`), so the
     // Linking tab draws no Entry style row for this op.
-    combo_in_row(
+    let entry_state = fields.state("entry_style");
+    let _ = choice::pick(
         ui,
-        keyed_row(
-            "Entry style",
-            "How the planner enters each level: Plunge, Helix or Ramp. The planner plans these entries itself.",
-            &fields.state("entry_style"),
-        ),
+        keyed_row("Entry style", A3D_ENTRY_STYLE_HOVER, &entry_state),
         "a3d_entry",
-        match cfg.entry_style {
-            Adaptive3dEntryStyle::Plunge => "Plunge",
-            Adaptive3dEntryStyle::Helix => "Helix",
-            Adaptive3dEntryStyle::Ramp => "Ramp",
-        },
-        |ui| {
-            ui.selectable_value(&mut cfg.entry_style, Adaptive3dEntryStyle::Plunge, "Plunge");
-            ui.selectable_value(&mut cfg.entry_style, Adaptive3dEntryStyle::Helix, "Helix");
-            ui.selectable_value(&mut cfg.entry_style, Adaptive3dEntryStyle::Ramp, "Ramp");
-        },
+        &mut cfg.entry_style,
+        &[
+            (Adaptive3dEntryStyle::Plunge, "Plunge"),
+            (Adaptive3dEntryStyle::Helix, "Helix"),
+            (Adaptive3dEntryStyle::Ramp, "Ramp"),
+        ],
     );
     // Entry-style-specific parameters — only shown for the style in use.
     match cfg.entry_style {
@@ -217,29 +240,23 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
                         cfg.clearing_strategy = recommended;
                     }
                 }
-                combo_control(
-                    ui,
-                    "a3d_strat",
-                    strategy_label(cfg.clearing_strategy),
-                    |ui| {
-                        ui.selectable_value(
+                DropDown::new("a3d_strat", strategy_label(cfg.clearing_strategy))
+                    .show_ui(ui, |ui| {
+                        crate::ui::automation::selectable_value(
+                            ui,
                             &mut cfg.clearing_strategy,
                             ClearingStrategy::ContourParallel,
-                            "Contour Parallel",
+                            strategy_label(ClearingStrategy::ContourParallel),
                         );
-                        ui.selectable_value(
+                        crate::ui::automation::selectable_value(
+                            ui,
                             &mut cfg.clearing_strategy,
                             ClearingStrategy::GeodesicAdaptive,
-                            "Geodesic Adaptive",
+                            strategy_label(ClearingStrategy::GeodesicAdaptive),
                         )
-                        .on_hover_text(
-                            "Geodesic-wavefront roughing per slice: spiral wraps that hold \
-                     the pass load, with each tight turn fed down to that load. It \
-                     clears the body only; follow it with a Contour Parallel rest \
-                     op for the edges. New, not yet machine-tested.",
-                        );
-                    },
-                )
+                        .on_hover_text(GEODESIC_HOVER);
+                    })
+                    .response
             })
             .inner
         });
@@ -324,28 +341,20 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
             plain_row("Detect flat", Some("Detect the flat areas of the model.")),
             &mut cfg.detect_flat_areas,
         );
-        combo_in_row(
+        let _ = choice::pick(
             ui,
-            plain_row(
-                "Ordering",
-                Some(
-                    "Global cuts every region at one level before the next level. By Area cuts each region before the next.",
-                ),
-            ),
+            plain_row("Ordering", Some(A3D_ORDERING_HOVER)),
             "a3d_ord",
-            match cfg.region_ordering {
-                RegionOrdering::Global => "Global",
-                RegionOrdering::ByArea => "By Area",
-            },
-            |ui| {
-                ui.selectable_value(&mut cfg.region_ordering, RegionOrdering::Global, "Global");
-                ui.selectable_value(&mut cfg.region_ordering, RegionOrdering::ByArea, "By Area");
-            },
+            &mut cfg.region_ordering,
+            &[
+                (RegionOrdering::Global, "Global"),
+                (RegionOrdering::ByArea, "By Area"),
+            ],
         );
     });
 }
 
-/// The label of a clearing strategy in the Strategy combo and its ⚡ hover.
+/// The label of a clearing strategy in the Strategy drop-down and its Suggest hover.
 fn strategy_label(strategy: ClearingStrategy) -> &'static str {
     match strategy {
         ClearingStrategy::ContourParallel => "Contour Parallel",
@@ -422,43 +431,16 @@ pub(in crate::ui::properties) fn draw_pencil_params(
     // aligned detector — the reference tool decides where pencil runs);
     // Dihedral = mesh-crease detection (clean CAD-style corners);
     // Curvature = curvature crest lines (dialled by Valley Saliency).
-    let selected = if rest_depth {
-        "Rest depth (recommended)"
-    } else if curvature {
-        "Curvature (crest)"
-    } else {
-        "Dihedral (crease)"
-    };
-    combo_in_row(
+    let _ = choice::pick(
         ui,
-        plain_row(
-            "Detector",
-            Some(
-                "How pencil finds its valleys: the rest depth, the mesh creases or the curvature crests.",
-            ),
-        ),
+        plain_row("Detector", Some(DETECTOR_HOVER)),
         "pen_detector",
-        selected,
-        |ui| {
-            if ui
-                .selectable_label(rest_depth, "Rest depth (recommended)")
-                .clicked()
-            {
-                cfg.detector = PencilDetector::RestDepth;
-            }
-            if ui
-                .selectable_label(!curvature && !rest_depth, "Dihedral (crease)")
-                .clicked()
-            {
-                cfg.detector = PencilDetector::Dihedral;
-            }
-            if ui
-                .selectable_label(curvature, "Curvature (crest)")
-                .clicked()
-            {
-                cfg.detector = PencilDetector::Curvature;
-            }
-        },
+        &mut cfg.detector,
+        &[
+            (PencilDetector::RestDepth, "Rest depth (recommended)"),
+            (PencilDetector::Dihedral, "Dihedral (crease)"),
+            (PencilDetector::Curvature, "Curvature (crest)"),
+        ],
     );
     if rest_depth {
         // Rest-depth dial. Rest Cell is the XY grid resolution of the
@@ -561,27 +543,29 @@ pub(in crate::ui::properties) fn draw_pencil_params(
             .and_then(|rid| tools.iter().find(|(id, _, _)| *id == rid))
             .map(|(_, s, _)| s.as_str())
             .unwrap_or("Nominal Ø");
-        combo_param(
-            ui,
-            p(OperationType::Pencil, "reference_tool_id", "Reference"),
-            fields,
-            "pen_reference_tool",
-            ref_label,
-            |ui| {
-                if ui
-                    .selectable_label(cfg.reference_tool_id.is_none(), "Nominal Ø")
-                    .clicked()
+        let reference = p(OperationType::Pencil, "reference_tool_id", "Reference");
+        let reference_state = fields.state(reference.name);
+        let _ = DropDown::new("pen_reference_tool", ref_label)
+            .in_row(param_row(reference, &reference_state))
+            .show_ui(ui, |ui| {
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    cfg.reference_tool_id.is_none(),
+                    "Nominal Ø",
+                )
+                .clicked()
                 {
                     cfg.reference_tool_id = None;
                 }
                 for (id, name, _) in tools {
                     let selected = cfg.reference_tool_id == Some(*id);
-                    if ui.selectable_label(selected, name.as_str()).clicked() {
+                    if crate::ui::automation::selectable_label(ui, selected, name.as_str())
+                        .clicked()
+                    {
                         cfg.reference_tool_id = Some(*id);
                     }
                 }
-            },
-        );
+            });
         // The nominal diameter only applies when no real tool is chosen.
         if cfg.reference_tool_id.is_none() {
             dv(
@@ -651,29 +635,18 @@ pub(in crate::ui::properties) fn draw_scallop_params(
         0.01,
         fields,
     );
-    combo_in_row(
+    let _ = choice::pick(
         ui,
         plain_row(
             "Direction",
             Some("Outside in starts at the boundary. Inside out starts at the centre."),
         ),
         "sc_dir",
-        match cfg.direction {
-            ScallopDirection::OutsideIn => "Outside in",
-            ScallopDirection::InsideOut => "Inside out",
-        },
-        |ui| {
-            ui.selectable_value(
-                &mut cfg.direction,
-                ScallopDirection::OutsideIn,
-                "Outside in",
-            );
-            ui.selectable_value(
-                &mut cfg.direction,
-                ScallopDirection::InsideOut,
-                "Inside out",
-            );
-        },
+        &mut cfg.direction,
+        &[
+            (ScallopDirection::OutsideIn, "Outside in"),
+            (ScallopDirection::InsideOut, "Inside out"),
+        ],
     );
     dv(
         ui,
@@ -775,54 +748,16 @@ fn draw_unified_finish_claims(
         &mut cfg.pencil_claims,
     );
 
-    combo_in_row(
+    let _ = choice::pick(
         ui,
-        plain_row(
-            "Rest reference",
-            Some("What the claims pipeline measures rest against."),
-        ),
+        plain_row("Rest reference", Some(REST_REFERENCE_HOVER)),
         "uf_claims_ref",
-        match cfg.claims_reference {
-            ClaimsReference::Auto => "Auto (derive)",
-            ClaimsReference::SelfProbe => "Analytic self-probe",
-            ClaimsReference::MachinedStock => "Machined prior stock",
-        },
-        |ui| {
-            ui.selectable_value(
-                &mut cfg.claims_reference,
-                ClaimsReference::Auto,
-                "Auto (derive)",
-            )
-            .on_hover_text(
-                "Use the machined prior stock when one is in scope, and the \
-                     analytic self-probe when none is. Pin the self-probe instead \
-                     if the previous pass was a ROUGHING pass — a stock-referenced \
-                     detector reads roughing terraces as phantom creases.",
-            );
-            ui.selectable_value(
-                &mut cfg.claims_reference,
-                ClaimsReference::SelfProbe,
-                "Analytic self-probe",
-            )
-            .on_hover_text(
-                "Derive rest from the design surface: where can this cutter \
-                     not reach the model. Right for a FIRST finish pass and for a \
-                     rough-referenced chain; wrong for a same-tool rest pass, \
-                     where it names precisely what the pass cannot fix (measured \
-                     −88.7% cutting once corrected).",
-            );
-            ui.selectable_value(
-                &mut cfg.claims_reference,
-                ClaimsReference::MachinedStock,
-                "Machined prior stock",
-            )
-            .on_hover_text(
-                "Measure rest against the material the previous pass actually \
-                     left. Needs this operation's stock source set to remaining \
-                     stock, and an upstream pass that has been generated AND \
-                     simulated.",
-            );
-        },
+        &mut cfg.claims_reference,
+        &[
+            (ClaimsReference::Auto, "Auto (derive)"),
+            (ClaimsReference::SelfProbe, "Analytic self-probe"),
+            (ClaimsReference::MachinedStock, "Machined prior stock"),
+        ],
     );
 
     check_in_row(

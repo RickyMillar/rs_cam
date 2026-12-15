@@ -3,9 +3,9 @@ use rs_cam_core::session::HoleSelection;
 
 use crate::state::toolpath::{AlignmentPinDrillConfig, DrillConfig, DrillCycleType};
 
-use super::super::linking_dressup::{Fields, combo_param, plain_row};
+use super::super::linking_dressup::{Fields, param_row, plain_row};
 use super::super::{dv, dv_opt, dv_pill_opt, p};
-use crate::ui::components::OneLine;
+use crate::ui::components::{OneLine, choice};
 use rs_cam_core::compute::catalog::OperationType;
 
 /// What the hole sources are, printed on every drill panel so the operator
@@ -54,23 +54,19 @@ fn draw_drill_cycle_combo(
     cycle: &mut DrillCycleType,
     fields: Fields<'_>,
 ) {
-    combo_param(
+    let param = p(op, "cycle", "Cycle");
+    let state = fields.state(param.name);
+    let _ = choice::pick(
         ui,
-        p(op, "cycle", "Cycle"),
-        fields,
+        param_row(param, &state),
         id_salt,
-        match cycle {
-            DrillCycleType::Simple => "Simple (G81)",
-            DrillCycleType::Dwell => "Dwell (G82)",
-            DrillCycleType::Peck => "Peck (G83)",
-            DrillCycleType::ChipBreak => "Chip Break (G73)",
-        },
-        |ui| {
-            ui.selectable_value(cycle, DrillCycleType::Simple, "Simple (G81)");
-            ui.selectable_value(cycle, DrillCycleType::Dwell, "Dwell (G82)");
-            ui.selectable_value(cycle, DrillCycleType::Peck, "Peck (G83)");
-            ui.selectable_value(cycle, DrillCycleType::ChipBreak, "Chip Break (G73)");
-        },
+        cycle,
+        &[
+            (DrillCycleType::Simple, "Simple (G81)"),
+            (DrillCycleType::Dwell, "Dwell (G82)"),
+            (DrillCycleType::Peck, "Peck (G83)"),
+            (DrillCycleType::ChipBreak, "Chip Break (G73)"),
+        ],
     );
 }
 

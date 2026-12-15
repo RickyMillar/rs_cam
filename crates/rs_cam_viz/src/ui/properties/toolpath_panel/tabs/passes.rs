@@ -13,14 +13,18 @@ use super::geometry::regions_phrase;
 use super::op_report;
 use crate::state::toolpath::{OperationConfig, StockSource};
 use crate::ui::AppEvent;
-use crate::ui::components::{OneLine, UiExt as _};
+use crate::ui::components::{DropDown, OneLine, UiExt as _};
 use crate::ui::properties::feeds_speeds::{
     FeedsBlock, draw_feeds_chart, draw_feeds_recommendation, draw_speed_controls,
 };
-use crate::ui::properties::linking_dressup::{Fields, combo_in_row, num_in_row, plain_row};
+use crate::ui::properties::linking_dressup::{Fields, num_in_row, plain_row};
 use crate::ui::properties::pills::PillSuggestions;
 use crate::ui::properties::tab_badges::{draw_start_from, rest_region_pathology_line};
 use crate::ui::properties::{ToolpathPanelInputs, operations, rest_grid_footprint_area};
+
+/// The hover of the Reference row of the rest analysis.
+const REST_REFERENCE_HOVER: &str = "The reference the gate measures 'deeper than'. Unset = prefer \
+    the machined stock from a prior simulation, else a self-referenced bare-surface probe.";
 
 /// The Passes tab (R2; the Cut tab before it; P5b: with the feeds): the
 /// envelope plot, the nomogram, the start stock, the op parameters, the
@@ -278,36 +282,27 @@ pub(in crate::ui::properties) fn draw_passes_tab(
                     .and_then(|rid| tools.iter().find(|(id, _, _)| *id == rid))
                     .map(|(_, name, _)| name.as_str())
                     .unwrap_or("Self / machined stock");
-                combo_in_row(
-                    ui,
-                    plain_row(
-                        "Reference",
-                        Some(
-                            "The reference the gate measures 'deeper than'. Unset = prefer \
-                             the machined stock from a prior simulation, else a \
-                             self-referenced bare-surface probe.",
-                        ),
-                    ),
-                    "rest_analysis_reference_tool",
-                    ref_label,
-                    |ui| {
-                        if ui
-                            .selectable_label(
-                                entry.rest_analysis.reference_tool_id.is_none(),
-                                "Self / machined stock",
-                            )
-                            .clicked()
+                let _ = DropDown::new("rest_analysis_reference_tool", ref_label)
+                    .in_row(plain_row("Reference", Some(REST_REFERENCE_HOVER)))
+                    .show_ui(ui, |ui| {
+                        if crate::ui::automation::selectable_label(
+                            ui,
+                            entry.rest_analysis.reference_tool_id.is_none(),
+                            "Self / machined stock",
+                        )
+                        .clicked()
                         {
                             entry.rest_analysis.reference_tool_id = None;
                         }
                         for (id, name, _) in tools {
                             let selected = entry.rest_analysis.reference_tool_id == Some(*id);
-                            if ui.selectable_label(selected, name.as_str()).clicked() {
+                            if crate::ui::automation::selectable_label(ui, selected, name.as_str())
+                                .clicked()
+                            {
                                 entry.rest_analysis.reference_tool_id = Some(*id);
                             }
                         }
-                    },
-                );
+                    });
             }
             num_in_row(
                 ui,

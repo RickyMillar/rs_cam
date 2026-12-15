@@ -5,7 +5,7 @@
 
 use super::ToolpathTab;
 use crate::state::toolpath::{StockSource, ToolpathEntry};
-use crate::ui::components::{TabBadge, TabStrip};
+use crate::ui::components::{DropDown, TabBadge, TabStrip};
 
 /// Per-tab badge state for the tab bar: one dot colour per tab, or none.
 pub(super) struct TabBadges {
@@ -312,28 +312,23 @@ pub(super) fn draw_tool_row(
         .state(state)
         .hover(Some(TOOL_ROW_HOVER))
         .detail(Some(detail.as_str()));
-    // W3g: the closed dropdown shows the short label of the tool (core
-    // `ToolConfig::short_label`, the type and the size that sets the cut);
-    // the list and the hover show the full name.
+    // W3g: the closed drop-down shows the short label of the tool (core
+    // `ToolConfig::short_label`), because the full label (core
+    // `ToolConfig::label`) does not fit at 340 points. The list and the
+    // hover show the full label. With no tool, the closed text is
+    // CHOOSE_A_TOOL and the row outline is DANGER.
     let short = inputs
         .tool_configs
         .iter()
         .find(|(id, _)| Some(*id) == entry.tool_id)
         .map(|(_, tc)| tc.short_label());
     let out = row.show(ui, |ui| {
-        let selected = match (short.as_deref(), current.as_deref()) {
-            (Some(text), _) | (None, Some(text)) => egui::RichText::new(text),
-            (None, None) => egui::RichText::new(CHOOSE_A_TOOL).color(crate::ui::tokens::DANGER),
-        };
-        crate::ui::automation::combo(
-            ui,
-            "",
-            "",
-            egui::ComboBox::from_id_salt("tp_tool")
-                .truncate()
-                .width(ui.available_width())
-                .selected_text(selected),
-            |ui| {
+        let selected = short
+            .as_deref()
+            .or(current.as_deref())
+            .unwrap_or(CHOOSE_A_TOOL);
+        DropDown::new("tp_tool", selected)
+            .show_ui(ui, |ui| {
                 for (id, name, _) in tools {
                     // R2 / 6.F4: a tool that the op refuses is grey, with
                     // the refusal of core `tool_fit` (the add's door).
@@ -372,9 +367,8 @@ pub(super) fn draw_tool_row(
                 {
                     events.push(crate::ui::AppEvent::AddTool(kind));
                 }
-            },
-        )
-        .response
+            })
+            .response
     });
     let hover = match current.as_deref() {
         Some(name) => format!("{name}\n\n{}", out.hover),

@@ -689,7 +689,7 @@ pub(crate) fn toolpath_panel_inputs(
     let tools: Vec<_> = session
         .tools()
         .iter()
-        .map(|t| (t.id, t.summary(), t.diameter))
+        .map(|t| (t.id, t.label(), t.diameter))
         .collect();
     // NOT filtered by the owning setup's `model_ids` (empty =
     // all). W9 / P-2 gave that field a home on `SetupData` and

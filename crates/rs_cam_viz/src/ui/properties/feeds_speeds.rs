@@ -371,8 +371,8 @@ pub(super) fn draw_speed_controls(
     SectionHeader::new("Speed")
         .small_caps()
         .hover(
-            "The cut feed, the plunge feed and the spindle speed. ⚡ marks a value that \
-             Suggest wrote. The padlock marks the one of feed, spindle speed and \
+            "The cut feed, the plunge feed and the spindle speed. An amber lightning \
+             mark shows a value that Suggest wrote. The padlock marks the one of feed, spindle speed and \
              chipload that holds when you edit another.",
         )
         .show(ui);
@@ -1291,19 +1291,17 @@ fn draw_spindle_policy_row(
          project setting: it moves the recommendation of every toolpath."
     );
     let mut next = current;
-    let _ = super::linking_dressup::combo_in_row(
+    let options = [
+        SpindleStrategyKind::MatchChart,
+        SpindleStrategyKind::ConstantChip,
+    ]
+    .map(|s| (s, label(s)));
+    let _ = crate::ui::components::choice::pick(
         ui,
         PropRow::new("Spindle policy").hover(Some(&hover)),
         "feeds_spindle_policy",
-        label(current),
-        |ui| {
-            for s in [
-                SpindleStrategyKind::MatchChart,
-                SpindleStrategyKind::ConstantChip,
-            ] {
-                let _ = ui.selectable_value(&mut next, s, label(s));
-            }
-        },
+        &mut next,
+        &options,
     );
     let mut next_ceiling = rpm_ceiling;
     if next == SpindleStrategyKind::ConstantChip || rpm_ceiling.is_some() {
@@ -1311,7 +1309,7 @@ fn draw_spindle_policy_row(
         let warning =
             rpm_ceiling.and_then(|c| rs_cam_core::gcode::rpm_ceiling_above_spindle(c, machine));
         let ceiling_hover = warning.clone().unwrap_or_else(|| {
-            "The operator RPM ceiling of the constant-chip strategy. Suggest never \
+            "The operator RPM limit of the constant-chip strategy. Suggest never \
              gives an RPM above it. Empty: the RPM stays at the chart RPM."
                 .to_owned()
         });

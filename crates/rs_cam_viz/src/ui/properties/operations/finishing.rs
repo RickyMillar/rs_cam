@@ -5,8 +5,9 @@ use crate::state::toolpath::{
     SpiralFinishConfig,
 };
 
-use super::super::linking_dressup::{Fields, check_in_row, combo_in_row, plain_row};
+use super::super::linking_dressup::{Fields, check_in_row, plain_row};
 use super::super::{advanced, dv, dv_opt, dv_pill_opt, p};
+use crate::ui::components::choice;
 use rs_cam_core::compute::catalog::OperationType;
 
 pub(in crate::ui::properties) fn draw_ramp_finish_params(
@@ -42,24 +43,16 @@ pub(in crate::ui::properties) fn draw_ramp_finish_params(
         1.0,
         fields,
     );
-    combo_in_row(
+    let _ = choice::pick(
         ui,
         plain_row("Direction", Some("The cut direction of the ramp passes.")),
         "rf_dir",
-        match cfg.direction {
-            CutDirection::Climb => "Climb",
-            CutDirection::Conventional => "Conventional",
-            CutDirection::BothWays => "Both Ways",
-        },
-        |ui| {
-            ui.selectable_value(&mut cfg.direction, CutDirection::Climb, "Climb");
-            ui.selectable_value(
-                &mut cfg.direction,
-                CutDirection::Conventional,
-                "Conventional",
-            );
-            ui.selectable_value(&mut cfg.direction, CutDirection::BothWays, "Both Ways");
-        },
+        &mut cfg.direction,
+        &[
+            (CutDirection::Climb, "Climb"),
+            (CutDirection::Conventional, "Conventional"),
+            (CutDirection::BothWays, "Both Ways"),
+        ],
     );
     dv(
         ui,
@@ -114,21 +107,18 @@ pub(in crate::ui::properties) fn draw_spiral_finish_params(
         stepover_sugg,
         fields,
     );
-    combo_in_row(
+    let _ = choice::pick(
         ui,
         plain_row(
             "Direction",
             Some("Inside out starts at the centre. Outside in starts at the edge."),
         ),
         "spiral_dir",
-        match cfg.direction {
-            SpiralDirection::InsideOut => "Inside Out",
-            SpiralDirection::OutsideIn => "Outside In",
-        },
-        |ui| {
-            ui.selectable_value(&mut cfg.direction, SpiralDirection::InsideOut, "Inside Out");
-            ui.selectable_value(&mut cfg.direction, SpiralDirection::OutsideIn, "Outside In");
-        },
+        &mut cfg.direction,
+        &[
+            (SpiralDirection::InsideOut, "Inside Out"),
+            (SpiralDirection::OutsideIn, "Outside In"),
+        ],
     );
     dv(
         ui,

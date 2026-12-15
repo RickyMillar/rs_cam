@@ -6,9 +6,19 @@ use crate::state::toolpath::{
 };
 use rs_cam_core::compute::operation_configs::PROJECT_CURVE_POINT_CAUTION;
 
-use super::super::linking_dressup::{Fields, check_param, combo_in_row, combo_param, plain_row};
+use super::super::linking_dressup::{Fields, check_param, param_row, plain_row};
 use super::super::{advanced, dv, dv_opt, p};
+use crate::ui::components::{DropDown, choice};
 use rs_cam_core::compute::catalog::OperationType;
+
+/// The hover of the Direction row.
+const DIRECTION_HOVER: &str = "From Above projects down (Z-down) and engraves the top surface. \
+    From Below projects up (Z-up) and engraves the bottom surface.";
+
+/// The hover of the Side row.
+const SIDE_HOVER: &str = "Closed rings only. Open paths always trace on the line. \
+    On Line puts the tool centre on the curve. Inside and Outside offset the path \
+    by the tool radius, so the cut stays on that side of the line.";
 
 pub(in crate::ui::properties) fn draw_project_curve_params(
     ui: &mut egui::Ui,
@@ -34,101 +44,77 @@ pub(in crate::ui::properties) fn draw_project_curve_params(
     } else {
         "(same as input)"
     };
-    combo_in_row(
-        ui,
-        plain_row(
+    let _ = DropDown::new("proj_surface_model", label)
+        .in_row(plain_row(
             "Surface",
             Some("The model the curve projects onto. Empty: the input model."),
-        ),
-        "proj_surface_model",
-        label,
-        |ui| {
-            // Option to use same model
-            if ui
-                .selectable_label(cfg.surface_model_id.is_none(), "(same as input)")
-                .clicked()
+        ))
+        .show_ui(ui, |ui| {
+            // The first entry uses the input model.
+            if crate::ui::automation::selectable_label(
+                ui,
+                cfg.surface_model_id.is_none(),
+                "(same as input)",
+            )
+            .clicked()
             {
                 cfg.surface_model_id = None;
             }
-            // List all available models
             for (id, name) in models {
-                if ui
-                    .selectable_label(cfg.surface_model_id == Some(*id), name.as_str())
-                    .clicked()
+                if crate::ui::automation::selectable_label(
+                    ui,
+                    cfg.surface_model_id == Some(*id),
+                    name.as_str(),
+                )
+                .clicked()
                 {
                     cfg.surface_model_id = Some(*id);
                 }
             }
-        },
-    );
+        });
 
     // Projection direction
-    combo_in_row(
+    let _ = choice::pick(
         ui,
-        plain_row(
-            "Direction",
-            Some("From above engraves the top surface. From below engraves the bottom surface."),
-        ),
+        plain_row("Direction", Some(DIRECTION_HOVER)),
         "proj_direction",
-        cfg.direction.label(),
-        |ui| {
-            ui.selectable_value(
-                &mut cfg.direction,
-                ProjectCurveDirection::FromAbove,
-                "From Above",
-            )
-            .on_hover_text("Project from above (Z-down). Engraves the top surface.");
-            ui.selectable_value(
-                &mut cfg.direction,
-                ProjectCurveDirection::FromBelow,
-                "From Below",
-            )
-            .on_hover_text("Project from below (Z-up). Engraves the bottom surface.");
-        },
+        &mut cfg.direction,
+        &[
+            (ProjectCurveDirection::FromAbove, "From Above"),
+            (ProjectCurveDirection::FromBelow, "From Below"),
+        ],
     );
 
-    // Projection mode. Point is a deliberate choice: the hover text and
+    // Projection mode. Point is a deliberate choice: the row hover and
     // the static caution diagnostic carry the same sentence.
-    combo_param(
+    let projection_hover = format!(
+        "Cutter drops the real cutter on the surface. The tool body does not cut the surface. \
+         Point: tip Z = the surface Z under the curve + the depth. {PROJECT_CURVE_POINT_CAUTION}"
+    );
+    let projection = p(OperationType::ProjectCurve, "projection", "Projection");
+    let projection_state = fields.state(projection.name);
+    let _ = choice::pick(
         ui,
-        p(OperationType::ProjectCurve, "projection", "Projection"),
-        fields,
+        param_row(projection, &projection_state).hover(Some(&projection_hover)),
         "proj_projection",
-        cfg.projection.label(),
-        |ui| {
-            ui.selectable_value(
-                &mut cfg.projection,
-                ProjectCurveProjection::Cutter,
-                "Cutter",
-            )
-            .on_hover_text(
-                "Drop the real cutter on the surface. The tool body does not cut the surface.",
-            );
-            ui.selectable_value(&mut cfg.projection, ProjectCurveProjection::Point, "Point")
-                .on_hover_text(format!(
-                    "Tip Z = the surface Z under the curve + the depth. \
-                     {PROJECT_CURVE_POINT_CAUTION}"
-                ));
-        },
+        &mut cfg.projection,
+        &[
+            (ProjectCurveProjection::Cutter, "Cutter"),
+            (ProjectCurveProjection::Point, "Point"),
+        ],
     );
 
     // Tool radius compensation side (closed rings only)
-    combo_in_row(
+    let _ = choice::pick(
         ui,
-        plain_row(
-            "Side",
-            Some("Closed rings only. Open paths always trace on the line."),
-        ),
+        plain_row("Side", Some(SIDE_HOVER)),
         "proj_side",
-        cfg.side.label(),
-        |ui| {
-            ui.selectable_value(&mut cfg.side, ProjectCurveSide::Center, "On Line")
-                .on_hover_text("Tool centerline rides exactly on the curve.");
-            ui.selectable_value(&mut cfg.side, ProjectCurveSide::Inside, "Inside")
-                .on_hover_text("Offset inward by tool radius. Cut stays inside the line.");
-            ui.selectable_value(&mut cfg.side, ProjectCurveSide::Outside, "Outside")
-                .on_hover_text("Offset outward by tool radius. Cut stays outside the line.");
-        },
+        &mut cfg.side,
+        &[
+            (ProjectCurveSide::Center, "On Line"),
+            (ProjectCurveSide::Inside, "Inside"),
+            (ProjectCurveSide::Outside, "Outside"),
+        ],
     );
 
     dv_opt(

@@ -1093,10 +1093,12 @@ pub fn binding_planned_row(env: &SafeEnvelope) -> Option<&rs_cam_core::limits::C
 /// True when the button was clicked.
 ///
 /// P13c (ruling O3): the envelope notes (core `SafeEnvelope::notes`, the
-/// text MCP and the CLI print) sit on this row as one caution: the short
-/// face of the first note (`EnvelopeNote::face`, P29-10 10b; it fits at 340
-/// points) with the whole core text of every note on hover, so the warning
-/// adds no row.
+/// text MCP and the CLI print) show as one caution: the short face of the
+/// first note (`EnvelopeNote::face`, P29-10 10b) with the whole core text of
+/// every note on hover. The caution sits on the header row when its whole
+/// text fits beside the title and the button. Else it takes its own line
+/// under the row (W3g: the text button of M14 is wider than the old glyph,
+/// and a note on the row then truncates).
 fn header(
     ui: &mut egui::Ui,
     title: &str,
@@ -1106,49 +1108,81 @@ fn header(
     notes: &[rs_cam_core::feeds::envelope::EnvelopeNote],
 ) -> bool {
     ui.add_space(tokens::SPACE_2);
-    ui.horizontal(|ui| {
-        let _ = ui.add(egui::Label::new(small_caps(title)).wrap_mode(egui::TextWrapMode::Truncate));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Clear of the inspector's scroll bar.
-            ui.add_space(tokens::SPACE_2);
-            let color = chip.unwrap_or(tokens::TEXT_FAINT);
-            let button = egui::Button::new(
-                egui::RichText::new(label)
-                    .color(color)
+    let note = notes.first().map(|first| format!("⚠ {}", first.face()));
+    let mut note_on_row = false;
+    let clicked = ui
+        .horizontal(|ui| {
+            let _ =
+                ui.add(egui::Label::new(small_caps(title)).wrap_mode(egui::TextWrapMode::Truncate));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Clear of the inspector's scroll bar.
+                ui.add_space(tokens::SPACE_2);
+                let color = chip.unwrap_or(tokens::TEXT_FAINT);
+                let button = egui::Button::new(
+                    egui::RichText::new(label)
+                        .color(color)
+                        .size(tokens::SIZE_CAPTION),
+                )
+                .small();
+                let response = ui.add_enabled(chip.is_some(), button);
+                let response = if chip.is_some() {
+                    response.on_hover_text(hover)
+                } else {
+                    response.on_disabled_hover_text(hover)
+                };
+                if let Some(text) = &note {
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(
+                            text.clone(),
+                            egui::FontId::proportional(tokens::SIZE_CAPTION),
+                            tokens::CAUTION,
+                        )
+                        .size()
+                        .x;
+                    if width + ui.spacing().item_spacing.x <= ui.available_width() {
+                        note_on_row = true;
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            envelope_note(ui, text, notes);
+                        });
+                    }
+                }
+                response.clicked()
+            })
+            .inner
+        })
+        .inner;
+    if let Some(text) = &note
+        && !note_on_row
+    {
+        envelope_note(ui, text, notes);
+    }
+    clicked
+}
+
+/// The caution of the envelope notes: the face `text`, whole, with the
+/// whole core text of every note on hover.
+fn envelope_note(
+    ui: &mut egui::Ui,
+    text: &str,
+    notes: &[rs_cam_core::feeds::envelope::EnvelopeNote],
+) {
+    let _ = ui
+        .add(
+            egui::Label::new(
+                egui::RichText::new(text)
+                    .color(tokens::CAUTION)
                     .size(tokens::SIZE_CAPTION),
             )
-            .small();
-            let response = ui.add_enabled(chip.is_some(), button);
-            let response = if chip.is_some() {
-                response.on_hover_text(hover)
-            } else {
-                response.on_disabled_hover_text(hover)
-            };
-            if let Some(first) = notes.first() {
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let _ = ui
-                        .add(
-                            egui::Label::new(
-                                egui::RichText::new(format!("⚠ {}", first.face()))
-                                    .color(tokens::CAUTION)
-                                    .size(tokens::SIZE_CAPTION),
-                            )
-                            .wrap_mode(egui::TextWrapMode::Truncate),
-                        )
-                        .on_hover_text(
-                            notes
-                                .iter()
-                                .map(|n| n.text())
-                                .collect::<Vec<_>>()
-                                .join("\n"),
-                        );
-                });
-            }
-            response.clicked()
-        })
-        .inner
-    })
-    .inner
+            .wrap_mode(egui::TextWrapMode::Wrap),
+        )
+        .on_hover_text(
+            notes
+                .iter()
+                .map(|n| n.text())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
 }
 
 /// The small-caps text of a section title (the kit's `SectionHeader`

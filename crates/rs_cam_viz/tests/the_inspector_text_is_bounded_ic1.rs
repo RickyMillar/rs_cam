@@ -459,8 +459,13 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
     // row of Links on an op that takes the option. 3D Finish Linking 14 ->
     // 15. The row paints its label and the dropdown text only; each warning
     // is the row state and its hover.
+    // GUI fix plan Stage 2 P2 (lead ruling 2026-12-15): the M14 text button
+    // "Use suggested" is wider than the old glyph, so the envelope caution
+    // "⚠ Assumes chips clear, no wear model" no longer fits on the SAFE CUT
+    // header row and takes its own line (`ui/feeds/envelope.rs`, W3g: no
+    // text truncates). The operator reads that line. Pocket Passes 42 -> 43.
     let caps: [(&str, [usize; 4]); 3] = [
-        ("Pocket", [10, 42, 17, 22]),
+        ("Pocket", [10, 43, 17, 22]),
         ("3D Rough", [7, 39, 15, 15]),
         ("3D Finish", [9, 31, 16, 15]),
     ];
