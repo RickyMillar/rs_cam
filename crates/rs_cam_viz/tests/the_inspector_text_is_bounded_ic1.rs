@@ -507,7 +507,9 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
         // row inside a child `Ui`, so "Corner Radius:" painted on the Helix
         // line, 109.8 points past the panel edge. The layout is fixed in
         // `ui/properties/tool.rs`; the panel is 18 field rows.
-        ("Tool", Selection::Tool(ToolId::from_raw(TOOL)), 18),
+        // GUI fix plan Stage 4 P4: 18 -> 17. The "✓ saved" row is gone; a
+        // draft equal to the project tool draws no mark row.
+        ("Tool", Selection::Tool(ToolId::from_raw(TOOL)), 17),
         ("Post", Selection::PostProcessor, 6),
         // GUI fix plan Stage 4 P2: 19 -> 17. The one Machine list
         // replaces the "Machine preset", "Library" and "Save as" rows.

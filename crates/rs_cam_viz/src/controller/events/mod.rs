@@ -20,8 +20,8 @@ use crate::state::selection::Selection;
 use crate::ui::AppEvent;
 use crate::ui_command::{
     DeleteLibraryToolArgs, MoveLibraryToolArgs, NoArgs, RenameMachineInLibraryArgs,
-    RenameToolCatalogArgs, SetModelVisibilityArgs, SimJumpToMoveArgs, SimJumpToOpStartArgs,
-    UiCommand, UpdateLibraryToolArgs,
+    RenameToolCatalogArgs, SaveToolToLibraryArgs, SetModelVisibilityArgs, SimJumpToMoveArgs,
+    SimJumpToOpStartArgs, UiCommand, UpdateLibraryToolArgs,
 };
 
 use super::AppController;
@@ -858,6 +858,9 @@ impl<B: ComputeBackend> AppController<B> {
                     self.rename_tool_catalog(&old, &new);
                 }
                 UiCommand::DedupeToolCatalog(name) => self.dedupe_tool_catalog(&name),
+                UiCommand::SaveToolToLibrary(SaveToolToLibraryArgs { catalog, tool }) => {
+                    self.save_tool_to_library(&catalog, tool);
+                }
                 // --- Machine Library modal (snapshot model) ---
                 UiCommand::OpenMachineLibrary(NoArgs) => {
                     self.state.close_modals_for_exclusivity();

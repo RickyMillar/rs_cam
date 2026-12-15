@@ -32,10 +32,10 @@
 //!   controller's triage builder, so two of the eight reads could not be
 //!   answered there.
 //!
-//! WP13 ruling 5: the three library listings and the ten file-store rows
+//! WP13 ruling 5: the three library listings and the eleven file-store rows
 //! read and write a PER-USER FILE aggregate, not the project and not the
 //! view. They are `UiQuery` / `UiCommand` for now, and no `Store` kind is
-//! opened. If a later package moves the tool library into core, those 13
+//! opened. If a later package moves the tool library into core, those 14
 //! rows move with it.
 //!
 //! WP23: a row that declares `gui: Reach::Reached` has a constructor in a
@@ -49,7 +49,7 @@
 //! that, with two named exemptions.
 
 use crate::render::camera::ViewPreset;
-use crate::state::job::{FaceUp, ToolConfig};
+use crate::state::job::{FaceUp, ToolConfig, ToolId};
 use crate::state::selection::Selection;
 use crate::state::toolpath::ToolpathId;
 use crate::state::{ProjectFeedsSort, Workspace};
@@ -301,6 +301,15 @@ pub(crate) type DedupeToolCatalogArgs = String;
 
 /// The library name to save the project machine under.
 pub(crate) type SaveMachineToLibraryArgs = String;
+
+/// Which project tool to save, and the catalog to save it in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveToolToLibraryArgs {
+    /// The catalog file name. A missing catalog is made.
+    pub catalog: String,
+    /// The project tool. The handler saves the project tool, not a draft.
+    pub tool: ToolId,
+}
 
 /// The library machine to delete.
 pub(crate) type DeleteMachineFromLibraryArgs = String;
@@ -763,6 +772,12 @@ macro_rules! for_each_ui_command {
                  cli: Reach::Skip("the batch CLI reads the library and never writes it"),
              }),
             (UiCommand, DedupeToolCatalog, "dedupe_tool_catalog", DedupeToolCatalogArgs, (),
+             Surfaces {
+                 gui: Reach::Reached,
+                 mcp: Reach::Skip("no wire tool writes the per-user tool library"),
+                 cli: Reach::Skip("the batch CLI reads the library and never writes it"),
+             }),
+            (UiCommand, SaveToolToLibrary, "save_tool_to_library", SaveToolToLibraryArgs, (),
              Surfaces {
                  gui: Reach::Reached,
                  mcp: Reach::Skip("no wire tool writes the per-user tool library"),

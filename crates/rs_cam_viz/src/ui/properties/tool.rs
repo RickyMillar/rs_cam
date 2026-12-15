@@ -1,6 +1,8 @@
-use crate::state::job::{BitCutDirection, ToolConfig, ToolMaterial, ToolType};
+use crate::state::job::{BitCutDirection, ToolConfig, ToolId, ToolMaterial, ToolType};
+use crate::ui::AppEvent;
 use crate::ui::components::{DropDown, NumberSpec, OneLine, PropRow, choice};
 use crate::ui::theme;
+use crate::ui_command::{SaveToolToLibraryArgs, UiCommand};
 use rs_cam_core::compute::tool_config::{
     CentreCutting, NonCentreCuttingGeometry, SizeUnits, ToolDimension, ToolFact,
 };
@@ -27,15 +29,18 @@ pub enum ToolEditAction {
 
 /// Draw the tool editor for `draft` (a clone of the committed tool).
 /// `modified` is whether the draft differs from the committed tool; when
-/// true a "● modified — Apply / Revert" affordance is shown so the
+/// true the row "● Not applied" with Apply and Revert shows, so the
 /// pending-until-committed state is legible (matching the Tool Library
-/// modal's draft-then-Save model — TOO-003). Returns the operator action.
+/// modal's draft-then-Save model — TOO-003). When false the panel draws no
+/// mark: the status bar owns the word for the project save state (M09).
+/// Returns the operator action.
 pub fn draw(
     ui: &mut egui::Ui,
     tool: &mut ToolConfig,
     modified: bool,
     panels: &mut crate::state::panels::PanelDrafts,
     head: &rs_cam_core::machine::head::MachineHead,
+    events: &mut Vec<AppEvent>,
 ) -> ToolEditAction {
     ui.heading(&tool.name);
     ui.label(egui::RichText::new(tool.label()).color(crate::ui::tokens::TEXT_FAINT));
@@ -54,10 +59,10 @@ pub fn draw(
     if let Some(e) = &refusal {
         ui.label(egui::RichText::new(format!("Cannot apply: {e}")).color(theme::ERROR));
     }
-    ui.horizontal(|ui| {
-        if modified {
+    if modified {
+        ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("\u{25CF} modified")
+                egui::RichText::new("\u{25CF} Not applied")
                     .small()
                     .color(theme::WARNING),
             );
@@ -70,73 +75,93 @@ pub fn draw(
             }
             if ui
                 .button("Revert")
-                .on_hover_text("Discard these edits and restore the saved values.")
+                .on_hover_text("Discard these edits and restore the project tool.")
                 .clicked()
             {
                 action = ToolEditAction::Revert;
             }
-        } else {
-            ui.label(
-                egui::RichText::new("\u{2713} saved")
-                    .small()
-                    .color(theme::TEXT_MUTED),
-            );
+        });
+    }
+
+    draw_save_to_library(ui, tool.id, modified, panels, events);
+
+    action
+}
+
+/// Stage 4 P4: the "Save to library" list. It is an action list: the closed
+/// face holds no stored value. The open list holds each catalog and "New
+/// catalog…"; the panel reads the library folder only while the list is
+/// open. A catalog click sends `UiCommand::SaveToolToLibrary` at once.
+/// "New catalog…" opens the Name row; its "Save" sends the same command.
+///
+/// The command carries the `ToolId`, and the controller saves the PROJECT
+/// tool. So the list is disabled while the draft differs from it. TOO-004:
+/// the controller adds or replaces by geometry signature. The controller
+/// status line is the one result message of a save.
+fn draw_save_to_library(
+    ui: &mut egui::Ui,
+    tool: ToolId,
+    modified: bool,
+    panels: &mut crate::state::panels::PanelDrafts,
+    events: &mut Vec<AppEvent>,
+) {
+    let mut picked: Option<String> = None;
+    let mut new_catalog = false;
+    let mut name_save: Option<String> = None;
+    let _ = ui.add_enabled_ui(!modified, |ui| {
+        let out = DropDown::new("tool_save_catalog", "Choose a catalog\u{2026}")
+            .automation("save_catalog")
+            .in_row(PropRow::new("Save to library"))
+            .show_ui(ui, |ui| {
+                // The list is open: read the library folder now.
+                for catalog in rs_cam_core::io::tool_library::list_libraries() {
+                    if crate::ui::automation::selectable_label(ui, false, &catalog).clicked() {
+                        picked = Some(catalog);
+                    }
+                }
+                ui.separator();
+                if crate::ui::automation::selectable_label(ui, false, "New catalog\u{2026}")
+                    .clicked()
+                {
+                    new_catalog = true;
+                }
+            });
+        let _ = out
+            .response
+            .on_disabled_hover_text("Apply or revert the edit first.");
+
+        if let Some(name) = panels.tool_new_catalog.as_mut() {
+            let row = PropRow::new("Name")
+                .action("Save")
+                .action_hover("Save this tool in a new catalog with this name.")
+                .show_widget(
+                    ui,
+                    egui::TextEdit::singleline(name).hint_text("catalog name"),
+                );
+            let trimmed = name.trim();
+            // A click with no name does nothing.
+            if row.action_clicked && !trimmed.is_empty() {
+                name_save = Some(trimmed.to_owned());
+            }
         }
     });
 
-    ui.add_space(8.0);
-    ui.separator();
-    // Save this tool into a reusable library catalog. Importing it later
-    // (Add Tool ▸ From library) copies a fresh snapshot into a project.
-    // TOO-004: add-or-replace by geometry signature, so re-saving an edited
-    // tool overwrites its catalog entry instead of silently piling up
-    // duplicates that only the modal's Dedupe button could clean.
-    // UI-09: the catalog name and the status line are typed state on
-    // `AppState`, not egui temporary memory.
-    let save_row = PropRow::new("Save to library")
-        .action("Save")
-        .action_hover("Add to the catalog, or overwrite the matching entry if one exists.")
-        .show(ui, |ui| {
-            ui.add_sized(
-                ui.available_size(),
-                egui::TextEdit::singleline(&mut panels.tool_catalog_name)
-                    .hint_text("catalog e.g. endmills"),
-            )
-        });
-    let trimmed = panels.tool_catalog_name.trim().to_owned();
-    // The kit action has no disabled state: a click with no catalog name
-    // saves nothing.
-    let save_clicked = save_row.action_clicked && !trimmed.is_empty();
-    if save_clicked {
-        match rs_cam_core::io::tool_library::add_or_replace_tool(&trimmed, tool.clone()) {
-            // F176: a replace names the entry it overwrote, so a Save
-            // that hits another tool with the same geometry is visible.
-            Ok((path, Some(old))) => {
-                panels.tool_catalog_status = format!(
-                    "Replaced '{}' with '{}' in {}",
-                    old.name,
-                    tool.name,
-                    path.display()
-                );
-            }
-            Ok((path, None)) => {
-                panels.tool_catalog_status = format!("Saved '{}' in {}", tool.name, path.display());
-            }
-            Err(e) => {
-                tracing::error!("tool library save failed: {e}");
-                panels.tool_catalog_status = format!("Save failed: {e}");
-            }
-        }
+    // The item opens the Name row, and a second click closes it.
+    if new_catalog {
+        panels.tool_new_catalog = match panels.tool_new_catalog.take() {
+            Some(_) => None,
+            None => Some(String::new()),
+        };
     }
-    if !panels.tool_catalog_status.is_empty() {
-        ui.label(
-            egui::RichText::new(&panels.tool_catalog_status)
-                .small()
-                .weak(),
-        );
+    if let Some(catalog) = name_save {
+        panels.tool_new_catalog = None;
+        picked = Some(catalog);
     }
-
-    action
+    if let Some(catalog) = picked {
+        events.push(AppEvent::Ui(UiCommand::SaveToolToLibrary(
+            SaveToolToLibraryArgs { catalog, tool },
+        )));
+    }
 }
 
 /// Draw the editable tool fields (name, type, params, preview, holder).

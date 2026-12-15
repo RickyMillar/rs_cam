@@ -418,3 +418,9 @@ No key changes.
   is an item of the Machine list, above "Manage…". As a row action it left
   two letters of the machine name ("Ge…"). This departs from FIX_PLAN
   Stage 4 item 2 ("beside it"): the inspector has no room beside the list.
+- L11 (2026-12-16, the brief of agent C): the tool "Save to library" list
+  is an action list. A catalog click saves at once (no second "Save"); the
+  closed face reads "Choose a catalog…"; "New catalog…" opens ONE Name
+  row. The list is disabled while the draft differs from the project tool.
+  A library save never marks the project edited. The only draft field is
+  `tool_new_catalog`.

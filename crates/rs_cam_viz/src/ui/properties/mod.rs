@@ -272,7 +272,7 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, events: &mut Vec<AppEvent>)
         Selection::PostProcessor => draw_post_selection(ui, state),
         Selection::Machine => draw_machine_selection(ui, state, events),
         Selection::Model(id) => draw_model_selection(ui, state, events, id),
-        Selection::Tool(id) => draw_tool_selection(ui, state, id),
+        Selection::Tool(id) => draw_tool_selection(ui, state, events, id),
         Selection::Setup(setup_id) => draw_setup_selection(ui, state, events, setup_id),
         Selection::Obstacle(setup_id, obstacle_id) => {
             draw_obstacle_selection(ui, state, events, setup_id, obstacle_id);
@@ -1625,7 +1625,12 @@ fn draw_model_selection(
 }
 
 /// The `Tool` arm of [`draw`]'s selection dispatch.
-fn draw_tool_selection(ui: &mut egui::Ui, state: &mut AppState, id: ToolId) {
+fn draw_tool_selection(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    events: &mut Vec<AppEvent>,
+    id: ToolId,
+) {
     // TOO-003 — draft-commit: edit a clone, commit on Apply (or on
     // navigate-away via flush_tool_draft), discard on Revert.
     if let Some(committed) = state.session().tools().iter().find(|t| t.id == id).cloned() {
@@ -1645,7 +1650,7 @@ fn draw_tool_selection(ui: &mut egui::Ui, state: &mut AppState, id: ToolId) {
         let panels = parts.panels;
         let head = &parts.session.machine().head;
         if let Some((_, draft)) = parts.history.tool_draft.as_mut() {
-            action = tool::draw(ui, draft, modified, panels, head);
+            action = tool::draw(ui, draft, modified, panels, head, events);
         }
         match action {
             tool::ToolEditAction::Apply => {

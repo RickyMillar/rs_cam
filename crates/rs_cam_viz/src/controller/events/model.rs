@@ -6,7 +6,7 @@ use rs_cam_core::session::{
 };
 
 use crate::compute::ComputeBackend;
-use crate::state::job::{ModelId, SetupId, ToolConfig};
+use crate::state::job::{ModelId, SetupId, ToolConfig, ToolId};
 use crate::state::selection::Selection;
 use crate::ui::properties::pins::{KeyedPinInputs, keyed_pin_plan};
 
@@ -164,6 +164,39 @@ impl<B: ComputeBackend> AppController<B> {
     pub(crate) fn dedupe_tool_catalog(&mut self, name: &str) {
         if let Err(e) = rs_cam_core::io::tool_library::dedupe_library(name) {
             self.report_tool_library_error("Dedupe catalog failed", &e);
+        }
+        self.refresh_tool_library_snapshot();
+    }
+
+    /// Save the PROJECT tool `tool` in catalog `catalog` (Stage 4 P4). The
+    /// Tool panel sends it only while its draft equals the project tool.
+    /// `add_or_replace_tool` replaces an entry with the same geometry and
+    /// makes a missing catalog. A library file is not the project: this
+    /// door does not mark the project edited. The status line is the one
+    /// result message.
+    pub(crate) fn save_tool_to_library(&mut self, catalog: &str, tool: ToolId) {
+        let Some(project_tool) = self
+            .state
+            .session()
+            .tools()
+            .iter()
+            .find(|t| t.id == tool)
+            .cloned()
+        else {
+            tracing::warn!("save tool to library: no project tool {tool:?}");
+            return;
+        };
+        let name = project_tool.name.clone();
+        match rs_cam_core::io::tool_library::add_or_replace_tool(catalog, project_tool) {
+            // F176: a replace names the entry it overwrote, so a save that
+            // hits another tool with the same geometry is visible.
+            Ok((path, Some(old))) => self.set_status(format!(
+                "Replaced '{}' with '{name}' in {}",
+                old.name,
+                path.display()
+            )),
+            Ok((path, None)) => self.set_status(format!("Saved '{name}' in {}", path.display())),
+            Err(e) => self.report_tool_library_error("Save tool failed", &e),
         }
         self.refresh_tool_library_snapshot();
     }

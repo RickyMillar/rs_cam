@@ -161,9 +161,10 @@ pub struct PanelDrafts {
     pub machine_save_name: Option<String>,
     /// The Machine panel's GRBL `$$` importer.
     pub grbl: GrblImportDraft,
-    /// The Tool panel's "Save to library" catalog name and status line.
-    pub tool_catalog_name: String,
-    pub tool_catalog_status: String,
+    /// The name in the Name row of the Tool panel ("New catalog…" of the
+    /// "Save to library" list). `None`: the Name row is closed. The
+    /// controller status line is the one result message of a save.
+    pub tool_new_catalog: Option<String>,
     /// The setup deletion confirmation, shared by the inspector and setup rail.
     pub pending_setup_removal: Option<SetupRemovalConfirmation>,
     /// The setup panel's stock-change editor, when it is open.
