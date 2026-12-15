@@ -1362,10 +1362,21 @@ impl MachineProfile {
     /// holds its own key table); structural equality (same serde-JSON
     /// form) is the honest preset test.
     pub fn matching_preset_index(&self) -> Option<usize> {
-        let self_json = serde_json::to_string(self).ok()?;
-        Self::presets()
-            .iter()
-            .position(|(_, p)| serde_json::to_string(p).ok().as_deref() == Some(&self_json))
+        Self::presets().iter().position(|(_, p)| self.same_as(p))
+    }
+
+    /// True when `other` is the same machine: every stored field is equal.
+    ///
+    /// THE structural identity of a profile (R6): the serialised form. The
+    /// profile has no `PartialEq`, because a field of it holds a float
+    /// table; two profiles are one machine when a save writes the same
+    /// text for both. A profile that does not serialise equals nothing.
+    #[must_use]
+    pub fn same_as(&self, other: &Self) -> bool {
+        match (serde_json::to_string(self), serde_json::to_string(other)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
     }
 }
 

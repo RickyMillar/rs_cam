@@ -3292,3 +3292,62 @@ fn the_max_depth_warnings_land_on_the_row_g_maxdepth() {
         "it is no issue row"
     );
 }
+
+/// GUI fix plan Stage 4 (lead finding, 2026-12-16): a look at the Machine
+/// panel or the Post panel is not an edit. The leave hooks pushed an undo
+/// step and the "Modified" mark with no check that a value moved, so the
+/// status bar named a healthy project "Modified" (M09: the mark must be
+/// true).
+#[test]
+fn a_look_at_the_machine_or_post_panel_is_not_an_edit_s4() {
+    use super::panel_apply::{apply_machine, flush_machine_snapshot, flush_post_snapshot};
+    use crate::state::AppState;
+    use crate::state::selection::Selection;
+
+    let mut state = AppState::new();
+    assert!(!state.gui.dirty, "a new state is clean");
+    assert_eq!(state.history.undo_len(), 0);
+
+    // The Machine panel takes its snapshot on its first frame; the
+    // operator then selects another item.
+    state.history.machine_snapshot = Some(state.session().machine().clone());
+    let _ = state.set_focus(Selection::None);
+    flush_machine_snapshot(&mut state);
+    assert!(
+        !state.gui.dirty,
+        "a look at the Machine panel marked the project edited"
+    );
+    assert_eq!(
+        state.history.undo_len(),
+        0,
+        "a look at the Machine panel left an undo step"
+    );
+
+    // The Post panel, the same way.
+    state.history.post_snapshot = Some(state.session().post_config().clone());
+    flush_post_snapshot(&mut state);
+    assert!(
+        !state.gui.dirty,
+        "a look at the Post panel marked the project edited"
+    );
+    assert_eq!(
+        state.history.undo_len(),
+        0,
+        "a look at the Post panel left an undo step"
+    );
+
+    // Non-vacuity: an edit, then the leave, gives ONE undo step.
+    let _ = state.set_focus(Selection::Machine);
+    state.history.machine_snapshot = Some(state.session().machine().clone());
+    let mut edited = state.session().machine().clone();
+    edited.max_feed_mm_min += 100.0;
+    apply_machine(&mut state, edited);
+    let _ = state.set_focus(Selection::None);
+    flush_machine_snapshot(&mut state);
+    assert_eq!(
+        state.history.undo_len(),
+        1,
+        "a machine edit, then a leave, gives one undo step"
+    );
+    assert!(state.gui.dirty);
+}

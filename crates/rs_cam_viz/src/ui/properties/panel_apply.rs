@@ -481,19 +481,26 @@ pub(super) fn apply_machine_import(
 }
 
 /// Flush post undo snapshot if the user navigated away from post.
+///
+/// A snapshot that did not move pushes no step and marks nothing (the rule
+/// of [`flush_toolpath_snapshot`]). Without it, a look at the Post panel
+/// marked a healthy project "Modified" and left an undo step that undid
+/// nothing.
 pub(super) fn flush_post_snapshot(state: &mut AppState) {
     if let Some(old) = state.history.post_snapshot.take() {
         if !matches!(
             *state.focus(),
             crate::state::selection::Selection::PostProcessor
         ) {
-            state
-                .history
-                .push(crate::state::history::UndoAction::PostChange {
-                    old,
-                    new: state.session().post_config().clone(),
-                });
-            state.gui.mark_edited();
+            if old != *state.session().post_config() {
+                state
+                    .history
+                    .push(crate::state::history::UndoAction::PostChange {
+                        old,
+                        new: state.session().post_config().clone(),
+                    });
+                state.gui.mark_edited();
+            }
         } else {
             state.history.post_snapshot = Some(old);
         }
@@ -501,16 +508,21 @@ pub(super) fn flush_post_snapshot(state: &mut AppState) {
 }
 
 /// Flush machine undo snapshot if the user navigated away from machine.
+///
+/// A snapshot that did not move (core `MachineProfile::same_as`) pushes no
+/// step and marks nothing, as [`flush_post_snapshot`].
 pub(super) fn flush_machine_snapshot(state: &mut AppState) {
     if let Some(old) = state.history.machine_snapshot.take() {
         if !matches!(*state.focus(), crate::state::selection::Selection::Machine) {
-            state
-                .history
-                .push(crate::state::history::UndoAction::MachineChange {
-                    old,
-                    new: state.session().machine().clone(),
-                });
-            state.gui.mark_edited();
+            if !old.same_as(state.session().machine()) {
+                state
+                    .history
+                    .push(crate::state::history::UndoAction::MachineChange {
+                        old,
+                        new: state.session().machine().clone(),
+                    });
+                state.gui.mark_edited();
+            }
         } else {
             state.history.machine_snapshot = Some(old);
         }
