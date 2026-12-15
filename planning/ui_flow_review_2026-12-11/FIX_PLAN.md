@@ -304,3 +304,20 @@ walk through the viewport menus. Stage 2 P5 step 3 and Stage 4 wait.
   source holds U+25B8 and the fonts paint it); the stock eye turns off
   only Solid when MCP set Box and Solid together (P5: one stock display
   action); `sim_op_list.rs` keeps its own eye (named in the eye sentry).
+
+### Stage 6 P3: in the tree, NOT committed (usage limit, 2026-12-15 night)
+
+- The P3 agent finished its edits; the diff is in the working tree
+  (`stage6_p3_report.md` lists the files: `properties/map_row.rs` new,
+  `components/card.rs`, `multitool_planner.rs`, eleven files under
+  `ui/properties/`, four test files).
+- ONE GATE IS RED: `the_inspector_text_is_bounded_ic1`. The value "no map"
+  of the Rest row paints 11.0 pt past its clip in the 240-pt rail (Passes
+  tab of Pocket, 3D Rough, 3D Finish). At 340 pt it fits.
+- Lead recommendation (not built): the row shows an EMPTY value while it
+  offers its compute action; the action names the state. Then check the
+  four caps the agent raised (Pocket Passes 44, 3D Rough 40, 3D Finish 32,
+  face line 40).
+- NOT RUN on this diff: viz `--lib` and clippy. The Tiers row has no test.
+- To resume: fix the clip, run ic1, `--lib`, clippy, the P3 gate list of
+  the brief, review the diff by path, then commit. Then P4 (with L6).
