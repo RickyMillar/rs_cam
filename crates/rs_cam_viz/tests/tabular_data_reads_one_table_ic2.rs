@@ -244,10 +244,10 @@ const DERIVATION_PREFIXES: [&str; 3] = [
     "Vendor row",
 ];
 
-/// The header of the Feeds card's one disclosure (W3i), its label and the
-/// count separator. W3k renamed it from "Recommendation"; the chart label
-/// "Recommended" has no separator, so it does not match.
-const RECOMMENDATION_DETAILS: &str = "Recommended \u{00B7}";
+/// The noun of the header of the Feeds card's one disclosure (W3i), after
+/// its count: "n recommended values" (Stage 5 P2). The chart label
+/// "Recommended" has a capital letter and no count, so it does not match.
+const RECOMMENDATION_DETAILS: &str = " recommended value";
 
 #[test]
 fn derivation_rows_are_in_a_closed_details_ic2() {
@@ -255,7 +255,7 @@ fn derivation_rows_are_in_a_closed_details_ic2() {
     let face = painted(&mut state, false);
     // W3i: the one disclosure names its content (F28).
     assert!(
-        face.iter().any(|t| t.starts_with(RECOMMENDATION_DETAILS)),
+        face.iter().any(|t| t.contains(RECOMMENDATION_DETAILS)),
         "the Feeds card draws no `{RECOMMENDATION_DETAILS}` disclosure; runs {face:#?}"
     );
     for prefix in DERIVATION_PREFIXES {

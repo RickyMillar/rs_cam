@@ -1483,8 +1483,9 @@ pub(crate) const SKIPPED_ITEMS: &str = "Skipped items";
 
 /// The derivation: the items that the op leaves out, by kind, and each
 /// layer of the items that it never cuts (FR-2 F32). One closed `Details`
-/// named [`SKIPPED_ITEMS`] (IC2, F28), with the count of the skipped
-/// items. No `Details` when the op leaves nothing out.
+/// with the id [`SKIPPED_ITEMS`] (IC2, F28); its header reads the count
+/// of the skipped items ("6 skipped items"). No `Details` when the op
+/// leaves nothing out.
 fn draw_details(ui: &mut egui::Ui, inputs: &SelectionSectionInputs<'_>, report: &SelectionReport) {
     let skipped: usize = report.skipped_by_kind.values().sum();
     if skipped == 0 {
@@ -1514,7 +1515,7 @@ fn draw_details(ui: &mut egui::Ui, inputs: &SelectionSectionInputs<'_>, report: 
     }
     Details::new(inputs.salt("selection_details"))
         .label(SKIPPED_ITEMS)
-        .count(skipped)
+        .counted(skipped, "skipped item", "skipped items")
         .show(ui, |ui| {
             DataTable::new(inputs.salt("selection_details_rows"))
                 .rows(rows)

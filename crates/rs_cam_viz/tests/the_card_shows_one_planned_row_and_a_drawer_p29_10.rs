@@ -5,7 +5,7 @@
 //! `P29-10_DESIGN.md` 3.6 and the lead rulings O1, O2 and O6 (section 12):
 //! the face of the Suggest card on the Passes tab takes at most ONE limit
 //! row: the worst row by the one core rank (`CheckRow::rank_cmp`), and only
-//! when it exceeds. Every row sits in one closed drawer, "Limits · n", in
+//! when it exceeds. Every row sits in one closed drawer, "n limits", in
 //! two parts: "As the op stands" (the stated rows) and "If you apply ⚡"
 //! (the planned rows at the proposal, then the RPM rows). The rows are the
 //! rows of `ProjectSession::limit_rows`, so the card, MCP and the CLI show
@@ -22,7 +22,7 @@
 //! 2. With the drawer closed, the panel paints at most one row face: the
 //!    face of the worst STATED row by the core rank, when it exceeds (lead
 //!    ruling 1 on 10f: the face describes the op as it stands; a proposal
-//!    row never reaches it). The drawer header "Limits · n" paints, with
+//!    row never reaches it). The drawer header "n limits" paints, with
 //!    " · k over" when k rows exceed.
 //! 3. With the drawer open and every fold open, every row paints its core
 //!    face without its subject (`CheckRow::face_in_group`), no such row is
@@ -370,10 +370,14 @@ fn the_card_shows_one_planned_row_and_a_drawer_p29_10() {
                 "{name}: no stated row exceeds, so the face paints no limit row: {painted:?}"
             ),
         }
+        let counted = match all.len() {
+            1 => "1 limit".to_owned(),
+            n => format!("{n} limits"),
+        };
         let header = if over > 0 {
-            format!("Limits \u{00B7} {} \u{00B7} {over} over", all.len())
+            format!("{counted} \u{00B7} {over} over")
         } else {
-            format!("Limits \u{00B7} {}", all.len())
+            counted
         };
         assert!(
             closed.iter().any(|p| p.text == header),

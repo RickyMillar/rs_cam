@@ -656,7 +656,7 @@ fn a_kind_the_op_never_cuts_is_one_line_f32() {
     assert!(
         texts
             .iter()
-            .any(|t| t.starts_with("Skipped items \u{00B7} ")),
+            .any(|t| t.ends_with(" skipped items") || t.ends_with(" skipped item")),
         "the derivation names what it holds: {texts:#?}"
     );
 }

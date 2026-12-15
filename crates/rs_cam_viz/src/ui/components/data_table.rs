@@ -33,8 +33,9 @@
 //!   (`DataRow::record`) or for a status line (`DataRow::note`).
 //!
 //! `Details` is the one disclosure for derivation. It is closed by default.
-//! It reads "Details" unless a section names what it holds
-//! (`Details::label`, FR-2 F28: "Skipped items · 6").
+//! Its header states what it holds: a count with a noun
+//! (`Details::counted`, FR-2 F28: "6 skipped items"). The label
+//! (`Details::label`) is the automation id of the drawer.
 
 use crate::ui::components::{ProvKind, ProvenanceBadge};
 use crate::ui::components::{Role, kv_row::row_hover_tint};
@@ -647,12 +648,21 @@ fn paint_trailing(ui: &mut egui::Ui, row: &DataRow) {
     });
 }
 
+/// The count of a [`Details`] and its noun, singular and plural
+/// (Stage 5 P2: "1 limit", "77 limits").
+#[derive(Clone, Copy)]
+struct Counted {
+    n: usize,
+    one: &'static str,
+    many: &'static str,
+}
+
 /// The one disclosure for derivation and provenance: closed by default.
 /// The label is [`DETAILS_LABEL`] unless the section names what it holds.
 #[must_use]
 pub struct Details {
     id_salt: egui::Id,
-    count: Option<usize>,
+    count: Option<Counted>,
     label: &'static str,
     tail: Option<String>,
 }
@@ -675,12 +685,14 @@ impl Details {
         self
     }
 
-    /// The header text: the label, the count and the tail.
+    /// The header text: the count and its noun ("77 limits"), else the
+    /// label; then the tail ("77 limits · 6 over").
     fn header_text(&self) -> String {
-        let mut text = self.label.to_owned();
-        if let Some(n) = self.count {
-            text.push_str(&format!(" \u{00B7} {n}"));
-        }
+        let mut text = match self.count {
+            Some(Counted { n: 1, one, .. }) => format!("1 {one}"),
+            Some(Counted { n, many, .. }) => format!("{n} {many}"),
+            None => self.label.to_owned(),
+        };
         if let Some(tail) = &self.tail {
             text.push_str(&format!(" \u{00B7} {tail}"));
         }
@@ -742,9 +754,12 @@ impl Details {
         self
     }
 
-    /// The number of rows inside, shown after the label.
-    pub fn count(mut self, count: usize) -> Self {
-        self.count = Some(count);
+    /// The number of things inside and their noun: `one` for 1, `many`
+    /// for every other count ("0 limits", "1 limit", "77 limits"). The
+    /// header shows the count and the noun in place of the label; the
+    /// label stays the automation id.
+    pub fn counted(mut self, n: usize, one: &'static str, many: &'static str) -> Self {
+        self.count = Some(Counted { n, one, many });
         self
     }
 
@@ -825,4 +840,26 @@ fn header_galley(ui: &egui::Ui, text: String) -> (egui::WidgetText, Option<Strin
     );
     let full = galley.elided.then_some(text);
     (egui::WidgetText::Galley(galley), full)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Details;
+
+    #[test]
+    fn a_counted_header_reads_n_noun() {
+        let one = Details::new("one").counted(1, "limit", "limits");
+        assert_eq!(one.header_text(), "1 limit");
+        let many = Details::new("many")
+            .label("Limits")
+            .counted(77, "limit", "limits")
+            .tail(Some("6 over".to_owned()));
+        assert_eq!(many.header_text(), "77 limits \u{00B7} 6 over");
+        let none = Details::new("none").counted(0, "limit", "limits");
+        assert_eq!(none.header_text(), "0 limits");
+        let quiet = Details::new("quiet")
+            .label("planner cap")
+            .tail(Some("6 within".to_owned()));
+        assert_eq!(quiet.header_text(), "planner cap \u{00B7} 6 within");
+    }
 }

@@ -279,12 +279,12 @@ fn every_banded_row_is_on_its_own_card_g_ownbound() {
             "the card hover does not open with the row face {:?}",
             row.face()
         );
-        // The "Cut groups" drawer lists every row again by design; the
+        // The "n cut groups" drawer lists every row again by design; the
         // fixture context paints a closed drawer too
         // (`set_everything_is_visible`), so the page ends at its header.
         let page_end = painted
             .iter()
-            .position(|t| t.starts_with("Cut groups"))
+            .position(|t| t.ends_with(" cut groups") || t.ends_with(" cut group"))
             .unwrap_or(painted.len());
         assert!(
             !painted[..page_end].iter().any(|t| t == row.face()),

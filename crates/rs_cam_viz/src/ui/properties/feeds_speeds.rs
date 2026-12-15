@@ -219,7 +219,7 @@ pub(super) fn draw_feeds_recommendation(
             events,
         );
     }
-    // P29-10 10f (ruling O6): the closed "Limits · n" drawer and
+    // P29-10 10f (ruling O6): the closed "n limits" drawer and
     // `Vendor data…` share one row, so the drawer adds no line.
     ui.add_space(crate::ui::tokens::SPACE_2);
     let id = entry.id;
@@ -1071,7 +1071,7 @@ fn draw_operating_point(ui: &mut egui::Ui, verdict: &rs_cam_core::tool_load::Too
     let count = details.len();
     if count > 0 {
         Details::new("feeds_operating_point_details")
-            .count(count)
+            .counted(count, "detail", "details")
             .show(ui, |ui| {
                 details.show(ui);
             });

@@ -3,7 +3,7 @@
 //!
 //! # The claim
 //!
-//! - Closed, the Lineage is one row: one painted text, "Lineage · n",
+//! - Closed, the Lineage is one row: one painted text, "n facts used",
 //!   where n is the count of the open rows.
 //! - Open, the rows match the core `Lineage` field by field: the cut
 //!   (CutSpec), each stored speed with the `ProvKind` of its stamp (the one
@@ -29,7 +29,7 @@ use rs_cam_core::compute::tool_config::{ToolConfig, ToolId, ToolType};
 use rs_cam_core::session::{ProjectSessionBuilder, ToolpathConfig};
 use rs_cam_core::trace::lineage::{Lineage, axial_text, radial_text};
 use rs_cam_viz::ui::components::ProvKind;
-use rs_cam_viz::ui::properties::lineage::{LINEAGE_LABEL, draw_lineage, lineage_rows};
+use rs_cam_viz::ui::properties::lineage::{draw_lineage, lineage_rows};
 
 fn generated_pocket_lineage() -> Lineage {
     use rs_cam_core::compute::stock_config::{ModelKind, ModelUnits};
@@ -105,7 +105,7 @@ fn the_lineage_is_one_closed_details_k8() {
         "non-vacuity: generation records tool facts"
     );
 
-    // Closed: one row, "Lineage · n".
+    // Closed: one row, "n facts used" (Stage 5 P2, ruling L3).
     let ctx = egui::Context::default();
     rs_cam_viz::ui::tokens::apply(&ctx);
     rs_cam_viz::ui::tokens::apply_fonts(&ctx);
@@ -124,7 +124,10 @@ fn the_lineage_is_one_closed_details_k8() {
     }
     assert_eq!(
         texts,
-        vec![format!("{LINEAGE_LABEL} \u{00B7} {}", rows.len())],
+        vec![match rows.len() {
+            1 => "1 fact used".to_owned(),
+            n => format!("{n} facts used"),
+        }],
         "closed, the Lineage is one row"
     );
 

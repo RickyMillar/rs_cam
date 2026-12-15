@@ -267,13 +267,14 @@ fn capitalised(s: &str) -> String {
     }
 }
 
-/// Draw the Lineage: ONE closed `Details` with the row count; open, the
+/// Draw the Lineage: ONE closed `Details`, "n facts used" (Stage 5 P2,
+/// ruling L3); open, the
 /// rows of [`lineage_rows`] in one `DataTable`.
 pub fn draw_lineage(ui: &mut egui::Ui, toolpath_id: rs_cam_core::ToolpathId, l: &Lineage) {
     let rows = lineage_rows(l);
     let _ = Details::new(("toolpath_lineage", toolpath_id.raw()))
         .label(LINEAGE_LABEL)
-        .count(rows.len())
+        .counted(rows.len(), "fact used", "facts used")
         .show(ui, |ui| {
             let _ = DataTable::new(("toolpath_lineage_rows", toolpath_id.raw()))
                 .rows(rows.into_iter().map(|r| {

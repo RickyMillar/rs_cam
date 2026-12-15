@@ -423,7 +423,7 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
     // P29-10 10f (ruling O1): the Suggest card face takes ONE limit row,
     // the worst row by the core rank, only when a row exceeds: Pocket "ramp
     // entry · chip min 89 % under floor · worst case", 3D Rough one row;
-    // 3D Finish has no row that exceeds. The closed "Limits · n" drawer
+    // 3D Finish has no row that exceeds. The closed "n limits" drawer
     // shares its row with `Vendor data…`, so it adds no line. Pocket Passes
     // 41 -> 42, 3D Rough 38 -> 39, 3D Finish 30. Lead ruling 4 on 10f: the
     // line that `b6c12f1f7` added is not traced (a nomogram label); 10g

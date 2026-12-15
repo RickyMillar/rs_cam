@@ -306,9 +306,11 @@ pub(super) fn draw_model_properties(
             }
         }
         let count = table.len();
-        Details::new("model_details").count(count).show(ui, |ui| {
-            table.show(ui);
-        });
+        Details::new("model_details")
+            .counted(count, "detail", "details")
+            .show(ui, |ui| {
+                table.show(ui);
+            });
     }
 }
 
@@ -504,7 +506,7 @@ fn draw_open_shapes(
         format!("{} edits stored", edits.len())
     };
     Details::new(("model_drawing_ledger", id))
-        .count(edits.len())
+        .counted(edits.len(), "edit", "edits")
         .show(ui, |ui| {
             ui.add(crate::ui::components::OneLine::new(summary).color(tokens::TEXT_BODY));
             for (index, edit) in edits.iter().enumerate() {

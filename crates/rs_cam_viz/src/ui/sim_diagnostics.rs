@@ -1462,7 +1462,7 @@ fn draw_cut_metrics_section(
     }
 }
 
-/// **The "Cut groups · n" drawer** (P29-10 10e, design 3.7 and item 6):
+/// **The "n cut groups" drawer** (P29-10 10e, design 3.7 and item 6):
 /// every row of every gate and cut group, the not-judged and no-sample
 /// cells included, with their exemption rows in the hover. Closed by
 /// default; it draws nothing while closed. `set_ui_view sim_cut_groups`
@@ -1474,7 +1474,7 @@ pub fn draw_cut_groups(ui: &mut egui::Ui, rows: &[CheckRow], open: &mut bool) {
     ui.add_space(tokens::SPACE_2);
     let _ = Details::new("sim_cut_groups")
         .label("Cut groups")
-        .count(rows.len())
+        .counted(rows.len(), "cut group", "cut groups")
         .show_held(ui, open, |ui| {
             DataTable::new("sim_cut_groups_rows")
                 .rows(rows.iter().map(|row| limit_data_row(row, None)))

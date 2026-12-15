@@ -367,7 +367,7 @@ fn group_row(row: &CheckRow) -> DataRow {
 }
 
 /// The rows of one group: the rows that hold a number, then ONE closed
-/// line "no number · n" that opens to the rows with no number. Nothing is
+/// line "n rows with no number" that opens to the rows with no number. Nothing is
 /// dropped (lead ruling 2 on 10f).
 fn draw_group_rows(ui: &mut egui::Ui, id: &str, rows: &[&CheckRow]) {
     let (numbers, none): (Vec<&CheckRow>, Vec<&CheckRow>) =
@@ -378,7 +378,7 @@ fn draw_group_rows(ui: &mut egui::Ui, id: &str, rows: &[&CheckRow]) {
     if !none.is_empty() {
         let _ = Details::new((id, "no_number"))
             .label(NO_NUMBER_LABEL)
-            .count(none.len())
+            .counted(none.len(), "row with no number", "rows with no number")
             .show(ui, |ui| {
                 DataTable::new((id, "no_number_rows"))
                     .rows(none.iter().map(|row| group_row(row)))
@@ -403,7 +403,8 @@ fn cut_words(rows: &[&CheckRow]) -> Vec<&'static str> {
 /// exceeds is ONE closed line ("planner cap · 6 within · 1 no number", the
 /// core words of `limits::quiet_summary`) that opens to its rows; a cut
 /// with a row that exceeds stays open: a title (the cut and its caveat
-/// words), the rows that hold a number and one closed "no number · n" line.
+/// words), the rows that hold a number and one closed "n rows with no
+/// number" line.
 fn draw_cut(ui: &mut egui::Ui, part: &str, group: &CutRows<'_>) {
     let mut title = group.cut.label().to_owned();
     for word in cut_words(&group.rows) {
@@ -432,7 +433,7 @@ fn draw_cut(ui: &mut egui::Ui, part: &str, group: &CutRows<'_>) {
     }
 }
 
-/// **The "Limits · n" drawer of the Suggest card** (P29-10 10f, ruling O6,
+/// **The "n limits · k over" drawer of the Suggest card** (P29-10 10f, ruling O6,
 /// lead ruling 2 on 10f): closed by default, every row in two parts. Part
 /// one, "As the op stands": the stated rows. Part two, "If you apply ⚡ · k
 /// over" and the line "proposal ap × ae mm": the planned rows grouped by cut (the cut
@@ -453,7 +454,7 @@ pub(crate) fn draw_limits_drawer<B>(
     let tail = (over > 0).then(|| format!("{over} over"));
     let (beside, _) = Details::new("feeds_card_limits")
         .label(LIMITS_DETAILS)
-        .count(n)
+        .counted(n, "limit", "limits")
         .tail(tail)
         .show_held_beside(ui, open, beside, |ui| {
             let stands = limits.as_it_stands();
@@ -735,7 +736,7 @@ pub(crate) fn draw_inspector_comparison(
     let can_apply = preview.refusal().is_none() && any_change;
     Details::new("feeds_details")
         .label(RECOMMENDED_DETAILS)
-        .count(count)
+        .counted(count, "recommended value", "recommended values")
         .show(ui, |ui| {
             if can_apply {
                 draw_apply_buttons(ui, toolpath_id, events);
