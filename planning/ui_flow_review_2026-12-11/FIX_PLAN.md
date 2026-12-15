@@ -339,8 +339,8 @@ walk through the viewport menus. Stage 2 P5 step 3 and Stage 4 wait.
   `rs_cam_mcp` (42) and clippy on viz and mcp. NOT run: the whole viz
   suite (about 200 files), the core gates, `/verify`. Run one full gate
   before a push.
-- Next in the plan: Stage 2 P5 step 3 (the compact tool text starts with
-  the tool number), then Stage 4.
+- Stage 2 P5 step 3 is done (`9aa404797`). Stage 4 is done: see the
+  next section.
 - WAIT FOR THE OPERATOR, not built: O1 (Reach default) and O2 (pick mode
   on select).
 - Open: the viz `--lib` hang flake came a third time (2026-12-16, with
@@ -350,3 +350,35 @@ walk through the viewport menus. Stage 2 P5 step 3 and Stage 4 wait.
   deleted. The deleted dock test held the only source pin that the view
   cube sends `ToggleProjection` (a behaviour test still covers it). The
   legend chip "Moves · none" shows in Simulation with no selection.
+
+### Stage 4 state on 2026-12-16 (built)
+
+Design and rulings L1 to L11: `STAGE4_DESIGN.md` (`01fe76075`). Reports:
+`stage4_a_report.md` to `stage4_d_report.md`. Captures: `s4_*.png`.
+
+- A `f9e2af0f8` (P6, P1): scroll bars show at rest; the rail rows have one
+  shape; "+ Import model", "+ Add tool", "+ Add setup". L9: an empty list
+  shows its "+" line at once.
+- B `ea40bf631` (P2, P3): ONE Machine list (presets, library, "Save as…",
+  "Manage…"; L10: "Save as…" is a list item, not a row action); core owns
+  the Rigidity labels and rounding ("Adaptive stepover", "Force budget").
+- C `1f4d0d8e5` (P4): `UiCommand::SaveToolToLibrary`; "Save to library"
+  is a catalog list; "✓ saved" is gone; a draft reads "● Not applied".
+- D `068a211b6` (P5): the inspector is 340 in Setup and Toolpaths under
+  one panel id; "Delete setup" lives in the row menu only.
+- `0d54c587a`: a look at the Machine or the Post panel no longer marks
+  the project "Modified" (an older fault that the captures showed).
+- Gates per part: every source-scan test file of viz plus the part tests
+  (104 files), viz `--lib` (750), `rs_cam_mcp` (42), clippy. NOT run: the
+  whole viz suite, the core gates, `/verify`.
+- Open from Stage 4:
+  - a new project shows the stock as "100 × 100 × 0 mm";
+  - the GUI starts in the Toolpaths workspace on a new project while the
+    guide says "Import a model" (F22);
+  - about 18 viz tests draw an inspector panel at their own 280;
+  - the viz `--lib` hang flake came a fourth time (agent D, rerun green);
+  - M13 rest ("XY Method", "All models (unconstrained)") goes to Stage 5;
+    the Simulation right width (F30) and the Simulation rail row (F29) go
+    to Stage 7;
+  - the Setup-side files join the w6 scan after Stage 5.
+- Next: Stage 5 (operation inspector).
