@@ -73,6 +73,63 @@ pub struct CameraPose {
     pub pitch: f32,
 }
 
+/// The part of the viewport that a fit frames into (F20): the aspect of the
+/// whole viewport and the free rect, the area that no dock covers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FitFrame {
+    /// The width over the height of the whole viewport.
+    pub aspect: f32,
+    /// The free rect in 0..1 units of the viewport: x to the right, y down.
+    pub free: egui::Rect,
+}
+
+impl FitFrame {
+    /// The frame where no viewport is known (an MCP call before the first
+    /// frame): the whole viewport, aspect 1. A fit at aspect 1 holds the box
+    /// in every viewport that is at least as wide as it is high, because a
+    /// wider viewport only adds width.
+    pub const FULL: Self = Self {
+        aspect: 1.0,
+        free: egui::Rect {
+            min: egui::Pos2 { x: 0.0, y: 0.0 },
+            max: egui::Pos2 { x: 1.0, y: 1.0 },
+        },
+    };
+
+    /// The frame of the viewport rect `viewport` with the free rect `free`,
+    /// both in points. A viewport or a free rect under one point in a
+    /// direction gives the whole viewport.
+    pub fn of(viewport: egui::Rect, free: egui::Rect) -> Self {
+        let free = free.intersect(viewport);
+        if viewport.width() < 1.0 || viewport.height() < 1.0 {
+            return Self::FULL;
+        }
+        let aspect = viewport.width() / viewport.height();
+        if free.width() < 1.0 || free.height() < 1.0 {
+            return Self {
+                aspect,
+                ..Self::FULL
+            };
+        }
+        let unit = |p: egui::Pos2| {
+            egui::pos2(
+                (p.x - viewport.min.x) / viewport.width(),
+                (p.y - viewport.min.y) / viewport.height(),
+            )
+        };
+        Self {
+            aspect,
+            free: egui::Rect::from_min_max(unit(free.min), unit(free.max)),
+        }
+    }
+}
+
+impl Default for FitFrame {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
 /// The eye and the three unit axes of the view, in world space. They are
 /// the same axes that `OrbitCamera::view_matrix` uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -300,17 +357,54 @@ impl OrbitCamera {
         }
     }
 
-    /// The pose that frames the box `min`..`max`: the target at the box
-    /// centre and the distance 1.8 times the largest box extent. The yaw and
-    /// the pitch do not change.
-    pub fn fit_pose(&self, min: [f32; 3], max: [f32; 3]) -> CameraPose {
-        let cx = (min[0] + max[0]) * 0.5;
-        let cy = (min[1] + max[1]) * 0.5;
-        let cz = (min[2] + max[2]) * 0.5;
-        let extent = (max[0] - min[0]).max(max[1] - min[1]).max(max[2] - min[2]);
+    /// The pose that frames the box `min`..`max` inside the free rect of
+    /// `frame` (F20). The yaw and the pitch do not change.
+    ///
+    /// The box is held by its bounding sphere: the centre `c` and the radius
+    /// `r = |max - min| / 2`. Let `t = tan(fov / 2)`. In the tangent plane
+    /// (one unit in front of the eye) the full viewport spans `±t·aspect`
+    /// across and `±t` up. The free rect, in 0..1 units with y down, has the
+    /// half extents `hx = fw·t·aspect`, `hy = fh·t` and its centre at
+    /// `tx = (x0 + x1 - 1)·t·aspect`, `ty = (1 - y0 - y1)·t`.
+    ///
+    /// - Perspective: the sphere centre sits on the ray through the free
+    ///   centre at the depth `d`. A side plane of the free frustum at the
+    ///   tangent `s` lies `d·h / sqrt(1 + s²)` from the centre, with
+    ///   `s = |tc| + h` the far side. The sphere fits when that is at least
+    ///   `r`: `d = r·sqrt(1 + (|tc| + h)²) / h`, the larger of the two
+    ///   axes. With a centred free rect this is `r / sin(atan(h))`: the
+    ///   radius over the sine of the limiting half angle.
+    /// - Orthographic: `projection_matrix` shows `±d·t·aspect` by `±d·t`,
+    ///   so the free rect shows `±d·hx` by `±d·hy` about `d·(tx, ty)`. The
+    ///   sphere fits when `d = r / min(hx, hy)`.
+    ///
+    /// In both, the target is `c - d·(tx·right + ty·up)` at the distance
+    /// `d`, so `c` falls on the centre of the free rect.
+    pub fn frame_pose(&self, min: [f32; 3], max: [f32; 3], frame: FitFrame) -> CameraPose {
+        let centre = Point3::new(
+            (min[0] + max[0]) * 0.5,
+            (min[1] + max[1]) * 0.5,
+            (min[2] + max[2]) * 0.5,
+        );
+        let radius = Vector3::new(max[0] - min[0], max[1] - min[1], max[2] - min[2]).norm() * 0.5;
+        let t = (self.fov * 0.5).tan();
+        let tan_x = t * frame.aspect;
+        let free = frame.free;
+        let hx = free.width() * tan_x;
+        let hy = free.height() * t;
+        let tx = (free.min.x + free.max.x - 1.0) * tan_x;
+        let ty = (1.0 - free.min.y - free.max.y) * t;
+        let distance = match self.projection {
+            ProjectionMode::Perspective => {
+                let axis = |tc: f32, h: f32| radius * (1.0 + (tc.abs() + h).powi(2)).sqrt() / h;
+                axis(tx, hx).max(axis(ty, hy))
+            }
+            ProjectionMode::Orthographic => radius / hx.min(hy),
+        };
+        let basis = self.basis();
         CameraPose {
-            target: Point3::new(cx, cy, cz),
-            distance: extent * 1.8,
+            target: centre - (basis.right * tx + basis.up * ty) * distance,
+            distance,
             ..self.pose()
         }
     }
@@ -423,6 +517,64 @@ mod tests {
             error < 0.1,
             "Ray should pass near original point, error = {error}"
         );
+    }
+
+    /// F20: the framing distance against a hand-computed case. The box is
+    /// 40 × 40 × 20 mm, so its diagonal is sqrt(1600 + 1600 + 400) = 60 and
+    /// the sphere radius is 30. The fov is 45°, so t = tan(π/8) = √2 − 1 and
+    /// sin(π/8) = sqrt(2 − √2) / 2.
+    #[test]
+    fn frame_pose_matches_the_hand_computed_distance_f20() {
+        let (min, max) = ([0.0, 0.0, 0.0], [40.0, 40.0, 20.0]);
+        let centre = Point3::new(20.0_f32, 20.0, 10.0);
+        let root2 = 2.0_f64.sqrt();
+        let t = root2 - 1.0;
+        let sin_half = (2.0 - root2).sqrt() / 2.0;
+        let close = |got: f32, want: f64, what: &str| {
+            assert!(
+                (f64::from(got) - want).abs() < 1e-3,
+                "{what}: got {got}, want {want}"
+            );
+        };
+
+        // The whole viewport at aspect 1: d = r / sin(π/8), the target at
+        // the centre.
+        let cam = OrbitCamera::new();
+        let pose = cam.frame_pose(min, max, FitFrame::FULL);
+        close(pose.distance, 30.0 / sin_half, "FULL perspective");
+        assert!((pose.target - centre).norm() < 1e-4, "{:?}", pose.target);
+
+        // Aspect 2, the lower 0.2 band taken: hy = 0.8 t, ty = 0.2 t, so the
+        // far side is at t and d = r·sqrt(1 + t²) / (0.8 t) =
+        // r / (0.8 sin(π/8)). The width (hx = 2 t, tx = 0) needs less.
+        let frame = FitFrame {
+            aspect: 2.0,
+            free: egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 0.8)),
+        };
+        let pose = cam.frame_pose(min, max, frame);
+        let d = 30.0 / (0.8 * sin_half);
+        close(pose.distance, d, "banded perspective");
+        // The target sits d · 0.2 t below the centre on the screen axis.
+        let mut framed = cam;
+        framed.set_pose(pose);
+        let up = framed.basis().up;
+        let shift = centre - pose.target;
+        close(shift.dot(&up), d * 0.2 * t, "the shift along up");
+        assert!(shift.cross(&up).norm() < 1e-3, "the shift is along up only");
+        // The box centre projects onto the free centre (0.5, 0.4).
+        let at = framed
+            .project_to_screen([20.0, 20.0, 10.0], 2.0, 1.0, 1.0)
+            .expect("the centre is in front of the eye");
+        assert!(
+            (at[0] - 0.5).abs() < 1e-4 && (at[1] - 0.4).abs() < 1e-4,
+            "the centre lands at {at:?}"
+        );
+
+        // Orthographic: d = r / min(hx, hy) = 30 / (0.8 t).
+        let mut ortho = OrbitCamera::new();
+        ortho.projection = ProjectionMode::Orthographic;
+        let pose = ortho.frame_pose(min, max, frame);
+        close(pose.distance, 30.0 / (0.8 * t), "banded orthographic");
     }
 
     #[test]

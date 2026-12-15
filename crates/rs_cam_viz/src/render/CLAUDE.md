@@ -4,7 +4,7 @@ Every viewport pipeline. The entry point is `render::mod`, called from `app/view
 
 ## Files
 
-- `camera.rs`: `CameraPose`, `basis`, `orbit_about`, `zoom_toward`, `pan_pixels` (`world_per_pixel`), `preset_pose`, `fit_pose`.
+- `camera.rs`: `CameraPose`, `basis`, `orbit_about`, `zoom_toward`, `pan_pixels` (`world_per_pixel`), `preset_pose`, `frame_pose` (F20: the fit inside the free rect, `FitFrame`).
 - `toolpath_render.rs`, `sim_render.rs`, `stock_render.rs`, `mesh_render.rs`: the content pipelines; `grid_render.rs`, `fixture_render.rs`, `height_planes.rs`: reference geometry.
 - `mesh_render.rs` `FaceMeshVertex` (28 B: position, normal, `face_id`), `face_mesh_gpu_data`: the STEP face pipeline. The colour is the face state word + the palette uniform; the buffer holds no colour.
 - `colors.rs`: every colour constant. A selection colour is its UI token / 255 (`token_rgb`). `face_palette`: the `FACE_SLOT_*` slots the face WGSL reads (`face_shader_reads_the_palette_slots`); `MODEL_SURFACE`, `HEADLIGHT_VIEW` (`render::headlight_dir`), `LIGHT_SKY`/`LIGHT_GROUND` in `MeshUniforms`.

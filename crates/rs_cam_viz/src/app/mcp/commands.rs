@@ -2068,6 +2068,11 @@ impl RsCamApp {
                 self.controller.set_focus(Selection::Model(id));
                 self.controller.state_mut().gui.mark_edited();
                 self.controller.set_pending_upload();
+                // F20: the GUI import frames the new work; so does MCP.
+                crate::state::camera::frame_new_work(
+                    self.controller.state_mut(),
+                    crate::state::camera::CameraWrite::Instant,
+                );
 
                 // S11: a drawing has no thickness. The reply says when the
                 // stock has none; every op refuses until `set_stock_config`

@@ -21,26 +21,24 @@ impl RsCamApp {
             match event {
                 AppEvent::FileDialog(event) => self.handle_file_dialog_event(ctx, event),
                 AppEvent::ImportStl(path) => match self.controller.import_stl_path(&path) {
-                    Ok(Some(bbox)) => {
-                        let (min, max) = crate::state::camera::bbox_corners(&bbox);
-                        self.controller
-                            .state_mut()
-                            .camera
-                            .fit(min, max, CameraWrite::Instant);
+                    Ok(Some(_)) => {
+                        crate::state::camera::frame_new_work(
+                            self.controller.state_mut(),
+                            CameraWrite::Instant,
+                        );
                     }
                     Ok(None) => {}
                     Err(error) => self.controller.push_error(&error),
                 },
                 AppEvent::ImportDialogConfirm => match self.controller.confirm_import_dialog() {
-                    Ok(Some(bbox)) => {
-                        let (min, max) = crate::state::camera::bbox_corners(&bbox);
-                        self.controller
-                            .state_mut()
-                            .camera
-                            .fit(min, max, CameraWrite::Instant);
+                    Ok(Some(_)) => {
+                        crate::state::camera::frame_new_work(
+                            self.controller.state_mut(),
+                            CameraWrite::Instant,
+                        );
                     }
                     Ok(None) => {
-                        crate::state::camera::fit_to_first_model(
+                        crate::state::camera::frame_new_work(
                             self.controller.state_mut(),
                             CameraWrite::Instant,
                         );
@@ -48,24 +46,22 @@ impl RsCamApp {
                     Err(error) => self.controller.push_error(&error),
                 },
                 AppEvent::ImportStep(path) => match self.controller.import_step_path(&path) {
-                    Ok(Some(bbox)) => {
-                        let (min, max) = crate::state::camera::bbox_corners(&bbox);
-                        self.controller
-                            .state_mut()
-                            .camera
-                            .fit(min, max, CameraWrite::Instant);
+                    Ok(Some(_)) => {
+                        crate::state::camera::frame_new_work(
+                            self.controller.state_mut(),
+                            CameraWrite::Instant,
+                        );
                     }
                     Ok(None) => {}
                     Err(error) => self.controller.push_error(&error),
                 },
                 AppEvent::RescaleModel(model_id, new_units) => {
                     match self.controller.rescale_model(model_id, new_units) {
-                        Ok(Some(bbox)) => {
-                            let (min, max) = crate::state::camera::bbox_corners(&bbox);
-                            self.controller
-                                .state_mut()
-                                .camera
-                                .fit(min, max, CameraWrite::Instant);
+                        Ok(Some(_)) => {
+                            crate::state::camera::frame_work(
+                                self.controller.state_mut(),
+                                CameraWrite::Instant,
+                            );
                         }
                         Ok(None) => {}
                         Err(error) => self.controller.push_error(&error),
@@ -325,7 +321,7 @@ impl RsCamApp {
                         camera.orientation(yaw, pitch, how);
                     }
                     UiCommand::ResetView(NoArgs) => {
-                        crate::state::camera::fit_to_first_model(
+                        crate::state::camera::frame_work(
                             self.controller.state_mut(),
                             eased_camera_write(ctx),
                         );
@@ -630,7 +626,7 @@ impl RsCamApp {
     /// view with no model (the routine of the open door).
     pub(super) fn new_project(&mut self) {
         self.controller.new_project();
-        crate::state::camera::fit_to_first_model(self.controller.state_mut(), CameraWrite::Instant);
+        crate::state::camera::frame_new_work(self.controller.state_mut(), CameraWrite::Instant);
     }
 
     /// The load and the camera fit of [`Self::open_job_interactive`], after
@@ -644,8 +640,9 @@ impl RsCamApp {
                 // leaving a loaded job off screen at whatever the previous
                 // project's scale was. Same routine as Reset View, not a
                 // second fit. It runs only on `Ok`, and only after the
-                // unsaved guard has been answered.
-                crate::state::camera::fit_to_first_model(
+                // unsaved guard has been answered. F20: the fit frames the
+                // work box and arms the first-result rule.
+                crate::state::camera::frame_new_work(
                     self.controller.state_mut(),
                     CameraWrite::Instant,
                 );

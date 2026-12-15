@@ -8,7 +8,7 @@
 //!    (`CameraState::preset`) and the MCP door (`apply_camera_request` with
 //!    `preset`) give a bitwise-equal `view_proj(16/9)`, and the echo names
 //!    the preset. The wire tokens of the three new presets parse to them.
-//! 2. `fit: model` and Reset View (`fit_to_first_model`) give an equal
+//! 2. `fit: model` and Reset View (`frame_work`) give an equal
 //!    camera.
 //! 3. The pose echo replays: degrees on the wire become radians in the
 //!    crate, and the echo of a replayed echo equals the first echo within
@@ -38,7 +38,7 @@ use rs_cam_viz::render::camera::{ProjectionMode, ViewPreset};
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::camera::{
     CameraEcho, CameraRequest, CameraWrite, FitTarget, apply_camera_request, fit_selection,
-    fit_to_first_model,
+    frame_work,
 };
 
 fn bits(m: [[f32; 4]; 4]) -> [[u32; 4]; 4] {
@@ -137,7 +137,7 @@ fn an_eased_preset_ends_on_the_mcp_view_cam9() {
 #[test]
 fn fit_model_is_reset_view_cam9() {
     let mut by_key = state_with_a_model();
-    fit_to_first_model(&mut by_key, CameraWrite::Instant);
+    frame_work(&mut by_key, CameraWrite::Instant);
     let mut by_mcp = state_with_a_model();
     let echo = apply_camera_request(
         &mut by_mcp,
@@ -148,10 +148,15 @@ fn fit_model_is_reset_view_cam9() {
     )
     .expect("the project has a model");
     assert_eq!(by_key.camera.pose(), by_mcp.camera.pose());
+    // F20: the framed box is the work box, the stock united with the
+    // model, in the setup display frame. The builder fits the stock to the
+    // model (`StockConfig::update_from_bbox`, padding 5): 40 + 2·5 = 50,
+    // 30 + 2·5 = 40, 5 + 5 = 10, from the display origin 0,0,0. The model
+    // (at +5, +5 in that frame) lies inside it.
     let framed = echo.framed.expect("the echo carries the framed box");
     assert_eq!(
         [framed.max.x, framed.max.y, framed.max.z],
-        [40.0, 30.0, 5.0]
+        [50.0, 40.0, 10.0]
     );
 }
 
@@ -292,7 +297,7 @@ fn the_f_key_fits_the_selection_as_mcp_does_cam6() {
     let mut by_key = state_with_a_model();
     fit_selection(&mut by_key, CameraWrite::Instant);
     let mut reset = state_with_a_model();
-    fit_to_first_model(&mut reset, CameraWrite::Instant);
+    frame_work(&mut reset, CameraWrite::Instant);
     assert_eq!(by_key.camera.pose(), reset.camera.pose());
 }
 

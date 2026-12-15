@@ -897,6 +897,13 @@ impl RsCamApp {
             crate::ui::pick_bar::draw(ui.ctx(), state, rect);
             crate::ui::viewport_overlay::draw(ui, state, events, rect)
         };
+        // F20: the free rect of this frame, then the first-result rule.
+        {
+            let state = self.controller.state_mut();
+            let free = crate::state::camera::free_frame(ui.ctx(), rect);
+            state.camera.set_free_frame(free);
+            crate::state::camera::frame_first_result(state, super::eased_camera_write(ui.ctx()));
+        }
         if self.controller.state().viewport.show_tool_deflection {
             self.draw_sim_deflection_overlay(ui, rect);
         }

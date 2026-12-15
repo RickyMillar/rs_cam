@@ -524,7 +524,7 @@ impl RsCamApp {
         // auto-screenshot run framed on an empty default scene. Same routine
         // as the other two routes and as Reset View.
         if loaded_a_job {
-            crate::state::camera::fit_to_first_model(
+            crate::state::camera::frame_new_work(
                 app.controller.state_mut(),
                 crate::state::camera::CameraWrite::Instant,
             );
@@ -552,7 +552,11 @@ impl RsCamApp {
             &keys,
         )?;
         let (min, max) = crate::state::camera::bbox_corners(&bbox);
-        self.controller.state_mut().camera.fit(min, max, how);
+        let frame = self.controller.state().camera.free_frame();
+        self.controller
+            .state_mut()
+            .camera
+            .frame(min, max, frame, how);
         self.controller.state_mut().viewport.selection_flash =
             Some(crate::state::viewport::SelectionFlash {
                 toolpath: id,
@@ -578,7 +582,11 @@ impl RsCamApp {
             keys,
         )?;
         let (min, max) = crate::state::camera::bbox_corners(&bbox);
-        self.controller.state_mut().camera.fit(min, max, how);
+        let frame = self.controller.state().camera.free_frame();
+        self.controller
+            .state_mut()
+            .camera
+            .frame(min, max, frame, how);
         Some(bbox)
     }
 

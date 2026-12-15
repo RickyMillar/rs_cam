@@ -806,7 +806,7 @@ impl RsCamApp {
                 // does. An agent's very next call is usually
                 // `screenshot_gui`, and before this the viewport still held
                 // the previous project's framing.
-                crate::state::camera::fit_to_first_model(
+                crate::state::camera::frame_new_work(
                     self.controller.state_mut(),
                     crate::state::camera::CameraWrite::Instant,
                 );

@@ -281,9 +281,9 @@ fn getting_started_reviews_before_it_exports() {
 /// fitted (`AppEvent::ImportStl` and friends in `app/input.rs`); all three
 /// load routes — File > Open, the `RS_CAM_JOB` startup path and MCP
 /// `load_project` — did not, so a loaded job kept the previous project's
-/// framing. This asserts each site calls `state::camera::fit_to_first_model`, the
-/// same routine `UiCommand::ResetView` uses, rather than inventing a second
-/// fit. `RsCamApp` needs an `eframe::CreationContext`, so this is read from
+/// framing. This asserts each site calls `state::camera::frame_new_work`
+/// (F20): it arms the first-result rule and calls `frame_work`, the routine
+/// `UiCommand::ResetView` uses, rather than inventing a second fit. `RsCamApp` needs an `eframe::CreationContext`, so this is read from
 /// the source.
 #[test]
 fn every_project_load_route_fits_the_camera() {
@@ -298,7 +298,7 @@ fn every_project_load_route_fits_the_camera() {
             .unwrap_or_else(|| panic!("{label}: no open_job_from_path call found"));
         let tail = &src[at..src.len().min(at + 800)];
         assert!(
-            tail.contains("fit_to_first_model("),
+            tail.contains("frame_new_work("),
             "{label}: a project load must fit the camera, as import does"
         );
     }
@@ -312,7 +312,7 @@ fn every_project_load_route_fits_the_camera() {
     );
     assert!(
         APP_SRC.find("if loaded_a_job {").is_some_and(|at| {
-            APP_SRC[at..APP_SRC.len().min(at + 200)].contains("fit_to_first_model(")
+            APP_SRC[at..APP_SRC.len().min(at + 200)].contains("frame_new_work(")
         }),
         "app.rs must fit the camera once the app exists, for a job loaded at startup"
     );
@@ -327,7 +327,7 @@ fn the_load_routes_reuse_the_reset_view_fit() {
         .expect("the Reset View arm is in app/input.rs");
     let arm = &INPUT_SRC[at..INPUT_SRC.len().min(at + 160)];
     assert!(
-        arm.contains("crate::state::camera::fit_to_first_model("),
+        arm.contains("crate::state::camera::frame_work("),
         "Reset View is the routine the load routes borrow; if it moved, say so"
     );
 }

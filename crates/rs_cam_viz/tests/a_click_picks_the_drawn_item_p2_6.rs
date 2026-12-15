@@ -207,7 +207,11 @@ fn orient(c: &mut AppController<SilentBackend>, face_up: FaceUp, turn: ZRotation
 fn camera(frame: &SetupFrame, stock: &StockConfig) -> OrbitCamera {
     let (w, d, h) = frame.effective_stock(stock);
     let mut camera = OrbitCamera::new();
-    camera.set_pose(camera.fit_pose([0.0, 0.0, 0.0], [w as f32, d as f32, h as f32]));
+    camera.set_pose(camera.frame_pose(
+        [0.0, 0.0, 0.0],
+        [w as f32, d as f32, h as f32],
+        rs_cam_viz::render::camera::FitFrame::FULL,
+    ));
     camera
 }
 

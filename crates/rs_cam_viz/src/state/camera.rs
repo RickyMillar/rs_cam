@@ -14,7 +14,7 @@ use rs_cam_core::geo::BoundingBox3;
 use super::AppState;
 use super::selection::Selection;
 use crate::render::camera::{
-    CameraPose, DISTANCE_RANGE, OrbitCamera, PITCH_LIMIT, ProjectionMode, ViewPreset,
+    CameraPose, DISTANCE_RANGE, FitFrame, OrbitCamera, PITCH_LIMIT, ProjectionMode, ViewPreset,
 };
 
 /// How a pose write lands (design A, C4).
@@ -103,9 +103,34 @@ pub struct CameraState {
     pose: OrbitCamera,
     /// The eased move that runs, if any (C4).
     motion: Option<CameraMotion>,
+    /// The free rect of the viewport (F20): the area that the dock band
+    /// does not cover, where a fit frames the work. `app/viewport.rs`
+    /// derives it each frame ([`free_frame`]); no operator control writes
+    /// it. `FitFrame::FULL` until the first frame.
+    free: FitFrame,
+    /// True once the first-result rule ran since the last load or import
+    /// ([`frame_first_result`]). [`frame_new_work`] clears it. It is camera
+    /// state, not a viewport flag: a `bool` of `ViewportState` is an
+    /// overlay with a registry row (`overlays_registry`).
+    first_result_framed: bool,
 }
 
 impl CameraState {
+    /// The free rect that a fit frames into (F20).
+    pub fn free_frame(&self) -> FitFrame {
+        self.free
+    }
+
+    /// Write the free rect of this frame. The viewport calls it each frame.
+    pub fn set_free_frame(&mut self, frame: FitFrame) {
+        self.free = frame;
+    }
+
+    /// True once the first-result rule ran since the last load or import.
+    pub fn first_result_framed(&self) -> bool {
+        self.first_result_framed
+    }
+
     /// The camera: the one read door (view-projection, eye, projection to
     /// the screen, the pick ray).
     pub fn pose(&self) -> &OrbitCamera {
@@ -154,22 +179,10 @@ impl CameraState {
         );
     }
 
-    /// Frame the box `min`..`max` (`OrbitCamera::fit_pose`).
-    pub fn fit(&mut self, min: [f32; 3], max: [f32; 3], how: CameraWrite) {
-        self.set_pose(self.end_pose().fit_pose(min, max), how);
-    }
-
-    /// Frame the box `bounds`. With no box, put the camera back to its
-    /// start pose and projection. Reset View and the job-load fit call this
-    /// with [`first_model_bounds`].
-    pub fn fit_or_reset(&mut self, bounds: Option<([f32; 3], [f32; 3])>, how: CameraWrite) {
-        if let Some((min, max)) = bounds {
-            self.fit(min, max, how);
-        } else {
-            let start = OrbitCamera::new();
-            self.pose.projection = start.projection;
-            self.set_pose(start.pose(), how);
-        }
+    /// Frame the box `min`..`max` in the free rect of `frame`
+    /// (`OrbitCamera::frame_pose`).
+    pub fn frame(&mut self, min: [f32; 3], max: [f32; 3], frame: FitFrame, how: CameraWrite) {
+        self.set_pose(self.end_pose().frame_pose(min, max, frame), how);
     }
 
     /// The camera a running move ends at, else the present camera. A
@@ -267,15 +280,8 @@ pub fn face_up_orientation(face: super::job::FaceUp, yaw_now: f32) -> (f32, f32)
     }
 }
 
-/// The bounding box of the first model that has one, as `(min, max)`.
-/// Reset View and the job-load fit frame this box.
-pub fn first_model_bounds(
-    session: &rs_cam_core::session::ProjectSession,
-) -> Option<([f32; 3], [f32; 3])> {
-    first_model_bbox(session).map(|bbox| bbox_corners(&bbox))
-}
-
-/// The bounding box of the first model that has one.
+/// The bounding box of the first model that has one. MCP `fit: model`
+/// refuses without it.
 fn first_model_bbox(session: &rs_cam_core::session::ProjectSession) -> Option<BoundingBox3> {
     session
         .models()
@@ -283,25 +289,179 @@ fn first_model_bbox(session: &rs_cam_core::session::ProjectSession) -> Option<Bo
         .find_map(rs_cam_core::session::LoadedModel::bbox)
 }
 
-/// Frame the first model of the project, or put the camera back to its
-/// start when the project has no model. Reset View, the job load and the
-/// import confirm with no box call this one routine.
-pub fn fit_to_first_model(state: &mut AppState, how: CameraWrite) {
-    let bounds = first_model_bounds(state.session());
-    state.camera.fit_or_reset(bounds, how);
+/// The work box (F20): the stock box united with the box of every visible
+/// model, in the display frame of the active setup
+/// (`pin_view::active_display_setup`), where the viewport draws them. The
+/// stock box is the drawn one (`gpu_upload::reference::upload_stock`); a
+/// model box takes its eight corners through the setup transform, as the
+/// mesh upload moves the mesh.
+pub fn work_box(state: &AppState) -> BoundingBox3 {
+    let session = state.session();
+    let stock = session.stock_config();
+    let frame = super::pin_view::active_display_setup(session, state.focus()).map(|(f, _)| f);
+    let mut work = match frame.as_ref() {
+        Some(setup) => {
+            let (w, d, h) = setup.effective_stock(stock);
+            BoundingBox3 {
+                min: rs_cam_core::geo::P3::new(0.0, 0.0, 0.0),
+                max: rs_cam_core::geo::P3::new(w, d, h),
+            }
+        }
+        None => stock.bbox(),
+    };
+    let visibility = &state.overlays.model_visibility;
+    for model in session.models() {
+        if !visibility.is_visible(model.id) {
+            continue;
+        }
+        let Some(bbox) = model.bbox() else {
+            continue;
+        };
+        for corner in box_corners(&bbox) {
+            let p = frame
+                .as_ref()
+                .map_or(corner, |setup| setup.transform_point(corner, stock));
+            work.expand_to(p);
+        }
+    }
+    work
+}
+
+/// The eight corners of `bbox`.
+fn box_corners(bbox: &BoundingBox3) -> [rs_cam_core::geo::P3; 8] {
+    let (a, b) = (bbox.min, bbox.max);
+    [
+        rs_cam_core::geo::P3::new(a.x, a.y, a.z),
+        rs_cam_core::geo::P3::new(b.x, a.y, a.z),
+        rs_cam_core::geo::P3::new(a.x, b.y, a.z),
+        rs_cam_core::geo::P3::new(b.x, b.y, a.z),
+        rs_cam_core::geo::P3::new(a.x, a.y, b.z),
+        rs_cam_core::geo::P3::new(b.x, a.y, b.z),
+        rs_cam_core::geo::P3::new(a.x, b.y, b.z),
+        rs_cam_core::geo::P3::new(b.x, b.y, b.z),
+    ]
+}
+
+/// THE fit (F20): frame the work box ([`work_box`]) in the free rect of
+/// the viewport ([`CameraState::free_frame`]). Reset View, a rescale and
+/// [`frame_new_work`] call it; MCP `fit: model` frames the same box.
+pub fn frame_work(state: &mut AppState, how: CameraWrite) {
+    let (min, max) = bbox_corners(&work_box(state));
+    let frame = state.camera.free_frame();
+    state.camera.frame(min, max, frame, how);
+}
+
+/// A load, an import or a new project: frame the work ([`frame_work`]) and
+/// arm the first-result rule again ([`frame_first_result`]).
+pub fn frame_new_work(state: &mut AppState, how: CameraWrite) {
+    state.camera.first_result_framed = false;
+    frame_work(state, how);
+}
+
+/// The first-result rule (F20, ruling O3). The first frame after a load or
+/// an import that holds a toolpath result reads the result boxes once. When
+/// a box is not inside the free rect at the present camera, it frames the
+/// work ([`frame_work`]). Either way the rule is then spent: a later result
+/// never moves the camera, so the frame never fights the operator. Returns
+/// true when the camera moved.
+pub fn frame_first_result(state: &mut AppState, how: CameraWrite) -> bool {
+    if state.camera.first_result_framed {
+        return false;
+    }
+    let Some(results) = result_box(state) else {
+        return false;
+    };
+    state.camera.first_result_framed = true;
+    if box_in_frame(state.camera.pose(), &results, state.camera.free_frame()) {
+        return false;
+    }
+    frame_work(state, how);
+    true
+}
+
+/// The union of the boxes of every toolpath result, in the display frame
+/// (`SetupFrame::emission_to_display_shift`, the shift the toolpath upload
+/// adds). `None` with no result.
+fn result_box(state: &AppState) -> Option<BoundingBox3> {
+    let session = state.session();
+    let stock = session.stock_config();
+    let mut out: Option<BoundingBox3> = None;
+    for (index, tc) in session.toolpath_configs().iter().enumerate() {
+        let Some(result) = session.result_at(index) else {
+            continue;
+        };
+        let toolpath = result.toolpath();
+        if toolpath.moves.is_empty() {
+            continue;
+        }
+        let shift = super::display_frame::toolpath_setup_frame(session, tc.id)
+            .map_or(rs_cam_core::geo::P3::new(0.0, 0.0, 0.0), |frame| {
+                frame.emission_to_display_shift(stock)
+            });
+        let (lo, hi) = toolpath.bounding_box();
+        for p in [lo, hi] {
+            let p = rs_cam_core::geo::P3::new(p[0] + shift.x, p[1] + shift.y, p[2] + shift.z);
+            match out.as_mut() {
+                Some(bbox) => bbox.expand_to(p),
+                None => out = Some(BoundingBox3 { min: p, max: p }),
+            }
+        }
+    }
+    out
+}
+
+/// True when every corner of `bbox` projects inside the free rect of
+/// `frame` at the camera `camera`.
+pub fn box_in_frame(camera: &OrbitCamera, bbox: &BoundingBox3, frame: FitFrame) -> bool {
+    box_corners(bbox).into_iter().all(|p| {
+        camera
+            .project_to_screen([p.x as f32, p.y as f32, p.z as f32], frame.aspect, 1.0, 1.0)
+            .is_some_and(|[x, y]| frame.free.contains(egui::pos2(x, y)))
+    })
+}
+
+/// The free rect of the viewport `viewport` for this frame (F20): the
+/// viewport minus the band from the top of the dock (the target line and
+/// the bar) or of the legend line, whichever is higher, down to the bottom.
+/// It reads the area rects of the two that drew (the dock and the legend
+/// draw before this). The Simulation timeline is a bottom panel, so
+/// `viewport` already ends above it. No area: the whole viewport.
+pub fn free_frame(ctx: &egui::Context, viewport: egui::Rect) -> FitFrame {
+    let band_top = [
+        crate::ui::viewport_overlay::DOCK_AREA_ID,
+        crate::ui::overlays::legend_rail::LEGEND_AREA_ID,
+    ]
+    .into_iter()
+    .filter_map(|id| {
+        // egui keeps the rect of an area that no longer draws (a legend
+        // with no chip); only an area drawn this frame or the last counts.
+        let id = egui::Id::new(id);
+        ctx.memory(|m| {
+            m.areas()
+                .is_visible(&egui::LayerId::new(egui::Order::Middle, id))
+                .then(|| m.area_rect(id))
+                .flatten()
+        })
+    })
+    .filter(|rect| rect.intersects(viewport))
+    .map(|rect| rect.min.y)
+    .fold(viewport.max.y, f32::min);
+    let free = egui::Rect::from_min_max(viewport.min, egui::pos2(viewport.max.x, band_top));
+    FitFrame::of(viewport, free)
 }
 
 /// The F key and the "Fit selection" button (A C6, CAM-6): frame the picked
-/// items of the selected toolpath ([`selection_fit_bounds`]); with no such
-/// items, the Reset View route ([`fit_to_first_model`]) (design A Q6). MCP
-/// `fit: selection` refuses instead.
+/// items of the selected toolpath ([`selection_fit_bounds`]) in the free
+/// rect; with no such items, the Reset View route ([`frame_work`]) (design
+/// A Q6). MCP `fit: selection` refuses instead.
 pub fn fit_selection(state: &mut AppState, how: CameraWrite) {
     match selection_fit_bounds(state) {
         Some(bbox) => {
             let (min, max) = bbox_corners(&bbox);
-            state.camera.fit(min, max, how);
+            let frame = state.camera.free_frame();
+            state.camera.frame(min, max, frame, how);
         }
-        None => fit_to_first_model(state, how),
+        None => frame_work(state, how),
     }
 }
 
@@ -318,7 +478,8 @@ pub fn bbox_corners(bbox: &rs_cam_core::geo::BoundingBox3) -> ([f32; 3], [f32; 3
 /// What `set_ui_view camera.fit` frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FitTarget {
-    /// The first model: the Reset View rule ([`first_model_bounds`]).
+    /// The work box: the Reset View rule ([`work_box`]). It needs a
+    /// model.
     Model,
     /// The picked items of the selected toolpath ([`selection_fit_bounds`]).
     Selection,
@@ -464,7 +625,7 @@ pub fn apply_camera_request(
     let focus = state.focus().clone();
     check_camera_request(state, req, &focus, false)?;
     let framed = match req.fit {
-        Some(FitTarget::Model) => first_model_bbox(state.session()),
+        Some(FitTarget::Model) => Some(work_box(state)),
         Some(FitTarget::Selection) => selection_fit_bounds(state),
         None => None,
     };
@@ -472,7 +633,8 @@ pub fn apply_camera_request(
     state.camera.finish();
     if let Some(bbox) = framed {
         let (min, max) = bbox_corners(&bbox);
-        state.camera.fit(min, max, CameraWrite::Instant);
+        let frame = state.camera.free_frame();
+        state.camera.frame(min, max, frame, CameraWrite::Instant);
     }
     if let Some(preset) = req.preset {
         state.camera.preset(preset, CameraWrite::Instant);
@@ -644,21 +806,16 @@ mod tests {
             );
         }
 
-        // `fit` is `set_pose(fit_pose)`.
+        // `frame` is `set_pose(frame_pose)`.
         let (min, max) = ([-5.0, 2.0, -1.0], [40.0, 22.0, 9.5]);
         let mut state = CameraState::default();
-        state.fit(min, max, CameraWrite::Instant);
+        state.frame(min, max, FitFrame::FULL, CameraWrite::Instant);
         let mut cam = OrbitCamera::new();
-        cam.set_pose(cam.fit_pose(min, max));
+        cam.set_pose(cam.frame_pose(min, max, FitFrame::FULL));
         assert_eq!(*state.pose(), cam);
         assert_eq!(
             cast(state.pose().view_proj(16.0 / 9.0)),
             cast(cam.view_proj(16.0 / 9.0))
         );
-
-        // `fit_or_reset` with no box gives the start camera back.
-        state.toggle_projection();
-        state.fit_or_reset(None, CameraWrite::Instant);
-        assert_eq!(*state.pose(), OrbitCamera::new());
     }
 }

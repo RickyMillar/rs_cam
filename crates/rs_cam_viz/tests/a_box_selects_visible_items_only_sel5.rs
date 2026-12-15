@@ -111,9 +111,10 @@ fn session_of(model: LoadedModel, op: OperationType) -> ProjectSession {
 fn camera(session: &ProjectSession, yaw: f32, pitch: f32) -> OrbitCamera {
     let bbox = session.models()[0].mesh.as_ref().unwrap().bbox;
     let mut camera = OrbitCamera::new();
-    let fit = camera.fit_pose(
+    let fit = camera.frame_pose(
         [bbox.min.x as f32, bbox.min.y as f32, bbox.min.z as f32],
         [bbox.max.x as f32, bbox.max.y as f32, bbox.max.z as f32],
+        rs_cam_viz::render::camera::FitFrame::FULL,
     );
     camera.set_pose(CameraPose { yaw, pitch, ..fit });
     camera

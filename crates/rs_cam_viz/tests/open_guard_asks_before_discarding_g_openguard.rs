@@ -80,11 +80,7 @@ fn the_open_job_arm_checks_for_unsaved_changes_before_it_loads() {
 #[test]
 fn the_open_job_arm_holds_no_picker_load_or_camera_fit_of_its_own() {
     let arm = open_job_arm();
-    for forbidden in [
-        "rfd::FileDialog",
-        "open_job_from_path",
-        "fit_to_first_model",
-    ] {
+    for forbidden in ["rfd::FileDialog", "open_job_from_path", "frame_new_work"] {
         assert!(
             !arm.contains(forbidden),
             "`{forbidden}` must live in `open_job_interactive`, which runs \

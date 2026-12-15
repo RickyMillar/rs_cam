@@ -2556,7 +2556,11 @@ mod tests {
         let stock = gui.stock_config().clone();
         let (w, d, h) = frame.effective_stock(&stock);
         let mut camera = OrbitCamera::new();
-        camera.set_pose(camera.fit_pose([0.0, 0.0, 0.0], [w as f32, d as f32, h as f32]));
+        camera.set_pose(camera.frame_pose(
+            [0.0, 0.0, 0.0],
+            [w as f32, d as f32, h as f32],
+            crate::render::camera::FitFrame::FULL,
+        ));
         camera.set_pose(camera.preset_pose(ViewPreset::Top));
         camera.toggle_projection();
         let visibility = crate::state::overlays::ModelVisibility::default();
