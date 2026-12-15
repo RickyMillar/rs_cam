@@ -244,3 +244,16 @@ Open, in this order:
 6. The lead takes before and after captures with `get_ui_widgets` and
    `ui_input` (`ATLAS_PROCEDURE.md`). No capture was taken for the work
    of 2026-12-12: the running GUI binary is older than these commits.
+
+## State on 2026-12-15
+
+- Committed `eccdcb59d` (2026-12-12): verdict step S4 (MCP and CLI), the
+  labels (P5), the Setup-side panels and the rails on the kit (P3, P4).
+- Committed `f0c36f674`: Stage 1 item 1b, G-KEEPOUT
+  (`stage1b_keepout_report.md`). Open from it: under `Inside`, an obstacle
+  that only the tool term brings in is not named; reds that are also red
+  without the change (opgolden 36 rows, 26 of them not in the known list;
+  lateral_setup 3; core --lib 8 of 3006; w4 check 6).
+- Uncommitted partial work: Stage 2 P2 inspector (`ui/feeds/envelope.rs`,
+  `toolpath_panel.rs`, red test w3g) and Stage 3 (`OpGroup` in
+  `compute/catalog.rs`, emptyadd test).
