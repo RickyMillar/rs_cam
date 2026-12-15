@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use rs_cam_core::compute::catalog::{OpCategory, OpGroup};
 use rs_cam_core::session::dependencies::{self, EdgeKind, EdgeState};
 
 use super::AppEvent;
@@ -11,8 +12,9 @@ use crate::state::job::SetupId;
 use crate::state::selection::Selection;
 use crate::state::toolpath::{OperationType, ToolpathId};
 use crate::state::viewport::ViewportState;
+use crate::ui::actions;
 use crate::ui::automation::{self, Recorded, WidgetKind};
-use crate::ui::components::{Role, RowMenu, RowMenuItem};
+use crate::ui::components::{Role, RowMenu, RowMenuItem, row_menu};
 use crate::ui::theme;
 use crate::ui::tokens;
 use crate::ui_command::UiCommand;
@@ -709,7 +711,7 @@ fn draw_toolpath_card(
                 enabled: tc.enabled,
                 has_result,
             };
-            card_menu(row_id.clone(), tp_id, facts, &other_setups, &state.viewport)
+            card_menu(row_id.clone(), tp_id, facts, &other_setups, state)
                 .attach(ui, &card_resp, events);
             swatch
         });
@@ -982,17 +984,23 @@ struct CardFacts {
 /// The `…` button and the right-click menu both draw this one menu, so the
 /// two lists cannot drift apart. Rule B: no action on this card is
 /// hover-only, and no action lost its route when the hover row went away.
+///
+/// Stage 3 P4: Generate, Duplicate and Delete read the action table
+/// (`actions::row_item`, `actions::event`), so the row menu and the
+/// Toolpath menu send the same event for the same word.
 fn card_menu<'a>(
     scope: String,
     tp_id: ToolpathId,
     facts: CardFacts,
     other_setups: &[(SetupId, String)],
-    viewport: &ViewportState,
+    state: &AppState,
 ) -> RowMenu<'a> {
-    let mut run = vec![RowMenuItem::new(
-        "Generate",
-        AppEvent::GenerateToolpath(tp_id),
-    )];
+    let viewport = &state.viewport;
+    let target = actions::Target::Toolpath(tp_id);
+    let mut run: Vec<RowMenuItem<'a>> =
+        actions::row_item(actions::ActionId::Generate, state, target)
+            .into_iter()
+            .collect();
     if facts.has_result {
         run.push(RowMenuItem::new(
             "Inspect in Simulation",
@@ -1038,13 +1046,16 @@ fn card_menu<'a>(
         RowMenuItem::submenu("Move to setup", move_to),
     ];
 
-    RowMenu::new(scope)
+    let menu = RowMenu::new(scope)
         .section(run)
         .section(view)
         .section(order)
         .rename(Some(AppEvent::RenameRow(Selection::Toolpath(tp_id))))
-        .duplicate(Some(AppEvent::DuplicateToolpath(tp_id)))
-        .delete("Delete", AppEvent::RemoveToolpath(tp_id))
+        .duplicate(actions::event(actions::ActionId::Duplicate, state, target));
+    match actions::event(actions::ActionId::Delete, state, target) {
+        Some(door) => menu.delete(row_menu::DELETE, door),
+        None => menu,
+    }
 }
 
 /// The per-toolpath cutting and rapid move filters, as two toggle items
@@ -1269,9 +1280,9 @@ fn add_toolpath_menu(
     state: &AppState,
     events: &mut Vec<AppEvent>,
 ) {
-    // DC2 — the label is one character. The menu's own items say what
-    // each one adds, so the word "Add" repeated it.
-    automation::menu_button(ui, "add", WidgetKind::Menu, "+", |ui| {
+    // Stage 3 item 5: the rail button names its action. The id stays
+    // "add" (it was the slug of the old label "+").
+    automation::menu_button(ui, "add", WidgetKind::Menu, ADD_TOOLPATH_MENU, |ui| {
         add_menu_items(ui, setup_id, state, events);
     });
 }
@@ -1300,31 +1311,94 @@ fn add_toolpath_empty_action(
     );
 }
 
-/// The header of the 2.5D group of the add menu. A 2D op reads a drawing
-/// (SVG, DXF) or the flat faces of a STEP model (geometry selection P4.D).
-pub const MENU_2D_HEADER: &str = "2.5D (from a drawing or STEP faces)";
+/// The label of the rail button that opens the add menu.
+pub const ADD_TOOLPATH_MENU: &str = "+ Add toolpath";
 
 /// Why a 2D op of the add menu is disabled: no model holds a drawing item
 /// or a face item.
-pub const MENU_2D_REQUIRES: &str = "Requires a drawing (SVG/DXF) or a STEP model with faces";
+pub const MENU_2D_REQUIRES: &str = "Needs a drawing (SVG or DXF) or STEP faces";
 
-/// The add menu's items, grouped 2.5D then 3D. One list for both triggers.
-pub(in crate::ui) fn add_menu_items(
+/// Why a 3D op of the add menu is disabled: no model holds a mesh.
+pub const MENU_MESH_REQUIRES: &str = "Needs a mesh (STL or STEP)";
+
+/// Why an op that reads a drawing and a mesh is disabled: no ONE model
+/// holds both (M10).
+pub const MENU_ITEMS_AND_MESH_REQUIRES: &str = "Needs a drawing and a mesh on one model";
+
+/// The hover of a greyed item of the add menu: the reason only (§2.4).
+/// The one owner of the reason text for each geometry need.
+#[must_use]
+pub fn menu_requires(geometry: crate::state::toolpath::GeometryRequirement) -> &'static str {
+    use crate::state::toolpath::GeometryRequirement;
+    match geometry {
+        GeometryRequirement::Items => MENU_2D_REQUIRES,
+        GeometryRequirement::Mesh => MENU_MESH_REQUIRES,
+        GeometryRequirement::ItemsAndMesh => MENU_ITEMS_AND_MESH_REQUIRES,
+    }
+}
+
+/// The add menu's items, one header per core `OpGroup` in the order of
+/// `OpGroup::ALL` (operator ruling R2). The core owns the group of each
+/// op; this list holds none. One list for every door: the rail button,
+/// the empty state and the Toolpath menu of the menu bar
+/// (`actions::menu_items`).
+///
+/// The list scrolls when it is taller than the window. A hover shows at
+/// once inside the list (no tooltip delay), so the operator can read the
+/// descriptions while the pointer moves down the list.
+pub(crate) fn add_menu_items(
     ui: &mut egui::Ui,
     setup_id: SetupId,
     state: &AppState,
     events: &mut Vec<AppEvent>,
 ) {
-    ui.label(egui::RichText::new(MENU_2D_HEADER).strong());
-    for &op in OperationType::ALL_2D {
-        add_op_menu_item(ui, op, setup_id, state.session(), events);
-    }
-    ui.separator();
-    ui.label(egui::RichText::new("3D (from a mesh: STL or STEP)").strong());
-    for &op in OperationType::ALL_3D {
-        add_op_menu_item(ui, op, setup_id, state.session(), events);
-    }
-    add_geodesic_pair_menu_item(ui, setup_id, state.session(), events);
+    let max_height = (ui.ctx().content_rect().height() - 2.0 * crate::ui::tokens::SPACE_7)
+        .max(crate::ui::tokens::ROW_ACTION);
+    let ctx = ui.ctx().clone();
+    with_instant_tooltips(&ctx, || {
+        egui::ScrollArea::vertical()
+            .id_salt("add_toolpath_picker")
+            .max_height(max_height)
+            .show(ui, |ui| {
+                for (at, group) in OpGroup::ALL.into_iter().enumerate() {
+                    if at > 0 {
+                        ui.separator();
+                    }
+                    ui.label(egui::RichText::new(group.label()).strong());
+                    if group == OpGroup::Roughing {
+                        // The template is a rough: a Geodesic Adaptive and
+                        // its rest op.
+                        add_geodesic_pair_menu_item(ui, setup_id, state.session(), events);
+                    }
+                    for &op in picker_ops(group) {
+                        add_op_menu_item(ui, op, setup_id, state.session(), events);
+                    }
+                }
+            });
+    });
+}
+
+/// Run `draw` with a tooltip delay of zero, then put the old delay back.
+///
+/// egui 0.36 reads `interaction.tooltip_delay` from the global style
+/// (`Context::global_style` in `containers/tooltip.rs`), not from the
+/// style of the `Ui`. A `ui.style_mut()` change has no effect. A tooltip
+/// decides to show inside the `on_hover_text` call, so a change that lasts
+/// only for the draw of the picker touches no other surface.
+fn with_instant_tooltips<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let delay = ctx.global_style().interaction.tooltip_delay;
+    ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let out = draw();
+    ctx.global_style_mut(|style| style.interaction.tooltip_delay = delay);
+    out
+}
+
+/// The user ops of one picker group, in the canonical order of
+/// `OperationType::ALL`. A system op (Pin Drill) is not in the picker.
+fn picker_ops(group: OpGroup) -> impl Iterator<Item = &'static OperationType> {
+    OperationType::ALL
+        .iter()
+        .filter(move |op| op.group() == group && op.category() != OpCategory::SystemOnly)
 }
 
 /// Step 7.8: the label of the add menu's template item.
@@ -1336,7 +1410,7 @@ pub const MENU_GEODESIC_PAIR_HOVER: &str = "A Geodesic Adaptive rough, then a Co
      ordinary op: untick it in the queue to skip it.";
 
 /// Step 7.8 (operator ruling 2026-10-28): the template "Geodesic body +
-/// edges", one item after the 3D ops. It is offered under the 3D Rough's
+/// edges", the first item of the Roughing group. It is offered under the 3D Rough's
 /// rule (a model with a mesh), and off with that rule's reason.
 fn add_geodesic_pair_menu_item(
     ui: &mut egui::Ui,
@@ -1347,6 +1421,7 @@ fn add_geodesic_pair_menu_item(
     if add_menu_offers(session, OperationType::Adaptive3d) {
         if ui
             .button(MENU_GEODESIC_PAIR)
+            .recorded(WidgetKind::MenuItem, MENU_GEODESIC_PAIR)
             .on_hover_text(MENU_GEODESIC_PAIR_HOVER)
             .clicked()
         {
@@ -1357,9 +1432,7 @@ fn add_geodesic_pair_menu_item(
     } else {
         ui.add_enabled(false, egui::Button::new(MENU_GEODESIC_PAIR))
             .recorded(WidgetKind::MenuItem, MENU_GEODESIC_PAIR)
-            .on_disabled_hover_text(format!(
-                "{MENU_GEODESIC_PAIR_HOVER}\nRequires 3D mesh (STL/STEP)"
-            ));
+            .on_disabled_hover_text(menu_requires(OperationType::Adaptive3d.spec().geometry));
     }
 }
 
@@ -1381,12 +1454,11 @@ fn add_op_menu_item(
     session: &rs_cam_core::session::ProjectSession,
     events: &mut Vec<AppEvent>,
 ) {
-    use crate::state::toolpath::GeometryRequirement;
-
     let spec = op.spec();
     if add_menu_offers(session, op) {
         if ui
             .button(spec.label)
+            .recorded(WidgetKind::MenuItem, spec.label)
             .on_hover_text(spec.description)
             .clicked()
         {
@@ -1395,14 +1467,10 @@ fn add_op_menu_item(
             ui.close();
         }
     } else {
-        let reason = match spec.geometry {
-            GeometryRequirement::Items => MENU_2D_REQUIRES,
-            GeometryRequirement::Mesh => "Requires 3D mesh (STL/STEP)",
-            GeometryRequirement::ItemsAndMesh => "Requires both 2D curves and 3D mesh",
-        };
+        // §2.4: the hover of a greyed item is the reason only.
         ui.add_enabled(false, egui::Button::new(spec.label))
             .recorded(WidgetKind::MenuItem, spec.label)
-            .on_disabled_hover_text(format!("{}\n{}", spec.description, reason));
+            .on_disabled_hover_text(menu_requires(spec.geometry));
     }
 }
 

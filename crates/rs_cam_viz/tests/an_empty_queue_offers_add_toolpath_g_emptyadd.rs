@@ -20,7 +20,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rs_cam_core::compute::catalog::OperationConfig;
+use rs_cam_core::compute::catalog::{OpGroup, OperationConfig};
 use rs_cam_core::compute::stock_config::{ModelKind, ModelUnits};
 use rs_cam_core::compute::tool_config::{ToolConfig, ToolId, ToolType};
 use rs_cam_core::polygon::Polygon2;
@@ -188,7 +188,7 @@ fn an_empty_queue_paints_an_add_toolpath_button_that_opens_the_add_menu_g_emptya
         .find(|p| p.text == "Add toolpath")
         .unwrap_or_else(|| panic!("the empty queue paints no Add toolpath action: {texts:?}"));
     assert!(
-        !texts.contains(&"+"),
+        !texts.contains(&rs_cam_viz::ui::toolpath_panel::ADD_TOOLPATH_MENU),
         "an empty single-setup queue offers ONE way in, not the button and `+`: {texts:?}"
     );
 
@@ -198,8 +198,9 @@ fn an_empty_queue_paints_an_add_toolpath_button_that_opens_the_add_menu_g_emptya
     let open = frame(&ctx, &mut state, egui::RawInput::default());
     let open_texts: Vec<&str> = open.iter().map(|p| p.text.as_str()).collect();
     assert!(
-        open_texts.contains(&rs_cam_viz::ui::toolpath_panel::MENU_2D_HEADER)
-            && open_texts.contains(&"3D (from a mesh: STL or STEP)"),
+        // The first header of the picker. The list scrolls, so a later
+        // header can sit below the visible part (Stage 3 P4).
+        open_texts.contains(&OpGroup::ALL[0].label()),
         "a click on Add toolpath opens the add menu: {open_texts:?}"
     );
 }
@@ -212,7 +213,7 @@ fn a_queue_with_rows_keeps_the_plus_menu_and_no_empty_state_g_emptyadd() {
     let painted = frame(&ctx, &mut state, egui::RawInput::default());
     let texts: Vec<&str> = painted.iter().map(|p| p.text.as_str()).collect();
     assert!(
-        texts.contains(&"+"),
+        texts.contains(&rs_cam_viz::ui::toolpath_panel::ADD_TOOLPATH_MENU),
         "the add menu stays below the rows: {texts:?}"
     );
     assert!(
