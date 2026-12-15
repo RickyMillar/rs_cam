@@ -121,14 +121,15 @@ fn draw_stock_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
     let value = format!("{eff_w:.0} × {eff_d:.0} × {eff_h:.0} mm");
 
     let selected = *state.focus() == Selection::Stock;
-    // Stage 6 P2: the eye shows or hides the stock (Off or Box). A click
-    // switches off the row that draws now, else it switches the box on.
-    // Both doors are the registry rows of the dock's Stock control.
-    let display = registry::stock_display(state);
-    let (shown, door) = match display {
-        StockDisplay::Off => (false, "stock_box"),
-        StockDisplay::Box => (true, "stock_box"),
-        StockDisplay::Solid => (true, "stock_solid"),
+    // Stage 6 P2: the eye shows or hides the stock (Off or Box). The
+    // write is `registry::set_stock_display`, the one write of the dock's
+    // Stock control, so one click hides the stock also when Box and Solid
+    // are both on.
+    let shown = registry::stock_display(state) != StockDisplay::Off;
+    let door = if shown {
+        StockDisplay::Off
+    } else {
+        StockDisplay::Box
     };
     let row_eye = RowEye {
         shown,
@@ -141,7 +142,7 @@ fn draw_stock_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
     };
     let out = resource_row(ui, "Stock", &value, selected, true, Some(&row_eye), None);
     if out.eye_clicked {
-        events.push(AppEvent::View(ViewAction::ToggleOverlay(door)));
+        events.push(AppEvent::View(ViewAction::SetStockDisplay(door)));
     }
     if out
         .row

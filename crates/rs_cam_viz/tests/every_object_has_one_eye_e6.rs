@@ -11,6 +11,7 @@
 //!    selected one paints the shown eye;
 //! 3. a click on a toolpath eye flips `ToolpathRuntime::visible` through the
 //!    controller, and a click on the stock eye flips the stock display;
+//!    with Box and Solid both on, one click hides the stock (Stage 6 P5);
 //! 4. no file under `src/ui/` other than `tokens.rs` holds an eye glyph;
 //! 5. (Stage 6 P3) the inspector's Obstacles header and Alignment pins
 //!    header carry an eye (`obstacles.eye`, `pins.eye`), the eye face reads
@@ -247,6 +248,56 @@ fn the_setup_rail_rows_carry_an_eye_e6() {
         after == StockDisplay::Off,
         before != StockDisplay::Off,
         "the stock eye flips the stock between Off and drawn ({before:?} -> {after:?})"
+    );
+}
+
+/// Stage 6 P2 open point 5: with Box and Solid both on (MCP can set
+/// both), ONE click on the stock eye hides the stock. The eye sends
+/// `ViewAction::SetStockDisplay(Off)`, and the handler writes both rows
+/// through `registry::set_stock_display`.
+#[test]
+fn one_click_on_the_stock_eye_hides_box_and_solid_e6() {
+    let mut controller = AppController::with_backend(SilentBackend);
+    controller.state = state();
+    controller.state.workspace = Workspace::Setup;
+    controller.state.viewport.show_stock = true;
+    controller.state.viewport.show_stock_solid = true;
+    assert_eq!(
+        registry::stock_display(&controller.state),
+        StockDisplay::Solid,
+        "non-vacuity: the fixture draws the stock"
+    );
+
+    let ctx = ctx();
+    let sent = std::cell::RefCell::new(Vec::new());
+    {
+        let state = &controller.state;
+        let mut draw = |ui: &mut egui::Ui| setup_panel::draw(ui, state, &mut sent.borrow_mut());
+        settle(&ctx, &mut draw);
+        let (label, rect) = eye_of(&ctx, "rail.setup.stock.eye");
+        assert_eq!(label, SHOWN, "the stock eye reads the stock display");
+        sent.borrow_mut().clear();
+        click(&ctx, rect.center(), &mut draw);
+    }
+    let sent = sent.into_inner();
+    assert!(
+        sent.iter().any(|e| matches!(
+            e,
+            AppEvent::View(ViewAction::SetStockDisplay(StockDisplay::Off))
+        )),
+        "the stock eye sends SetStockDisplay(Off): {sent:?}"
+    );
+    for event in sent {
+        controller.handle_internal_event(event);
+    }
+    let viewport = &controller.state.viewport;
+    assert!(
+        !viewport.show_stock && !viewport.show_stock_solid,
+        "one click hides the box and the solid block"
+    );
+    assert_eq!(
+        registry::stock_display(&controller.state),
+        StockDisplay::Off
     );
 }
 

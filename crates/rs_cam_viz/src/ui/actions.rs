@@ -23,9 +23,11 @@ use egui::{Key, KeyboardShortcut, Modifiers};
 use super::AppEvent;
 use super::automation::{self, Recorded, WidgetKind};
 use super::components::row_menu;
-use super::overlays::registry;
+use super::overlays::panel::RowState;
+use super::overlays::registry::{self, DockGroup};
 use crate::render::camera::ViewPreset;
 use crate::state::job::SetupId;
+use crate::state::overlays::StockDisplay;
 use crate::state::selection::Selection;
 use crate::state::toolpath::ToolpathId;
 use crate::state::{AppState, Workspace};
@@ -78,9 +80,12 @@ pub enum ActionId {
     Preset(ViewPreset),
     ShowAllToolpaths,
     ToggleSelectedVisibility,
-    ViewportOptions,
     /// An overlay of the registry, by its registry id.
     Overlay(&'static str),
+    /// The View ▸ Display submenu: one submenu per `DockGroup`, one
+    /// [`ActionId::Overlay`] item per registry row that the workspace
+    /// lists ([`display_items`]).
+    OverlayRows,
     NextModelColour,
     NextStockColour,
     ShowShortcuts,
@@ -146,10 +151,11 @@ pub enum Target {
 /// The controller applies it with [`apply_view_action`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewAction {
-    /// Open or close the All viewport options window.
-    ToggleViewportOptions,
     /// Switch an overlay of the registry, by its registry id.
     ToggleOverlay(&'static str),
+    /// Set the stock look (`registry::set_stock_display`, the one write of
+    /// the two stock rows). The stock eye of the Setup rail sends it.
+    SetStockDisplay(StockDisplay),
     /// Step the model colour source (`registry::COMMA_SURFACE`).
     NextModelColour,
     /// Step the stock colour source (`registry::PERIOD_SURFACE`).
@@ -575,48 +581,13 @@ pub const ACTIONS: &[ActionRow] = &[
         S::Authoring,
     ),
     ActionRow::new(
-        A::ViewportOptions,
-        M::View,
-        "Viewport options",
-        &[key(NONE, Key::O)],
-        S::Viewport,
-    )
-    .after_separator(),
-    ActionRow::new(
-        A::Overlay("stock_box"),
-        M::View,
-        "",
-        &[key(NONE, Key::S)],
-        S::Viewport,
-    ),
-    ActionRow::new(
-        A::Overlay("cutting_moves"),
-        M::View,
-        "",
-        &[key(NONE, Key::P)],
-        S::Viewport,
-    ),
-    ActionRow::new(
-        A::Overlay("rapids"),
-        M::View,
-        "",
-        &[key(NONE, Key::R)],
-        S::Viewport,
-    ),
-    ActionRow::new(
-        A::Overlay("collisions"),
-        M::View,
-        "",
-        &[key(NONE, Key::X)],
-        S::Viewport,
-    ),
-    ActionRow::new(
         A::NextModelColour,
         M::View,
         "Next model colour",
         &[key(NONE, Key::Comma)],
         S::Viewport,
-    ),
+    )
+    .after_separator(),
     ActionRow::new(
         A::NextStockColour,
         M::View,
@@ -624,6 +595,7 @@ pub const ACTIONS: &[ActionRow] = &[
         &[key(NONE, Key::Period)],
         S::Viewport,
     ),
+    ActionRow::new(A::OverlayRows, M::View, "Display", NO_KEYS, S::Viewport),
     // Help
     ActionRow::new(
         A::ShowShortcuts,
@@ -632,7 +604,36 @@ pub const ACTIONS: &[ActionRow] = &[
         NO_KEYS,
         S::Global,
     ),
-    // Keys with no menu
+    // Keys with no menu. The overlay keys: View ▸ Display draws the item
+    // of each overlay row and shows its key from these rows.
+    ActionRow::new(
+        A::Overlay("stock_box"),
+        M::None,
+        "",
+        &[key(NONE, Key::S)],
+        S::Viewport,
+    ),
+    ActionRow::new(
+        A::Overlay("cutting_moves"),
+        M::None,
+        "",
+        &[key(NONE, Key::P)],
+        S::Viewport,
+    ),
+    ActionRow::new(
+        A::Overlay("rapids"),
+        M::None,
+        "",
+        &[key(NONE, Key::R)],
+        S::Viewport,
+    ),
+    ActionRow::new(
+        A::Overlay("collisions"),
+        M::None,
+        "",
+        &[key(NONE, Key::X)],
+        S::Viewport,
+    ),
     ActionRow::new(
         A::GoToSimulation,
         M::None,
@@ -842,9 +843,12 @@ pub fn enabled(id: ActionId, state: &AppState, target: Target) -> Result<(), Cow
         ActionId::AddToolpath => add_setup(state)
             .map(|_| ())
             .ok_or(Cow::Borrowed("Add a setup first.")),
-        ActionId::Generate | ActionId::Duplicate | ActionId::ToggleEnabled => {
-            toolpath().map(|_| ())
-        }
+        // Stage 6 P2/P5: the toolpath eye always works, so H needs only a
+        // toolpath.
+        ActionId::Generate
+        | ActionId::Duplicate
+        | ActionId::ToggleEnabled
+        | ActionId::ToggleSelectedVisibility => toolpath().map(|_| ()),
         ActionId::PlanMultiTool => {
             // The tier map is a drop-cutter residual between two cutters
             // over a surface.
@@ -877,17 +881,7 @@ pub fn enabled(id: ActionId, state: &AppState, target: Target) -> Result<(), Cow
         | ActionId::Slower
         | ActionId::Faster
         | ActionId::GoToSimulation => needs_results(state),
-        ActionId::ToggleSelectedVisibility => {
-            toolpath()?;
-            if state.viewport.show_all_toolpaths {
-                Ok(())
-            } else {
-                Err(Cow::Borrowed(
-                    "Switch on Show all toolpaths first. Else only the selected toolpath draws.",
-                ))
-            }
-        }
-        ActionId::ViewportOptions | ActionId::NextModelColour | ActionId::NextStockColour => {
+        ActionId::OverlayRows | ActionId::NextModelColour | ActionId::NextStockColour => {
             needs_viewport(state)
         }
         ActionId::Overlay(overlay) => {
@@ -895,14 +889,14 @@ pub fn enabled(id: ActionId, state: &AppState, target: Target) -> Result<(), Cow
             let Some(row) = registry::row(overlay) else {
                 return Err(Cow::Borrowed("The overlay is not in the registry."));
             };
-            // Switching OFF needs no precondition; switching ON does.
-            if (row.get)(state) {
-                return Ok(());
-            }
-            let precondition = row.precondition(state);
-            match precondition.reason() {
-                None => Ok(()),
-                Some(reason) => Err(Cow::Owned(reason.to_owned())),
+            // Stage 6 P5: the row state of the registry decides. A row that
+            // the operator can switch, or that draws, is on; else the
+            // reason of the row state is the hover.
+            let now = RowState::of(state, row);
+            if now.is_ready() || now.draws() {
+                Ok(())
+            } else {
+                Err(Cow::Owned(now.reason().unwrap_or_default().to_owned()))
             }
         }
         ActionId::ExportSetup => match target {
@@ -996,7 +990,6 @@ pub fn event(id: ActionId, state: &AppState, target: Target) -> Option<AppEvent>
         ActionId::ToggleSelectedVisibility => {
             toolpath.map(|id| AppEvent::Ui(UiCommand::ToggleToolpathVisibility(id)))
         }
-        ActionId::ViewportOptions => Some(AppEvent::View(ViewAction::ToggleViewportOptions)),
         ActionId::Overlay(overlay) => Some(AppEvent::View(ViewAction::ToggleOverlay(overlay))),
         ActionId::NextModelColour => Some(AppEvent::View(ViewAction::NextModelColour)),
         ActionId::NextStockColour => Some(AppEvent::View(ViewAction::NextStockColour)),
@@ -1007,6 +1000,7 @@ pub fn event(id: ActionId, state: &AppState, target: Target) -> Option<AppEvent>
         ActionId::OpenRecent
         | ActionId::DirectExport
         | ActionId::AddToolpath
+        | ActionId::OverlayRows
         | ActionId::Screenshot
         | ActionId::PickEnd
         | ActionId::PickCycle
@@ -1015,12 +1009,17 @@ pub fn event(id: ActionId, state: &AppState, target: Target) -> Option<AppEvent>
 }
 
 /// The on state of a toggle row; `None` for a row that is no toggle.
-fn checked(id: ActionId, state: &AppState, target: Target) -> Option<bool> {
+///
+/// An overlay row is on when its flag is on and its row state draws
+/// (Stage 6 P5). A row that cannot draw is off, also with its flag on.
+#[must_use]
+pub fn checked(id: ActionId, state: &AppState, target: Target) -> Option<bool> {
     if let ActionId::Workspace(workspace) = id {
         return Some(state.workspace == workspace);
     }
     if let ActionId::Overlay(overlay) = id {
-        return registry::row(overlay).map(|row| (row.get)(state));
+        return registry::row(overlay)
+            .map(|row| (row.get)(state) && RowState::of(state, row).draws());
     }
     match id {
         ActionId::ToggleEnabled => {
@@ -1033,7 +1032,6 @@ fn checked(id: ActionId, state: &AppState, target: Target) -> Option<bool> {
             )
         }
         ActionId::ShowAllToolpaths => Some(state.viewport.show_all_toolpaths),
-        ActionId::ViewportOptions => Some(state.overlays.open),
         ActionId::NewProject
         | ActionId::OpenProject
         | ActionId::OpenRecent
@@ -1074,6 +1072,7 @@ fn checked(id: ActionId, state: &AppState, target: Target) -> Option<bool> {
         | ActionId::Preset(_)
         | ActionId::ToggleSelectedVisibility
         | ActionId::Overlay(_)
+        | ActionId::OverlayRows
         | ActionId::NextModelColour
         | ActionId::NextStockColour
         | ActionId::ShowShortcuts
@@ -1127,6 +1126,15 @@ pub fn menu_items(ui: &mut egui::Ui, menu: MenuId, state: &AppState, events: &mu
                     item(ui, row, state, Target::Setup(setup.id), &label, events);
                 }
             }
+            ActionId::OverlayRows => {
+                if needs_viewport(state).is_ok() {
+                    automation::menu_button(ui, "", WidgetKind::Menu, row.label(), |ui| {
+                        display_menus(ui, state, events);
+                    });
+                } else {
+                    item(ui, row, state, Target::Selection, row.label(), events);
+                }
+            }
             ActionId::NewProject
             | ActionId::OpenProject
             | ActionId::SaveProject
@@ -1164,7 +1172,6 @@ pub fn menu_items(ui: &mut egui::Ui, menu: MenuId, state: &AppState, events: &mu
             | ActionId::Preset(_)
             | ActionId::ShowAllToolpaths
             | ActionId::ToggleSelectedVisibility
-            | ActionId::ViewportOptions
             | ActionId::Overlay(_)
             | ActionId::NextModelColour
             | ActionId::NextStockColour
@@ -1177,6 +1184,62 @@ pub fn menu_items(ui: &mut egui::Ui, menu: MenuId, state: &AppState, events: &mu
                 item(ui, row, state, Target::Selection, row.label(), events);
             }
         }
+    }
+}
+
+/// The caption of a group in View ▸ Display: the caption of the group,
+/// else the name of the group.
+#[must_use]
+pub fn display_caption(group: DockGroup) -> &'static str {
+    match group.caption() {
+        Some(caption) => caption,
+        None => match group {
+            DockGroup::View => "View",
+            DockGroup::Paths => "Paths",
+            DockGroup::Scene
+            | DockGroup::Model
+            | DockGroup::Stock
+            | DockGroup::Tool
+            | DockGroup::Obstacles
+            | DockGroup::Pins => "Scene",
+        },
+    }
+}
+
+/// Draw View ▸ Display: one submenu per `DockGroup` that holds a row of
+/// the workspace, in `DockGroup::ALL` order.
+fn display_menus(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
+    for group in DockGroup::ALL {
+        let listed = registry::rows_in_group(group).any(|row| row.listed_in(state.workspace));
+        if !listed {
+            continue;
+        }
+        automation::menu_button(ui, "", WidgetKind::Menu, display_caption(group), |ui| {
+            display_items(ui, group, state, events);
+        });
+    }
+}
+
+/// Draw the items of one group of View ▸ Display: one
+/// [`ActionId::Overlay`] item per registry row of the group that the
+/// workspace lists, in `registry::ROWS` order. The registry row gives the
+/// label; a keyed row of [`ACTIONS`] gives the key text.
+pub fn display_items(
+    ui: &mut egui::Ui,
+    group: DockGroup,
+    state: &AppState,
+    events: &mut Vec<AppEvent>,
+) {
+    for overlay in registry::rows_in_group(group).filter(|row| row.listed_in(state.workspace)) {
+        let id = ActionId::Overlay(overlay.id);
+        let action = row(id).copied().unwrap_or(ActionRow::new(
+            id,
+            MenuId::View,
+            "",
+            NO_KEYS,
+            KeyScope::Viewport,
+        ));
+        item(ui, &action, state, Target::Selection, overlay.label, events);
     }
 }
 
@@ -1325,7 +1388,6 @@ fn text_field_owns(shortcut: &egui::KeyboardShortcut) -> bool {
 /// `AppEvent::View`.
 pub fn apply_view_action(state: &mut AppState, action: ViewAction) {
     match action {
-        ViewAction::ToggleViewportOptions => state.overlays.open = !state.overlays.open,
         ViewAction::ToggleOverlay(id) => {
             let Some(row) = registry::row(id) else {
                 return;
@@ -1335,6 +1397,10 @@ pub fn apply_view_action(state: &mut AppState, action: ViewAction) {
             if on || row.precondition(state).is_ready() {
                 registry::set_overlay(state, row, !on);
             }
+        }
+        ViewAction::SetStockDisplay(mode) => {
+            // A refusal changes nothing; the eye then shows the state.
+            let _ = registry::set_stock_display(state, mode);
         }
         ViewAction::NextModelColour => registry::cycle_surface(state, registry::COMMA_SURFACE),
         ViewAction::NextStockColour => registry::cycle_surface(state, registry::PERIOD_SURFACE),

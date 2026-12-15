@@ -11,7 +11,9 @@
 //! - (b) `More` is the one popover, and `Escape` closes one surface at a
 //!   time;
 //! - (c) the dock constructs the three commands the strip alone constructed;
-//! - (d) `O` opens the catalogue and `Shift+O` is bound nowhere;
+//! - (d) Stage 6 P5: no row binds a bare or a shifted `O`, and the
+//!   "Viewport options" row is gone (the dock "More" popup still opens the
+//!   window until P6);
 //! - (e) at a 320 pt viewport, the dock and `More` stay inside the
 //!   viewport width;
 //! - (f) R5c (the More menu review): `More` lists a row only in the
@@ -22,7 +24,16 @@
 //!   title; the Scene section is one group per scene object;
 //! - (g) R6 (ruling Q5): the context rail lists exactly the context rows
 //!   whose precondition holds, a rail toggle and a `More` toggle give one
-//!   state, and the rail never overlaps the dock.
+//!   state, and the rail never overlaps the dock;
+//! - (h) Stage 6 P5: View ▸ Display, generated from the registry, lists in
+//!   each workspace exactly the rows `listed_in` it; a row that cannot
+//!   draw is unchecked and greyed with its reason as the hover; the
+//!   action table holds no second list of overlay ids or labels;
+//! - (i) Stage 6 §2.1: each id has ONE primary home, with a source anchor
+//!   in the file of each home that is built.
+//!
+//! P6 deletes `More`, the catalogue and the context rail, and with them
+//! the arms (a) to (c), (e) to (g) that pin them.
 
 #![expect(
     clippy::unwrap_used,
@@ -32,17 +43,20 @@
     reason = "test code: a panic is how a test reports a failure"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rs_cam_viz::compute::{ComputeLane, LaneSnapshot, LaneState};
-use rs_cam_viz::state::AppState;
 use rs_cam_viz::state::overlays::{DockSection, OverlayPanelState};
+use rs_cam_viz::state::{AppState, Workspace};
+use rs_cam_viz::ui::actions;
+use rs_cam_viz::ui::automation::{self, UiAutomationSnapshot, WidgetKind};
 use rs_cam_viz::ui::overlays::context_rail;
 use rs_cam_viz::ui::overlays::legend_rail::POPOVER_AREA_ID;
+use rs_cam_viz::ui::overlays::panel::RowState;
 use rs_cam_viz::ui::overlays::registry::{self, DockGroup};
 use rs_cam_viz::ui::viewport_overlay::{self, BAR_ROWS, DOCK_AREA_ID};
-use rs_cam_viz::ui::{AppEvent, tokens};
+use rs_cam_viz::ui::{AppEvent, menu_bar, tokens};
 
 // ── fixtures ─────────────────────────────────────────────────────────
 
@@ -346,42 +360,30 @@ fn the_dock_constructs_the_three_strip_commands_g_vpdock() {
 
 // ── (d) the keys ─────────────────────────────────────────────────────
 
+/// Stage 6 P5: the `O` key and the "Viewport options" menu row went. View ▸
+/// Display reaches each row. No row binds a bare or a shifted `O`.
 #[test]
-fn o_opens_the_catalogue_and_shift_o_is_retired_g_vpdock() {
+fn no_row_binds_a_bare_o_and_the_options_row_is_gone_g_vpdock() {
     // Stage 3 P5: the keys live in the one action table.
     let table = code_only(&source("src/ui/actions.rs"));
-    let rows: Vec<&str> = table
-        .lines()
-        .filter(|line| line.contains("key(NONE, Key::O)"))
-        .collect();
-    assert_eq!(
-        rows.len(),
-        1,
-        "the table must bind the bare `O` once; found {rows:?}"
-    );
-    let at = table.find(rows[0]).unwrap();
-    let before: String = table[..at]
-        .lines()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .join("\n");
     assert!(
-        before.contains("A::ViewportOptions"),
-        "the bare `O` row is not the Viewport options row:\n{before}"
+        table.contains("pub const ACTIONS: &[ActionRow]"),
+        "non-vacuity: actions.rs no longer holds the table"
     );
-    assert!(
-        table.contains(
-            "ActionId::ViewportOptions => Some(AppEvent::View(ViewAction::ToggleViewportOptions))"
-        ) && table.contains(
-            "ViewAction::ToggleViewportOptions => state.overlays.open = !state.overlays.open"
-        ),
-        "`O` no longer toggles the catalogue"
-    );
+    for gone in [
+        "ViewportOptions",
+        "ToggleViewportOptions",
+        "key(NONE, Key::O)",
+    ] {
+        assert!(
+            !table.contains(gone),
+            "`{gone}` is back in the action table"
+        );
+    }
     // A key matches its exact modifiers, so Shift+O has no meaning.
     assert!(
         table.contains("i.modifiers.matches_exact(shortcut.modifiers)"),
-        "the dispatch no longer matches exact modifiers; Shift+O would fire `O`"
+        "the dispatch no longer matches exact modifiers; Shift+O would fire a row"
     );
     let input = code_only(&source("src/app/input.rs"));
     assert!(
@@ -389,11 +391,10 @@ fn o_opens_the_catalogue_and_shift_o_is_retired_g_vpdock() {
         "input.rs still writes a pinned panel; Shift+O pinned the retired column"
     );
 
-    // Nowhere else binds a bare or shifted O. The only other O row is
-    // Ctrl+O (Open project), with no Shift.
+    // The only O row is Ctrl+O (Open project), with no Shift.
     let other: Vec<&str> = table
         .lines()
-        .filter(|line| line.contains("Key::O)") && !line.contains("key(NONE, Key::O)"))
+        .filter(|line| line.contains("Key::O)"))
         .collect();
     assert_eq!(
         other,
@@ -404,6 +405,14 @@ fn o_opens_the_catalogue_and_shift_o_is_retired_g_vpdock() {
     assert!(
         !state.contains("pub pinned"),
         "the pinned field is back; nothing may pin a column that does not exist"
+    );
+    // The rows in the table agree with the source scan.
+    let bare_o = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::O);
+    assert!(
+        actions::ACTIONS
+            .iter()
+            .all(|row| !row.keys.contains(&bare_o)),
+        "a row binds the bare O"
     );
 }
 
@@ -505,7 +514,6 @@ fn the_dock_fits_a_320_pt_viewport_g_vpdock() {
 
 #[test]
 fn more_lists_a_row_only_where_it_can_apply_g_vpdock() {
-    use rs_cam_viz::state::Workspace;
     let listed = |ws: Workspace| -> Vec<&'static str> {
         registry::rows()
             .iter()
@@ -625,7 +633,6 @@ fn unkeyed_pin_state() -> AppState {
 
 #[test]
 fn the_context_rail_lists_the_ready_context_rows_g_vpdock() {
-    use rs_cam_viz::state::Workspace;
     // The ruled context rows, held by the `context` field.
     let context: Vec<&str> = registry::rows()
         .iter()
@@ -740,4 +747,530 @@ fn the_context_rail_never_overlaps_the_dock_g_vpdock() {
         );
         assert_inside("the context rail", rail, viewport);
     }
+}
+
+// ── (h) View ▸ Display (Stage 6 P5) ──────────────────────────────────
+
+/// The workspaces that draw the viewport.
+const VIEWPORT_WORKSPACES: [Workspace; 3] = [
+    Workspace::Setup,
+    Workspace::Toolpaths,
+    Workspace::Simulation,
+];
+
+/// A window of 1400 x 900 logical points.
+fn menu_input(events: Vec<egui::Event>) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, 900.0),
+        )),
+        events,
+        ..Default::default()
+    }
+}
+
+/// Draw the real menu bar for one frame and give back the record.
+fn menu_frame(
+    ctx: &egui::Context,
+    state: &AppState,
+    events: Vec<egui::Event>,
+) -> UiAutomationSnapshot {
+    let mut sent: Vec<AppEvent> = Vec::new();
+    let mut out = ctx.run_ui(menu_input(events), |ui| {
+        automation::begin_frame(ui.ctx());
+        menu_bar::draw(ui, state, &mut sent);
+    });
+    out.textures_delta.clear();
+    automation::snapshot(ctx)
+}
+
+fn centre_of(snapshot: &UiAutomationSnapshot, id: &str) -> egui::Pos2 {
+    snapshot
+        .widgets
+        .get(id)
+        .unwrap_or_else(|| panic!("`{id}` is not recorded: {:?}", snapshot.widgets.keys()))
+        .rect
+        .center()
+}
+
+fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Click the widget `id` of the last record; give back the record after
+/// two more frames.
+fn click_menu(ctx: &egui::Context, state: &AppState, id: &str) -> UiAutomationSnapshot {
+    let at = centre_of(&automation::snapshot(ctx), id);
+    let _ = menu_frame(ctx, state, vec![egui::Event::PointerMoved(at)]);
+    let _ = menu_frame(ctx, state, vec![press(at, true)]);
+    let _ = menu_frame(ctx, state, vec![press(at, false)]);
+    let _ = menu_frame(ctx, state, Vec::new());
+    menu_frame(ctx, state, Vec::new())
+}
+
+/// Open View ▸ Display ▸ `group` in the real menu bar and give back the
+/// record.
+fn open_display_group(state: &AppState, group: &str) -> UiAutomationSnapshot {
+    let ctx = ctx(1400.0, 900.0);
+    let _ = menu_frame(&ctx, state, Vec::new());
+    let view = click_menu(&ctx, state, "menu.view");
+    assert_eq!(
+        view.widgets.get("menu.view").and_then(|w| w.open),
+        Some(true),
+        "the View menu opens"
+    );
+    let display = click_menu(&ctx, state, "menu.view.display");
+    assert_eq!(
+        display
+            .widgets
+            .get("menu.view.display")
+            .and_then(|w| w.open),
+        Some(true),
+        "View ▸ Display opens"
+    );
+    click_menu(&ctx, state, &format!("menu.view.display.{group}"))
+}
+
+/// The ids one level under `scope.` in the record.
+fn children(snapshot: &UiAutomationSnapshot, scope: &str) -> Vec<String> {
+    let prefix = format!("{scope}.");
+    let mut out: Vec<String> = snapshot
+        .widgets
+        .keys()
+        .filter_map(|id| id.strip_prefix(&prefix))
+        .filter(|rest| !rest.contains('.'))
+        .map(str::to_owned)
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn state_in(workspace: Workspace) -> AppState {
+    let mut state = AppState::new();
+    registry::switch_workspace(&mut state, workspace);
+    state
+}
+
+/// For each workspace the items of View ▸ Display, as the real menu bar
+/// records them, are exactly the registry rows that the workspace lists:
+/// one submenu per group with a listed row, one item per row, the label
+/// of the row (no id text).
+#[test]
+fn view_display_lists_every_row_of_the_workspace_g_vpdock() {
+    let mut reached: BTreeSet<&str> = BTreeSet::new();
+    for workspace in VIEWPORT_WORKSPACES {
+        let state = state_in(workspace);
+        let mut expected_groups: Vec<String> = Vec::new();
+        let mut items = 0;
+        for group in DockGroup::ALL {
+            let rows: Vec<&registry::OverlayRow> = registry::rows_in_group(group)
+                .filter(|row| row.listed_in(workspace))
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            let slug = automation::slug(actions::display_caption(group));
+            expected_groups.push(slug.clone());
+            let scope = format!("menu.view.display.{slug}");
+            let record = open_display_group(&state, &slug);
+            let mut expected: Vec<String> =
+                rows.iter().map(|row| automation::slug(row.label)).collect();
+            expected.sort_unstable();
+            assert_eq!(
+                children(&record, &scope),
+                expected,
+                "{workspace:?}: `{scope}` records the rows of the group"
+            );
+            for row in &rows {
+                let id = format!("{scope}.{}", automation::slug(row.label));
+                let widget = &record.widgets[&id];
+                assert_eq!(widget.kind, WidgetKind::MenuItem, "`{id}`");
+                assert_eq!(widget.label, row.label, "`{id}` shows the row label");
+                assert!(
+                    !widget.label.contains('_'),
+                    "`{id}` shows id text: {}",
+                    widget.label
+                );
+                reached.insert(row.id);
+            }
+            items += rows.len();
+        }
+        let listed = registry::rows()
+            .iter()
+            .filter(|row| row.listed_in(workspace))
+            .count();
+        assert_eq!(items, listed, "{workspace:?}: one item per listed row");
+        // No submenu for a group with no row here.
+        let record = open_display_group(&state, &expected_groups[0]);
+        let mut groups = children(&record, "menu.view.display");
+        groups.sort_unstable();
+        let mut want = expected_groups.clone();
+        want.sort_unstable();
+        assert_eq!(groups, want, "{workspace:?}: the Display groups");
+    }
+    // Every row is listed in at least one workspace, so every row has its
+    // View menu item.
+    let all: BTreeSet<&str> = registry::rows().iter().map(|row| row.id).collect();
+    assert_eq!(reached, all, "a registry row has no View ▸ Display item");
+    assert!(
+        all.len() >= 39,
+        "non-vacuity: the registry lists {}",
+        all.len()
+    );
+}
+
+/// A row that cannot draw is unchecked and greyed, also with its flag on;
+/// its reason is the hover of the disabled item. Reach in Toolpaths with
+/// no finishing operation selected is the case.
+#[test]
+fn a_row_that_cannot_draw_is_unchecked_and_greyed_g_vpdock() {
+    let mut state = state_in(Workspace::Toolpaths);
+    let reach = registry::row("reach_map").unwrap();
+    (reach.set)(&mut state, true);
+    assert!((reach.get)(&state), "non-vacuity: the reach flag is on");
+    let id = actions::ActionId::Overlay("reach_map");
+    let now = RowState::of(&state, reach);
+    assert!(
+        !now.is_ready() && !now.draws(),
+        "the fixture cannot draw Reach"
+    );
+    assert_eq!(
+        actions::checked(id, &state, actions::Target::Selection),
+        Some(false),
+        "a row that cannot draw is unchecked"
+    );
+    let refusal = actions::enabled(id, &state, actions::Target::Selection)
+        .expect_err("a row that cannot draw is greyed");
+    assert_eq!(
+        Some(refusal.as_ref()),
+        now.reason(),
+        "the reason is the row state's"
+    );
+
+    let slug = automation::slug(actions::display_caption(reach.group));
+    let record = open_display_group(&state, &slug);
+    let item = format!("menu.view.display.{slug}.{}", automation::slug(reach.label));
+    assert!(!record.widgets[&item].enabled, "`{item}` is greyed");
+
+    // A ready row: the item is on, and checked follows the flag.
+    let gizmo = registry::row("orientation_gizmo").unwrap();
+    let id = actions::ActionId::Overlay("orientation_gizmo");
+    assert!(actions::enabled(id, &state, actions::Target::Selection).is_ok());
+    for on in [true, false] {
+        (gizmo.set)(&mut state, on);
+        assert_eq!(
+            actions::checked(id, &state, actions::Target::Selection),
+            Some(on)
+        );
+    }
+}
+
+/// The keyed overlay rows (S, P, R, X) stay in the table as keys only. The
+/// generated item reads its key from them. Readiness draws no viewport,
+/// so its Display row is greyed with a reason.
+#[test]
+fn the_overlay_keys_stay_and_readiness_greys_display_g_vpdock() {
+    let mut keyed: Vec<(&str, egui::Key)> = Vec::new();
+    for row in actions::ACTIONS {
+        if let actions::ActionId::Overlay(id) = row.id {
+            assert_eq!(row.menu, actions::MenuId::None, "`{id}` is a key row");
+            let key = row.keys.first().expect("a key row has a key");
+            keyed.push((id, key.logical_key));
+        }
+    }
+    assert_eq!(
+        keyed,
+        vec![
+            ("stock_box", egui::Key::S),
+            ("cutting_moves", egui::Key::P),
+            ("rapids", egui::Key::R),
+            ("collisions", egui::Key::X),
+        ]
+    );
+    let display = actions::row(actions::ActionId::OverlayRows).expect("the Display row");
+    assert_eq!(display.menu, actions::MenuId::View);
+    assert_eq!(display.label(), "Display");
+    assert!(display.keys.is_empty());
+
+    let state = state_in(Workspace::Readiness);
+    assert!(
+        actions::enabled(
+            actions::ActionId::OverlayRows,
+            &state,
+            actions::Target::Selection
+        )
+        .is_err(),
+        "Readiness draws no viewport"
+    );
+    let ctx = ctx(1400.0, 900.0);
+    let _ = menu_frame(&ctx, &state, Vec::new());
+    let view = click_menu(&ctx, &state, "menu.view");
+    let widget = view
+        .widgets
+        .get("menu.view.display")
+        .expect("Readiness records the Display row");
+    assert!(!widget.enabled, "Display is greyed in Readiness");
+    assert_eq!(widget.kind, WidgetKind::MenuItem);
+}
+
+/// One owner: the registry rows are the list. `actions.rs` holds no
+/// overlay label and names an overlay id only in the four key rows.
+#[test]
+fn the_action_table_holds_no_second_overlay_list_g_vpdock() {
+    let table = code_only(&source("src/ui/actions.rs"));
+    let registry_code = code_only(&source("src/ui/overlays/registry.rs"));
+    assert!(
+        table.contains("registry::rows_in_group(group)")
+            && table.contains("row.listed_in(state.workspace)"),
+        "View ▸ Display no longer reads the registry rows"
+    );
+    assert_eq!(
+        table.matches("A::Overlay(\"").count(),
+        4,
+        "actions.rs names an overlay id outside the four key rows"
+    );
+    // A label that names another command of the table (File ▸ Direct
+    // export ▸ "All toolpaths") is that command's own text, not a copy.
+    let own: BTreeSet<&str> = actions::ACTIONS
+        .iter()
+        .filter(|row| !matches!(row.id, actions::ActionId::Overlay(_)))
+        .map(actions::ActionRow::label)
+        .collect();
+    for row in registry::rows() {
+        let label = format!("\"{}\"", source_text(row.label));
+        assert!(
+            registry_code.contains(&label),
+            "non-vacuity: registry.rs holds the label {label}"
+        );
+        if own.contains(row.label) {
+            continue;
+        }
+        assert!(
+            !table.contains(&label),
+            "actions.rs holds a second copy of the label {label}"
+        );
+    }
+}
+
+/// The label as the source writes it: a non-ASCII char as `\u{..}`.
+fn source_text(label: &str) -> String {
+    label
+        .chars()
+        .map(|c| {
+            if c.is_ascii() {
+                c.to_string()
+            } else {
+                format!("\\u{{{:X}}}", u32::from(c))
+            }
+        })
+        .collect()
+}
+
+// ── (i) one primary home for each id (§2.1) ──────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Home {
+    Eye,
+    Legend,
+    Inspector,
+    SimDock,
+    Dock,
+    Guides,
+    Menu,
+}
+
+/// The §2.1 table of `STAGE6_DESIGN.md`: each id, its primary home and
+/// the source anchor in the file of that home. `None`: the home is the
+/// View menu only (`orientation_gizmo`), or P6 builds it (the SimDock
+/// block and the "Guides" menu).
+/// A source anchor: the file of a home and the text it holds.
+type Anchor = Option<(&'static str, &'static str)>;
+
+const HOMES: &[(&str, Home, Anchor)] = &[
+    (
+        "model",
+        Home::Eye,
+        Some(("src/ui/setup_panel.rs", "\"model\"")),
+    ),
+    (
+        "stock_box",
+        Home::Eye,
+        Some(("src/ui/setup_panel.rs", "ViewAction::SetStockDisplay(")),
+    ),
+    (
+        "stock_solid",
+        Home::Eye,
+        Some(("src/ui/setup_panel.rs", "ViewAction::SetStockDisplay(")),
+    ),
+    (
+        "obstacles",
+        Home::Eye,
+        Some(("src/ui/properties/obstacles.rs", "\"obstacles\"")),
+    ),
+    (
+        "alignment_pins",
+        Home::Eye,
+        Some(("src/ui/properties/mod.rs", "\"alignment_pins\"")),
+    ),
+    (
+        "all_toolpaths",
+        Home::Eye,
+        Some(("src/ui/toolpath_panel.rs", "\"all_toolpaths\"")),
+    ),
+    (
+        "cutting_moves",
+        Home::Legend,
+        Some((LEGEND, "\"cutting_moves\"")),
+    ),
+    ("rapids", Home::Legend, Some((LEGEND, "\"rapids\""))),
+    (
+        "entry_markers",
+        Home::Legend,
+        Some((LEGEND, "\"entry_markers\"")),
+    ),
+    (
+        "tool_profile_ghost",
+        Home::Legend,
+        Some((LEGEND, "\"tool_profile_ghost\"")),
+    ),
+    ("span_entry", Home::Legend, Some((LEGEND, "\"span_entry\""))),
+    (
+        "span_lead_out",
+        Home::Legend,
+        Some((LEGEND, "\"span_lead_out\"")),
+    ),
+    (
+        "span_link_bridge",
+        Home::Legend,
+        Some((LEGEND, "\"span_link_bridge\"")),
+    ),
+    (
+        "span_dressup",
+        Home::Legend,
+        Some((LEGEND, "\"span_dressup\"")),
+    ),
+    (
+        "move_colour_palette",
+        Home::Legend,
+        Some((LEGEND, "\"move_colour_palette\"")),
+    ),
+    (
+        "move_colour_engagement",
+        Home::Legend,
+        Some((LEGEND, "\"move_colour_engagement\"")),
+    ),
+    (
+        "move_colour_advance_per_tooth",
+        Home::Legend,
+        Some((LEGEND, "\"move_colour_advance_per_tooth\"")),
+    ),
+    ("collisions", Home::Legend, Some((LEGEND, "\"collisions\""))),
+    (
+        "reach_map",
+        Home::Inspector,
+        Some((MAP_ROW, "\"reach_map\"")),
+    ),
+    (
+        "rest_heatmap",
+        Home::Inspector,
+        Some((MAP_ROW, "\"rest_heatmap\"")),
+    ),
+    (
+        "area_regions",
+        Home::Inspector,
+        Some((MAP_ROW, "\"area_regions\"")),
+    ),
+    (
+        "tier_map",
+        Home::Inspector,
+        Some(("src/ui/multitool_planner.rs", "\"tier_map\"")),
+    ),
+    (
+        "pin_ghost",
+        Home::Inspector,
+        Some(("src/ui/properties/mod.rs", "\"pin_ghost\"")),
+    ),
+    ("simulated_stock", Home::SimDock, None),
+    ("stock_colour_solid", Home::SimDock, None),
+    ("stock_colour_deviation", Home::SimDock, None),
+    ("stock_colour_by_height", Home::SimDock, None),
+    ("tool_deflection", Home::SimDock, None),
+    ("generator_steps", Home::SimDock, None),
+    ("active_step_highlight", Home::SimDock, None),
+    (
+        "grid",
+        Home::Dock,
+        Some((
+            "src/ui/viewport_overlay.rs",
+            "bar_toggle(ui, state, \"grid\")",
+        )),
+    ),
+    ("origin_axes", Home::Guides, None),
+    ("datum", Home::Guides, None),
+    ("flip_axis", Home::Guides, None),
+    ("curves", Home::Guides, None),
+    ("selection_outline", Home::Guides, None),
+    ("selection_states", Home::Guides, None),
+    ("open_path_ends", Home::Guides, None),
+    ("boundary_outline", Home::Guides, None),
+    ("height_planes", Home::Guides, None),
+    ("orientation_gizmo", Home::Menu, None),
+];
+
+const LEGEND: &str = "src/ui/overlays/legend_rail.rs";
+const MAP_ROW: &str = "src/ui/properties/map_row.rs";
+
+#[test]
+fn each_id_has_one_primary_home_g_vpdock() {
+    let mut seen: BTreeMap<&str, Home> = BTreeMap::new();
+    for (id, home, _) in HOMES {
+        assert!(
+            seen.insert(id, *home).is_none(),
+            "`{id}` has two homes in the table"
+        );
+    }
+    let registry_ids: BTreeSet<&str> = registry::rows().iter().map(|row| row.id).collect();
+    let table_ids: BTreeSet<&str> = seen.keys().copied().collect();
+    assert_eq!(
+        table_ids, registry_ids,
+        "the home table and the registry differ"
+    );
+
+    // The §2.1 counts.
+    let mut counts: BTreeMap<Home, usize> = BTreeMap::new();
+    for home in seen.values() {
+        *counts.entry(*home).or_default() += 1;
+    }
+    assert_eq!(
+        counts,
+        BTreeMap::from([
+            (Home::Eye, 6),
+            (Home::Legend, 12),
+            (Home::Inspector, 5),
+            (Home::SimDock, 7),
+            (Home::Dock, 1),
+            (Home::Guides, 9),
+            (Home::Menu, 1),
+        ])
+    );
+
+    // Each built home holds its anchor.
+    let mut anchors = 0;
+    for (id, _, anchor) in HOMES {
+        let Some((file, needle)) = anchor else {
+            continue;
+        };
+        assert!(
+            code_only(&source(file)).contains(needle),
+            "`{id}`: its home {file} lost `{needle}`"
+        );
+        anchors += 1;
+    }
+    assert_eq!(anchors, 24, "non-vacuity: 24 ids have a built home");
 }
