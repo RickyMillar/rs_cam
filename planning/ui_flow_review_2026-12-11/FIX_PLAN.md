@@ -327,13 +327,26 @@ walk through the viewport menus. Stage 2 P5 step 3 and Stage 4 wait.
   stays open; L9 a one-row group is a direct item of View ▸ Display; the
   reason, hover and MCP texts name the new homes; `OverlayRow::context`
   deleted.
-- In work: P7b (F20, the fit frames the work in the free area). Then a
-  last capture set.
+- P7b `dee8157f5`: F20, `frame_work` frames the stock and the models in
+  the free rect above the dock; the distance is derived (`frame_pose`);
+  the first-result rule frames once. The free rect and the rule flag live
+  in `CameraState`, not `ViewportState` (a deviation from §2.7; the
+  registry sentry requires it).
+- STAGE 6 IS BUILT, except O1 and O2. Final captures: `s6_p7_*.png` and
+  `s6_before_after.png`.
+- Gate record for the whole stage: each part ran its sentries, every
+  source-scan test file of viz (89 to 100 files), viz `--lib` (748),
+  `rs_cam_mcp` (42) and clippy on viz and mcp. NOT run: the whole viz
+  suite (about 200 files), the core gates, `/verify`. Run one full gate
+  before a push.
+- Next in the plan: Stage 2 P5 step 3 (the compact tool text starts with
+  the tool number), then Stage 4.
 - WAIT FOR THE OPERATOR, not built: O1 (Reach default) and O2 (pick mode
   on select).
 - Open: the viz `--lib` hang flake came a third time (2026-12-16, with
-  the release GUI idle; the rerun passed 747). The Moves popover clips its
-  last key row ("entry, lead-out, link bridge, dressup") at the bottom
-  edge, and its four "Spans:" checks repeat that key: merge them in P6 or
-  after. No capture yet of the Regions row, the Tiers row and a Rest row
-  with a computed map.
+  the release GUI idle; the rerun passed). No capture yet of the Regions
+  row, the Tiers row and a Rest row with a computed map. The cause of the
+  `*` in "Toolpath * Plan…" was never found; the window that showed it is
+  deleted. The deleted dock test held the only source pin that the view
+  cube sends `ToggleProjection` (a behaviour test still covers it). The
+  legend chip "Moves · none" shows in Simulation with no selection.
