@@ -1379,7 +1379,7 @@ fn a_folded_legend_is_one_chip_g_legend() {
         texts = painted_frame(&ctx, &mut state, viewport, Vec::new());
     }
     // Stage 6 P4: the open legend is one line; a chip that does not fit
-    // goes to the "+n" chip, so the first chip ("Moves") always paints.
+    // goes to the "+n" chip, so the first chip always paints.
     let first = names.first().expect("the fixture has chips");
     assert!(
         painted_contains(&texts, first),

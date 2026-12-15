@@ -574,8 +574,10 @@ fn moves_can_draw(state: &AppState) -> bool {
         .is_some_and(|row| row.listed_in(state.workspace) && row.precondition(state).is_ready())
 }
 
-/// Every chip, in legend order: the "Moves" chip first, then the other
-/// chips in rail order.
+/// Every chip, in legend order (lead ruling L8): the chips that paint a
+/// scale first, in rail order, then the "Moves" chip, then the other chips
+/// in rail order. The first chip never folds, so a scale stays on the
+/// legend line while one draws (F19).
 pub fn active_chips(state: &AppState) -> Vec<Chip> {
     let mut chips: Vec<Chip> = Vec::new();
     if moves_can_draw(state) {
@@ -596,12 +598,18 @@ pub fn active_chips(state: &AppState) -> Vec<Chip> {
             }),
         }
     }
-    if let Some(index) = chips.iter().position(|chip| chip.key == MOVES_CHIP)
-        && index > 0
-    {
-        let moves = chips.remove(index);
-        chips.insert(0, moves);
-    }
+    // A stable sort keeps the rail order inside each class.
+    chips.sort_by_key(|chip| {
+        let scale = chip.lines.iter().any(|line| match line {
+            RailLine::Scale(legend) => chip_ends(state, legend).is_some(),
+            RailLine::Categories(_) | RailLine::Status(_) => false,
+        });
+        match (scale, chip.key == MOVES_CHIP) {
+            (true, _) => 0_u8,
+            (false, true) => 1,
+            (false, false) => 2,
+        }
+    });
     chips
 }
 

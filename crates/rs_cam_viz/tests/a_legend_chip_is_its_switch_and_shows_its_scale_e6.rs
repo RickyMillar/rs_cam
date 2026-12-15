@@ -332,15 +332,22 @@ fn the_moves_chip_opens_its_switches_e6() {
 #[test]
 fn the_deviation_chip_shows_its_scale_ends_e6() {
     let viewport = viewport(1400.0, 900.0);
-    // The first chip always draws (the fold rule), so the fixture has no
-    // "Moves" chip: the deviation chip is first.
-    let mut state = deviation_state(false);
+    // The first chip always draws (the fold rule). Lead ruling L8: a chip
+    // with a scale comes before the "Moves" chip, so the fixture HAS a
+    // "Moves" chip and the deviation chip is still first.
+    let mut state = deviation_state(true);
+    let keys: Vec<&str> = legend_rail::active_chips(&state)
+        .iter()
+        .map(|chip| chip.key)
+        .collect();
+    assert!(
+        keys.contains(&legend_rail::MOVES_CHIP),
+        "non-vacuity: the fixture has no Moves chip: {keys:?}"
+    );
     assert_eq!(
-        legend_rail::active_chips(&state)
-            .first()
-            .map(|chip| chip.key),
+        keys.first().copied(),
         Some("deviation"),
-        "non-vacuity: the deviation chip is not the first chip"
+        "the deviation chip is not the first chip: {keys:?}"
     );
     // The gradient labels of `scale_key` for `Legend::Deviation` are
     // "Over-cut \u{2212}1 mm" and "+1 mm remaining" (legend_rail.rs); the
