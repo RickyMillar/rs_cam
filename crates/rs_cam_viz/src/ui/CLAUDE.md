@@ -1,14 +1,14 @@
 # `ui/` — the egui surfaces
 
-`../app.rs` draws each surface once per frame.
+`../app.rs` draws each surface once a frame.
 
 ## Files
 
-- `mod.rs`, `workspace_bar.rs`, `menu_bar.rs`, `status_bar.rs`: the chrome.
+- `mod.rs`, `workspace_bar.rs`, `menu_bar.rs`, `status_bar.rs`: chrome.
 - `tokens.rs`: every token (`PATH_OPEN` too); `theme.rs` re-exports it.
-- `components/`, `feeds/`, `overlays/`, `properties/`: see each child file.
+- `components/`, `feeds/`, `overlays/`, `properties/`: see each.
 - `setup_panel.rs`, `toolpath_panel.rs`, `toolpath_row_controls.rs`: the Setup rail and the toolpath rows; `add_menu_offers` calls `LoadedModel::serves`.
-- `sim_*.rs`: the Simulation workspace (`sim_cut_chart.rs` the cut heat map; `sim_op_list.rs` "Run order"). The inspector is the verdict line, then ONE `TabStrip`.
+- `sim_*.rs`: the Simulation workspace (`sim_cut_chart.rs` the heat map; `sim_op_list.rs` "Run order"). The inspector is the verdict line, then ONE `TabStrip`.
 - `readiness.rs`, `readiness_panel.rs`, `preflight.rs`: is this safe to cut? `shoe_list.rs`: the dust shoe run sheet.
 - `export_wizard.rs`, `pin_wizard.rs` (the only pin editor), `multitool_planner.rs`, `*_modal.rs`, `viewport_overlay.rs`, `view_cube.rs` (logic: `../interaction/view_cube.rs`), `preferences.rs`.
 - `actions.rs`: THE table of menus, keys and `shortcuts_window.rs`. R5: Escape keeps the workspace.
@@ -29,7 +29,7 @@
 
 ## Words (one word, one meaning)
 
-project (not Job); Simulation (not Verification); Alignment pins (not Dowels, Pin setup); Retract height, Feed height = planes, Feed rate = speed; Delete = destroy a row, Remove = out of a set; limit, over limit (not ceiling, exceeding); budget = memory, and the core limit "machine force budget"; Stock corner (not Origin), work zero = the datum; out of date (an edit), not complete (no result); Run order (not Setup & run).
+project (not Job); Simulation (not Verification); Alignment pins (not Dowels, Pin setup); Retract height, Feed height = planes, Feed rate = speed; Delete = destroy a row, Remove = out of a set; limit, over limit (not ceiling, exceeding); budget = memory, and core's "machine force budget"; Stock corner (not Origin), work zero = the datum; out of date (an edit), not complete (no result); Run order (not Setup & run).
 
 ## Sentries (`cargo test -p rs_cam_viz -q --test <name>`)
 
