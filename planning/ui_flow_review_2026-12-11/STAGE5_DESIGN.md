@@ -357,3 +357,25 @@ The P1 agent stopped on two stop rules (`stage5_p1_report.md`).
   tool kind" paints on the panel (the issue stack).
 - L12. `PropertiesTabParam::Feeds` (the MCP alias of `passes`) is a
   legacy shape. P3 deletes it with its MCP edits and states the break.
+
+## Rulings on the second P1 stop (lead, 2026-12-16)
+
+- L13 (a failed run). `status_text()` gives the verdict word for a
+  `Blocked` op whose run state is `RunState::Failed`. The refusal row of
+  the panel owns the refusal on one line (G-E), as at HEAD. `line()` does
+  not change. IC1 rule 6 (no painted text over 60 characters) does not
+  move.
+- L14 (one place for each diagnostic, W2b). The status line is the line
+  of the verdict door; it is not a placement. A `Blocked` or `ActOn` op
+  paints the FACE of its cause there (60 characters or fewer). The full
+  refusal text still paints nowhere. The two sentries that pin "the
+  status line reads one word" (`a_selection_refusal_has_one_owner_p4_3`,
+  `a_refusal_paints_once_f27`) follow: the status line reads
+  `status_text()`, and the full refusal is not painted.
+- L15 (truncation). The status line text can truncate at the end at 340;
+  its hover holds the whole line. This is the one allowed truncation of
+  w3g for this row.
+- Open after P1 (F07 b): an op with no result and a wrong tool reads "Not
+  generated"; the cause is the hover of the red Tool row only. A change
+  of the core line for a `NotGenerated` op with a to-act-on finding is a
+  separate part (P1b), not P1.
