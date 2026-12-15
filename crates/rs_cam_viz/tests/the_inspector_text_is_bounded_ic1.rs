@@ -509,7 +509,9 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
         // `ui/properties/tool.rs`; the panel is 18 field rows.
         ("Tool", Selection::Tool(ToolId::from_raw(TOOL)), 18),
         ("Post", Selection::PostProcessor, 6),
-        ("Machine", Selection::Machine, 19),
+        // GUI fix plan Stage 4 P2: 19 -> 17. The one Machine list
+        // replaces the "Machine preset", "Library" and "Save as" rows.
+        ("Machine", Selection::Machine, 17),
         ("Model 2D", Selection::Model(ModelId::from_raw(MODEL_2D)), 4),
         (
             "Model 3D",

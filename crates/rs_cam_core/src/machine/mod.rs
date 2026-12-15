@@ -99,31 +99,58 @@ pub struct RigidityProfileWire {
 
 /// One named rigidity value, for a surface that lists them (the GUI
 /// machine panel). The order is the field order of [`RigidityProfile`].
+/// Core owns the label and the rounding ([`Self::display`]), so a surface
+/// formats no rigidity number.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RigidityValue {
     /// The field name, as the machine file spells it.
     pub field: &'static str,
+    /// The label that a surface shows for the value.
+    pub label: &'static str,
     /// The value.
     pub value: f64,
-    /// The unit: `"x D"`, a factor of the diameter, or `"N"`.
+    /// The unit: `"× Ø"`, a factor of the tool diameter, or `"N"`.
     pub unit: &'static str,
+    /// The decimals of [`Self::display`].
+    pub decimals: usize,
+}
+
+impl RigidityValue {
+    /// The value as a surface prints it, with [`Self::decimals`] decimals.
+    #[must_use]
+    pub fn display(&self) -> String {
+        format!("{:.*}", self.decimals, self.value)
+    }
 }
 
 impl RigidityProfile {
-    /// Each value with its field name and unit (P11c: the GUI machine
-    /// panel lists them, with the class beside each value).
+    /// Each value with its field name, label, unit and decimals (P11c: the
+    /// GUI machine panel lists them, with the class beside each value).
+    ///
+    /// Stage 4 P3, lead ruling L3: 2 decimals for the factor (the default
+    /// literal is `0.25`, [`RigidityProfile::default`]); 1 decimal for the
+    /// newtons (the four core texts of the force budget print `.1`:
+    /// `tool_load/depth.rs`, `tool_load/verdict.rs`,
+    /// `diagnostics/adapters/from_tool_load.rs`). The test
+    /// `each_preset_rigidity_value_prints_back_to_its_value_l3` holds the
+    /// rounding against each preset. Lead ruling L2: the label of the
+    /// newtons is "Force budget", the word that core uses for this limit.
     #[must_use]
     pub const fn values(&self) -> [RigidityValue; 2] {
         [
             RigidityValue {
                 field: "adaptive_woc_factor",
+                label: "Adaptive stepover",
                 value: self.adaptive_woc_factor,
-                unit: "x D",
+                unit: "× Ø",
+                decimals: 2,
             },
             RigidityValue {
                 field: "force_budget_n",
+                label: "Force budget",
                 value: self.force_budget_n,
                 unit: "N",
+                decimals: 1,
             },
         ]
     }
@@ -1349,6 +1376,76 @@ impl MachineProfile {
 )]
 mod tests {
     use super::*;
+
+    /// Stage 4 P3, lead ruling L3 (restated 2026-12-16): the printed text
+    /// of each rigidity value of each preset, and of each class that has
+    /// values.
+    ///
+    /// - The stepover factor is a STATED number (a literal of the preset or
+    ///   of the class). Its text must parse back to the stored value
+    ///   exactly: 2 decimals hide no digit of a preset. A preset with a
+    ///   factor such as 0.125 turns this test red; the decimals then grow.
+    /// - The force budget is a DERIVED number
+    ///   (`feeds::force_budget::hobby_budget`). Its text is a rounding, at
+    ///   the 1 decimal that the core texts of this limit print. The test
+    ///   holds only that the text is the nearest value at that precision.
+    ///
+    /// The test prints each row (`--nocapture`) for the report.
+    #[test]
+    #[expect(
+        clippy::print_stderr,
+        reason = "test: the L3 proof table is printed for the report"
+    )]
+    fn each_preset_rigidity_value_prints_back_to_its_value_l3() {
+        let mut sets: Vec<(String, RigidityProfile)> = MachineProfile::presets()
+            .into_iter()
+            .map(|(name, profile)| (format!("preset {name}"), profile.rigidity))
+            .collect();
+        for class in [MachineClass::Hobby, MachineClass::Industrial] {
+            match class {
+                MachineClass::Hobby => {
+                    sets.push((
+                        format!("class {}", class.label()),
+                        RigidityProfile::default(),
+                    ));
+                }
+                // An industrial table states its own values: the class has
+                // no default set.
+                MachineClass::Industrial => {}
+            }
+        }
+        let mut rows = 0_usize;
+        for (source, rigidity) in &sets {
+            for row in rigidity.values() {
+                let text = row.display();
+                let parsed: f64 = text.parse().unwrap();
+                let half = 0.5 * 10_f64.powi(-i32::try_from(row.decimals).unwrap());
+                let diff = (parsed - row.value).abs();
+                eprintln!(
+                    "L3 | {source} | {} | {} | {text} {}",
+                    row.label, row.value, row.unit
+                );
+                if row.field == "adaptive_woc_factor" {
+                    assert!(
+                        parsed.to_bits() == row.value.to_bits(),
+                        "{source}: the stated factor {} prints {text:?}, which hides a digit",
+                        row.value
+                    );
+                }
+                assert!(
+                    diff < half * (1.0 - 1e-9),
+                    "{source}: {} = {} prints {text:?}; |{parsed} - {}| = {diff} is not \
+                     under half of the last digit ({half})",
+                    row.label,
+                    row.value,
+                    row.value
+                );
+                rows += 1;
+            }
+        }
+        // Non-vacuity: three presets and one class, two values each.
+        assert_eq!(rows, 8, "the L3 table holds {rows} rows");
+    }
 
     /// P16 (operator ruling D9): no default cutting cap. With no stated
     /// cap the ceiling is the smaller kinematics X/Y rate, else the travel

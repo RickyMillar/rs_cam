@@ -258,8 +258,11 @@ fn item<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, option: T, text: 
     *value != before
 }
 
-/// A group header: a caption that the operator cannot select.
-fn group_header(ui: &mut egui::Ui, name: &str) {
+/// A group header: a caption that the operator cannot select. A panel that
+/// draws its own list in [`DropDown::show_ui`] calls it too (the Machine
+/// list reads the library only while the list is open, so it cannot give
+/// [`DropDown::groups`] its slices).
+pub(crate) fn group_header(ui: &mut egui::Ui, name: &str) {
     ui.add(
         egui::Label::new(
             egui::RichText::new(name)

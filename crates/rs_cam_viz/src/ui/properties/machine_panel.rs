@@ -1,4 +1,4 @@
-//! The Machine tab: the library row, the three panel dials, the kinematics
+//! The Machine tab: the one Machine list, the three panel dials, the kinematics
 //! editor and the GRBL `$$` import.
 //!
 //! Every write goes through `super::panel_apply`, which owns the command
@@ -11,97 +11,102 @@ use super::panel_apply::{
 };
 use crate::state::AppState;
 use crate::ui::AppEvent;
+use crate::ui::components::drop_down::group_header;
 use crate::ui::components::{DataRow, DataTable, DropDown, NumberSpec, PropRow, Source};
 use crate::ui_command::{NoArgs, UiCommand};
 use rs_cam_core::machine::domain::MachineDimension;
 
-/// Machine-library UX (SNAPSHOT model, like the tool library): import a
-/// machine *out of* the library (copied into the project's inline machine,
-/// no live link) or save the current machine into the library as a
-/// reusable starting point. Later edits to a library file never reach
-/// existing projects — re-import to pick up a change.
-pub(super) fn draw_machine_library_row(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    events: &mut Vec<AppEvent>,
-) {
-    let machines = rs_cam_core::io::machine_library::list();
-
-    // IC1: a short face; the hover says what the drop-down does, and that
-    // the library is empty when it is.
-    let import_hover = if machines.is_empty() {
-        "Import a machine from the library. The library is empty."
-    } else {
-        "Import a machine from the library. The project keeps a copy."
+/// Stage 4 P2: the one Machine list. The closed face is the preset name,
+/// or "{name} (edited)" for a machine that matches no preset (R6:
+/// identity is structural). The open list holds the presets, the machine
+/// library and "Manage…".
+///
+/// The library is a SNAPSHOT model, as the tool library: a library item
+/// copies the file into the inline machine through the controller door
+/// `AppEvent::ImportMachineFromLibrary`, with no live link. The panel
+/// reads the library folder only while the list is open. The list item
+/// "Save as…" opens the Name row; its "Save" sends
+/// `UiCommand::SaveMachineToLibrary`. The controller status line is the
+/// one result message of an import or a save.
+fn draw_machine_list(ui: &mut egui::Ui, state: &mut AppState, events: &mut Vec<AppEvent>) {
+    let presets = rs_cam_core::machine::MachineProfile::presets();
+    let selected_idx = state.session().machine().matching_preset_index();
+    let face = match selected_idx.and_then(|i| presets.get(i)) {
+        Some((label, _)) => (*label).to_owned(),
+        None => format!("{} (edited)", state.session().machine().name),
     };
-    let _ = DropDown::new("machine_library_import", "Import\u{2026}")
-        .automation("import_from_library")
-        .in_row(PropRow::new("Library").hover(Some(import_hover)))
-        .show_ui(ui, |ui| {
-            for name in &machines {
-                if crate::ui::automation::selectable_label(ui, false, name).clicked() {
-                    match rs_cam_core::io::machine_library::load(name) {
-                        Ok(profile) => {
-                            // Snapshot copy into the inline machine — no ref.
-                            apply_machine(state, profile);
-                            state.panels.machine_library_status =
-                                format!("Imported '{name}' (copy)");
-                        }
-                        Err(e) => {
-                            tracing::error!("machine library load failed: {e}");
-                            state.panels.machine_library_status = format!("Import failed: {e}");
+
+    let mut preset_pick: Option<rs_cam_core::machine::MachineProfile> = None;
+    // Lead ruling L10: "Save as…" is an item of the list, not a row action.
+    // An action beside the box left two letters of the machine name.
+    let mut save_as = false;
+    PropRow::new("Machine").show(ui, |ui| {
+        DropDown::new("machine_list", &face)
+            .automation("list")
+            .show_ui(ui, |ui| {
+                group_header(ui, "Presets");
+                for (i, (label, profile)) in presets.iter().enumerate() {
+                    if crate::ui::automation::selectable_label(ui, selected_idx == Some(i), *label)
+                        .clicked()
+                    {
+                        // Snapshot: copy the preset into the inline machine.
+                        preset_pick = Some(profile.clone());
+                    }
+                }
+                // The list is open: read the library folder now.
+                let machines = rs_cam_core::io::machine_library::list();
+                if !machines.is_empty() {
+                    group_header(ui, "Library");
+                    for name in machines {
+                        if crate::ui::automation::selectable_label(ui, false, &name).clicked() {
+                            events.push(AppEvent::ImportMachineFromLibrary(name));
                         }
                     }
                 }
-            }
-            // IC1: the library manager is the last item of the list, so the
-            // Library row stays one row.
-            ui.separator();
-            if crate::ui::automation::selectable_label(ui, false, "Manage\u{2026}").clicked() {
-                events.push(AppEvent::Ui(UiCommand::OpenMachineLibrary(NoArgs)));
-            }
-        });
-
-    // UI-09: the name and the status line are typed state on `AppState`,
-    // so the `TextEdit` writes the draft in place instead of cloning a
-    // `String` into `ui.data` on every keystroke.
-    // IC1: the row action is the Save button, so the row fits the panel.
-    // The action hover names the library. A click with no name does
-    // nothing.
-    let out = PropRow::new("Save as")
-        .action("Save")
-        .action_hover("Save this machine to the machine library.")
-        .show_widget(
-            ui,
-            egui::TextEdit::singleline(&mut state.panels.machine_library_name)
-                .hint_text("machine name"),
-        );
-    let trimmed = state.panels.machine_library_name.trim().to_owned();
-    let save_clicked = out.action_clicked && !trimmed.is_empty();
-    if save_clicked {
-        match rs_cam_core::io::machine_library::save(&trimmed, state.session().machine()) {
-            Ok(path) => {
-                state.gui.mark_edited();
-                state.panels.machine_library_status = format!("Saved to {}", path.display());
-            }
-            Err(e) => {
-                tracing::error!("machine library save failed: {e}");
-                state.panels.machine_library_status = format!("Save failed: {e}");
-            }
-        }
+                ui.separator();
+                if crate::ui::automation::selectable_label(ui, false, "Save as\u{2026}")
+                    .on_hover_text("Save this machine to the machine library.")
+                    .clicked()
+                {
+                    save_as = true;
+                }
+                if crate::ui::automation::selectable_label(ui, false, "Manage\u{2026}").clicked() {
+                    events.push(AppEvent::Ui(UiCommand::OpenMachineLibrary(NoArgs)));
+                }
+            })
+    });
+    if let Some(profile) = preset_pick {
+        apply_machine(state, profile);
     }
 
-    if !state.panels.machine_library_status.is_empty() {
-        ui.add(crate::ui::components::OneLine::new(
-            state.panels.machine_library_status.clone(),
-        ));
+    // The item opens the Name row, and a second click closes it.
+    if save_as {
+        state.panels.machine_save_name = match state.panels.machine_save_name.take() {
+            Some(_) => None,
+            None => Some(String::new()),
+        };
+    }
+    let mut save: Option<String> = None;
+    if let Some(name) = state.panels.machine_save_name.as_mut() {
+        let row = PropRow::new("Name")
+            .action("Save")
+            .action_hover("Save this machine to the machine library under this name.")
+            .show_widget(
+                ui,
+                egui::TextEdit::singleline(name).hint_text("machine name"),
+            );
+        let trimmed = name.trim();
+        // A click with no name does nothing.
+        if row.action_clicked && !trimmed.is_empty() {
+            save = Some(trimmed.to_owned());
+        }
+    }
+    if let Some(name) = save {
+        events.push(AppEvent::Ui(UiCommand::SaveMachineToLibrary(name)));
+        state.panels.machine_save_name = None;
     }
 }
 
-#[expect(
-    clippy::indexing_slicing,
-    reason = "selected_idx from position() within presets; i from enumerate over presets"
-)]
 pub(super) fn draw_machine_panel(
     ui: &mut egui::Ui,
     state: &mut AppState,
@@ -110,32 +115,7 @@ pub(super) fn draw_machine_panel(
     ui.heading("Machine Setup");
     ui.separator();
 
-    let presets = rs_cam_core::machine::MachineProfile::presets();
-    // R6: identity is structural — a library machine or edited preset
-    // shows as "Custom" instead of silently claiming the first preset
-    // whose name happens to overlap.
-    let selected_idx = state.session().machine().matching_preset_index();
-
-    // A machine that matches no preset reads as its own name, edited.
-    let preset_text = match selected_idx {
-        Some(i) => presets[i].0.to_owned(),
-        None => format!("{} (edited)", state.session().machine().name),
-    };
-    let _ = DropDown::new("machine_preset", &preset_text)
-        .automation("preset")
-        .in_row(PropRow::new("Machine preset"))
-        .show_ui(ui, |ui| {
-            for (i, (label, _)) in presets.iter().enumerate() {
-                if crate::ui::automation::selectable_label(ui, selected_idx == Some(i), *label)
-                    .clicked()
-                {
-                    // Snapshot: copy the preset into the inline machine.
-                    apply_machine(state, presets[i].1.clone());
-                }
-            }
-        });
-
-    draw_machine_library_row(ui, state, events);
+    draw_machine_list(ui, state, events);
 
     ui.add_space(8.0);
 
@@ -271,7 +251,9 @@ fn draw_collet_row(
 /// a short face (core `RigidityBasis::short`); its hover is the full text
 /// (`RigidityBasis::text`, the text MCP `inspect_machine` and the lineage
 /// print), IC1. The values come from the machine file; the panel does not
-/// edit them. Closed by default (a rare read).
+/// edit them. Closed by default (a rare read). Core owns each label and
+/// the rounding (`RigidityValue::label`, `RigidityValue::display`); the
+/// panel formats no number (Stage 4 P3).
 fn draw_rigidity_section(ui: &mut egui::Ui, machine: &rs_cam_core::machine::MachineProfile) {
     let basis = machine.rigidity_basis();
     let section = egui::CollapsingHeader::new(
@@ -281,7 +263,7 @@ fn draw_rigidity_section(ui: &mut egui::Ui, machine: &rs_cam_core::machine::Mach
     .default_open(false)
     .show(ui, |ui| {
         let rows = machine.rigidity.values().into_iter().map(|row| {
-            DataRow::measured(row.field, row.value.to_string(), row.unit)
+            DataRow::measured(row.label, row.display(), row.unit)
                 .source(Source::Setting(basis.class().label().to_owned()))
                 .hover(basis.text())
         });

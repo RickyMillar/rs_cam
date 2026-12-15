@@ -409,3 +409,12 @@ No key changes.
   Tools list shows its "+" line at once. An empty list has no tree to
   open, and the add is the first act of a new project. This reverses the
   empty-list part of L7 (Q10). Test `an_empty_list_shows_its_add_line`.
+- L3 restated (2026-12-16; agent B found that the first form could fail
+  only on an exact tie): the stepover factor is a STATED number, so its
+  text must parse back to the stored value exactly; the force budget is a
+  DERIVED number, so its text is a rounding at the 1 decimal of the core
+  texts of this limit, and the test claims only that.
+- L10 (2026-12-16, from the capture `s4_b_machine_list.png`): "Save as…"
+  is an item of the Machine list, above "Manage…". As a row action it left
+  two letters of the machine name ("Ge…"). This departs from FIX_PLAN
+  Stage 4 item 2 ("beside it"): the inspector has no room beside the list.

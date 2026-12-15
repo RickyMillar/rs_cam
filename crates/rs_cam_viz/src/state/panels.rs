@@ -155,9 +155,10 @@ pub fn forget_obstacle(
 /// Every panel draft that outlives one frame.
 #[derive(Debug, Default, Clone)]
 pub struct PanelDrafts {
-    /// The Machine panel's "Save as" name and the line under the row.
-    pub machine_library_name: String,
-    pub machine_library_status: String,
+    /// The name in the Name row of the Machine panel ("Save as…").
+    /// `None`: the Name row is closed. The controller status line is the
+    /// one result message of a save.
+    pub machine_save_name: Option<String>,
     /// The Machine panel's GRBL `$$` importer.
     pub grbl: GrblImportDraft,
     /// The Tool panel's "Save to library" catalog name and status line.
