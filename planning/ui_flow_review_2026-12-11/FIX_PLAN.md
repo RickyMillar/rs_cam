@@ -305,19 +305,24 @@ walk through the viewport menus. Stage 2 P5 step 3 and Stage 4 wait.
   only Solid when MCP set Box and Solid together (P5: one stock display
   action); `sim_op_list.rs` keeps its own eye (named in the eye sentry).
 
-### Stage 6 P3: in the tree, NOT committed (usage limit, 2026-12-15 night)
+### Stage 6 state on 2026-12-16 (P1 to P4 done)
 
-- The P3 agent finished its edits; the diff is in the working tree
-  (`stage6_p3_report.md` lists the files: `properties/map_row.rs` new,
-  `components/card.rs`, `multitool_planner.rs`, eleven files under
-  `ui/properties/`, four test files).
-- ONE GATE IS RED: `the_inspector_text_is_bounded_ic1`. The value "no map"
-  of the Rest row paints 11.0 pt past its clip in the 240-pt rail (Passes
-  tab of Pocket, 3D Rough, 3D Finish). At 340 pt it fits.
-- Lead recommendation (not built): the row shows an EMPTY value while it
-  offers its compute action; the action names the state. Then check the
-  four caps the agent raised (Pocket Passes 44, 3D Rough 40, 3D Finish 32,
-  face line 40).
-- NOT RUN on this diff: viz `--lib` and clippy. The Tiers row has no test.
-- To resume: fix the clip, run ic1, `--lib`, clippy, the P3 gate list of
-  the brief, review the diff by path, then commit. Then P4 (with L6).
+- P3 `4e1e5c9e5`: one inspector row per map (Reach, Rest, Regions, Tiers,
+  Pin ghost); eyes on the Obstacles and Alignment pins headers. Kit rule:
+  a `PropRow` with an action keeps a well of `INSPECTOR_COMBO_WIDTH` in
+  the 240-point rail (the cause of the red `ic1` gate). Captures
+  `60acc4dd6` (`s6_p3_*.png`).
+- P4 `1faa69561`: a legend chip is a switch with ONE popover and shows its
+  scale ends (F19); the legend is one line with "+n"; "Draw: Selected |
+  All" under Generate All (L6). `b7d9d55a8`: ruling L8, a chip with a
+  scale comes before "Moves"; captures `s6_p4_*.png`.
+- Next: P5 (View menu "Display" from the registry; the O key goes; one
+  `SetStockDisplay` action for the stock eye), P6 (delete "More", the "All
+  viewport options" window and the context rail; dock per §2.5), P7 (F20
+  framing, words, MCP texts; NOT O1, O2).
+- Open: the viz `--lib` hang flake came a third time (2026-12-16, with
+  the release GUI idle; the rerun passed 747). The Moves popover clips its
+  last key row ("entry, lead-out, link bridge, dressup") at the bottom
+  edge, and its four "Spans:" checks repeat that key: merge them in P6 or
+  after. No capture yet of the Regions row, the Tiers row and a Rest row
+  with a computed map.
