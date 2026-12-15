@@ -295,6 +295,8 @@ fn the_toolpath_card_and_the_setup_header_have_one_menu_each() {
         card,
         ids(&[
             "generate",
+            // Stage 6 P2: Hide / Show shows with Show all off too.
+            "hide",
             "cutting_moves",
             "rapid_moves",
             "disable",

@@ -11,14 +11,20 @@
 //! menu. The `queue_state: Option<bool>` argument that added an inline
 //! Enable/Disable and a Duplicate (SHE-006) went with it, because no caller
 //! passed `Some` any more.
+//!
+//! Stage 6 P2: the eye is the kit eye (`components::eye`) and always draws.
+//! It means "this toolpath may draw"; the draw rule stays
+//! `state::viewport::toolpaths_to_draw`.
 
 use crate::state::toolpath::ToolpathId;
 use crate::state::viewport::ViewportState;
 use crate::ui::AppEvent;
+use crate::ui::components::eye;
 use crate::ui::theme;
 use crate::ui_command::UiCommand;
 
-/// Draw the three per-toolpath viewport toggles for one row.
+/// Draw the three per-toolpath viewport toggles for one row. The eye
+/// records as `inspector.simulation.toolpaths.<toolpath id>.eye`.
 pub fn draw(
     ui: &mut egui::Ui,
     tp_id: ToolpathId,
@@ -26,24 +32,14 @@ pub fn draw(
     viewport: &mut ViewportState,
     events: &mut Vec<AppEvent>,
 ) {
-    // Overall visibility is meaningful only when all toolpaths draw.
-    if viewport.show_all_toolpaths {
-        let eye = if overall_visible {
-            "\u{1F441}"
-        } else {
-            "\u{2298}"
-        };
-        if ui
-            .small_button(eye)
-            .on_hover_text(if overall_visible {
-                "Hide this entire toolpath in the 3D viewport. Simulation still includes it."
-            } else {
-                "Show this toolpath again in the 3D viewport."
-            })
-            .clicked()
-        {
-            events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)));
-        }
+    let eye_id = format!("inspector.simulation.toolpaths.{}.eye", tp_id.raw());
+    let hover = if overall_visible {
+        "Hide this toolpath in the 3D viewport. Simulation still includes it."
+    } else {
+        "Show this toolpath again in the 3D viewport."
+    };
+    if eye(ui, &eye_id, overall_visible, hover).clicked() {
+        events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)));
     }
 
     // Per-toolpath cut / rapid visibility. The global viewport toggles gate

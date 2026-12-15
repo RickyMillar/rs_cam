@@ -193,9 +193,11 @@ fn the_card_still_draws_its_five_elements_dc1() {
         "R26 made the swatch the drag source. Drag-and-drop reorder and \
          cross-setup move must still work."
     );
+    // Stage 6 P2 (GUI fix plan): the eye always draws. It means "this
+    // toolpath may draw"; `every_object_has_one_eye_e6` drives it.
     assert!(
-        code.contains("if state.viewport.show_all_toolpaths"),
-        "UR5 keeps the eye only in all-toolpaths mode; selected-only has no visibility route"
+        !code.contains("if state.viewport.show_all_toolpaths"),
+        "Stage 6 P2: the card eye always draws; no Show all guard"
     );
 }
 

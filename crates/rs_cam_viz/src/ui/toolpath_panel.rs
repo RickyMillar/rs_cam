@@ -11,10 +11,11 @@ use crate::state::freshness::{FreshnessState, freshness};
 use crate::state::job::SetupId;
 use crate::state::selection::Selection;
 use crate::state::toolpath::{OperationType, ToolpathId};
-use crate::state::viewport::ViewportState;
+use crate::state::viewport::{ToolpathDrawFilter, ViewportState, toolpaths_to_draw};
 use crate::ui::actions;
 use crate::ui::automation::{self, Recorded, WidgetKind};
-use crate::ui::components::{Role, RowMenu, RowMenuItem, row_menu};
+use crate::ui::components::{Role, RowMenu, RowMenuItem, eye, eye_dim, row_menu};
+use crate::ui::overlays::registry;
 use crate::ui::theme;
 use crate::ui::tokens;
 use crate::ui_command::UiCommand;
@@ -247,7 +248,7 @@ pub fn draw(
     // same idea, and the rule separated that word from nothing. The one
     // action this panel is FOR takes the space, at the full section width.
     ui.add_space(tokens::SPACE_2);
-    draw_generate_all(ui, ctx, events);
+    draw_generate_all(ui, ctx, &show_all_eye(state), events);
 
     ui.add_space(tokens::SPACE_4);
 
@@ -487,10 +488,18 @@ pub fn draw(
 /// disabled control with no route would leave a long plan unstoppable from
 /// the panel. It IS disabled while a plan waits on the resolution question,
 /// because a second plan would be refused, and the hover names the question.
-fn draw_generate_all(ui: &mut egui::Ui, ctx: &PanelContext, events: &mut Vec<AppEvent>) {
+fn draw_generate_all(
+    ui: &mut egui::Ui,
+    ctx: &PanelContext,
+    show_all: &ShowAllEye,
+    events: &mut Vec<AppEvent>,
+) {
     let label = "Generate All";
+    // Stage 6 P2: the "Show all" eye sits right of the button, so the
+    // button leaves one eye square and one gap.
+    let eye_slot = tokens::ROW_DENSE + ui.spacing().item_spacing.x;
     let mut button = crate::ui::components::Button::primary(label)
-        .min_width(ui.available_width())
+        .min_width((ui.available_width() - eye_slot).max(0.0))
         .enabled(ctx.pending_confirm.is_none());
     if let Some(plan) = ctx.plan.as_ref() {
         #[expect(
@@ -500,7 +509,13 @@ fn draw_generate_all(ui: &mut egui::Ui, ctx: &PanelContext, events: &mut Vec<App
         let fraction = plan.step as f32 / plan.of.max(1) as f32;
         button = button.progress(fraction);
     }
-    let response = ui.add(button);
+    let response = ui
+        .horizontal(|ui| {
+            let response = ui.add(button);
+            draw_show_all_eye(ui, show_all, events);
+            response
+        })
+        .inner;
     if let Some(status) = ctx.plan.as_ref().map(plan_status_line) {
         ui.add(
             egui::Label::new(
@@ -534,6 +549,53 @@ fn draw_generate_all(ui: &mut egui::Ui, ctx: &PanelContext, events: &mut Vec<App
         // A step that cannot be stopped swallows the click rather than
         // raising an event the handler would drop.
         response.on_hover_text("This step cannot be stopped. It finishes first.");
+    }
+}
+
+/// The state of the "Show all" eye: the `all_toolpaths` registry row.
+struct ShowAllEye {
+    shown: bool,
+    /// Why the row cannot switch on now. A shown eye has none.
+    refusal: Option<String>,
+}
+
+/// Read the "Show all" eye from its registry row.
+fn show_all_eye(state: &AppState) -> ShowAllEye {
+    let row = registry::row(SHOW_ALL_ROW);
+    let shown = row.is_some_and(|r| (r.get)(state));
+    let refusal = if shown {
+        None
+    } else {
+        row.and_then(|r| r.precondition(state).reason().map(str::to_owned))
+    };
+    ShowAllEye { shown, refusal }
+}
+
+/// The registry row of the "Show all" eye.
+const SHOW_ALL_ROW: &str = "all_toolpaths";
+
+/// The "Show all" eye (Stage 6 P2): ON draws every visible toolpath, OFF
+/// draws the selected one only. One eye for the panel; the flag is global.
+/// It records as `rail.toolpaths.show_all`.
+fn draw_show_all_eye(ui: &mut egui::Ui, show_all: &ShowAllEye, events: &mut Vec<AppEvent>) {
+    let hover = if show_all.shown {
+        "Draw the selected toolpath only."
+    } else {
+        "Draw every visible toolpath."
+    };
+    let response = ui
+        .add_enabled_ui(show_all.refusal.is_none(), |ui| {
+            eye(ui, "rail.toolpaths.show_all", show_all.shown, hover)
+        })
+        .inner;
+    let response = match &show_all.refusal {
+        Some(reason) => response.on_disabled_hover_text(reason),
+        None => response,
+    };
+    if response.clicked() {
+        events.push(AppEvent::Ui(UiCommand::ToggleShowAllToolpaths(
+            crate::ui_command::NoArgs,
+        )));
     }
 }
 
@@ -586,6 +648,10 @@ fn draw_toolpath_card(
     // to know whether the row takes its stock from the ops above it.
     let has_stock_edge = rt.edges_in.iter().any(|e| e.kind == EdgeKind::Stock);
     let dim = !tc.enabled || !visible;
+    // Stage 6 P2: does this toolpath draw now, if it is visible and has a
+    // result? The one draw rule answers (`toolpaths_to_draw`).
+    let draws_now =
+        !toolpaths_to_draw(ToolpathDrawFilter::from_state(state), [(tp_id, true, true)]).is_empty();
 
     // Read every session-derived value HERE. The row body borrows
     // `state.viewport` mutably, so it cannot also hold a `&AppState`.
@@ -689,9 +755,7 @@ fn draw_toolpath_card(
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // The square of the row menu button (`RowMenu::attach`).
                         ui.add_space(tokens::ROW_ACTION);
-                        if state.viewport.show_all_toolpaths {
-                            draw_eye(ui, tp_id, visible, events);
-                        }
+                        draw_eye(ui, &row_id, tp_id, visible, draws_now, events);
 
                         // The name and the tool take the width the controls
                         // leave.
@@ -896,24 +960,27 @@ fn draw_sim_ring(ui: &mut egui::Ui, rect: egui::Rect) {
     ui.ctx().request_repaint();
 }
 
-/// The eye is available only while the viewport draws all toolpaths.
-fn draw_eye(ui: &mut egui::Ui, tp_id: ToolpathId, visible: bool, events: &mut Vec<AppEvent>) {
-    let glyph = if visible { "\u{1F441}" } else { "\u{2298}" };
-    let colour = if visible {
-        tokens::TEXT_BODY
+/// The eye of a card (Stage 6 P2). It always draws and means "this
+/// toolpath may draw". A visible toolpath that does not draw now (it is
+/// not selected and "Show all" is off) paints the dim eye. It records as
+/// `<row_id>.eye`.
+fn draw_eye(
+    ui: &mut egui::Ui,
+    row_id: &str,
+    tp_id: ToolpathId,
+    visible: bool,
+    draws_now: bool,
+    events: &mut Vec<AppEvent>,
+) {
+    let id = format!("{row_id}.eye");
+    let response = if !visible {
+        eye(ui, &id, false, "Show this toolpath in the 3D viewport.")
+    } else if draws_now {
+        eye(ui, &id, true, "Hide this toolpath in the 3D viewport.")
     } else {
-        tokens::TEXT_FAINT
+        eye_dim(ui, &id, "Draws when selected, or with Show all.")
     };
-    let size = egui::vec2(tokens::ROW_DENSE, tokens::ROW_DENSE);
-    let button = egui::Button::new(egui::RichText::new(glyph).color(colour))
-        .frame(false)
-        .min_size(size);
-    let hover = if visible {
-        "Hide this toolpath in the 3D viewport."
-    } else {
-        "Show this toolpath again in the 3D viewport."
-    };
-    if ui.add(button).on_hover_text(hover).clicked() {
+    if response.clicked() {
         events.push(AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)));
     }
 }
@@ -1008,14 +1075,12 @@ fn card_menu<'a>(
         ));
     }
 
-    let mut view = Vec::new();
-    if viewport.show_all_toolpaths {
-        let vis_label = if facts.visible { "Hide" } else { "Show" };
-        view.push(RowMenuItem::new(
-            vis_label,
-            AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)),
-        ));
-    }
+    // Stage 6 P2: Hide / Show is always offered, as the eye always draws.
+    let vis_label = if facts.visible { "Hide" } else { "Show" };
+    let mut view = vec![RowMenuItem::new(
+        vis_label,
+        AppEvent::Ui(UiCommand::ToggleToolpathVisibility(tp_id)),
+    )];
     view.extend(move_visibility_items(tp_id, viewport));
 
     // The operator ruled the enable toggle into this menu. The CONTROL is

@@ -29,9 +29,12 @@
 use super::{AppEvent, MODEL_FILE_EXTENSIONS};
 use crate::state::AppState;
 use crate::state::job::FaceUp;
+use crate::state::overlays::StockDisplay;
 use crate::state::selection::Selection;
+use crate::ui::actions::ViewAction;
 use crate::ui::automation::{self, Recorded, WidgetKind};
-use crate::ui::components::{Card, Role, RowMenu, RowMenuItem};
+use crate::ui::components::{Card, Role, RowMenu, RowMenuItem, eye};
+use crate::ui::overlays::registry;
 use crate::ui::tokens;
 use crate::ui_command::{NoArgs, UiCommand};
 use rs_cam_core::session::SetupData;
@@ -118,8 +121,33 @@ fn draw_stock_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
     let value = format!("{eff_w:.0} × {eff_d:.0} × {eff_h:.0} mm");
 
     let selected = *state.focus() == Selection::Stock;
-    let row = resource_row(ui, "Stock", &value, selected, true, None);
-    if row.on_hover_text("Stock dimensions and material").clicked() {
+    // Stage 6 P2: the eye shows or hides the stock (Off or Box). A click
+    // switches off the row that draws now, else it switches the box on.
+    // Both doors are the registry rows of the dock's Stock control.
+    let display = registry::stock_display(state);
+    let (shown, door) = match display {
+        StockDisplay::Off => (false, "stock_box"),
+        StockDisplay::Box => (true, "stock_box"),
+        StockDisplay::Solid => (true, "stock_solid"),
+    };
+    let row_eye = RowEye {
+        shown,
+        refusal: None,
+        hover: if shown {
+            "Hide the stock in the viewport."
+        } else {
+            "Show the stock box in the viewport."
+        },
+    };
+    let out = resource_row(ui, "Stock", &value, selected, true, Some(&row_eye), None);
+    if out.eye_clicked {
+        events.push(AppEvent::View(ViewAction::ToggleOverlay(door)));
+    }
+    if out
+        .row
+        .on_hover_text("Stock dimensions and material")
+        .clicked()
+    {
         events.push(AppEvent::Ui(UiCommand::Select(Selection::Stock)));
     }
 }
@@ -129,7 +157,7 @@ fn draw_stock_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
 fn draw_machine_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     let name = state.session().machine().name.as_str();
     let selected = *state.focus() == Selection::Machine;
-    let row = resource_row(ui, "Machine", name, selected, true, None);
+    let row = resource_row(ui, "Machine", name, selected, true, None, None).row;
     if row.on_hover_text("Machine, feeds and kinematics").clicked() {
         events.push(AppEvent::Ui(UiCommand::Select(Selection::Machine)));
     }
@@ -148,7 +176,30 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
     } else {
         models.len().to_string()
     };
-    let row = resource_row(ui, "Models", &value, open, !models.is_empty(), None);
+    // Stage 6 P2: the eye of the row is the `model` overlay row. It shows
+    // or hides every model at once; the eye of each model stays below.
+    let model_row = registry::row(MODEL_ROW);
+    let shown = model_row.is_some_and(|r| (r.get)(state));
+    let refusal = if shown {
+        None
+    } else {
+        model_row.and_then(|r| r.precondition(state).reason().map(str::to_owned))
+    };
+    let row_eye = RowEye {
+        shown,
+        refusal,
+        hover: if shown {
+            "Hide the models in the viewport."
+        } else {
+            "Show the models in the viewport."
+        },
+    };
+    let any = !models.is_empty();
+    let out = resource_row(ui, "Models", &value, open, any, Some(&row_eye), None);
+    if out.eye_clicked {
+        events.push(AppEvent::View(ViewAction::ToggleOverlay(MODEL_ROW)));
+    }
+    let row = out.row;
     if row.on_hover_text("The project's models").clicked() {
         // A second click on an open row closes it, which is what a
         // disclosure does.
@@ -172,7 +223,7 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
             let response = list_row(ui, &row_id, selected, &model.name, |ui| {
                 // P4.D: the eye shows or hides the model in the viewport
                 // (its mesh and its drawing). A view choice only.
-                model_eye(ui, state, model.id, events);
+                model_eye(ui, &row_id, state, model.id, events);
             });
             if response.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Model(mid))));
@@ -190,30 +241,33 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
     });
 }
 
-/// The glyph of the eye of a visible model row.
-pub const MODEL_EYE_SHOWN: &str = "\u{1F441}";
-/// The glyph of the eye of a hidden model row.
-pub const MODEL_EYE_HIDDEN: &str = "\u{2298}";
+/// The registry row of the eye of the Models row.
+const MODEL_ROW: &str = "model";
+
+/// The glyph of the shown eye, for the context rail (`overlays/context_rail.rs`).
+/// Stage 6 P2 does not own that file; P6 deletes it, and this name with it.
+pub const MODEL_EYE_SHOWN: &str = tokens::EYE_SHOWN;
+/// The glyph of the hidden eye, for the context rail. P6 deletes it.
+pub const MODEL_EYE_HIDDEN: &str = tokens::EYE_HIDDEN;
 
 /// The eye of one model row (geometry selection P4.D): a click shows or
 /// hides the model in the viewport, through `UiCommand::SetModelVisibility`.
+/// It records as `<row_id>.eye`.
 fn model_eye(
     ui: &mut egui::Ui,
+    row_id: &str,
     state: &AppState,
     model_id: rs_cam_core::ids::ModelId,
     events: &mut Vec<AppEvent>,
 ) {
     let visible = state.overlays.model_visibility.is_visible(model_id);
-    let (glyph, hover) = if visible {
-        (
-            MODEL_EYE_SHOWN,
-            "Hide this model in the viewport: its mesh and its drawing. \
-             Generation and the simulation do not change.",
-        )
+    let hover = if visible {
+        "Hide this model in the viewport: its mesh and its drawing. \
+         Generation and the simulation do not change."
     } else {
-        (MODEL_EYE_HIDDEN, "Show this model in the viewport again.")
+        "Show this model in the viewport again."
     };
-    if ui.small_button(glyph).on_hover_text(hover).clicked() {
+    if eye(ui, &format!("{row_id}.eye"), visible, hover).clicked() {
         events.push(AppEvent::Ui(UiCommand::SetModelVisibility(
             crate::ui_command::SetModelVisibilityArgs {
                 model_id,
@@ -311,7 +365,7 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
     } else {
         count.to_string()
     };
-    let row = resource_row(ui, "Tools", &value, open, count > 0, Some(&mut menu));
+    let row = resource_row(ui, "Tools", &value, open, count > 0, None, Some(&mut menu)).row;
     if row.on_hover_text("The tool library").clicked() {
         if open {
             events.push(AppEvent::Ui(UiCommand::Select(Selection::None)));
@@ -433,7 +487,26 @@ fn empty_tools_row_event() -> AppEvent {
     AppEvent::Ui(UiCommand::OpenToolLibrary(NoArgs))
 }
 
+/// The eye at the right end of a resource row (Stage 6 P2).
+struct RowEye {
+    /// The object draws.
+    shown: bool,
+    /// Why the object cannot show now (the registry row's own reason).
+    /// The eye is disabled while it stands; a shown eye has none.
+    refusal: Option<String>,
+    /// What a click does.
+    hover: &'static str,
+}
+
+/// What one resource row gives back: the row and a click on its eye.
+struct ResourceRowOut {
+    row: egui::Response,
+    eye_clicked: bool,
+}
+
 /// One resource row: `label · value · affordance`, at [`tokens::ROW_DENSE`].
+/// A row with a [`RowEye`] draws it left of the menu square and records it
+/// as `rail.setup.<label slug>.eye`.
 ///
 /// The row carries NO card frame. A card says "this is an object you read";
 /// a resource row says "this opens somewhere else".
@@ -447,12 +520,14 @@ fn resource_row(
     value: &str,
     selected: bool,
     has_resources: bool,
+    row_eye: Option<&RowEye>,
     menu: Option<&mut dyn FnMut(&mut egui::Ui)>,
-) -> egui::Response {
+) -> ResourceRowOut {
     // UI flow review Stage 0: the row records as `rail.setup.<label slug>`
     // and its menu as `rail.setup.<label slug>.more`.
     let row_id = format!("rail.setup.{}", automation::slug(label));
     let _scope = automation::Scope::enter(ui.ctx(), &row_id);
+    let mut eye_clicked = false;
     let response = ui
         .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
             let fill = if selected {
@@ -498,6 +573,20 @@ fn resource_row(
                                 }
                                 None => {}
                             }
+                            if let Some(row_eye) = row_eye {
+                                let eye_id = format!("{row_id}.eye");
+                                let enabled = row_eye.refusal.is_none();
+                                let response = ui
+                                    .add_enabled_ui(enabled, |ui| {
+                                        eye(ui, &eye_id, row_eye.shown, row_eye.hover)
+                                    })
+                                    .inner;
+                                let response = match &row_eye.refusal {
+                                    Some(reason) => response.on_disabled_hover_text(reason),
+                                    None => response,
+                                };
+                                eye_clicked = response.clicked();
+                            }
                             // The value reads from the label column
                             // rightwards and truncates, so a long
                             // machine name cannot grow the row.
@@ -519,7 +608,10 @@ fn resource_row(
         })
         .response;
     automation::record_as(ui, &row_id, WidgetKind::Row, &response, label, None);
-    response
+    ResourceRowOut {
+        row: response,
+        eye_clicked,
+    }
 }
 
 // ── the setup cards ──────────────────────────────────────────────────
