@@ -38,9 +38,11 @@
 //!   from its region set. Without a boundary the set is one open rectangle
 //!   over the stock and the mesh, so the op reads a set only when an
 //!   obstacle meets it.
-//! - The 3D Rough planner ([`XyTerritory::PlannerBounds`]) reads the
-//!   obstacle footprints as holes in its pre-clear outline and the cutter
-//!   band footprints as holes in its centre containment.
+//! - The 3D Rough planner ([`XyTerritory::PlannerBounds`]) reads its
+//!   pre-clear outline less the obstacle footprints and its centre
+//!   containment less the cutter band footprints. G-KEEPOUT: the session
+//!   gives the boundary outline with no keep-out in it; this resolver
+//!   removes them, after the user offset.
 //! - An area op (Pocket, Zigzag, Face, 2D Adaptive) removes the cutter
 //!   material footprints from its outlines ([`Territory::area_outlines`]);
 //!   it insets the result by the cutter radius as it insets any outline.
@@ -134,7 +136,8 @@ pub struct TerritoryInputs<'a> {
     regions: Option<&'a RegionSet<'a>>,
     /// G-BOUNDARYPHANTOM: the containment polygons the session's
     /// post-generation boundary clip clips this toolpath to (the regions
-    /// after keep-outs, the user offset and the tool-radius containment).
+    /// after the user offset and the tool-radius containment, less the
+    /// keep-outs: `geometry::boundary::machinable_area`).
     /// The 3D Rough planner keeps its tool centre inside them so it stamps
     /// only what the clip keeps. `None`: no boundary, or a caller that
     /// applies no clip.
@@ -367,7 +370,7 @@ impl<'a> Territory<'a> {
         let Some(view) = self.obstacles else {
             return outlines;
         };
-        match subtract_footprints(&outlines, &view.cutter_material_footprints(min_tip_z)) {
+        match subtract_keepouts(&outlines, &view.cutter_material_footprints(min_tip_z)) {
             Some(clipped) => Cow::Owned(clipped),
             None => outlines,
         }
@@ -396,7 +399,7 @@ fn regions_less_obstacles<'a>(
             &open
         }
     };
-    match subtract_footprints(polygons, &holes) {
+    match subtract_keepouts(polygons, &holes) {
         Some(clipped) => Some(RegionSet::new(clipped)),
         None => base.map(RegionSet::from_slice),
     }
@@ -405,11 +408,11 @@ fn regions_less_obstacles<'a>(
 /// The planner bounds of 3D Rough. Without obstacles they are the
 /// boundary inputs as they are. With obstacles:
 ///
-/// - the outline is the boundary outline (its keep-outs are already
-///   subtracted by the session), or without a boundary the stock one tool
-///   diameter wider on each side, less the obstacle footprints. The
-///   planner pre-clears the cells under them and never plans a cut there.
-///   A boundary whose regions do not union to one outline gives none;
+/// - the outline is the boundary outline, or without a boundary the stock
+///   one tool diameter wider on each side, less the obstacle footprints
+///   ([`outline_less_footprints`]). The planner pre-clears the cells under
+///   them and never plans a cut there. A boundary whose regions do not
+///   union to one outline gives none;
 /// - the centre is the boundary centre, or the outline exterior, less the
 ///   cutter band footprints of the obstacles above the stock bottom
 ///   (G-BOUNDARYPHANTOM: the planner stamps only the cut the obstacle step
@@ -426,7 +429,10 @@ fn planner_bounds_less_obstacles<'a>(
         };
     };
     let outline: Option<Cow<'a, Polygon2>> = match (inputs.boundary, inputs.centre) {
-        (Some(outline), _) => Some(Cow::Borrowed(outline)),
+        (Some(outline), _) => Some(outline_less_footprints(
+            Cow::Borrowed(outline),
+            view.footprints(),
+        )),
         // A boundary whose regions do not union to one outline: the
         // planner keeps no outline, as without obstacles.
         (None, Some(_)) => None,
@@ -439,7 +445,7 @@ fn planner_bounds_less_obstacles<'a>(
                 b.max.x + margin,
                 b.max.y + margin,
             );
-            Some(Cow::Owned(subtract_keepouts(&rect, view.footprints())))
+            Some(outline_less_footprints(Cow::Owned(rect), view.footprints()))
         }
     };
     let base_centre: Vec<Polygon2> = match (inputs.centre, outline.as_deref()) {
@@ -448,13 +454,30 @@ fn planner_bounds_less_obstacles<'a>(
         (None, None) => Vec::new(),
     };
     let holes = view.cutter_footprints(ctx.stock_bbox.min.z);
-    let centre: Vec<Polygon2> = base_centre
-        .iter()
-        .map(|p| subtract_keepouts(p, &holes))
-        .collect();
+    let centre: Vec<Polygon2> = subtract_keepouts(&base_centre, &holes).unwrap_or(base_centre);
     XyTerritory::PlannerBounds {
         outline,
         centre: (!centre.is_empty()).then_some(Cow::Owned(centre)),
+    }
+}
+
+/// G-KEEPOUT: the pre-clear `outline` of the 3D Rough planner less the
+/// obstacle `footprints`, by a true difference
+/// ([`subtract_keepouts`]). The session gives the boundary outline with no
+/// keep-out in it, so this is where the obstacles leave the outline.
+///
+/// A footprint across the outline edge cuts a notch. When the footprints
+/// split the outline into several parts (or cover it), no single outline
+/// is left: the outline stays whole. The pre-clear is only an
+/// optimisation; the centre containment and the session clip keep the
+/// tool out of the footprints.
+fn outline_less_footprints<'a>(
+    outline: Cow<'a, Polygon2>,
+    footprints: &[Polygon2],
+) -> Cow<'a, Polygon2> {
+    match subtract_keepouts(std::slice::from_ref(outline.as_ref()), footprints) {
+        Some(mut pieces) if pieces.len() == 1 => Cow::Owned(pieces.remove(0)),
+        Some(_) | None => outline,
     }
 }
 
@@ -481,35 +504,3 @@ fn open_rectangle(ctx: &ExecutionContext<'_>) -> Polygon2 {
 
 /// The extra margin (mm) of [`open_rectangle`] past the tool envelope.
 const OPEN_MARGIN_MM: f64 = 1.0;
-
-/// `regions` less every footprint in `holes`, by a true polygon
-/// difference: a footprint can cross a region edge, and an op that offsets
-/// its region (the Scallop rings, the area ops) needs a valid polygon.
-/// `None` when no footprint box meets a region box: nothing changes.
-fn subtract_footprints(regions: &[Polygon2], holes: &[Polygon2]) -> Option<Vec<Polygon2>> {
-    let meets =
-        |a: [f64; 4], b: [f64; 4]| a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
-    let near: Vec<Polygon2> = holes
-        .iter()
-        .filter(|h| regions.iter().any(|r| meets(r.bbox(), h.bbox())))
-        .cloned()
-        .collect();
-    if near.is_empty() {
-        return None;
-    }
-    let mut out = regions.to_vec();
-    for hole in Polygon2::union_all(&near) {
-        let hole_box = hole.bbox();
-        out = out
-            .into_iter()
-            .flat_map(|region| {
-                if meets(region.bbox(), hole_box) {
-                    region.difference(&hole)
-                } else {
-                    vec![region]
-                }
-            })
-            .collect();
-    }
-    Some(out)
-}

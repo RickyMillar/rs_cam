@@ -16,7 +16,6 @@
 //! non-overlap beyond "membership is inside ANY region".
 
 use crate::geo::P2;
-use crate::geometry::boundary::subtract_keepouts;
 use crate::polygon::{Polygon2, PolygonSlabs, largest_by_area, offset_polygon};
 use std::borrow::Cow;
 use std::fmt;
@@ -111,22 +110,23 @@ impl<'a> RegionSet<'a> {
         (unioned.len() == 1).then(|| unioned.remove(0))
     }
 
-    /// Per-region processing: subtract `keep_outs` from each region, then
-    /// offset by `-offset` (mirrors the boundary inset sign convention used
-    /// throughout `boundary.rs`/`session/compute.rs`), keeping the
-    /// largest-by-area piece of each region's offset result. A region that
-    /// collapses entirely under the offset is dropped from the returned set
-    /// rather than treated as an error — the same "vanished, not
+    /// Per-region processing: offset each region by `-offset` (mirrors the
+    /// boundary inset sign convention used throughout
+    /// `boundary.rs`/`session/compute.rs`), keeping the largest-by-area
+    /// piece of each region's offset result. A region that collapses
+    /// entirely under the offset is dropped from the returned set rather
+    /// than treated as an error — the same "vanished, not
     /// boundary-collapsed" semantics as the pre-`RegionSet` callers used.
-    pub fn processed(&self, keep_outs: &[Polygon2], offset: f64) -> RegionSet<'static> {
+    ///
+    /// G-KEEPOUT: no keep-out is subtracted here. A keep-out leaves the
+    /// set AFTER every offset (`geometry::boundary::machinable_area`), so
+    /// no offset changes its size.
+    pub fn processed(&self, offset: f64) -> RegionSet<'static> {
         let out = self
             .regions
             .iter()
             .filter_map(|region| {
                 let mut poly = region.clone();
-                if !keep_outs.is_empty() {
-                    poly = subtract_keepouts(&poly, keep_outs);
-                }
                 if offset.abs() > 1e-9 {
                     let offset_polys = offset_polygon(&poly, -offset);
                     poly = largest_by_area(&offset_polys)?.clone();
@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn processed_applies_keepout_and_offset() {
+    fn processed_applies_the_offset() {
         // NOTE: `processed`'s offset sign mirrors `BoundaryConfig::offset`'s
         // convention (inherited verbatim from the pre-`RegionSet` callers,
         // which pass `offset_polygon(poly, -offset)`) — negative `offset`
@@ -204,8 +204,7 @@ mod tests {
         // tests (`offset_polygon(&sq, 2.0)` is documented "inward by 2").
         let regions = vec![square(0.0, 0.0, 10.0, 10.0)];
         let rs = RegionSet::from_slice(&regions);
-        let keep_out = square(4.0, 4.0, 6.0, 6.0);
-        let processed = rs.processed(&[keep_out], -1.0);
+        let processed = rs.processed(-1.0);
         assert_eq!(processed.len(), 1);
         // Shrink inward by 1.0 should leave the region below its original area.
         assert!(processed.as_slice()[0].area() < regions[0].area());
@@ -216,7 +215,7 @@ mod tests {
         // A region small enough that a large inward shrink eats it entirely.
         let regions = vec![square(0.0, 0.0, 1.0, 1.0), square(10.0, 10.0, 20.0, 20.0)];
         let rs = RegionSet::from_slice(&regions);
-        let processed = rs.processed(&[], -0.6);
+        let processed = rs.processed(-0.6);
         // The 1x1 region collapses under a 0.6 inward shrink (half-width
         // 0.5 < 0.6); the 10x10 region survives.
         assert_eq!(processed.len(), 1);

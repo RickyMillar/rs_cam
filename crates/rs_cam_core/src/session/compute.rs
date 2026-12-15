@@ -101,9 +101,10 @@ pub struct ResolvedGenInputs {
     pre_boundary: Option<crate::polygon::Polygon2>,
     /// P2.3: the per-region processed polygon set for a `DerivedRestRegions`
     /// boundary — the same set [`ProjectSession::apply_boundary_clip_multi`]
-    /// re-derives for its post-generation clip (keep-outs subtracted, user
-    /// offset applied, but NOT yet tool-radius inset). Resolved once here
-    /// alongside `pre_boundary`'s union attempt and shared with the
+    /// re-derives for its post-generation clip (user offset applied, but
+    /// NOT yet tool-radius inset, and G-KEEPOUT: no keep-out removed; the
+    /// territory resolver and the clip remove them after the offsets).
+    /// Resolved once here alongside `pre_boundary`'s union attempt and shared with the
     /// mesh-finish family's pre-clip via `TerritoryInputs::regions`
     /// — never re-derived just for this field. `PlannedTierRegions` and
     /// `Selection` fill it the same way. `None` for every other
@@ -147,36 +148,33 @@ impl ResolvedGenInputs {
     /// G-BOUNDARYPHANTOM: the containment polygons the post-generation
     /// boundary clip will clip to, from the same processed source the clip
     /// processes (`apply_boundary_clip_multi` for a region set,
-    /// `apply_boundary_clip` for one polygon) and the same tool radius.
+    /// `apply_boundary_clip` for one polygon), the same tool radius and the
+    /// same keep-outs, through the same rule
+    /// ([`crate::geometry::boundary::machinable_area`], G-KEEPOUT).
     /// `None` with the boundary off, or when no source resolved here.
     ///
     /// An offset that fails yields no polygon for that region; the clip
     /// refuses the generation on the same failure.
     ///
-    /// K3: the obstacles are not in it. The territory resolver
-    /// (`compute::execute::territory`) subtracts them, for every op.
+    /// K3: the territory resolver (`compute::execute::territory`) also
+    /// removes the cutter band footprints of the obstacles, for every op.
     fn boundary_centre(&self) -> Option<Vec<crate::polygon::Polygon2>> {
-        use crate::geometry::boundary::{ToolContainment, effective_boundary_reported};
         if !self.boundary_config.enabled {
             return None;
         }
-        let containment = match self.boundary_config.containment {
-            crate::compute::config::BoundaryContainment::Center => ToolContainment::Center,
-            crate::compute::config::BoundaryContainment::Inside => ToolContainment::Inside,
-            crate::compute::config::BoundaryContainment::Outside => ToolContainment::Outside,
-        };
-        let tool_radius = self.tool_def.diameter() / 2.0;
-        let sources: Vec<&crate::polygon::Polygon2> = match &self.pre_boundary_regions {
-            Some(regions) => regions.iter().collect(),
-            None => self.pre_boundary.iter().collect(),
+        let sources: Vec<crate::polygon::Polygon2> = match &self.pre_boundary_regions {
+            Some(regions) => regions.clone(),
+            None => self.pre_boundary.iter().cloned().collect(),
         };
         if sources.is_empty() {
             return None;
         }
-        let set: Vec<crate::polygon::Polygon2> = sources
-            .into_iter()
-            .flat_map(|region| effective_boundary_reported(region, containment, tool_radius).0)
-            .collect();
+        let (set, _) = crate::geometry::boundary::machinable_area(
+            &sources,
+            generation::tool_containment(self.boundary_config.containment),
+            self.tool_def.diameter() / 2.0,
+            &self.keep_out_footprints,
+        );
         (!set.is_empty()).then_some(set)
     }
 
@@ -291,8 +289,8 @@ pub struct GenContext {
     /// set was empty": an empty resolution is `Some` of an empty list.
     ///
     /// This is NOT [`ResolvedGenInputs`]'s `pre_boundary_regions`, which
-    /// is the PROCESSED set — keep-outs subtracted and the user offset
-    /// applied. The clip processes the raw set itself.
+    /// is the PROCESSED set — the user offset applied (G-KEEPOUT: no
+    /// keep-out in it). The clip processes the raw set itself.
     post_clip_regions: Option<Arc<Vec<crate::polygon::Polygon2>>>,
     /// K8: `ToolpathConfig::id`. The lineage names the generation
     /// findings of this toolpath.

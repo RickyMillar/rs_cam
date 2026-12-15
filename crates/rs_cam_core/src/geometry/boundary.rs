@@ -317,20 +317,136 @@ pub fn apply_user_boundary_offset(polygon: &Polygon2, user_offset: f64) -> UserO
     }
 }
 
-/// Add rectangular keep-out zones as holes in a boundary polygon.
+/// G-KEEPOUT: `areas` less every polygon in `keep_outs`, by a true polygon
+/// difference. THE keep-out subtraction: every path that removes a
+/// keep-out or an obstacle footprint from an area calls it.
 ///
-/// Each keep-out polygon's exterior is reversed to CW winding and added as a hole.
-/// The resulting polygon excludes the keep-out regions from `contains_point` checks,
-/// which means `clip_toolpath_to_boundary` will automatically retract the tool
-/// when entering a keep-out area.
-pub fn subtract_keepouts(boundary: &Polygon2, keepouts: &[Polygon2]) -> Polygon2 {
-    let mut result = boundary.clone();
-    for ko in keepouts {
-        let mut hole = ko.exterior.clone();
-        hole.reverse();
-        result.holes.push(hole);
+/// A keep-out can cross the edge of an area, cover it, or split it. The
+/// difference gives a valid polygon set in each case: a notch, nothing, or
+/// every part. (The old form added each keep-out as a raw hole. A hole
+/// across the edge gave an invalid polygon, and an offset made after it
+/// changed the size of the keep-out.)
+///
+/// `None` when no keep-out box meets an area box: the areas stand
+/// unchanged, point for point.
+#[must_use]
+pub fn subtract_keepouts(areas: &[Polygon2], keep_outs: &[Polygon2]) -> Option<Vec<Polygon2>> {
+    let meets =
+        |a: [f64; 4], b: [f64; 4]| a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+    let near: Vec<Polygon2> = keep_outs
+        .iter()
+        .filter(|k| areas.iter().any(|a| meets(a.bbox(), k.bbox())))
+        .cloned()
+        .collect();
+    if near.is_empty() {
+        return None;
     }
-    result
+    let mut out = areas.to_vec();
+    for keep_out in Polygon2::union_all(&near) {
+        let keep_out_box = keep_out.bbox();
+        out = out
+            .into_iter()
+            .flat_map(|area| {
+                if meets(area.bbox(), keep_out_box) {
+                    area.difference(&keep_out)
+                } else {
+                    vec![area]
+                }
+            })
+            .collect();
+    }
+    Some(out)
+}
+
+/// G-KEEPOUT: how far the tool centre keeps out of a keep-out under
+/// `containment`, past the keep-out itself (mm).
+///
+/// The term comes from the containment rule of the boundary
+/// ([`effective_boundary_reported`]): `Inside` keeps the whole tool in the
+/// area, so the centre keeps one `tool_radius` out of a keep-out. `Center`
+/// keeps the centre in the area, so the term is zero. `Outside` lets the
+/// tool edge pass the outer edge of the boundary; it never lets the tool
+/// into a keep-out, so its term is zero too, not a negative radius.
+#[must_use]
+pub fn keep_out_tool_term(containment: ToolContainment, tool_radius: f64) -> f64 {
+    match containment {
+        ToolContainment::Inside => tool_radius.max(0.0),
+        ToolContainment::Center | ToolContainment::Outside => 0.0,
+    }
+}
+
+/// Keep the worse of two offset failures in `acc`: a library failure
+/// outranks a rejected input, so one bad polygon is never hidden by a
+/// clean one.
+pub(crate) fn keep_worse_failure(
+    acc: &mut Option<crate::polygon::OffsetFailure>,
+    failure: Option<crate::polygon::OffsetFailure>,
+) {
+    if failure.is_some()
+        && (acc.is_none()
+            || failure
+                .as_ref()
+                .is_some_and(crate::polygon::OffsetFailure::is_library_failure))
+    {
+        *acc = failure;
+    }
+}
+
+/// G-KEEPOUT: THE machinable area of a machining boundary with keep-outs.
+///
+/// `outlines` are the boundary polygons after the user offset
+/// ([`apply_user_boundary_offset`]), with no keep-out in them. The rule:
+///
+/// 1. the containment offset of each outline
+///    ([`effective_boundary_reported`]);
+/// 2. less each keep-out grown by [`keep_out_tool_term`], by a true
+///    difference ([`subtract_keepouts`]).
+///
+/// So no offset of the boundary changes the size of a keep-out: the tool
+/// centre keeps out of each keep-out (the obstacle grown by its clearance)
+/// plus the tool term, for every user offset and every containment.
+///
+/// With no keep-out (or none that meets an area) the result is the
+/// containment offset of the outlines, point for point. A failed offset
+/// of an outline is aggregated as [`keep_worse_failure`] does. A failed
+/// grow of a keep-out gives an EMPTY set with the failure: the clip then
+/// refuses, because the area without the keep-out would let the tool in.
+#[must_use]
+pub fn machinable_area(
+    outlines: &[Polygon2],
+    containment: ToolContainment,
+    tool_radius: f64,
+    keep_outs: &[Polygon2],
+) -> (Vec<Polygon2>, Option<crate::polygon::OffsetFailure>) {
+    let mut areas: Vec<Polygon2> = Vec::new();
+    let mut failure: Option<crate::polygon::OffsetFailure> = None;
+    for outline in outlines {
+        let (out, f) = effective_boundary_reported(outline, containment, tool_radius);
+        areas.extend(out);
+        keep_worse_failure(&mut failure, f);
+    }
+    if keep_outs.is_empty() || areas.is_empty() {
+        return (areas, failure);
+    }
+    let term = keep_out_tool_term(containment, tool_radius);
+    let grown: Vec<Polygon2> = if term > 0.0 {
+        let mut grown = Vec::with_capacity(keep_outs.len());
+        for keep_out in keep_outs {
+            // cavalier_contours: a negative distance grows the polygon.
+            let (out, f) = crate::polygon::offset_polygon_reported(keep_out, -term);
+            if f.is_some() {
+                return (Vec::new(), f);
+            }
+            grown.extend(out);
+        }
+        grown
+    } else {
+        keep_outs.to_vec()
+    };
+    match subtract_keepouts(&areas, &grown) {
+        Some(cut) => (cut, failure),
+        None => (areas, failure),
+    }
 }
 
 /// Clip a toolpath to stay within a boundary polygon.
@@ -1397,6 +1513,7 @@ fn marching_squares_grid(
 
 #[cfg(test)]
 #[expect(
+    clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing,
     reason = "test code: a panic is how a test reports a failure"
@@ -1824,37 +1941,102 @@ mod tests {
     }
 
     #[test]
-    fn subtract_keepouts_adds_holes() {
-        let boundary = Polygon2::rectangle(-50.0, -50.0, 50.0, 50.0);
-        let keepout = Polygon2::rectangle(10.0, 10.0, 20.0, 20.0);
-
-        let result = subtract_keepouts(&boundary, &[keepout]);
-        assert_eq!(result.holes.len(), 1);
-
-        assert!(result.contains_point(&P2::new(0.0, 0.0)));
-        assert!(!result.contains_point(&P2::new(15.0, 15.0)));
-    }
-
-    #[test]
-    fn subtract_keepouts_multiple() {
+    fn subtract_keepouts_cuts_holes() {
         let boundary = Polygon2::rectangle(0.0, 0.0, 100.0, 100.0);
         let ko1 = Polygon2::rectangle(10.0, 10.0, 20.0, 20.0);
         let ko2 = Polygon2::rectangle(70.0, 70.0, 90.0, 90.0);
 
-        let result = subtract_keepouts(&boundary, &[ko1, ko2]);
-        assert_eq!(result.holes.len(), 2);
-
-        assert!(result.contains_point(&P2::new(50.0, 50.0)));
-        assert!(!result.contains_point(&P2::new(15.0, 15.0)));
-        assert!(!result.contains_point(&P2::new(80.0, 80.0)));
+        let result = subtract_keepouts(std::slice::from_ref(&boundary), &[ko1, ko2])
+            .expect("the keep-outs meet the boundary");
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].holes.len(), 2);
+        assert!(result[0].contains_point(&P2::new(50.0, 50.0)));
+        assert!(!result[0].contains_point(&P2::new(15.0, 15.0)));
+        assert!(!result[0].contains_point(&P2::new(80.0, 80.0)));
     }
 
     #[test]
-    fn subtract_keepouts_empty_is_noop() {
+    fn subtract_keepouts_with_none_that_meets_is_none() {
         let boundary = Polygon2::rectangle(0.0, 0.0, 100.0, 100.0);
-        let result = subtract_keepouts(&boundary, &[]);
-        assert_eq!(result.holes.len(), 0);
-        assert!(result.contains_point(&P2::new(50.0, 50.0)));
+        assert!(subtract_keepouts(std::slice::from_ref(&boundary), &[]).is_none());
+        let far = Polygon2::rectangle(200.0, 200.0, 210.0, 210.0);
+        assert!(subtract_keepouts(std::slice::from_ref(&boundary), &[far]).is_none());
+    }
+
+    /// G-KEEPOUT: a keep-out across the edge cuts a notch; one across the
+    /// whole area keeps both parts; one over the whole area leaves none.
+    #[test]
+    fn subtract_keepouts_notches_splits_and_covers_g_keepout() {
+        let boundary = Polygon2::rectangle(0.0, 0.0, 100.0, 100.0);
+        let area = |ko: Polygon2| {
+            subtract_keepouts(std::slice::from_ref(&boundary), &[ko])
+                .expect("the keep-out meets the boundary")
+        };
+        let notch = area(Polygon2::rectangle(90.0, 40.0, 120.0, 60.0));
+        assert_eq!(notch.len(), 1);
+        assert!(notch[0].holes.is_empty());
+        assert!((notch[0].area().abs() - (10_000.0 - 200.0)).abs() < 1e-6);
+        assert!(!notch[0].contains_point(&P2::new(95.0, 50.0)));
+        let split = area(Polygon2::rectangle(40.0, -10.0, 60.0, 110.0));
+        assert_eq!(split.len(), 2);
+        assert!(area(Polygon2::rectangle(-10.0, -10.0, 110.0, 110.0)).is_empty());
+    }
+
+    /// G-KEEPOUT (e): with no keep-out the machinable area is the
+    /// containment offset of the outlines, point for point, for every
+    /// containment. A job with no obstacle keeps its boundary.
+    #[test]
+    fn machinable_area_with_no_keep_out_is_the_containment_offset_g_keepout() {
+        let outline = Polygon2::new(vec![
+            P2::new(0.0, 0.0),
+            P2::new(40.0, 0.0),
+            P2::new(40.0, 25.0),
+            P2::new(20.0, 35.0),
+            P2::new(0.0, 25.0),
+        ]);
+        for containment in [
+            ToolContainment::Center,
+            ToolContainment::Inside,
+            ToolContainment::Outside,
+        ] {
+            let (want, want_failure) = effective_boundary_reported(&outline, containment, 3.0);
+            let (got, got_failure) =
+                machinable_area(std::slice::from_ref(&outline), containment, 3.0, &[]);
+            assert_eq!(got.len(), want.len(), "{containment:?}");
+            for (g, w) in got.iter().zip(&want) {
+                assert_eq!(g.exterior, w.exterior, "{containment:?}");
+                assert_eq!(g.holes, w.holes, "{containment:?}");
+            }
+            assert_eq!(got_failure.is_some(), want_failure.is_some());
+        }
+    }
+
+    /// G-KEEPOUT: the keep-out keeps its size and gains the tool term, for
+    /// each containment; no offset of the outline changes it.
+    #[test]
+    fn machinable_area_keeps_the_keep_out_and_its_tool_term_g_keepout() {
+        let outline = Polygon2::rectangle(-40.0, -40.0, 40.0, 40.0);
+        let keep_out = Polygon2::rectangle(-5.0, -5.0, 5.0, 5.0);
+        for (containment, term) in [
+            (ToolContainment::Center, 0.0),
+            (ToolContainment::Inside, 3.0),
+            (ToolContainment::Outside, 0.0),
+        ] {
+            let (area, failure) = machinable_area(
+                std::slice::from_ref(&outline),
+                containment,
+                3.0,
+                std::slice::from_ref(&keep_out),
+            );
+            assert!(failure.is_none());
+            let set = crate::geometry::region_set::RegionSet::new(area);
+            // Just inside the grown keep-out: out of the area.
+            let inside = 5.0 + term - 0.05;
+            assert!(!set.contains(&P2::new(inside, 0.0)), "{containment:?}");
+            // Just outside it: in the area.
+            let outside = 5.0 + term + 0.05;
+            assert!(set.contains(&P2::new(outside, 0.0)), "{containment:?}");
+        }
     }
 
     // --- model_silhouette tests ---

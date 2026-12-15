@@ -312,8 +312,9 @@ impl ProjectSession {
         // unstamped in deep passes.
         // `DerivedRestRegions` resolves to a *set* of disjoint polygons, but
         // adaptive3d's internal-stock pre-clip wants a single containment
-        // polygon. v1 limitation: union the per-region polygons (keep-outs +
-        // offset already applied) and use the result only if it collapses to
+        // polygon. v1 limitation: union the per-region polygons (user
+        // offset applied; G-KEEPOUT: no keep-out, the territory resolver and
+        // the clip remove them) and use the result only if it collapses to
         // exactly one polygon; otherwise skip the pre-clip entirely and rely
         // on `apply_boundary_clip_multi`'s post-generation clip to enforce
         // the real boundary (this only costs adaptive3d some discarded
@@ -360,11 +361,12 @@ impl ProjectSession {
                     cancel,
                 )?;
                 // Same processed pipeline as `DerivedRestRegions`, so the
-                // keep-out subtraction and the user offset are applied once,
-                // here, and the post-generation clip re-derives the same set
-                // off the same memoised map.
+                // user offset is applied once, here, and the post-generation
+                // clip re-derives the same set off the same memoised map.
+                // G-KEEPOUT: the keep-outs leave the set after the offsets
+                // (`machinable_area`), not here.
                 let processed_set = crate::geometry::region_set::RegionSet::from_slice(&regions)
-                    .processed(&keep_out_footprints, boundary_config.offset);
+                    .processed(boundary_config.offset);
                 let single = processed_set.single_union();
                 pre_boundary_regions = Some(processed_set.as_slice().to_vec());
                 single
@@ -377,7 +379,7 @@ impl ProjectSession {
                 // stock.
                 let regions = self.resolve_boundary_selection_polys(index, selection, *holes)?;
                 let processed_set = crate::geometry::region_set::RegionSet::from_slice(&regions)
-                    .processed(&keep_out_footprints, boundary_config.offset);
+                    .processed(boundary_config.offset);
                 let single = processed_set.single_union();
                 pre_boundary_regions = Some(processed_set.as_slice().to_vec());
                 single
@@ -389,7 +391,7 @@ impl ProjectSession {
                     Ok(regions) => {
                         let processed_set =
                             crate::geometry::region_set::RegionSet::from_slice(&regions)
-                                .processed(&keep_out_footprints, boundary_config.offset);
+                                .processed(boundary_config.offset);
                         let single = processed_set.single_union();
                         let region_count = processed_set.len();
                         // P2.3: share this exact `processed` set with the
@@ -431,7 +433,6 @@ impl ProjectSession {
                     &boundary_config,
                     &emission_stock_bbox,
                     mesh.as_ref(),
-                    &keep_out_footprints,
                 )?
             }
         } else {
@@ -1062,7 +1063,7 @@ impl ProjectSession {
     /// Resolve the boundary "containment polygon" — the polygon the cutter's
     /// footprint must stay inside (Containment=Inside) or outside (Outside).
     /// For ModelSilhouette source this returns the OUTER LOOP of the
-    /// silhouette (after keep-outs and user offset). The holes are dropped
+    /// silhouette (after the user offset). The holes are dropped
     /// here, in `silhouette_machining_outline`, before the polygon reaches
     /// adaptive3d's pre-clip and the post-generation clip: a through-hole
     /// is material for a machining boundary, and a keep-out is the
@@ -1074,6 +1075,13 @@ impl ProjectSession {
     /// pre-clip we want the silhouette itself, since the cutter footprint
     /// (when its center is at silhouette - tool_radius) reaches the
     /// silhouette boundary and validly stamps cells in that band.
+    ///
+    /// G-KEEPOUT: the polygon has no keep-out in it. A keep-out leaves the
+    /// boundary after every offset: the clip reads
+    /// [`crate::geometry::boundary::machinable_area`], and the territory
+    /// resolver (`compute::execute::territory`) removes the obstacles from
+    /// the planner outline. A keep-out removed before the user offset
+    /// changed size with the offset (`stage1ab_report.md`, item 1b).
     ///
     /// Not used for `BoundarySource::DerivedRestRegions`,
     /// `PlannedTierRegions` or `Selection` — those sources can resolve
@@ -1088,12 +1096,9 @@ impl ProjectSession {
         boundary_config: &crate::compute::config::BoundaryConfig,
         stock_bbox: &BoundingBox3,
         mesh: Option<&Arc<crate::mesh::TriangleMesh>>,
-        keep_out_footprints: &[crate::polygon::Polygon2],
     ) -> Result<Option<crate::polygon::Polygon2>, crate::compute::execute::OperationError> {
         use crate::compute::config::BoundarySource;
-        use crate::geometry::boundary::{
-            UserOffsetOutcome, apply_user_boundary_offset, subtract_keepouts,
-        };
+        use crate::geometry::boundary::{UserOffsetOutcome, apply_user_boundary_offset};
 
         let stock_rectangle = || {
             crate::polygon::Polygon2::rectangle(
@@ -1138,9 +1143,6 @@ impl ProjectSession {
                 )));
             }
         };
-        if !keep_out_footprints.is_empty() {
-            stock_poly = subtract_keepouts(&stock_poly, keep_out_footprints);
-        }
         if boundary_config.offset.abs() > 1e-9 {
             // Checkpoint C, D-3b (F-8). This used to be
             // `if let Some(largest) = ... { stock_poly = largest }` with no
@@ -1211,8 +1213,9 @@ impl ProjectSession {
         use crate::geometry::boundary::clip_annotated_to_boundary_set_keeping_links;
 
         // The source polygon (ModelSilhouette falls back to the stock
-        // rectangle when the model has no mesh), less the keep-outs, with
-        // the user offset and the containment offset. Shared with the
+        // rectangle when the model has no mesh), with the user offset and
+        // the containment offset, less the keep-outs (G-KEEPOUT,
+        // `machinable_area`). Shared with the
         // adaptive3d pre-clip path in `resolve_generation_inputs` and the
         // G-BOUNDCOLLAPSE precondition (`clip_containment`).
         let set = Self::clip_containment(
@@ -1281,13 +1284,15 @@ impl ProjectSession {
     /// G-BOUNDCOLLAPSE: the containment set that the post-generation clip
     /// clips to, from the same steps that the clip runs.
     ///
-    /// - `Single`: [`Self::resolve_containment_polygon`] (keep-outs, user
-    ///   offset), then the containment offset. A user offset that collapses
-    ///   the polygon gives an empty set.
+    /// - `Single`: [`Self::resolve_containment_polygon`] (the user offset).
+    ///   A user offset that collapses the polygon gives an empty set.
     /// - `Regions`: [`crate::geometry::region_set::RegionSet::processed`]
-    ///   (keep-outs, user offset; a region that collapses drops), then the
-    ///   containment offset per region. The set is flat: membership
-    ///   downstream is "inside ANY".
+    ///   (the user offset; a region that collapses drops).
+    ///
+    /// Then, for both, [`crate::geometry::boundary::machinable_area`]: the
+    /// containment offset, less each keep-out grown by the tool term of
+    /// the containment (G-KEEPOUT). The set is flat: membership downstream
+    /// is "inside ANY".
     ///
     /// The clip and the generation precondition
     /// ([`Self::boundary_collapse_refusal`]) both read this, so the two
@@ -1298,69 +1303,49 @@ impl ProjectSession {
         keep_out_footprints: &[crate::polygon::Polygon2],
         tool_diameter: f64,
     ) -> Result<ClipContainment, crate::compute::execute::OperationError> {
-        use crate::geometry::boundary::{ToolContainment, effective_boundary_reported};
-
-        let containment = match boundary_config.containment {
-            crate::compute::config::BoundaryContainment::Center => ToolContainment::Center,
-            crate::compute::config::BoundaryContainment::Inside => ToolContainment::Inside,
-            crate::compute::config::BoundaryContainment::Outside => ToolContainment::Outside,
+        let outlines = Self::containment_outlines(boundary_config, source)?;
+        let source_region_count = match source {
+            ContainmentSource::Single { .. } => 1,
+            ContainmentSource::Regions(regions) => regions.len(),
         };
-        let tool_radius = tool_diameter / 2.0;
+        // Checkpoint C, Q2: `machinable_area` aggregates the failure channel
+        // across regions — a library failure outranks a rejected input — so
+        // one bad region cannot be hidden by a dozen clean ones.
+        let (boundaries, offset_failure) = crate::geometry::boundary::machinable_area(
+            &outlines,
+            tool_containment(boundary_config.containment),
+            tool_diameter / 2.0,
+            keep_out_footprints,
+        );
+        Ok(ClipContainment {
+            boundaries,
+            offset_failure,
+            source_region_count,
+        })
+    }
+
+    /// G-KEEPOUT: the boundary outlines of `source` after the user offset,
+    /// with no keep-out and no containment offset: the input of
+    /// [`crate::geometry::boundary::machinable_area`].
+    fn containment_outlines(
+        boundary_config: &crate::compute::config::BoundaryConfig,
+        source: ContainmentSource<'_>,
+    ) -> Result<Vec<crate::polygon::Polygon2>, crate::compute::execute::OperationError> {
         match source {
-            ContainmentSource::Single { stock_bbox, mesh } => {
-                // Checkpoint C, D-3b: `None` means the user offset COLLAPSED
-                // the containment. The old `.unwrap_or_else(|| stock
-                // rectangle)` would have resurrected the very un-offset
-                // boundary the collapse says is wrong.
-                let Some(stock_poly) = Self::resolve_containment_polygon(
-                    boundary_config,
-                    stock_bbox,
-                    mesh,
-                    keep_out_footprints,
-                )?
-                else {
-                    return Ok(ClipContainment {
-                        boundaries: Vec::new(),
-                        offset_failure: None,
-                        source_region_count: 1,
-                    });
-                };
-                let (boundaries, offset_failure) =
-                    effective_boundary_reported(&stock_poly, containment, tool_radius);
-                Ok(ClipContainment {
-                    boundaries,
-                    offset_failure,
-                    source_region_count: 1,
-                })
-            }
+            // Checkpoint C, D-3b: `None` means the user offset COLLAPSED
+            // the containment. The old `.unwrap_or_else(|| stock
+            // rectangle)` would have resurrected the very un-offset
+            // boundary the collapse says is wrong.
+            ContainmentSource::Single { stock_bbox, mesh } => Ok(
+                Self::resolve_containment_polygon(boundary_config, stock_bbox, mesh)?
+                    .into_iter()
+                    .collect(),
+            ),
             ContainmentSource::Regions(regions) => {
-                let processed = crate::geometry::region_set::RegionSet::from_slice(regions)
-                    .processed(keep_out_footprints, boundary_config.offset);
-                let mut boundaries: Vec<crate::polygon::Polygon2> = Vec::new();
-                // Checkpoint C, Q2: the failure channel is aggregated across
-                // regions the same way `offset_polygon_reported` aggregates
-                // across repaired pieces — a library failure outranks a
-                // rejected input — so one bad region cannot be hidden by a
-                // dozen clean ones.
-                let mut offset_failure: Option<crate::polygon::OffsetFailure> = None;
-                for region in processed.as_slice() {
-                    let (out, failure) =
-                        effective_boundary_reported(region, containment, tool_radius);
-                    boundaries.extend(out);
-                    if failure.is_some()
-                        && (offset_failure.is_none()
-                            || failure
-                                .as_ref()
-                                .is_some_and(crate::polygon::OffsetFailure::is_library_failure))
-                    {
-                        offset_failure = failure;
-                    }
-                }
-                Ok(ClipContainment {
-                    boundaries,
-                    offset_failure,
-                    source_region_count: regions.len(),
-                })
+                Ok(crate::geometry::region_set::RegionSet::from_slice(regions)
+                    .processed(boundary_config.offset)
+                    .as_slice()
+                    .to_vec())
             }
         }
     }
@@ -1371,7 +1356,7 @@ impl ProjectSession {
     ///
     /// The boundary clip also keeps the tool out of the keep-out footprints
     /// (the obstacles): `clip_containment` subtracts them from the regions
-    /// before the offsets. A lifted link keeps that protection. The room is
+    /// after the offsets (G-KEEPOUT). A lifted link keeps that protection. The room is
     /// a rectangle around the whole toolpath with the same keep-outs, the
     /// same user offset and the same containment offset, through the same
     /// `clip_containment`. The rectangle grows by twice the tool diameter
@@ -1552,12 +1537,31 @@ impl ProjectSession {
         if !set.boundaries.is_empty() || set.offset_failure.is_some() {
             return Ok(None);
         }
+        // G-KEEPOUT: when the boundary keeps an area without its keep-outs,
+        // the keep-outs removed it. The refusal names each obstacle whose
+        // keep-out meets that area.
+        let free = Self::clip_containment(boundary_config, source, &[], tool_diameter)?;
+        let obstacles = if free.boundaries.is_empty() {
+            Vec::new()
+        } else {
+            inputs
+                .obstacles
+                .obstacles()
+                .iter()
+                .filter(|o| {
+                    crate::geometry::boundary::subtract_keepouts(&free.boundaries, &o.footprint)
+                        .is_some()
+                })
+                .map(|o| o.name.clone())
+                .collect()
+        };
         Ok(Some(BoundaryCollapse {
             op_name: op_name.to_owned(),
             source_label: boundary_config.source.label(),
             containment: boundary_config.containment,
             tool_diameter_mm: tool_diameter,
             offset_mm: boundary_config.offset,
+            obstacles,
         }))
     }
 
@@ -1642,12 +1646,12 @@ impl ProjectSession {
     /// of disjoint polygons rather than one containment polygon.
     ///
     /// `regions` are the raw rest regions from
-    /// [`Self::resolve_derived_rest_region_polys`]; keep-out subtraction and
-    /// the user offset are applied per-region here (via
-    /// [`crate::geometry::region_set::RegionSet::processed`]), then each region runs
-    /// through `effective_boundary` independently for the containment /
-    /// tool-radius handling — a region that collapses under the inset is
-    /// dropped from the set. If EVERY region collapses the boundary is
+    /// [`Self::resolve_derived_rest_region_polys`]; the user offset is
+    /// applied per-region here (via
+    /// [`crate::geometry::region_set::RegionSet::processed`]), then
+    /// [`crate::geometry::boundary::machinable_area`] makes the containment
+    /// offset of each region and removes the keep-outs (G-KEEPOUT) — a
+    /// region that collapses under the inset is dropped from the set. If EVERY region collapses the boundary is
     /// collapsed, as in the single-polygon path: the clip refuses
     /// (G-BOUNDCOLLAPSE, [`Self::collapsed_containment_refusal`]).
     ///
@@ -1678,8 +1682,8 @@ impl ProjectSession {
     {
         use crate::geometry::boundary::clip_annotated_to_boundary_set_keeping_links;
 
-        // Per-region keep-out subtraction, user offset and containment
-        // offset (`clip_containment`). A region that collapses drops.
+        // Per-region user offset and containment offset, then the keep-outs
+        // (`clip_containment`). A region that collapses drops.
         let set = Self::clip_containment(
             boundary_config,
             ContainmentSource::Regions(regions),
@@ -1735,6 +1739,18 @@ impl ProjectSession {
         }
 
         Ok(clipped)
+    }
+}
+
+/// The geometry containment of a boundary containment.
+pub(crate) fn tool_containment(
+    containment: crate::compute::config::BoundaryContainment,
+) -> crate::geometry::boundary::ToolContainment {
+    use crate::geometry::boundary::ToolContainment;
+    match containment {
+        crate::compute::config::BoundaryContainment::Center => ToolContainment::Center,
+        crate::compute::config::BoundaryContainment::Inside => ToolContainment::Inside,
+        crate::compute::config::BoundaryContainment::Outside => ToolContainment::Outside,
     }
 }
 
@@ -1888,11 +1904,38 @@ pub struct BoundaryCollapse {
     pub tool_diameter_mm: f64,
     /// The user offset of the boundary.
     pub offset_mm: f64,
+    /// G-KEEPOUT: the names of the obstacles whose keep-outs remove the
+    /// area that is left without them. Empty: the boundary collapses with
+    /// no keep-out too.
+    pub obstacles: Vec<String>,
 }
 
 impl BoundaryCollapse {
     /// The refusal sentence: the op, the boundary and the fix.
     pub fn message(&self) -> String {
+        if !self.obstacles.is_empty() {
+            let names = self
+                .obstacles
+                .iter()
+                .map(|name| format!("'{name}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!(
+                "'{op}' cannot keep to its {source} machining boundary: the \
+                 obstacle keep-out of {names} removes all of the boundary area \
+                 that is left with {containment:?} containment, a {tool:.3} mm \
+                 tool and a {offset:+.3} mm boundary offset. Refusing \
+                 generation: with a collapsed boundary the toolpath would have \
+                 no boundary at all. Move, shrink or disable {names}, \
+                 or use a smaller tool, more boundary offset, or another \
+                 containment.",
+                op = self.op_name,
+                source = self.source_label,
+                containment = self.containment,
+                tool = self.tool_diameter_mm,
+                offset = self.offset_mm,
+            );
+        }
         format!(
             "'{op}' cannot keep to its {source} machining boundary: with \
              {containment:?} containment, a {tool:.3} mm tool and a \
