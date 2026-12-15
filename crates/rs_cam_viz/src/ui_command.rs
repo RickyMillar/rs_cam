@@ -233,6 +233,10 @@ pub struct SetUiViewArgs {
     /// P29-10 10f: open or close the "Limits" drawer of the Suggest card.
     #[cfg(feature = "mcp")]
     pub card_limits: Option<rs_cam_mcp::server::DrawerParam>,
+    /// GUI fix plan Stage 5 P3 (F09): open or close the "Charts" drawer of
+    /// the Passes tab.
+    #[cfg(feature = "mcp")]
+    pub passes_charts: Option<rs_cam_mcp::server::DrawerParam>,
 }
 
 /// Whether the project feeds rollup is on screen.

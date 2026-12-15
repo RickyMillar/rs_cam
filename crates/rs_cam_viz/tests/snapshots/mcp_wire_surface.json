@@ -8313,12 +8313,34 @@
             "null"
           ]
         },
+        "passes_charts": {
+          "anyOf": [
+            {
+              "description": "The state a `set_ui_view` drawer field sets.",
+              "oneOf": [
+                {
+                  "const": "open",
+                  "description": "Open the drawer.",
+                  "type": "string"
+                },
+                {
+                  "const": "closed",
+                  "description": "Close the drawer.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "GUI fix plan Stage 5 P3 (F09): open or close the \"Charts\" drawer of\nthe Passes tab (`open`, `closed`): the envelope plot and the\nnomogram. The drawer is open by default. A closed drawer still\nshows the envelope caution. The reply echoes `passes_charts` (true\nwhen open)."
+        },
         "properties_tab": {
           "description": "The toolpath properties tab to activate. Takes effect the next\ntime the properties panel renders a selected toolpath.",
           "enum": [
             "geometry",
             "passes",
-            "feeds",
             "heights",
             "linking",
             null

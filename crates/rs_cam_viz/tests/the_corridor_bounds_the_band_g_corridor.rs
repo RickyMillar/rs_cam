@@ -95,8 +95,11 @@ use rs_cam_core::session::{LoadedModel, ProjectSessionBuilder, ToolpathConfig};
 use rs_cam_viz::state::AppState;
 use rs_cam_viz::ui::{properties, tokens};
 
-/// Room for the whole window, so the plot is drawn unclipped.
-const SCREEN: egui::Vec2 = egui::Vec2::new(1400.0, 1000.0);
+/// Room for the whole window, so the plot is drawn unclipped. GUI fix plan
+/// Stage 5 P3 (F09): the nomogram moved into the "Charts" drawer after the
+/// feeds card, below y 1000 at 340 points, so the window is 6000 high (the
+/// height of `the_inspector_text_is_bounded_ic1`).
+const SCREEN: egui::Vec2 = egui::Vec2::new(1400.0, 6000.0);
 
 /// The inspector width the chart draws in (W3i: the chart is inline).
 const PANEL_WIDTH: f32 = 340.0;

@@ -462,10 +462,15 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
     // the rest analysis on every Passes tab (`map_row.rs`, the registry
     // row `rest_heatmap`). Pocket Passes 43 -> 44, 3D Rough 39 -> 40,
     // 3D Finish 31 -> 32.
+    // GUI fix plan Stage 5 P3 (F09, lead ruling L2): both charts move into
+    // ONE "Charts" drawer after the feeds card, open by default. The
+    // drawer header adds one line: Pocket Passes 44 -> 45, 3D Rough
+    // 40 -> 41, 3D Finish 32 -> 33. The closed drawer has its own caps in
+    // `the_closed_charts_drawer_is_bounded_ic1`.
     let caps: [(&str, [usize; 4]); 3] = [
-        ("Pocket", [10, 44, 17, 22]),
-        ("3D Rough", [7, 40, 15, 15]),
-        ("3D Finish", [9, 32, 16, 15]),
+        ("Pocket", [10, 45, 17, 22]),
+        ("3D Rough", [7, 41, 15, 15]),
+        ("3D Finish", [9, 33, 16, 15]),
     ];
     for (name, tab_caps) in caps {
         let id = configs
@@ -661,6 +666,50 @@ fn face_line_fixture() -> (AppState, ToolpathId) {
 /// the face limit, and the tab stays inside its line cap (the measure, no
 /// margin). The 240-point render reads only the layout rules, as the
 /// surfaces of `the_inspector_text_is_bounded_ic1` do.
+/// GUI fix plan Stage 5 P3 (F09): the Passes tab of each op family with
+/// the "Charts" drawer closed. The caps are the measures with no margin
+/// (W3f). The closed drawer paints its header and the envelope caution,
+/// and no chart text.
+#[test]
+fn the_closed_charts_drawer_is_bounded_ic1() {
+    let mut state = fixture();
+    state.panels.passes_charts_open = false;
+    // The measures of 2026-12-16 at `INSPECTOR_DEFAULT_WIDTH`.
+    let caps: [(&str, usize); 3] = [("Pocket", 26), ("3D Rough", 22), ("3D Finish", 21)];
+    let ids: Vec<(String, ToolpathId)> = state
+        .session()
+        .toolpath_configs()
+        .iter()
+        .map(|c| (c.name.clone(), c.id))
+        .collect();
+    let mut failures = Vec::new();
+    for (name, cap) in caps {
+        let id = ids
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, id)| *id)
+            .expect("fixture toolpath");
+        let frame = surface(
+            &mut state,
+            Selection::Toolpath(id),
+            Some(ToolpathTab::Passes),
+            INSPECTOR_DEFAULT_WIDTH,
+        );
+        let rows = visible_lines(&frame.painted);
+        eprintln!("== {name} / Passes, Charts closed: {rows} visible lines");
+        // Non-vacuity: the tab painted its rows.
+        if rows == 0 {
+            failures.push(format!("{name} / Passes: the render painted no row"));
+        }
+        if rows > cap {
+            failures.push(format!(
+                "{name} / Passes, Charts closed: {rows} visible text rows, cap {cap}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn the_face_line_is_bounded_ic1() {
     let (mut state, id) = face_line_fixture();
@@ -682,9 +731,11 @@ fn the_face_line_is_bounded_ic1() {
     // The cap is the measure with no margin (W6 rule): 39 lines at 340
     // points, the face line "stated point · depth 67 % over vendor depth
     // cap" among them (P29-10 review, 2026-11-14). Stage 6 P3
-    // (2026-12-15): the "Rest" map row adds one line, 39 -> 40.
+    // (2026-12-15): the "Rest" map row adds one line, 39 -> 40. Stage 5
+    // P3 (F09): the header of the open "Charts" drawer adds one line,
+    // 40 -> 41.
     for (width, cap) in [
-        (INSPECTOR_DEFAULT_WIDTH, 40_usize),
+        (INSPECTOR_DEFAULT_WIDTH, 41_usize),
         (RAIL_WIDTH, usize::MAX),
     ] {
         let frame = surface(&mut state, Selection::Toolpath(id), Some(passes), width);

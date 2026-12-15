@@ -637,6 +637,7 @@ impl super::RsCamApp {
                     sim_inspector_tab,
                     sim_cut_groups,
                     card_limits,
+                    passes_charts,
                 }) => {
                     let resp = self.mcp_set_ui_view(
                         ctx,
@@ -653,6 +654,7 @@ impl super::RsCamApp {
                         sim_inspector_tab,
                         sim_cut_groups,
                         card_limits,
+                        passes_charts,
                     );
                     let _ = response_tx.send(McpResponse { result: Ok(resp) });
                 }

@@ -247,17 +247,22 @@ struct Bands {
 }
 
 fn bands(p: &Painted) -> Bands {
-    let top_of = |t: &str| {
+    // The topmost run of `t` below `floor`.
+    let top_of = |t: &str, floor: f32| {
         p.texts
             .iter()
-            .filter(|(s, _)| s == t)
+            .filter(|(s, r)| s == t && r.top() > floor)
             .map(|(_, r)| *r)
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .unwrap_or_else(|| panic!("`{t}` paints: {:?}", p.texts))
     };
-    let head = top_of("SAFE CUT");
-    let width_title = top_of(WIDTH_TITLE);
-    let rpm_title = top_of("RPM");
+    let head = top_of("SAFE CUT", f32::NEG_INFINITY);
+    let width_title = top_of(WIDTH_TITLE, head.bottom());
+    // GUI fix plan Stage 5 P3 (F09): the charts paint in the "Charts"
+    // drawer after the Speed rows, so the "RPM" unit of the Spindle row
+    // paints above them. The nomogram title is the first "RPM" under the
+    // envelope plot.
+    let rpm_title = top_of("RPM", width_title.bottom());
     Bands {
         envelope: (head.bottom(), width_title.top()),
         nomogram: (width_title.bottom(), rpm_title.top()),

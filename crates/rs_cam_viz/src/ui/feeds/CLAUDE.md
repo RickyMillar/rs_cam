@@ -4,7 +4,7 @@
 
 - `mod.rs`: the facade. No feeds window holds the chart.
 - `envelope.rs`: `draw_envelope`, the (ae, ap) plot on `components::chart::PlaneChart` (`EnvelopeScene`; x = share of D, scene in mm), or a one-row bar for a one-axis op.
-- `explore.rs`: the nomogram, inline on Passes (`draw_inline`, `draw_chart_c`); `explore_tests.rs`: the label fit test (`PlaneChart::show_with_labels`). The label kit is `ui/components/chart/labels.rs`.
+- `explore.rs`: the nomogram, in the Passes "Charts" drawer (`draw_inline`, `draw_chart_c`); `explore_tests.rs`: the label fit test (`PlaneChart::show_with_labels`). The label kit is `ui/components/chart/labels.rs`.
 - `compare.rs`: the card (`draw_recommendation`, `CardLimits`, `face_row`, `draw_limits_drawer`). `why.rs`: the lines behind each number.
 - `vendor.rs`: the `Vendor data…` window.
 - `shared.rs`: `OpFeeds`, the tab's inputs.

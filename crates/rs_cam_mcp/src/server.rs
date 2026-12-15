@@ -546,7 +546,7 @@ pub enum WorkspaceParam {
 /// The toolpath properties tab `set_ui_view` shows (operator ruling R2,
 /// 2026-10-30). `geometry`: what the op cuts (the input model, the
 /// selected items, the floor face, the machining boundary). `passes`: the
-/// start stock and the op parameters. `feeds`: the feeds and speeds.
+/// start stock, the op parameters, the feeds and speeds and the charts.
 /// `heights`: the Z planes. `linking`: entry and exit, links, arc fitting
 /// and dogbone. The tool is in the inspector header, on no tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -555,7 +555,6 @@ pub enum WorkspaceParam {
 pub enum PropertiesTabParam {
     Geometry,
     Passes,
-    Feeds,
     Heights,
     Linking,
 }
@@ -1383,6 +1382,12 @@ pub struct SetUiViewParam {
     /// the Passes tab (`open`, `closed`). The drawer is closed by default.
     /// The reply echoes `card_limits` (true when open).
     pub card_limits: Option<DrawerParam>,
+    /// GUI fix plan Stage 5 P3 (F09): open or close the "Charts" drawer of
+    /// the Passes tab (`open`, `closed`): the envelope plot and the
+    /// nomogram. The drawer is open by default. A closed drawer still
+    /// shows the envelope caution. The reply echoes `passes_charts` (true
+    /// when open).
+    pub passes_charts: Option<DrawerParam>,
 }
 
 /// A tab of the Simulation inspector (`set_ui_view sim_inspector_tab`).
@@ -4424,6 +4429,10 @@ pub fn build_info() -> serde_json::Value {
             // opens the "Limits" drawer of the Suggest card (the reply
             // echoes `card_limits`).
             "card_limits_view",
+            // GUI fix plan Stage 5 P3 (F09): `set_ui_view` `passes_charts`
+            // opens or closes the "Charts" drawer of the Passes tab (the
+            // reply echoes `passes_charts`).
+            "passes_charts_view",
             // Feeds contract P29-10 (10g): one plane. `get_safe_envelope`
             // gives `envelope.plane_marks` ({proposal, stated}: each
             // declared cut at a point of the width x depth plane), a
@@ -5247,13 +5256,38 @@ mod tests {
         assert_eq!(p.properties_tab, Some(PropertiesTabParam::Heights));
         assert_eq!(p.modal, Some(ModalParam::VendorData));
         // F166: no second spelling.
-        for (key, token) in [("workspace", "sim"), ("properties_tab", "feeds_speeds")] {
+        // GUI fix plan Stage 5 P3 (lead ruling L12): `feeds` is no alias of
+        // `passes` now.
+        for (key, token) in [
+            ("workspace", "sim"),
+            ("properties_tab", "feeds_speeds"),
+            ("properties_tab", "feeds"),
+        ] {
             assert!(
                 serde_json::from_value::<SetUiViewParam>(serde_json::json!({ key: token }))
                     .is_err(),
                 "{key}: {token}"
             );
         }
+    }
+
+    /// GUI fix plan Stage 5 P3 (F09): `set_ui_view passes_charts` takes
+    /// `open` and `closed` (the "Charts" drawer of the Passes tab), no
+    /// other token, and its absence is a valid request.
+    #[test]
+    fn passes_charts_view() {
+        let p: SetUiViewParam = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(p.passes_charts.is_none());
+        for (token, drawer) in [("open", DrawerParam::Open), ("closed", DrawerParam::Closed)] {
+            let p: SetUiViewParam =
+                serde_json::from_value(serde_json::json!({ "passes_charts": token })).unwrap();
+            assert_eq!(p.passes_charts, Some(drawer), "{token}");
+        }
+        assert!(
+            serde_json::from_value::<SetUiViewParam>(serde_json::json!({ "passes_charts": true }))
+                .is_err(),
+            "a bool is no drawer token"
+        );
     }
 
     /// The `overlays` map deserializes as `{id: bool}`, and its absence is

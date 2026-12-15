@@ -480,6 +480,7 @@ fn tab_texts(
             &session.suggest_slots(tc),
             &mut crate::state::panels::EnvelopeCandidates::default(),
             &mut false,
+            &mut true,
             &mut super::map_row::ToolpathMaps::default(),
             &mut events,
         ),
@@ -1686,6 +1687,7 @@ fn the_tool_picker_greys_refused_tools_r2() {
                     &slots,
                     &mut crate::state::panels::EnvelopeCandidates::default(),
                     &mut false,
+                    &mut true,
                     &mut super::map_row::ToolpathMaps::default(),
                     &mut events,
                 );
@@ -2592,6 +2594,7 @@ fn painted_fields(
                     &mut crate::state::panels::ContainmentAutoCorrect::default(),
                     &mut crate::state::panels::EnvelopeCandidates::default(),
                     &mut false,
+                    &mut true,
                     &mut false,
                     &mut events,
                 );
@@ -2914,6 +2917,7 @@ fn draw_linking(session: &rs_cam_core::session::ProjectSession) -> LinkingFrame 
                     &mut crate::state::panels::ContainmentAutoCorrect::default(),
                     &mut crate::state::panels::EnvelopeCandidates::default(),
                     &mut false,
+                    &mut true,
                     &mut false,
                     &mut events,
                 );
@@ -3162,6 +3166,7 @@ fn a_max_depth_edit_reaches_the_session_and_stales_g_maxdepth() {
                 &mut crate::state::panels::ContainmentAutoCorrect::default(),
                 &mut crate::state::panels::EnvelopeCandidates::default(),
                 &mut false,
+                &mut true,
                 &mut false,
                 &mut events,
             );

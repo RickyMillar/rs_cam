@@ -65,6 +65,9 @@ pub(super) fn draw_toolpath_panel(
     // P29-10 10f: the open state of the card's "Limits" drawer
     // (`state.panels`), threaded in as `envelope_candidates` is.
     card_limits_open: &mut bool,
+    // GUI fix plan Stage 5 P3 (F09): the open state of the Passes tab's
+    // "Charts" drawer (`state.panels`), threaded in as `card_limits_open` is.
+    passes_charts_open: &mut bool,
     // Stage 2 P4: a Rename in a row menu sets the flag (`state.panels`);
     // the Name row takes the focus once.
     focus_name: &mut bool,
@@ -255,6 +258,7 @@ pub(super) fn draw_toolpath_panel(
                 suggest_slots,
                 envelope_candidates,
                 card_limits_open,
+                passes_charts_open,
                 maps,
                 events,
             );

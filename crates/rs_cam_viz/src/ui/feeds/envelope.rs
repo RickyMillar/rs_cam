@@ -1108,7 +1108,7 @@ fn header(
     notes: &[rs_cam_core::feeds::envelope::EnvelopeNote],
 ) -> bool {
     ui.add_space(tokens::SPACE_2);
-    let note = notes.first().map(|first| format!("⚠ {}", first.face()));
+    let note = note_text(notes);
     let mut note_on_row = false;
     let clicked = ui
         .horizontal(|ui| {
@@ -1158,6 +1158,36 @@ fn header(
         envelope_note(ui, text, notes);
     }
     clicked
+}
+
+/// The caution text of the envelope notes: "⚠" and the short face of the
+/// first note (`EnvelopeNote::face`). `None` with no note.
+fn note_text(notes: &[rs_cam_core::feeds::envelope::EnvelopeNote]) -> Option<String> {
+    notes.first().map(|first| format!("⚠ {}", first.face()))
+}
+
+/// The notes that the SAFE CUT header of `env` shows: the envelope notes
+/// when [`draw_envelope`] draws a header, else none (a shape with no title
+/// draws no header). The Passes tab reads them for [`draw_notes`] while
+/// the "Charts" drawer is closed, so the caution shows in the same cases
+/// in both drawer states.
+#[must_use]
+pub fn header_notes(env: &SafeEnvelope) -> &[rs_cam_core::feeds::envelope::EnvelopeNote] {
+    if EnvelopeShape::of(&env.axes).title().is_some() {
+        &env.notes
+    } else {
+        &[]
+    }
+}
+
+/// The caution of the envelope notes on its own line: the same text and
+/// hover that the SAFE CUT header draws (GUI fix plan Stage 5 P3, F09).
+/// The Passes tab draws it under the closed "Charts" drawer, so a closed
+/// drawer hides no caution. With no note it draws nothing.
+pub fn draw_notes(ui: &mut egui::Ui, notes: &[rs_cam_core::feeds::envelope::EnvelopeNote]) {
+    if let Some(text) = note_text(notes) {
+        envelope_note(ui, &text, notes);
+    }
 }
 
 /// The caution of the envelope notes: the face `text`, whole, with the

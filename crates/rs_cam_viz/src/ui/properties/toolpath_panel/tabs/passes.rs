@@ -1,19 +1,22 @@
 //! The Passes tab (R2) of the toolpath inspector. P5b (operator ruling
 //! 2026-11-03): the Feeds tab merged into it, so each adjustment shows
-//! beside its cut. Top to bottom (a diagram comes before its rows):
+//! beside its cut. GUI fix plan Stage 5 P3 (F09): the daily fields come
+//! first. Top to bottom:
 //!
-//! 1. the safe envelope plot or bar (`SAFE CUT`, the ⚡ chip);
-//! 2. the feed x rpm nomogram, which follows the candidate ring;
-//! 3. the start stock and the op editor (the depth and stepover rows);
-//! 4. the feed, rpm and plunge rows, then the Suggest card, then one row with
+//! 1. the start stock and the op editor (the depth and stepover rows);
+//! 2. the feed, rpm and plunge rows, then the Suggest card, then one row with
 //!    the closed "Limits" drawer and `Vendor data…` (P29-10 10f);
-//! 5. the rest analysis disclosure, when a demand names it.
+//! 3. ONE "Charts" drawer: the safe envelope plot or bar (`SAFE CUT`, the
+//!    apply button), then the feed x rpm nomogram, which follows the
+//!    candidate ring. A closed drawer still shows the envelope caution
+//!    under its header;
+//! 4. the rest analysis disclosure, when a demand names it.
 
 use super::geometry::regions_phrase;
 use super::op_report;
 use crate::state::toolpath::{OperationConfig, StockSource};
 use crate::ui::AppEvent;
-use crate::ui::components::{DropDown, OneLine, PropRow, UiExt as _};
+use crate::ui::components::{Details, DropDown, OneLine, PropRow, UiExt as _};
 use crate::ui::properties::feeds_speeds::{
     FeedsBlock, draw_feeds_chart, draw_feeds_recommendation, draw_speed_controls,
 };
@@ -31,9 +34,14 @@ const REST_ROW_HOVER: &str = "The material this operation leaves, as a colour on
 const REST_REFERENCE_HOVER: &str = "The reference the gate measures 'deeper than'. Unset = prefer \
     the machined stock from a prior simulation, else a self-referenced bare-surface probe.";
 
+/// The label of the drawer that holds the two charts. Its slug is the
+/// automation id `passes.charts`.
+const CHARTS_DRAWER: &str = "Charts";
+
 /// The Passes tab (R2; the Cut tab before it; P5b: with the feeds): the
-/// envelope plot, the nomogram, the start stock, the op parameters, the
-/// speed rows, the Suggest card and the rest analysis. The tool is the
+/// start stock, the op parameters, the speed rows, the Suggest card, the
+/// "Charts" drawer (the envelope plot, the nomogram) and the rest
+/// analysis. The tool is the
 /// header Tool row; the input model and the machining boundary are on the
 /// Geometry tab. `properties::tests` renders it (D3).
 #[expect(
@@ -52,6 +60,9 @@ pub(in crate::ui::properties) fn draw_passes_tab(
     // P29-10 10f: the open state of the card's "Limits" drawer
     // (`state.panels.card_limits_open`), threaded in as `candidates` is.
     limits_open: &mut bool,
+    // GUI fix plan Stage 5 P3 (F09): the open state of the "Charts" drawer
+    // (`state.panels.passes_charts_open`), threaded in as `limits_open` is.
+    charts_open: &mut bool,
     // Stage 6 P3: the map rows of the tab (Rest, Regions) and their
     // clicks; the panel host applies the clicks through the registry.
     maps: &mut ToolpathMaps,
@@ -89,29 +100,6 @@ pub(in crate::ui::properties) fn draw_passes_tab(
         suggest_slots,
         emitted_feeds: inputs.emitted_feeds.as_ref(),
     });
-
-    if let Some(block) = &block {
-        // 1. K2b: the safe envelope (the memo built it, F216).
-        let envelope = entry.feeds_memo.envelope_shared();
-        let refusal = entry.feeds_memo.refusal().map(ToString::to_string);
-        let _ = crate::ui::feeds::envelope::draw_envelope(
-            ui,
-            entry.id,
-            &entry.operation,
-            envelope.as_deref(),
-            refusal.as_deref(),
-            entry.feeds_memo.previews(),
-            candidates,
-            events,
-        );
-        // 2. The nomogram: it draws the speeds of the candidate while one
-        //    exists (live link), a lookup in the envelope's speeds grid.
-        let candidate = envelope.as_deref().and_then(|env| {
-            crate::ui::feeds::envelope::candidate_speeds(env, candidates.get(entry.id))
-        });
-        draw_feeds_chart(ui, entry, block, candidate);
-        ui.add_space(4.0);
-    }
 
     // The stock source opens the op rows. R2: the Tool row is in the
     // header and the Input row is on the Geometry tab.
@@ -225,7 +213,7 @@ pub(in crate::ui::properties) fn draw_passes_tab(
         });
     }
 
-    // 4. The speed rows (R1: a suggested value shows ⚡) and the Chipload
+    // 2. The speed rows (R1: a suggested value shows ⚡) and the Chipload
     //    row, then the recommendation card and the measured operating
     //    point, then `Vendor data…` (the Feeds tab before P5b).
     draw_speed_controls(
@@ -239,6 +227,46 @@ pub(in crate::ui::properties) fn draw_passes_tab(
         // The card, then ONE row with the closed "Limits" drawer and
         // `Vendor data…` (P29-10 10f), then the measured operating point.
         draw_feeds_recommendation(ui, entry, block, limits_open, events);
+        // 3. F09: the two charts in ONE drawer after the card. The card
+        //    reads no value that the charts write (the candidate ring is
+        //    read by the nomogram only), so the order costs no frame.
+        let envelope = entry.feeds_memo.envelope_shared();
+        let refusal = entry.feeds_memo.refusal().map(ToString::to_string);
+        ui.add_space(4.0);
+        let charts = Details::new("passes_charts")
+            .label(CHARTS_DRAWER)
+            .show_held(ui, charts_open, |ui| {
+                // K2b: the safe envelope (the memo built it, F216). Its
+                // header draws the caution of the envelope notes.
+                let _ = crate::ui::feeds::envelope::draw_envelope(
+                    ui,
+                    entry.id,
+                    &entry.operation,
+                    envelope.as_deref(),
+                    refusal.as_deref(),
+                    entry.feeds_memo.previews(),
+                    candidates,
+                    events,
+                );
+                // The nomogram: it draws the speeds of the candidate while
+                // one exists (live link), a lookup in the envelope's speeds
+                // grid. The envelope above wrote the candidate this frame.
+                let candidate = envelope.as_deref().and_then(|env| {
+                    crate::ui::feeds::envelope::candidate_speeds(env, candidates.get(entry.id))
+                });
+                draw_feeds_chart(ui, entry, block, candidate);
+            });
+        // The caution never hides: with the body not drawn, the caution
+        // of the envelope header draws under the drawer header. One place
+        // at a time.
+        if charts.body_returned.is_none()
+            && let Some(env) = envelope.as_deref()
+        {
+            crate::ui::feeds::envelope::draw_notes(
+                ui,
+                crate::ui::feeds::envelope::header_notes(env),
+            );
+        }
     }
 
     // ── Rest analysis: a demand-titled disclosure ───────────────

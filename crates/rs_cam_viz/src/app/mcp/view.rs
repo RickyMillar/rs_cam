@@ -603,6 +603,7 @@ impl RsCamApp {
         sim_inspector_tab: Option<rs_cam_mcp::server::SimInspectorTabParam>,
         sim_cut_groups: Option<rs_cam_mcp::server::DrawerParam>,
         card_limits: Option<rs_cam_mcp::server::DrawerParam>,
+        passes_charts: Option<rs_cam_mcp::server::DrawerParam>,
     ) -> String {
         // 0. The camera request (A C5) is checked before anything applies,
         //    so a refusal changes nothing. It is checked against the focus
@@ -694,8 +695,6 @@ impl RsCamApp {
             let parsed = match tab {
                 PropertiesTabParam::Geometry => ToolpathTab::Geometry,
                 PropertiesTabParam::Passes => ToolpathTab::Passes,
-                // P5b: the Feeds tab merged into Passes.
-                PropertiesTabParam::Feeds => ToolpathTab::Passes,
                 PropertiesTabParam::Heights => ToolpathTab::Heights,
                 PropertiesTabParam::Linking => ToolpathTab::Linking,
             };
@@ -874,7 +873,7 @@ impl RsCamApp {
         //    drawer header write.
         {
             use crate::state::simulation::SimInspectorTab;
-            use rs_cam_mcp::server::{DrawerParam, SimInspectorTabParam};
+            use rs_cam_mcp::server::SimInspectorTabParam;
             let sim = &mut self.controller.state_mut().simulation;
             if let Some(tab) = sim_inspector_tab {
                 // F166: exhaustive, so a new wire tab names its panel tab.
@@ -886,20 +885,15 @@ impl RsCamApp {
                 };
             }
             if let Some(drawer) = sim_cut_groups {
-                sim.cut_groups_open = match drawer {
-                    DrawerParam::Open => true,
-                    DrawerParam::Closed => false,
-                };
-            }
-            // P29-10 10f: the "Limits" drawer of the Suggest card, the
-            // field its header writes.
-            if let Some(drawer) = card_limits {
-                self.controller.state_mut().panels.card_limits_open = match drawer {
-                    DrawerParam::Open => true,
-                    DrawerParam::Closed => false,
-                };
+                sim.cut_groups_open = drawer_open(drawer);
             }
         }
+        // P29-10 10f and Stage 5 P3: the two drawers of the Passes tab.
+        apply_passes_drawers(
+            &mut self.controller.state_mut().panels,
+            card_limits,
+            passes_charts,
+        );
 
         // Echo the resulting view. Modal mutations route through the event
         // queue and land later this same frame, so echo the requested
@@ -925,7 +919,7 @@ impl RsCamApp {
                 }),
             _ => None,
         };
-        json_str(serde_json::json!({
+        let mut reply = serde_json::json!({
             "ok": true,
             "workspace": workspace_applied.unwrap_or_else(|| state.workspace.wire_key()),
             "selected_toolpath": selected,
@@ -947,10 +941,49 @@ impl RsCamApp {
                 "tab": state.simulation.inspector_tab.label().to_lowercase(),
                 "cut_groups": state.simulation.cut_groups_open,
             },
-            "card_limits": state.panels.card_limits_open,
             "note": "view changes render on the next frame; call screenshot_gui to capture",
-        }))
+        });
+        if let Some(object) = reply.as_object_mut() {
+            object.extend(passes_drawers_echo(&state.panels));
+        }
+        json_str(reply)
     }
+}
+
+/// The open state that a `set_ui_view` drawer token sets.
+const fn drawer_open(drawer: rs_cam_mcp::server::DrawerParam) -> bool {
+    match drawer {
+        rs_cam_mcp::server::DrawerParam::Open => true,
+        rs_cam_mcp::server::DrawerParam::Closed => false,
+    }
+}
+
+/// The two drawers of the Passes tab that `set_ui_view` opens or closes:
+/// the "Limits" drawer of the Suggest card (`card_limits`, P29-10 10f) and
+/// the "Charts" drawer (`passes_charts`, GUI fix plan Stage 5 P3). Each
+/// writes the field that its drawer header writes.
+fn apply_passes_drawers(
+    panels: &mut crate::state::panels::PanelDrafts,
+    card_limits: Option<rs_cam_mcp::server::DrawerParam>,
+    passes_charts: Option<rs_cam_mcp::server::DrawerParam>,
+) {
+    if let Some(drawer) = card_limits {
+        panels.card_limits_open = drawer_open(drawer);
+    }
+    if let Some(drawer) = passes_charts {
+        panels.passes_charts_open = drawer_open(drawer);
+    }
+}
+
+/// The `set_ui_view` reply keys of the two drawers of the Passes tab:
+/// `card_limits` and `passes_charts`, each true when open.
+fn passes_drawers_echo(
+    panels: &crate::state::panels::PanelDrafts,
+) -> [(String, serde_json::Value); 2] {
+    [
+        ("card_limits".to_owned(), panels.card_limits_open.into()),
+        ("passes_charts".to_owned(), panels.passes_charts_open.into()),
+    ]
 }
 
 /// The `camera` object of the `set_ui_view` reply and of `get_ui_view`:
@@ -1033,4 +1066,37 @@ pub(super) fn get_ui_widgets_json(
         "truncated": total > widgets.len(),
         "widgets": widgets,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_passes_drawers, passes_drawers_echo};
+    use rs_cam_mcp::server::DrawerParam;
+
+    /// The echo key `key` of the two drawers: true when open; `None` when
+    /// the echo has no such key.
+    fn echo(panels: &crate::state::panels::PanelDrafts, key: &str) -> Option<bool> {
+        passes_drawers_echo(panels)
+            .into_iter()
+            .find(|(name, _)| name == key)
+            .and_then(|(_, value)| value.as_bool())
+    }
+
+    /// GUI fix plan Stage 5 P3 (F09): `set_ui_view passes_charts` writes
+    /// the open state of the "Charts" drawer, and the reply echoes
+    /// `passes_charts` (true when open). The drawer is open by default
+    /// (lead ruling L2), and `card_limits` does not move it.
+    #[test]
+    fn set_ui_view_echoes_passes_charts_f09() {
+        let mut panels = crate::state::panels::PanelDrafts::default();
+        assert_eq!(echo(&panels, "passes_charts"), Some(true));
+        apply_passes_drawers(&mut panels, None, Some(DrawerParam::Closed));
+        assert!(!panels.passes_charts_open);
+        assert_eq!(echo(&panels, "passes_charts"), Some(false));
+        apply_passes_drawers(&mut panels, Some(DrawerParam::Open), None);
+        assert_eq!(echo(&panels, "card_limits"), Some(true));
+        assert_eq!(echo(&panels, "passes_charts"), Some(false));
+        apply_passes_drawers(&mut panels, None, Some(DrawerParam::Open));
+        assert_eq!(echo(&panels, "passes_charts"), Some(true));
+    }
 }

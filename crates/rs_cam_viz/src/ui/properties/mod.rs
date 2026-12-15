@@ -2039,6 +2039,7 @@ fn draw_toolpath_selection(
         let mut containment_autocorrect = std::mem::take(&mut state.panels.containment_autocorrect);
         let mut envelope_candidates = std::mem::take(&mut state.panels.envelope_candidates);
         let mut card_limits_open = state.panels.card_limits_open;
+        let mut passes_charts_open = state.panels.passes_charts_open;
         let mut focus_name = state.panels.focus_name;
         let active_tab = draw_toolpath_panel(
             ui,
@@ -2050,6 +2051,7 @@ fn draw_toolpath_selection(
             &mut containment_autocorrect,
             &mut envelope_candidates,
             &mut card_limits_open,
+            &mut passes_charts_open,
             &mut focus_name,
             events,
         );
@@ -2061,6 +2063,7 @@ fn draw_toolpath_selection(
         state.panels.containment_autocorrect = containment_autocorrect;
         state.panels.envelope_candidates = envelope_candidates;
         state.panels.card_limits_open = card_limits_open;
+        state.panels.passes_charts_open = passes_charts_open;
         state.panels.focus_name = focus_name;
 
         // ORDER IS LOAD-BEARING. The runtime write-back runs

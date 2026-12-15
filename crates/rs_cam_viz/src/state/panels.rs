@@ -153,7 +153,7 @@ pub fn forget_obstacle(
 }
 
 /// Every panel draft that outlives one frame.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct PanelDrafts {
     /// The name in the Name row of the Machine panel ("Save as…").
     /// `None`: the Name row is closed. The controller status line is the
@@ -216,10 +216,46 @@ pub struct PanelDrafts {
     /// tab is open. Closed by default; MCP `set_ui_view card_limits` and a
     /// click on the drawer header write it.
     pub card_limits_open: bool,
+    /// GUI fix plan Stage 5 P3 (F09): the "Charts" drawer of the Passes tab
+    /// (the envelope plot and the nomogram) is open. Open by default (lead
+    /// ruling L2; the default waits for the operator as O3). The value
+    /// holds across ops and frames. MCP `set_ui_view passes_charts` and a
+    /// click on the drawer header write it.
+    pub passes_charts_open: bool,
     /// Stage 2 P4: the Rename item of a row menu sets this flag. The name
     /// field of the selected row's editor takes the focus once and clears
     /// it (`components::take_name_focus`).
     pub focus_name: bool,
+}
+
+impl Default for PanelDrafts {
+    /// Every draft is empty and every drawer is closed, except the
+    /// "Charts" drawer of the Passes tab (lead ruling L2).
+    fn default() -> Self {
+        Self {
+            machine_save_name: None,
+            grbl: GrblImportDraft::default(),
+            tool_new_catalog: None,
+            pending_setup_removal: None,
+            stock_change_editor: None,
+            obstacle_editor: None,
+            head_editor: None,
+            head_part_open: None,
+            selected_pin: None,
+            pin_wizard: None,
+            import_dialog: None,
+            join_all_mm: None,
+            drawing_popover: None,
+            pick_menu: None,
+            number_drafts: NumberDrafts::default(),
+            heights_refusal: HeightsRefusal::default(),
+            containment_autocorrect: ContainmentAutoCorrect::default(),
+            envelope_candidates: EnvelopeCandidates::default(),
+            card_limits_open: false,
+            passes_charts_open: true,
+            focus_name: false,
+        }
+    }
 }
 
 /// K2b (feeds contract P5b, live link): the candidate point of the safe
