@@ -105,17 +105,33 @@ fn add_line(ui: &mut egui::Ui, id: &str, label: &str) -> egui::Response {
 
 /// The Stock row. The value is the EFFECTIVE size for the active setup's
 /// orientation, so it accounts for `face_up` and `z_rotation`.
+/// The size text of the Stock row: `W × D × H mm`, each in whole mm. A
+/// dimension that is not set (NaN) prints as "—": the row must not show an
+/// unset thickness as "0 mm".
+fn stock_size_text((w, d, h): (f64, f64, f64)) -> String {
+    let dim = |v: f64| {
+        if v.is_nan() {
+            "\u{2014}".to_owned()
+        } else {
+            format!("{v:.0}")
+        }
+    };
+    format!("{} × {} × {} mm", dim(w), dim(d), dim(h))
+}
+
 fn draw_stock_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent>) {
     let stock = state.session().stock_config();
-    let (eff_w, eff_d, eff_h) = if let Some(setup) = active_setup(state) {
-        let (w, d, h) = setup
-            .face_up
-            .effective_stock(stock.x, stock.y, stock.box_height());
+    // A thickness that is not set (S11: a new project, a drawing stock) is
+    // not 0 mm. It goes through the frame permutation as NaN, and
+    // `stock_size_text` prints it as a dash.
+    let height = stock.z.map_or(f64::NAN, |_| stock.box_height());
+    let dims = if let Some(setup) = active_setup(state) {
+        let (w, d, h) = setup.face_up.effective_stock(stock.x, stock.y, height);
         setup.z_rotation.effective_stock(w, d, h)
     } else {
-        (stock.x, stock.y, stock.box_height())
+        (stock.x, stock.y, height)
     };
-    let value = format!("{eff_w:.0} × {eff_d:.0} × {eff_h:.0} mm");
+    let value = stock_size_text(dims);
 
     let selected = *state.focus() == Selection::Stock;
     // Stage 6 P2: the eye shows or hides the stock (Off or Box). The
@@ -823,6 +839,25 @@ mod tests {
             crate::ui::model_import_event(PathBuf::from("relief.STP")),
             Some(AppEvent::ImportStep(path)) if path.as_path() == Path::new("relief.STP")
         ));
+    }
+
+    /// A thickness that is not set prints as a dash, in the place where
+    /// the frame permutation puts it. It never prints as "0".
+    #[test]
+    fn an_unset_stock_thickness_is_a_dash_not_zero() {
+        use rs_cam_core::compute::transform::FaceUp;
+        assert_eq!(
+            super::stock_size_text((100.0, 100.0, f64::NAN)),
+            "100 × 100 × \u{2014} mm"
+        );
+        // A setup with the front face up puts the thickness on the depth.
+        let (w, d, h) = FaceUp::Front.effective_stock(100.0, 50.0, f64::NAN);
+        assert_eq!(super::stock_size_text((w, d, h)), "100 × \u{2014} × 50 mm");
+        // A set thickness prints as a number.
+        assert_eq!(
+            super::stock_size_text((50.0, 50.0, 20.0)),
+            "50 × 50 × 20 mm"
+        );
     }
 
     #[test]
