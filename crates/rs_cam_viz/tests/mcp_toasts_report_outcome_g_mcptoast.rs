@@ -314,7 +314,7 @@ fn a_refused_add_toolpath_shows_the_refusal_and_never_added() {
     // Feeds matrix R1 (2026-09-23): the refusal names the operation and the
     // kinds its registry row allows, in words.
     assert!(
-        refusal.contains("Scallop Finish needs a ball nose or tapered ball nose tool"),
+        refusal.contains("Scallop needs a ball nose or tapered ball nose tool"),
         "unexpected refusal text: {refusal}"
     );
 

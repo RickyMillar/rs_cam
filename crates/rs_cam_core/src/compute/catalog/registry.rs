@@ -249,7 +249,7 @@ pub(super) static REG_PROFILE: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_ADAPTIVE: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::Adaptive,
     spec: OperationSpec {
-        label: "2D Adaptive",
+        label: "Adaptive 2D",
         description: "Constant-engagement rough clearing",
         family: OperationFamily::TwoPointFiveD,
         geometry: GeometryRequirement::Items,
@@ -314,7 +314,7 @@ pub(super) static REG_ADAPTIVE: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_VCARVE: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::VCarve,
     spec: OperationSpec {
-        label: "VCarve",
+        label: "V-carve",
         description: "V-bit engraving with variable depth",
         family: OperationFamily::TwoPointFiveD,
         geometry: GeometryRequirement::Items,
@@ -381,7 +381,7 @@ pub(super) static REG_VCARVE: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_INLAY: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::Inlay,
     spec: OperationSpec {
-        label: "Inlay pocket (V walls)",
+        label: "Inlay pocket",
         description: "V walls of an inlay pocket; a flat Pocket clears the floor",
         family: OperationFamily::TwoPointFiveD,
         geometry: GeometryRequirement::Items,
@@ -446,7 +446,7 @@ pub(super) static REG_INLAY: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_INLAY_PLUG: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::InlayPlug,
     spec: OperationSpec {
-        label: "Inlay plug (male)",
+        label: "Inlay plug",
         description: "Mirrored V-bit plug for an inlay pocket, on its own board",
         family: OperationFamily::TwoPointFiveD,
         geometry: GeometryRequirement::Items,
@@ -629,9 +629,7 @@ pub(super) static REG_DRILL: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::Drill,
     spec: OperationSpec {
         label: "Drill",
-        description: "Drill holes at the drawing's DXF points and circle/arc centres, and \
-                      circles in SVG drawings (pick targets in the viewport or by layer; \
-                      refuses when there are none)",
+        description: "Drill holes at drawn points and circle centres",
         family: OperationFamily::TwoPointFiveD,
         geometry: GeometryRequirement::Items,
         default_auto_regen: true,
@@ -706,8 +704,7 @@ pub(super) static REG_BORE: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::Bore,
     spec: OperationSpec {
         label: "Bore",
-        description: "Mill a circle to its drawn size with a helix (a circle larger than the \
-                      tool, up to two tool diameters)",
+        description: "Mill a circle to size with a helix",
         family: OperationFamily::TwoPointFiveD,
         geometry: GeometryRequirement::Items,
         default_auto_regen: true,
@@ -837,7 +834,7 @@ pub(super) static REG_CHAMFER: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_DROP_CUTTER: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::DropCutter,
     spec: OperationSpec {
-        label: "Parallel finish",
+        label: "Parallel",
         description: "Parallel raster passes following the surface",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -899,7 +896,7 @@ pub(super) static REG_DROP_CUTTER: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_ADAPTIVE3D: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::Adaptive3d,
     spec: OperationSpec {
-        label: "3D Adaptive",
+        label: "Adaptive 3D",
         description: "Load-limiting rough mill on a 3D surface",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1022,7 +1019,7 @@ pub(super) static REG_WATERLINE: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_PENCIL: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::Pencil,
     spec: OperationSpec {
-        label: "Pencil Finish",
+        label: "Pencil",
         description: "Trace concave edges and creases on the surface",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1087,7 +1084,7 @@ pub(super) static REG_PENCIL: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_SCALLOP: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::Scallop,
     spec: OperationSpec {
-        label: "Scallop Finish",
+        label: "Scallop",
         description: "Variable stepover for constant scallop height",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1150,8 +1147,8 @@ pub(super) static REG_SCALLOP: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_UNIFIED_FINISH: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::UnifiedFinish,
     spec: OperationSpec {
-        label: "Unified Finish",
-        description: "Bands the surface by true-surface slope and runs waterline/scallop/raster per band",
+        label: "Unified",
+        description: "Waterline, scallop or raster by surface slope",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
         default_auto_regen: false,
@@ -1223,7 +1220,7 @@ pub(super) static REG_UNIFIED_FINISH: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_STEEP_SHALLOW: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::SteepShallow,
     spec: OperationSpec {
-        label: "Steep/Shallow",
+        label: "Steep and shallow",
         description: "Waterline on steep areas, raster on shallow",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1281,7 +1278,7 @@ pub(super) static REG_STEEP_SHALLOW: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_RAMP_FINISH: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::RampFinish,
     spec: OperationSpec {
-        label: "Ramp Finish",
+        label: "Ramp",
         description: "Continuous Z descent along contours, no retract",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1336,7 +1333,7 @@ pub(super) static REG_RAMP_FINISH: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_SPIRAL_FINISH: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::SpiralFinish,
     spec: OperationSpec {
-        label: "Spiral Finish",
+        label: "Spiral",
         description: "Archimedean spiral passes over the surface",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1398,7 +1395,7 @@ pub(super) static REG_SPIRAL_FINISH: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_RADIAL_FINISH: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::RadialFinish,
     spec: OperationSpec {
-        label: "Radial Finish",
+        label: "Radial",
         description: "Spoke-pattern passes radiating from center",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1453,7 +1450,7 @@ pub(super) static REG_RADIAL_FINISH: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_HORIZONTAL_FINISH: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::HorizontalFinish,
     spec: OperationSpec {
-        label: "Horizontal Finish",
+        label: "Horizontal",
         description: "Finish only flat areas of the surface",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::Mesh,
@@ -1515,7 +1512,7 @@ pub(super) static REG_HORIZONTAL_FINISH: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_PROJECT_CURVE: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::ProjectCurve,
     spec: OperationSpec {
-        label: "Project Curve",
+        label: "Project curve",
         description: "Project 2D curves onto a 3D mesh surface",
         family: OperationFamily::ThreeD,
         geometry: GeometryRequirement::ItemsAndMesh,
@@ -1578,7 +1575,7 @@ pub(super) static REG_PROJECT_CURVE: OpRegistryEntry = OpRegistryEntry {
 pub(super) static REG_ALIGNMENT_PIN_DRILL: OpRegistryEntry = OpRegistryEntry {
     op_type: OperationType::AlignmentPinDrill,
     spec: OperationSpec {
-        label: "Pin Drill",
+        label: "Pin drill",
         description: "Drill alignment pin holes through stock",
         family: OperationFamily::TwoPointFiveD,
         // The stock pins, plus extra holes from the drawing items

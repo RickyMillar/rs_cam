@@ -401,9 +401,10 @@ impl OperationTransformCapabilities {
 // ── Phase 2 operation X-macro (architectural refactor 2026-06-06) ─────
 //
 // THE single authoritative operation list. Every row carries
-// `(Variant, ConfigType, Category)`; the callback macros below generate
-// the pure-list surfaces (`OperationType` decl, `ALL`, `category()`,
-// and the `OperationConfig` dispatch in the next section). Adding an
+// `(Variant, ConfigType, Category, Group, kind)`; the callback macros
+// below generate the pure-list surfaces (`OperationType` decl, `ALL`,
+// `category()`, `group()`, and the `OperationConfig` dispatch in the
+// next section). Adding an
 // operation = adding ONE row here (plus its registry entry and config
 // struct — both compile-enforced).
 //
@@ -415,41 +416,45 @@ impl OperationTransformCapabilities {
 // Category tokens are `OpCategory` variant names: `Menu2d` / `Menu3d` /
 // `SystemOnly`. A typo'd token fails with E0599 pointing at the row.
 //
-// The fourth column is the snake_case kind token. It is BOTH the serde
+// The fourth column is the `OpGroup` of the op: the group of the add
+// toolpath picker (operator ruling R2, GUI fix plan Stage 3). The
+// compiler gives each op exactly one group.
+//
+// The fifth column is the snake_case kind token. It is BOTH the serde
 // representation (`#[serde(rename_all = "snake_case")]` produces it) and
 // [`OperationType::kind_str`], which is generated from it.
 // `operation_type_serde_repr_pinned` guards that the two still agree.
 macro_rules! for_each_op {
     ($m:ident) => {
         $m! {
-            //  variant            config type                category     serde/kind token
-            (Face,               FaceConfig,                Menu2d,      "face"),
-            (Pocket,             PocketConfig,              Menu2d,      "pocket"),
-            (Profile,            ProfileConfig,             Menu2d,      "profile"),
-            (Adaptive,           AdaptiveConfig,            Menu2d,      "adaptive"),
-            (VCarve,             VCarveConfig,              Menu2d,      "v_carve"),
-            (Inlay,              InlayConfig,               Menu2d,      "inlay"),
-            (InlayPlug,          InlayPlugConfig,           Menu2d,      "inlay_plug"),
-            (Zigzag,             ZigzagConfig,              Menu2d,      "zigzag"),
-            (Trace,              TraceConfig,               Menu2d,      "trace"),
-            (Drill,              DrillConfig,               Menu2d,      "drill"),
-            (Bore,               BoreConfig,                Menu2d,      "bore"),
-            (Chamfer,            ChamferConfig,             Menu2d,      "chamfer"),
-            (DropCutter,         DropCutterConfig,          Menu3d,      "drop_cutter"),
-            (Adaptive3d,         Adaptive3dConfig,          Menu3d,      "adaptive3d"),
-            (Waterline,          WaterlineConfig,           Menu3d,      "waterline"),
-            (Pencil,             PencilConfig,              Menu3d,      "pencil"),
-            (Scallop,            ScallopConfig,             Menu3d,      "scallop"),
-            (UnifiedFinish,      UnifiedFinishConfig,       Menu3d,      "unified_finish"),
-            (SteepShallow,       SteepShallowConfig,        Menu3d,      "steep_shallow"),
-            (RampFinish,         RampFinishConfig,          Menu3d,      "ramp_finish"),
-            (SpiralFinish,       SpiralFinishConfig,        Menu3d,      "spiral_finish"),
-            (RadialFinish,       RadialFinishConfig,        Menu3d,      "radial_finish"),
-            (HorizontalFinish,   HorizontalFinishConfig,    Menu3d,      "horizontal_finish"),
-            (ProjectCurve,       ProjectCurveConfig,        Menu3d,      "project_curve"),
+            //  variant            config type                category     group           serde/kind token
+            (Face,               FaceConfig,                Menu2d,      Cuts2d,         "face"),
+            (Pocket,             PocketConfig,              Menu2d,      Cuts2d,         "pocket"),
+            (Profile,            ProfileConfig,             Menu2d,      Cuts2d,         "profile"),
+            (Adaptive,           AdaptiveConfig,            Menu2d,      Cuts2d,         "adaptive"),
+            (VCarve,             VCarveConfig,              Menu2d,      EngravingInlay, "v_carve"),
+            (Inlay,              InlayConfig,               Menu2d,      EngravingInlay, "inlay"),
+            (InlayPlug,          InlayPlugConfig,           Menu2d,      EngravingInlay, "inlay_plug"),
+            (Zigzag,             ZigzagConfig,              Menu2d,      Cuts2d,         "zigzag"),
+            (Trace,              TraceConfig,               Menu2d,      EngravingInlay, "trace"),
+            (Drill,              DrillConfig,               Menu2d,      Holes,          "drill"),
+            (Bore,               BoreConfig,                Menu2d,      Holes,          "bore"),
+            (Chamfer,            ChamferConfig,             Menu2d,      Cuts2d,         "chamfer"),
+            (DropCutter,         DropCutterConfig,          Menu3d,      Finishing,      "drop_cutter"),
+            (Adaptive3d,         Adaptive3dConfig,          Menu3d,      Roughing,       "adaptive3d"),
+            (Waterline,          WaterlineConfig,           Menu3d,      Finishing,      "waterline"),
+            (Pencil,             PencilConfig,              Menu3d,      Finishing,      "pencil"),
+            (Scallop,            ScallopConfig,             Menu3d,      Finishing,      "scallop"),
+            (UnifiedFinish,      UnifiedFinishConfig,       Menu3d,      Finishing,      "unified_finish"),
+            (SteepShallow,       SteepShallowConfig,        Menu3d,      Finishing,      "steep_shallow"),
+            (RampFinish,         RampFinishConfig,          Menu3d,      Finishing,      "ramp_finish"),
+            (SpiralFinish,       SpiralFinishConfig,        Menu3d,      Finishing,      "spiral_finish"),
+            (RadialFinish,       RadialFinishConfig,        Menu3d,      Finishing,      "radial_finish"),
+            (HorizontalFinish,   HorizontalFinishConfig,    Menu3d,      Finishing,      "horizontal_finish"),
+            (ProjectCurve,       ProjectCurveConfig,        Menu3d,      EngravingInlay, "project_curve"),
             // Auto-generated drilling operation for stock alignment pin
             // holes — in `ALL`, in neither user menu.
-            (AlignmentPinDrill,  AlignmentPinDrillConfig,   SystemOnly,  "alignment_pin_drill"),
+            (AlignmentPinDrill,  AlignmentPinDrillConfig,   SystemOnly,  Holes,          "alignment_pin_drill"),
         }
     };
 }
@@ -465,8 +470,48 @@ pub enum OpCategory {
     SystemOnly,
 }
 
+/// The group of an operation in the add toolpath picker, from the
+/// X-macro row (operator ruling R2). The picker draws the groups in the
+/// order of [`OpGroup::ALL`].
+///
+/// The rule: an op that clears bulk material from a mesh is Roughing; an
+/// op that cuts the final 3D surface is Finishing; an op from a drawing
+/// that clears, cuts to a line or bevels an edge is a 2D cut; an op that
+/// makes a round hole is Holes; an op that engraves or makes an inlay is
+/// Engraving and inlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OpGroup {
+    Roughing,
+    Finishing,
+    Cuts2d,
+    Holes,
+    EngravingInlay,
+}
+
+impl OpGroup {
+    /// Every group, in the order of the picker.
+    pub const ALL: [OpGroup; 5] = [
+        OpGroup::Roughing,
+        OpGroup::Finishing,
+        OpGroup::Cuts2d,
+        OpGroup::Holes,
+        OpGroup::EngravingInlay,
+    ];
+
+    /// The header text of the group in the picker.
+    pub const fn label(self) -> &'static str {
+        match self {
+            OpGroup::Roughing => "Roughing",
+            OpGroup::Finishing => "Finishing",
+            OpGroup::Cuts2d => "2D cuts",
+            OpGroup::Holes => "Holes",
+            OpGroup::EngravingInlay => "Engraving and inlay",
+        }
+    }
+}
+
 macro_rules! define_operation_type {
-    ($( ($variant:ident, $config:ident, $cat:ident, $kind:literal) ),+ $(,)?) => {
+    ($( ($variant:ident, $config:ident, $cat:ident, $group:ident, $kind:literal) ),+ $(,)?) => {
         /// Operation type for creating new toolpaths.
         ///
         /// GENERATED from the `for_each_op!` list — edit the list, not
@@ -488,6 +533,14 @@ macro_rules! define_operation_type {
             pub const fn category(self) -> OpCategory {
                 match self {
                     $(OperationType::$variant => OpCategory::$cat,)+
+                }
+            }
+
+            /// The picker group of this op, from the X-macro group
+            /// token. GENERATED, so each op has exactly one group.
+            pub const fn group(self) -> OpGroup {
+                match self {
+                    $(OperationType::$variant => OpGroup::$group,)+
                 }
             }
 
@@ -521,7 +574,7 @@ macro_rules! define_operation_type {
 for_each_op!(define_operation_type);
 
 macro_rules! define_operation_config_dispatch {
-    ($( ($variant:ident, $config:ident, $cat:ident, $kind:literal) ),+ $(,)?) => {
+    ($( ($variant:ident, $config:ident, $cat:ident, $group:ident, $kind:literal) ),+ $(,)?) => {
         /// Per-variant dispatch surfaces. GENERATED from `for_each_op!`
         /// — edit the list, not this block.
         impl OperationConfig {

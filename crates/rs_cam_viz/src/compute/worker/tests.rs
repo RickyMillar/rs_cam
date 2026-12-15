@@ -1489,7 +1489,7 @@ fn resubmitting_active_toolpath_cancels_and_replaces_it() {
     assert_eq!(snapshot.queue_depth, 1);
     assert_eq!(
         snapshot.current_job.as_deref(),
-        Some("DropCutter 3 (Parallel finish)")
+        Some("DropCutter 3 (Parallel)")
     );
     assert_eq!(snapshot.state, LaneState::Cancelling);
 

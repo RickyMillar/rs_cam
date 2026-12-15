@@ -242,7 +242,7 @@ fn a_refused_add_creates_nothing_and_reports_itself_only_as_a_toast() {
     assert_eq!(shown.len(), 1, "exactly one toast: {shown:?}");
     assert_eq!(shown[0].1, Severity::Warning, "{shown:?}");
     assert_eq!(
-        shown[0].0, "Cannot add Scallop Finish toolpath: import geometry first",
+        shown[0].0, "Cannot add Scallop toolpath: import geometry first",
         "the refusal text is the only record of what happened: {shown:?}"
     );
 }

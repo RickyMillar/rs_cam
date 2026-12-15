@@ -507,6 +507,126 @@ fn operation_partitions_cover_all_variants_once() {
     );
 }
 
+/// R2 (GUI fix plan Stage 3): the add toolpath picker shows five
+/// groups in one order, every user op sits in exactly one of them, and
+/// no group is empty. The pin records the placement of each op.
+#[test]
+fn every_op_has_one_picker_group_r2() {
+    assert_eq!(
+        OpGroup::ALL.map(OpGroup::label),
+        [
+            "Roughing",
+            "Finishing",
+            "2D cuts",
+            "Holes",
+            "Engraving and inlay"
+        ]
+    );
+    let picker: Vec<OperationType> = OperationType::ALL
+        .iter()
+        .copied()
+        .filter(|op| op.category() != OpCategory::SystemOnly)
+        .collect();
+    let mut placed = 0;
+    for group in OpGroup::ALL {
+        let members: Vec<&str> = picker
+            .iter()
+            .filter(|op| op.group() == group)
+            .map(|op| op.kind_str())
+            .collect();
+        assert!(!members.is_empty(), "{group:?} holds no op");
+        placed += members.len();
+    }
+    assert_eq!(placed, picker.len(), "an op sits in no group or in two");
+    let of = |group: OpGroup| -> Vec<&str> {
+        picker
+            .iter()
+            .filter(|op| op.group() == group)
+            .map(|op| op.kind_str())
+            .collect()
+    };
+    assert_eq!(of(OpGroup::Roughing), ["adaptive3d"]);
+    assert_eq!(
+        of(OpGroup::Cuts2d),
+        ["face", "pocket", "profile", "adaptive", "zigzag", "chamfer"]
+    );
+    assert_eq!(of(OpGroup::Holes), ["drill", "bore"]);
+    assert_eq!(
+        of(OpGroup::EngravingInlay),
+        ["v_carve", "inlay", "inlay_plug", "trace", "project_curve"]
+    );
+    assert_eq!(of(OpGroup::Finishing).len(), 10);
+    assert_eq!(OperationType::AlignmentPinDrill.group(), OpGroup::Holes);
+
+    // R2 labels (Stage 3 design §2.4, lead ruling 3): noun first,
+    // sentence case, no "Finish" in the Finishing group. `registry.rs`
+    // is the one owner of the label text.
+    let labels = |group: OpGroup| -> Vec<&str> {
+        picker
+            .iter()
+            .filter(|op| op.group() == group)
+            .map(|op| op.label())
+            .collect()
+    };
+    assert_eq!(labels(OpGroup::Roughing), ["Adaptive 3D"]);
+    assert_eq!(
+        labels(OpGroup::Finishing),
+        [
+            "Parallel",
+            "Waterline",
+            "Pencil",
+            "Scallop",
+            "Unified",
+            "Steep and shallow",
+            "Ramp",
+            "Spiral",
+            "Radial",
+            "Horizontal"
+        ]
+    );
+    assert_eq!(
+        labels(OpGroup::Cuts2d),
+        [
+            "Face",
+            "Pocket",
+            "Profile",
+            "Adaptive 2D",
+            "Zigzag",
+            "Chamfer"
+        ]
+    );
+    assert_eq!(labels(OpGroup::Holes), ["Drill", "Bore"]);
+    assert_eq!(
+        labels(OpGroup::EngravingInlay),
+        [
+            "V-carve",
+            "Inlay pocket",
+            "Inlay plug",
+            "Trace",
+            "Project curve"
+        ]
+    );
+    assert_eq!(OperationType::AlignmentPinDrill.label(), "Pin drill");
+    for label in labels(OpGroup::Finishing) {
+        assert!(
+            !label.ends_with("Finish") && !label.ends_with("finish"),
+            "a Finishing label repeats the group word: {label:?}"
+        );
+    }
+
+    // The picker hover is the description: one line of at most 60
+    // characters, for every op.
+    for &op in OperationType::ALL {
+        let description = op.spec().description;
+        assert!(
+            description.chars().count() <= 60 && !description.contains('\n'),
+            "{op:?}: the description must be one line of at most 60 characters, \
+             it has {} characters: {description:?}",
+            description.chars().count()
+        );
+    }
+}
+
 /// Parity freeze (architectural refactor §7.2): the externally-tagged
 /// `{kind, params}` serde shape of [`OperationConfig`]. The MCP
 /// `set_toolpath_param` round-trip depends on `params` being a
