@@ -174,6 +174,8 @@ Lead rulings 2026-12-15 (the operator approved the direction "a control lives wi
 - L1 yes. L2 yes (state the changed texts in the commit). L3 yes. L4 yes.
 - L5 (new): the "Moves" legend chip shows whenever a toolpath result can draw in the workspace, also with Cutting moves and Rapids both off (then it paints dim). A chip that goes away when its own switch goes off leaves no way back.
 - O3 is inside the approved plan (FIX_PLAN Stage 6 item 3: a load and a generate frame the work): yes.
+- L6 (capture of P2, `s6_p2_rails_zoom.png`): the "Show all" eye beside Generate All paints the hidden glyph (a struck circle) when Show all is off; it reads as a cancel button. It becomes a labelled two-value row under Generate All, "Draw: Selected | All" (`choice::pick`, the kit rule for two values; the words of the old popup). P4 builds it (extra item).
+- L7 (P3): ONE row per map: the label is the map name, the value is its reading, the one action is "Show on model" / "Hide" or the compute action. This replaces the "Show on model" row label of §2.3.
 - O1 and O2 reverse earlier operator requests. They WAIT for the operator. P7 builds F20 and the words only; it does not change the Reach default and it does not change `engage_pick_for_focus`.
 
 
