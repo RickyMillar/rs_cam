@@ -806,16 +806,19 @@ fn the_retired_controls_have_no_second_home() {
         !toolbar.contains("RenderMode"),
         "the render-mode menu is back — its Wireframe arm drew nothing"
     );
-    // The viewport redesign: the dock replaced the strip. DOCK_DECLUTTER:
-    // the last line of `More` opens the All viewport options catalogue.
+    // GUI fix plan Stage 6 P6: the dock is the one bar (§2.5). `More`, the
+    // All viewport options catalogue and their state are gone; the
+    // "Guides" menu holds the guide rows.
+    let toolbar_code: String = toolbar
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        toolbar.contains("fn catalogue_line(")
-            && toolbar.contains("state.overlays.open = !state.overlays.open"),
-        "the dock no longer opens the All viewport options catalogue"
-    );
-    assert!(
-        toolbar.contains("overlay_collision_check"),
-        "the automation label that located the collision toggle is gone"
+        toolbar_code.contains("fn guides_menu(")
+            && !toolbar_code.contains("catalogue")
+            && !toolbar_code.contains("more_open"),
+        "the dock opens a second option surface again (More or the catalogue)"
     );
 
     let viewport_state = source("src/state/viewport.rs");
@@ -991,10 +994,11 @@ fn the_viewport_keeps_a_minimum_width() {
         "the viewport floor is gone"
     );
     // The viewport redesign removed the docked Overlays column, which was the
-    // thing that took width from the 3D view. The dock and the catalogue
-    // float over the view. Neither may carve a column out of it again.
+    // thing that took width from the 3D view. The dock and its row
+    // renderer float over the view. Neither may carve a column out of it
+    // again.
     let dock = source("src/ui/viewport_overlay.rs");
-    for (name, text) in [("the catalogue", &panel), ("the dock", &dock)] {
+    for (name, text) in [("the row renderer", &panel), ("the dock", &dock)] {
         let code: String = text
             .lines()
             .filter(|line| !line.trim_start().starts_with("//"))
@@ -1023,14 +1027,10 @@ fn the_viewport_keeps_a_minimum_width() {
         viewport.contains("MIN_VIEWPORT_WIDTH"),
         "the viewport no longer floors its own allocation"
     );
-    // The catalogue and the dock are placed on the FLOORED rect, after the
-    // allocation, so a narrow window cannot put either outside the view.
+    // The dock is placed on the FLOORED rect, after the allocation, so a
+    // narrow window cannot put it outside the view.
     assert!(
-        viewport.contains("draw_catalogue(ui.ctx(), state, events, rect)"),
-        "the catalogue no longer floats over the floored viewport rect"
-    );
-    assert!(
-        viewport.contains("viewport_overlay::draw(ui, state, &lane_snapshots, events, rect)"),
+        viewport.contains("viewport_overlay::draw(ui, state, events, rect)"),
         "the dock no longer floats over the floored viewport rect"
     );
     assert!(

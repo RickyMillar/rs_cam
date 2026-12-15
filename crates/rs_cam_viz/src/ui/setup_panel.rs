@@ -245,12 +245,6 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
 /// The registry row of the eye of the Models row.
 const MODEL_ROW: &str = "model";
 
-/// The glyph of the shown eye, for the context rail (`overlays/context_rail.rs`).
-/// Stage 6 P2 does not own that file; P6 deletes it, and this name with it.
-pub const MODEL_EYE_SHOWN: &str = tokens::EYE_SHOWN;
-/// The glyph of the hidden eye, for the context rail. P6 deletes it.
-pub const MODEL_EYE_HIDDEN: &str = tokens::EYE_HIDDEN;
-
 /// The eye of one model row (geometry selection P4.D): a click shows or
 /// hides the model in the viewport, through `UiCommand::SetModelVisibility`.
 /// It records as `<row_id>.eye`.

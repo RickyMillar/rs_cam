@@ -14,7 +14,13 @@
 //! 3. the open legend is ONE line at each viewport width; a chip that does
 //!    not fit goes to the "+n" chip;
 //! 4. ruling L5: the "Moves" chip shows with Cutting moves and Rapids both
-//!    off, as a dim chip.
+//!    off, as a dim chip;
+//! 5. Stage 6 P6 (lead item 1): in Palette colour the Moves popover shows
+//!    the four span rows as ONE line of switch chips
+//!    (`legend.moves.span_*`), the key does not repeat a span word, and a
+//!    click on a chip flips its row;
+//! 6. Stage 6 P6 (lead item 2): every text of an open chip popover lies
+//!    inside the popover rect.
 
 #![expect(
     clippy::expect_used,
@@ -36,7 +42,6 @@ use rs_cam_core::session::{
 use rs_cam_core::stock::stock_mesh::StockMesh;
 use rs_cam_core::toolpath::Toolpath;
 use rs_cam_core::trace::toolpath_spans::AnnotatedToolpath;
-use rs_cam_viz::compute::{ComputeLane, LaneSnapshot};
 use rs_cam_viz::state::job::{ModelKind, ModelUnits};
 use rs_cam_viz::state::runtime::{ToolpathRun, ToolpathRuntime};
 use rs_cam_viz::state::selection::Selection;
@@ -223,16 +228,10 @@ fn frame(
     viewport: egui::Rect,
     events: Vec<egui::Event>,
 ) -> Vec<String> {
-    let lanes = [
-        LaneSnapshot::idle(ComputeLane::Toolpath),
-        LaneSnapshot::idle(ComputeLane::Analysis),
-        LaneSnapshot::idle(ComputeLane::Job),
-        LaneSnapshot::idle(ComputeLane::Reach),
-    ];
     let mut app_events: Vec<AppEvent> = Vec::new();
     let mut output = ctx.run_ui(raw_input(viewport, events), |ui| {
         automation::begin_frame(ui.ctx());
-        viewport_overlay::draw(ui, state, &lanes, &mut app_events, viewport);
+        viewport_overlay::draw(ui, state, &mut app_events, viewport);
     });
     output.textures_delta.clear();
     #[expect(
@@ -431,4 +430,164 @@ fn the_moves_chip_stays_with_both_move_rows_off_e6() {
     assert_eq!(state.overlays.legend_open, Some(legend_rail::MOVES_CHIP));
     settle(&ctx, &mut state, viewport);
     let _ = widget(&ctx, "legend.moves.cutting_moves");
+}
+
+/// One frame of the dock and the legend. Returns each painted text with
+/// its visual rect and its clip rect.
+fn frame_texts(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    viewport: egui::Rect,
+) -> Vec<(String, egui::Rect, egui::Rect)> {
+    let mut app_events: Vec<AppEvent> = Vec::new();
+    let mut output = ctx.run_ui(raw_input(viewport, Vec::new()), |ui| {
+        automation::begin_frame(ui.ctx());
+        viewport_overlay::draw(ui, state, &mut app_events, viewport);
+    });
+    output.textures_delta.clear();
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "test: foreign enum egui Shape; the arm skips every shape that this test does not read"
+    )]
+    fn walk(
+        shape: &egui::Shape,
+        clip: egui::Rect,
+        out: &mut Vec<(String, egui::Rect, egui::Rect)>,
+    ) {
+        match shape {
+            egui::Shape::Text(text) => {
+                out.push((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect(),
+                    clip,
+                ));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, clip, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &output.shapes {
+        walk(&clipped.shape, clipped.clip_rect, &mut out);
+    }
+    out
+}
+
+/// Lead item 2 of P6: every text of an open chip popover lies inside the
+/// popover rect. A key row that the popover frame cuts at its bottom edge
+/// fails. The viewports are high enough that no popover scrolls. The cause
+/// was the popover area: its scroll area took at most the height of the
+/// last frame (400 pt in the first frame).
+#[test]
+fn every_popover_text_lies_inside_the_popover_e6() {
+    let mut checked = 0;
+    for (width, height) in [(1400.0, 900.0), (900.0, 800.0)] {
+        let viewport = viewport(width, height);
+        let mut state = deviation_state(true);
+        registry::set_overlay(&mut state, row("height_planes"), true);
+        let keys: Vec<&'static str> = legend_rail::active_chips(&state)
+            .iter()
+            .map(|chip| chip.key)
+            .collect();
+        assert!(keys.len() >= 3, "non-vacuity: only the chips {keys:?}");
+        // One context for every popover: the popover area keeps its size
+        // from the last frame, so a switch from a short popover to a tall
+        // one must not cut the tall one. The walk goes both ways.
+        let ctx = ctx(viewport);
+        let walk: Vec<&'static str> = keys.iter().chain(keys.iter().rev()).copied().collect();
+        for key in walk {
+            state.overlays.legend_open = Some(key);
+            settle(&ctx, &mut state, viewport);
+            let texts = frame_texts(&ctx, &mut state, viewport);
+            let popover = ctx
+                .memory(|m| m.area_rect(egui::Id::new(legend_rail::POPOVER_AREA_ID)))
+                .unwrap_or_else(|| panic!("the `{key}` popover never drew"));
+            let inside: Vec<&(String, egui::Rect, egui::Rect)> = texts
+                .iter()
+                .filter(|(_, rect, clip)| {
+                    // The scroll area of the popover clips at its top in
+                    // Y; a text of the legend or the dock has the
+                    // viewport as its clip.
+                    clip.top() >= popover.top() - 0.5 && popover.x_range().contains(rect.center().x)
+                })
+                .collect();
+            assert!(
+                !inside.is_empty(),
+                "non-vacuity: the `{key}` popover paints no text: popover {popover:?} texts {texts:?}"
+            );
+            for (text, rect, clip) in inside {
+                let shown = popover.intersect(*clip);
+                assert!(
+                    shown.expand(0.5).contains_rect(*rect),
+                    "at {width} × {height} the `{key}` popover cuts `{text}`: \
+                     the text {rect:?} is outside the shown rect {shown:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 10, "non-vacuity: only {checked} texts checked");
+}
+
+/// Lead item 1 (Stage 6 P6): in Palette colour the Moves popover draws
+/// the four span rows as switch chips on one line, each span word paints
+/// once (the key does not repeat it), and a click on a chip flips its row.
+#[test]
+fn the_span_rows_are_one_line_of_chips_e6() {
+    const SPANS: [(&str, &str); 4] = [
+        ("span_entry", "Entry"),
+        ("span_lead_out", "Lead-out"),
+        ("span_link_bridge", "Link bridge"),
+        ("span_dressup", "Dressup"),
+    ];
+    let viewport = viewport(1400.0, 900.0);
+    let mut state = state(Workspace::Toolpaths, true);
+    for (id, _) in SPANS {
+        registry::set_overlay(&mut state, row(id), true);
+    }
+    state.overlays.legend_open = Some(legend_rail::MOVES_CHIP);
+    let ctx = ctx(viewport);
+    settle(&ctx, &mut state, viewport);
+    let texts = frame_texts(&ctx, &mut state, viewport);
+    let popover = ctx
+        .memory(|m| m.area_rect(egui::Id::new(legend_rail::POPOVER_AREA_ID)))
+        .expect("the Moves popover never drew");
+    let in_popover: Vec<&str> = texts
+        .iter()
+        .filter(|(_, rect, _)| popover.contains(rect.center()))
+        .map(|(text, _, _)| text.as_str())
+        .collect();
+    let mut chip_rects = Vec::new();
+    for (id, word) in SPANS {
+        let count = in_popover
+            .iter()
+            .filter(|text| text.eq_ignore_ascii_case(word))
+            .count();
+        assert_eq!(
+            count, 1,
+            "the Moves popover paints `{word}` {count} times (the chip only): {in_popover:?}"
+        );
+        chip_rects.push(widget(&ctx, &format!("legend.moves.{id}")));
+    }
+    let first = *chip_rects.first().expect("four span chips");
+    assert!(
+        chip_rects
+            .iter()
+            .all(|rect| (rect.center().y - first.center().y).abs() < 1.0),
+        "the four span chips sit on one line: {chip_rects:?}"
+    );
+
+    let entry = row("span_entry");
+    let before = (entry.get)(&state);
+    click(&ctx, &mut state, viewport, first.center());
+    assert_eq!(
+        (entry.get)(&state),
+        !before,
+        "a click on the Entry chip did not flip the row"
+    );
+    assert_eq!(
+        state.overlays.legend_open,
+        Some(legend_rail::MOVES_CHIP),
+        "a click on a span chip closed the popover"
+    );
 }

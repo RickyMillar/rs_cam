@@ -41,12 +41,12 @@ use crate::render::colors;
 use crate::state::AppState;
 use crate::state::viewport::ToolpathColorMode;
 use crate::ui::automation;
-use crate::ui::components::{Button, PropRow, choice};
+use crate::ui::components::Button;
 use crate::ui::tokens;
-use crate::ui::viewport_overlay::{DOCK_AREA_ID, DOCK_GUTTER};
+use crate::ui::viewport_overlay::DOCK_GUTTER;
 
 use super::live;
-use super::panel::{self, COMPUTING_WORD, FAILED_WORD, RowControl, RowState};
+use super::panel::{self, COMPUTING_WORD, FAILED_WORD, RowState};
 use super::registry::{self, Legend};
 
 // ── the layout ─────────────────────────────────────────────────────────────
@@ -54,8 +54,8 @@ use super::registry::{self, Legend};
 /// The egui id of the legend area.
 pub const LEGEND_AREA_ID: &str = "viewport_legend";
 
-/// The egui id of the one popover area: a legend chip popover, or the
-/// dock's "More" popover. The state keeps one of them open at a time.
+/// The egui id of the one popover area: the open legend chip popover. The
+/// state keeps one chip popover open at a time.
 pub const POPOVER_AREA_ID: &str = "viewport_dock_popover";
 
 /// The widest legend.
@@ -512,12 +512,22 @@ const MOVE_COLOUR_ROWS: [(&str, &str); 3] = [
     ("move_colour_advance_per_tooth", "Advance per tooth"),
 ];
 
-/// The span rows. They change the Palette colours only.
-const SPAN_ROWS: [&str; 4] = [
-    "span_entry",
-    "span_lead_out",
-    "span_link_bridge",
-    "span_dressup",
+/// The span rows, with the short word of each chip and its swatch colour.
+/// They change the Palette colours only. `None` is the dressup colour: the
+/// toolpath colour, lighter (`mirrored::dressup_rgb`).
+const SPAN_ROWS: [(&str, &str, Option<[f32; 3]>); 4] = [
+    ("span_entry", "Entry", Some(mirrored::SPAN_ENTRY_RGB)),
+    (
+        "span_lead_out",
+        "Lead-out",
+        Some(mirrored::SPAN_LEAD_OUT_RGB),
+    ),
+    (
+        "span_link_bridge",
+        "Link bridge",
+        Some(mirrored::SPAN_LINK_BRIDGE_RGB),
+    ),
+    ("span_dressup", "Dressup", None),
 ];
 
 /// One chip of the legend: a switch that also shows its key (Stage 6 P4).
@@ -677,37 +687,30 @@ pub fn chip_id(key: &str) -> egui::Id {
     egui::Id::new(("viewport_legend_chip", key))
 }
 
-/// Close an open popover, "More" or a legend chip popover, when a click
-/// lands outside it and outside the control that opened it. Returns `true`
-/// when it closed one. The rects are those of the frame before, the frame
-/// that the operator saw. The click still reaches whatever is under it;
-/// the viewport does not select with it (`DockOutcome`).
+/// Close the open legend chip popover when a click lands outside it and
+/// outside the legend. Returns `true` when it closed it. The rects are
+/// those of the frame before, the frame that the operator saw. The click
+/// still reaches whatever is under it; the viewport does not select with it
+/// (`DockOutcome`).
 pub fn close_on_outside_click(ctx: &egui::Context, state: &mut AppState) -> bool {
-    if !state.overlays.more_open && state.overlays.legend_open.is_none() {
+    if state.overlays.legend_open.is_none() {
         return false;
     }
     let (clicked, pos) = ctx.input(|i| (i.pointer.any_click(), i.pointer.interact_pos()));
     let Some(pos) = pos.filter(|_| clicked) else {
         return false;
     };
-    let inside = |ids: [&str; 2]| {
-        ctx.memory(|m| {
-            ids.iter().any(|id| {
-                m.area_rect(egui::Id::new(*id))
-                    .is_some_and(|r| r.contains(pos))
-            })
+    let inside = ctx.memory(|m| {
+        [LEGEND_AREA_ID, POPOVER_AREA_ID].iter().any(|id| {
+            m.area_rect(egui::Id::new(*id))
+                .is_some_and(|r| r.contains(pos))
         })
-    };
-    let mut closed = false;
-    if state.overlays.more_open && !inside([DOCK_AREA_ID, POPOVER_AREA_ID]) {
-        state.overlays.close_more();
-        closed = true;
+    });
+    if inside {
+        return false;
     }
-    if state.overlays.legend_open.is_some() && !inside([LEGEND_AREA_ID, POPOVER_AREA_ID]) {
-        state.overlays.legend_open = None;
-        closed = true;
-    }
-    closed
+    state.overlays.legend_open = None;
+    true
 }
 
 /// What the operator did on the legend this frame.
@@ -943,6 +946,13 @@ fn draw_popover(
                 .inner_margin(egui::Margin::same(tokens::SPACE_3 as i8))
                 .show(ui, |ui| {
                     ui.set_width(width - frame_extra);
+                    // Lead item 2 (Stage 6 P6): the scroll area takes at
+                    // most the height that the area had in the last frame
+                    // (400 pt, `Spacing::default_area_size`, in the first
+                    // frame). So a popover that is taller than that, or
+                    // taller than the last popover, cut its last line.
+                    // This gives the scroll area the full room again.
+                    ui.set_max_height(max_height);
                     egui::ScrollArea::vertical()
                         .id_salt("viewport_legend_popover_scroll")
                         .max_height(max_height)
@@ -1007,12 +1017,12 @@ fn chip_popover(ui: &mut egui::Ui, state: &mut AppState, chip: &Chip) {
 /// workspace. It writes through `registry::set_overlay`.
 fn switch(ui: &mut egui::Ui, state: &mut AppState, id: &str) {
     if let Some(row) = registry::row(id).filter(|row| row.listed_in(state.workspace)) {
-        panel::draw_control(ui, state, row, row.label, RowControl::Check);
+        panel::draw_control(ui, state, row, row.label);
     }
 }
 
 /// The switches of the "Moves" chip: Cutting moves, Rapids, the Colour
-/// choice, the span checks (Palette only), Entry markers and the
+/// choice, the span chips (Palette only), Entry markers and the
 /// tool-profile ghost.
 fn moves_switches(ui: &mut egui::Ui, state: &mut AppState) {
     switch(ui, state, "cutting_moves");
@@ -1022,43 +1032,125 @@ fn moves_switches(ui: &mut egui::Ui, state: &mut AppState) {
         state.viewport.toolpath_color_mode,
         ToolpathColorMode::Normal
     ) {
-        for id in SPAN_ROWS {
-            switch(ui, state, id);
-        }
+        span_chips(ui, state);
     }
     switch(ui, state, "entry_markers");
     switch(ui, state, "tool_profile_ghost");
 }
 
-/// The "Colour" choice of the moves. It offers each `move_colour_*` row
-/// that can draw now, and the current one; the hover names the reason of
-/// each row it does not offer.
-fn move_colour_choice(ui: &mut egui::Ui, state: &mut AppState) {
-    let rows: Vec<(&'static registry::OverlayRow, &str)> = MOVE_COLOUR_ROWS
-        .iter()
-        .filter_map(|(id, word)| registry::row(id).map(|row| (row, *word)))
-        .filter(|(row, _)| row.listed_in(state.workspace))
-        .collect();
-    let Some(mut value) = rows.iter().position(|(row, _)| (row.get)(state)) else {
-        return;
-    };
-    let current = value;
-    let mut options: Vec<(usize, &str)> = Vec::new();
-    let mut hover = vec!["The colour of the moves.".to_owned()];
-    for (index, (row, word)) in rows.iter().enumerate() {
-        let precondition = row.precondition(state);
-        match precondition.reason() {
-            Some(reason) if index != current => hover.push(format!("{word}: {reason}")),
-            Some(_) | None => options.push((index, *word)),
+/// Lead item 1 (Stage 6 P6): the four span rows are ONE line of switch
+/// chips under the Colour choice. Each chip is the swatch of its span
+/// colour and the short word, so the key of the "Moves" line does not
+/// repeat them. A chip records as its row id (`legend.moves.span_entry`).
+fn span_chips(ui: &mut egui::Ui, state: &mut AppState) {
+    let base = legend_base_colour(state);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = tokens::SPACE_1;
+        for (id, word, colour) in SPAN_ROWS {
+            let Some(row) = registry::row(id).filter(|row| row.listed_in(state.workspace)) else {
+                continue;
+            };
+            let colour = colour.or_else(|| base.map(mirrored::dressup_rgb));
+            span_chip(ui, state, row, word, colour);
         }
+    });
+}
+
+/// One span chip: a selectable frame with the swatch and the word. A click
+/// switches the row through `registry::set_overlay`. A row that cannot draw
+/// is disabled, and its hover gives the reason.
+fn span_chip(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    row: &'static registry::OverlayRow,
+    word: &str,
+    colour: Option<[f32; 3]>,
+) {
+    const SWATCH: egui::Vec2 = egui::vec2(12.0, 10.0);
+    let ready = RowState::of(state, row).is_ready();
+    let on = (row.get)(state);
+    let hover = panel::row_hover(state, row);
+    let response = ui
+        .add_enabled_ui(ready, |ui| {
+            let galley = egui::WidgetText::from(caption(word, tokens::TEXT_BODY)).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Button,
+            );
+            let pad = ui.spacing().button_padding;
+            let size = egui::vec2(
+                2.0 * pad.x + SWATCH.x + tokens::SPACE_1 + galley.size().x,
+                (galley.size().y.max(SWATCH.y) + 2.0 * pad.y).max(ui.spacing().interact_size.y),
+            );
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, word)
+            });
+            if ui.is_rect_visible(rect) {
+                let visuals = ui.style().interact_selectable(&response, on);
+                let painter = ui.painter();
+                painter.rect(
+                    rect,
+                    visuals.corner_radius,
+                    visuals.weak_bg_fill,
+                    visuals.bg_stroke,
+                    egui::StrokeKind::Inside,
+                );
+                let swatch = egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + pad.x, rect.center().y - SWATCH.y / 2.0),
+                    SWATCH,
+                );
+                match colour {
+                    Some(rgb) => {
+                        let fill = tokens::from_linear_rgb(rgb);
+                        let fill = if on { fill } else { fill.gamma_multiply(0.35) };
+                        painter.rect_filled(swatch, 0.0, fill);
+                    }
+                    None => {
+                        painter.rect_stroke(
+                            swatch,
+                            0.0,
+                            egui::Stroke::new(1.0, tokens::HAIRLINE),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                let text_pos = egui::pos2(
+                    swatch.right() + tokens::SPACE_1,
+                    rect.center().y - galley.size().y / 2.0,
+                );
+                painter.galley(text_pos, galley, visuals.text_color());
+            }
+            response
+        })
+        .inner;
+    automation::record_in(
+        ui.ctx(),
+        row.id,
+        automation::WidgetKind::Button,
+        &response,
+        word,
+        Some(on),
+    );
+    let response = response
+        .on_hover_text(hover.clone())
+        .on_disabled_hover_text(hover);
+    if response.clicked() {
+        registry::set_overlay(state, row, !on);
     }
-    let hover = hover.join("\n");
-    let row = PropRow::new("Colour").hover(Some(&hover));
-    if choice::pick(ui, row, "legend_moves_colour", &mut value, &options)
-        && let Some((row, _)) = rows.get(value)
-    {
-        registry::set_overlay(state, row, true);
-    }
+}
+
+/// The "Colour" choice of the moves (`panel::colour_choice`).
+fn move_colour_choice(ui: &mut egui::Ui, state: &mut AppState) {
+    panel::colour_choice(
+        ui,
+        state,
+        "Colour",
+        "legend_moves_colour",
+        "The colour of the moves.",
+        &MOVE_COLOUR_ROWS,
+    );
 }
 
 /// The one "Hide" of a chip whose choice lives in its home. It switches
@@ -2029,22 +2121,8 @@ pub fn category_entries(state: &AppState, kind: Categories) -> Vec<LegendEntry> 
                     base.map(mirrored::rapid_rgb),
                 ));
             }
-            let spans = &state.viewport.span_kind_filter;
-            if spans.show_entry {
-                entries.push(("entry".to_owned(), Some(mirrored::SPAN_ENTRY_RGB)));
-            }
-            if spans.show_lead_out {
-                entries.push(("lead-out".to_owned(), Some(mirrored::SPAN_LEAD_OUT_RGB)));
-            }
-            if spans.show_link_bridge {
-                entries.push((
-                    "link bridge".to_owned(),
-                    Some(mirrored::SPAN_LINK_BRIDGE_RGB),
-                ));
-            }
-            if spans.show_dressup {
-                entries.push(("dressup".to_owned(), base.map(mirrored::dressup_rgb)));
-            }
+            // Lead item 1 (Stage 6 P6): the span colours are on the span
+            // chips of the popover, so the key does not repeat them.
             if state.viewport.show_cutting && capped_moves_drawn(state) {
                 entries.push(capped_move_entry());
             }

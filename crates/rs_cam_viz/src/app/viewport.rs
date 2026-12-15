@@ -861,7 +861,6 @@ impl RsCamApp {
     }
 
     pub(super) fn draw_viewport(&mut self, ui: &mut egui::Ui) {
-        let lane_snapshots = self.controller.lane_snapshots();
         let workspace = self.controller.state().workspace;
         // Rest-depth heatmap legend info (threshold, peak rest mm) for the
         // currently selected toolpath, if it carries a `rest_grid`. **Any**
@@ -878,7 +877,7 @@ impl RsCamApp {
         // window, and a zero-width viewport renders — and screenshots — as
         // nothing at all. The viewport redesign removed the docked Overlays
         // column, so nothing else takes width here: the dock and the
-        // catalogue float over the 3D view.
+        // legend float over the 3D view.
         let free = ui.available_size();
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(
@@ -894,10 +893,9 @@ impl RsCamApp {
         crate::state::tab_edit::refresh_layout(self.controller.state_mut());
         let dock = {
             let (state, events) = self.controller.state_and_events_mut();
-            crate::ui::overlays::panel::draw_catalogue(ui.ctx(), state, events, rect);
             // P4.5: the pick filter bar, at the top centre (L-4).
             crate::ui::pick_bar::draw(ui.ctx(), state, rect);
-            crate::ui::viewport_overlay::draw(ui, state, &lane_snapshots, events, rect)
+            crate::ui::viewport_overlay::draw(ui, state, events, rect)
         };
         if self.controller.state().viewport.show_tool_deflection {
             self.draw_sim_deflection_overlay(ui, rect);

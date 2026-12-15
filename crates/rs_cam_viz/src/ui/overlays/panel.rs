@@ -1,25 +1,20 @@
-//! The All viewport options catalogue, and the row renderer that the
-//! viewport dock shares with it (viewport redesign, MOCKUPS §10).
-//!
-//! The catalogue replaces the old Overlays panel. It is a floating window,
-//! not a docked column, so it takes no width from the 3D view. It lists
-//! every registry row in every state, grouped by dock section, with a search
-//! field and a filter. The dock (`crate::ui::viewport_overlay`) is the daily
-//! surface; the catalogue is the complete list.
+//! The row renderer that the viewport dock and the legend chip popovers
+//! share (viewport redesign, MOCKUPS §10), the row state, and the compute
+//! actions of a row.
 //!
 //! It is a **viewer, not an editor** (UX §6.6). Choosing a rest source or
-//! setting a boundary offset stays in the properties panel; a disabled row's
-//! compute button runs the thing its reason names and nothing else.
+//! setting a boundary offset stays in the properties panel; a row's compute
+//! button runs the thing its reason names and nothing else.
 //!
 //! It **caches nothing**. Every flag is read from [`AppState`] each frame,
 //! because the multi-tool planner writes `show_tier_preview` on its own and
 //! the workspace switch rewrites a dozen flags behind its back (audit §5,
-//! rule 2). A catalogue row and a dock row call the SAME setter,
-//! [`registry::set_overlay`], so the catalogue is a second view of one
+//! rule 2). Every home of a row calls the SAME setter,
+//! [`registry::set_overlay`], so a second home is a second view of one
 //! state, not a second writer.
 
 use crate::state::AppState;
-use crate::state::overlays::{CatalogueFilter, DockSection, PendingShow};
+use crate::state::overlays::PendingShow;
 use crate::state::toolpath::ToolpathId;
 use crate::ui::AppEvent;
 use crate::ui::components;
@@ -28,9 +23,6 @@ use crate::ui_command::{NoArgs, UiCommand};
 
 use super::live::{self, JobLane, Live, Recovery};
 use super::registry::{self, OverlayAction, OverlayRow, OverlaySurface};
-
-/// The catalogue window's widest default width.
-const CATALOGUE_WIDTH: f32 = 360.0;
 
 /// The 3D view's floor, in points.
 ///
@@ -46,9 +38,9 @@ const CATALOGUE_WIDTH: f32 = 360.0;
 /// picture of nothing.
 ///
 /// The viewport redesign removed the docked column. The dock and the
-/// catalogue float over the 3D view and take no width from it. The floor
+/// legend float over the 3D view and take no width from it. The floor
 /// stays: `app/viewport.rs` floors its own allocation at this width, and
-/// the dock and the catalogue fit themselves inside a viewport this narrow.
+/// the dock and the legend fit themselves inside a viewport this narrow.
 pub const MIN_VIEWPORT_WIDTH: f32 = 320.0;
 
 // ── the row state ──────────────────────────────────────────────────────────
@@ -203,70 +195,25 @@ pub const GLYPH_COMPUTING: &str = "\u{25CC}";
 
 // ── the shared row renderer ────────────────────────────────────────────────
 
-/// How a row's control looks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowControl {
-    /// A checkbox that switches the row on and off.
-    Check,
-    /// A radio choice. A click switches the row on; per-surface exclusivity
-    /// switches its peers off.
-    Choice,
-}
-
-/// One row with its registry label: the control, then the state lines and
-/// the action buttons when it does not simply draw.
-pub(crate) fn draw_row(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    events: &mut Vec<AppEvent>,
-    row: &'static OverlayRow,
-) {
-    let control = if row.radio {
-        RowControl::Choice
-    } else {
-        RowControl::Check
-    };
-    draw_control(ui, state, row, row.label, control);
-    draw_reason(ui, state, events, row);
-}
-
-/// The control of one row alone, with a label the caller chooses.
-///
-/// The dock groups related rows under one caption (`Move colour`, `Model
-/// colour`), so it shows `Palette` where the catalogue shows the full
-/// registry label. The setter is the same.
+/// The control of one row: a check with a label the caller chooses. Its
+/// reason is in the hover, never a second line (Stage 6 P6). Every home of
+/// a row (the dock, the legend popovers) draws it with this function, so
+/// the setter is the same.
 pub(crate) fn draw_control(
     ui: &mut egui::Ui,
     state: &mut AppState,
     row: &'static OverlayRow,
     label: &str,
-    control: RowControl,
 ) -> egui::Response {
-    let row_state = RowState::of(state, row);
-    let ready = row_state.is_ready();
+    let ready = RowState::of(state, row).is_ready();
     let mut on = (row.get)(state);
-    let hover = match row_state.reason() {
-        Some(reason) => format!("{}\n\n{} {reason}", row.hover, row_state.glyph()),
-        None => row.hover.to_owned(),
-    };
-    let response = match control {
-        RowControl::Choice => {
-            let resp = ui.add_enabled(ready, egui::RadioButton::new(on, label));
-            if resp.clicked() && !on {
-                registry::set_overlay(state, row, true);
-            }
-            resp
-        }
-        RowControl::Check => {
-            let resp = ui.add_enabled(ready, egui::Checkbox::new(&mut on, label));
-            if resp.changed() {
-                registry::set_overlay(state, row, on);
-            }
-            resp
-        }
-    };
+    let hover = row_hover(state, row);
+    let response = ui.add_enabled(ready, egui::Checkbox::new(&mut on, label));
+    if response.changed() {
+        registry::set_overlay(state, row, on);
+    }
     // UI flow review Stage 0: the row records under the current scope by
-    // its stable id (`dock.grid`, `dock.more.datum`, `catalogue.datum`).
+    // its stable id (`dock.grid`, `dock.guides.datum`, `legend.moves.rapids`).
     crate::ui::automation::record_in(
         ui.ctx(),
         row.id,
@@ -275,194 +222,20 @@ pub(crate) fn draw_control(
         label,
         None,
     );
-    // A disabled control (the dock bar's Collisions outside Simulation)
-    // gives its reason on hover too.
+    // A disabled control gives its reason on hover too.
     response
         .on_hover_text(hover.clone())
         .on_disabled_hover_text(hover)
 }
 
-/// One indented caption line under a row.
-fn state_line(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(tokens::SPACE_5);
-        ui.label(
-            egui::RichText::new(text)
-                .size(tokens::SIZE_CAPTION)
-                .color(color),
-        );
-    });
-}
-
-/// The state lines and the buttons of a row that does not simply draw.
-/// Draws nothing for a row in the Off or the Showing state.
-pub(crate) fn draw_reason(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    events: &mut Vec<AppEvent>,
-    row: &'static OverlayRow,
-) {
-    match RowState::of(state, row) {
-        RowState::Off | RowState::Showing => {}
-        RowState::Blocked { reason } => {
-            state_line(
-                ui,
-                &format!("{} {reason}", tokens::GLYPH_UNKNOWN),
-                tokens::TEXT_MUTED,
-            );
-        }
-        RowState::NeedsCompute { reason, action } => {
-            state_line(
-                ui,
-                &format!("{} {reason}", tokens::GLYPH_UNKNOWN),
-                tokens::TEXT_MUTED,
-            );
-            compute_buttons(ui, state, events, row, action);
-        }
-        RowState::Computing { lane, .. } => computing_line(ui, events, lane),
-        RowState::Stale { note, recovery } => {
-            state_line(
-                ui,
-                &format!("{} stale \u{2014} {note}", tokens::GLYPH_CAUTION),
-                tokens::CAUTION,
-            );
-            if let Some(recovery) = recovery {
-                recovery_button(ui, state, events, recovery);
-            }
-        }
-        RowState::Failed { message, recovery } => {
-            state_line(
-                ui,
-                &format!("{} {FAILED_WORD}", tokens::GLYPH_DANGER),
-                tokens::DANGER,
-            );
-            state_line(ui, &message, tokens::TEXT_MUTED);
-            recovery_button(ui, state, events, recovery);
-        }
+/// The hover of a row: its own text, then its reason when it is not
+/// ready. Every home of the row shows this one text.
+pub(crate) fn row_hover(state: &AppState, row: &OverlayRow) -> String {
+    let row_state = RowState::of(state, row);
+    match row_state.reason() {
+        Some(reason) => format!("{}\n\n{} {reason}", row.hover, row_state.glyph()),
+        None => row.hover.to_owned(),
     }
-}
-
-/// The running-job line: a spinner, the word, the lane on the status bar,
-/// and the one cancel that exists (MOCKUPS §5).
-///
-/// `UiCommand::CancelCompute` cancels EVERY lane, so the label says so.
-fn computing_line(ui: &mut egui::Ui, events: &mut Vec<AppEvent>, lane: JobLane) {
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(tokens::SPACE_5);
-        ui.add(egui::Spinner::new().size(tokens::SIZE_CAPTION));
-        ui.label(
-            egui::RichText::new(COMPUTING_WORD)
-                .size(tokens::SIZE_CAPTION)
-                .color(tokens::TEXT_MUTED),
-        );
-        ui.label(
-            egui::RichText::new(lane.pointer())
-                .size(tokens::SIZE_CAPTION)
-                .color(tokens::TEXT_MUTED),
-        );
-        if ui
-            .add(components::Button::new("Cancel all jobs"))
-            .on_hover_text("Cancels every running and queued compute job, not only this one.")
-            .clicked()
-        {
-            events.push(AppEvent::Ui(UiCommand::CancelCompute(NoArgs)));
-        }
-    });
-}
-
-/// The `Compute` and `Compute & show` buttons of a row that needs compute.
-///
-/// The two have distinct outcomes. `Compute` runs the work and leaves the
-/// flag as it is. `Compute & show` also records a [`PendingShow`] tagged
-/// with the target and the preferred mode; [`settle_pending_show`] applies
-/// it when the data lands, and only if both still match. A row whose flag
-/// is already on shows its data on arrival, so it gets the plain button
-/// only.
-fn compute_buttons(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    events: &mut Vec<AppEvent>,
-    row: &'static OverlayRow,
-    action: OverlayAction,
-) {
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(tokens::SPACE_5);
-        if action == OverlayAction::EnableRestAnalysis {
-            // The ellipsis says that a confirm follows (MOCKUPS §4, B2).
-            if ui
-                .add(components::Button::new(format!("{}\u{2026}", action.label())))
-                .on_hover_text("Says what the work changes before it starts.")
-                .clicked()
-            {
-                run_action(state, events, action, row, ComputeOutcome::ComputeOnly);
-            }
-            return;
-        }
-        let plain_hover = if action.is_compute() {
-            "Run the work. The row stays as it is."
-        } else {
-            "Open the dialog that makes this row drawable."
-        };
-        if ui
-            .add(components::Button::new(action.label()))
-            .on_hover_text(plain_hover)
-            .clicked()
-        {
-            run_action(state, events, action, row, ComputeOutcome::ComputeOnly);
-        }
-        if let Some(show_label) = action.show_label()
-            && !(row.get)(state)
-            && ui
-                .add(components::Button::new(show_label))
-                .on_hover_text(
-                    "Run the work, then show the row when the data lands \u{2014} if the target and the chosen mode have not changed.",
-                )
-                .clicked()
-        {
-            run_action(state, events, action, row, ComputeOutcome::ComputeAndShow);
-        }
-    });
-}
-
-/// The button that recovers a stale or a failed row.
-fn recovery_button(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    events: &mut Vec<AppEvent>,
-    recovery: Recovery,
-) {
-    let (label, hover) = match recovery {
-        Recovery::RetryReach => (
-            "Retry".to_owned(),
-            live::selected_toolpath(state).map_or_else(
-                || "Ask for the reach map again.".to_owned(),
-                |id| {
-                    format!(
-                        "Ask for the reach map of {} again.",
-                        live::toolpath_tag(state, id)
-                    )
-                },
-            ),
-        ),
-        Recovery::Generate(id) => (
-            format!("Generate {}", live::toolpath_tag(state, id)),
-            "Generate this operation again.".to_owned(),
-        ),
-        Recovery::RunCollisionCheck => (
-            OverlayAction::RunCollisionCheck.label().to_owned(),
-            "Run the collision check again on the current project.".to_owned(),
-        ),
-    };
-    ui.horizontal(|ui| {
-        ui.add_space(tokens::SPACE_5);
-        if ui
-            .add(components::Button::new(label))
-            .on_hover_text(hover)
-            .clicked()
-        {
-            run_recovery(state, events, recovery);
-        }
-    });
 }
 
 /// Run a recovery. Each arm is an intent: the scheduler or the controller
@@ -742,8 +515,7 @@ pub fn draw_rest_confirm(ctx: &egui::Context, state: &mut AppState, events: &mut
 
 /// The simulated stock's opacity, a slider rather than a registry row —
 /// named as the one gap against the audit's KEEP set. The dock draws it
-/// under `Simulated stock` in Scene, and the catalogue draws it under the
-/// same row.
+/// one step in under `Simulated stock`. It records as `stock_opacity`.
 pub(crate) fn draw_stock_opacity(ui: &mut egui::Ui, state: &mut AppState) {
     let enabled = state.viewport.show_sim_stock && state.simulation.has_results();
     ui.horizontal(|ui| {
@@ -753,18 +525,27 @@ pub(crate) fn draw_stock_opacity(ui: &mut egui::Ui, state: &mut AppState) {
                 .size(tokens::SIZE_CAPTION)
                 .color(tokens::TEXT_MUTED),
         );
-        ui.add_enabled(
+        let hover = "Affects the simulated stock only \u{2014} the solid stock block and the height planes are pinned at 0.15.";
+        let response = ui.add_enabled(
             enabled,
             egui::Slider::new(&mut state.simulation.stock_opacity, 0.0..=1.0).show_value(true),
-        )
-        .on_hover_text(
-            "Affects the simulated stock only \u{2014} the solid stock block and the height planes are pinned at 0.15.",
         );
+        crate::ui::automation::record_in(
+            ui.ctx(),
+            "stock_opacity",
+            crate::ui::automation::WidgetKind::Field,
+            &response,
+            "Opacity",
+            None,
+        );
+        response
+            .on_hover_text(hover)
+            .on_disabled_hover_text(hover);
     });
 }
 
 /// The model look (FOLLOW_UPS §1): one segmented control of three short
-/// words and no label, at the top of the Scene section. It writes through
+/// words, after the "Look" label of the dock. It writes through
 /// `registry::set_display_mode`, the write `set_ui_view display_mode`
 /// makes too. While the look cannot change, the control is disabled and
 /// its hover gives the reason.
@@ -864,176 +645,41 @@ pub(crate) fn draw_stock_display(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-// ── the catalogue ──────────────────────────────────────────────────────────
-
-/// Does `row` pass the search text and the filter?
-fn matches_filter(
-    state: &AppState,
-    row: &OverlayRow,
-    query: &str,
-    filter: CatalogueFilter,
-) -> bool {
-    let query = query.trim().to_lowercase();
-    let text_ok =
-        query.is_empty() || row.label.to_lowercase().contains(&query) || row.id.contains(&query);
-    let filter_ok = match filter {
-        CatalogueFilter::All => true,
-        CatalogueFilter::Changed => super::registry::effective_default(state, row, state.workspace)
-            .is_some_and(|default| (row.get)(state) != default),
-        CatalogueFilter::CannotDraw => !row.precondition(state).is_ready(),
-    };
-    text_ok && filter_ok
-}
-
-/// The catalogue section header: `VIEW`, `SCENE`, `PATHS: SELECTED`.
-pub(crate) fn section_title(state: &AppState, section: DockSection) -> String {
-    let base = section.label().to_uppercase();
-    match crate::ui::viewport_overlay::section_suffix(state, section) {
-        Some(suffix) => format!("{base}: {}", suffix.word.to_uppercase()),
-        None => base,
-    }
-}
-
-/// The All viewport options window. A no-op unless the catalogue is open.
-///
-/// It opens at the viewport's top-left corner and never wider than the
-/// viewport less a gutter on each side, so a 320 pt viewport keeps it
-/// inside its own width.
-pub fn draw_catalogue(
-    ctx: &egui::Context,
-    state: &mut AppState,
-    events: &mut Vec<AppEvent>,
-    viewport_rect: egui::Rect,
-) {
-    if !state.overlays.open {
-        return;
-    }
-    let width = CATALOGUE_WIDTH
-        .min(viewport_rect.width() - 2.0 * tokens::SPACE_5)
-        .max(1.0);
-    let list_height = (viewport_rect.height() - 160.0).max(160.0);
-    let mut open = true;
-    let automation_window = egui::Window::new("All viewport options")
-        .id(egui::Id::new("viewport_catalogue"))
-        .open(&mut open)
-        .default_pos(viewport_rect.min + egui::vec2(tokens::SPACE_5, tokens::SPACE_3))
-        .default_width(width)
-        .max_width(width)
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            let _scope = crate::ui::automation::Scope::enter(ui.ctx(), "catalogue");
-            catalogue_body(ui, state, events, list_height);
-        });
-    if let Some(window) = &automation_window {
-        crate::ui::automation::modal(ctx, "All viewport options", &window.response);
-    }
-    if !open {
-        state.overlays.open = false;
-    }
-}
-
-fn catalogue_body(
+/// One colour choice over the rows `rows` (id, word) of one surface: the
+/// move colour of the legend and the stock colour of the dock. It offers
+/// each row that can apply here and draw now, plus the row in force; the
+/// hover names the reason of each row it leaves out. It draws nothing when
+/// no row of the set is on. The ids are `<slug(label)>.<slug(word)>`.
+pub(crate) fn colour_choice(
     ui: &mut egui::Ui,
     state: &mut AppState,
-    events: &mut Vec<AppEvent>,
-    list_height: f32,
+    label: &str,
+    id_salt: &str,
+    head_hover: &str,
+    rows: &[(&str, &str)],
 ) {
-    ui.horizontal(|ui| {
-        ui.label("\u{2315}");
-        let search = ui.add(
-            egui::TextEdit::singleline(&mut state.overlays.catalogue_query)
-                .hint_text("filter by name or id\u{2026}")
-                .desired_width(ui.available_width()),
-        );
-        // The first Escape in the field clears the query; egui gives up the
-        // focus on the same key, and the next Escape closes the window.
-        if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            state.overlays.catalogue_query.clear();
+    let rows: Vec<(&'static OverlayRow, &str)> = rows
+        .iter()
+        .filter_map(|(id, word)| registry::row(id).map(|row| (row, *word)))
+        .filter(|(row, _)| row.listed_in(state.workspace))
+        .collect();
+    let Some(mut value) = rows.iter().position(|(row, _)| (row.get)(state)) else {
+        return;
+    };
+    let current = value;
+    let mut options: Vec<(usize, &str)> = Vec::new();
+    let mut hover = vec![head_hover.to_owned()];
+    for (index, (row, word)) in rows.iter().enumerate() {
+        match row.precondition(state).reason() {
+            Some(reason) if index != current => hover.push(format!("{word}: {reason}")),
+            Some(_) | None => options.push((index, *word)),
         }
-    });
-    ui.add(components::ChoiceRow::new(
-        "Show",
-        &mut state.overlays.catalogue_filter,
-        &[
-            (CatalogueFilter::All, "All"),
-            (CatalogueFilter::Changed, "Changed"),
-            (CatalogueFilter::CannotDraw, "Cannot draw"),
-        ],
-    ));
-
-    let query = state.overlays.catalogue_query.clone();
-    let filter = state.overlays.catalogue_filter;
-    let show_extras = query.trim().is_empty() && filter == CatalogueFilter::All;
-    let mut listed = 0usize;
-    egui::ScrollArea::vertical()
-        .max_height(list_height)
-        .show(ui, |ui| {
-            for section in DockSection::ALL {
-                let rows: Vec<&'static OverlayRow> = {
-                    let view: &AppState = state;
-                    registry::rows_in_section(section)
-                        .filter(|row| matches_filter(view, row, &query, filter))
-                        .collect()
-                };
-                let extras = show_extras && section == DockSection::Scene;
-                if rows.is_empty() && !extras {
-                    continue;
-                }
-                components::SectionHeader::new(section_title(state, section)).show(ui);
-                if extras {
-                    ui.horizontal(|ui| draw_display_mode(ui, state));
-                }
-                let mut last_group = None;
-                for row in rows {
-                    listed += 1;
-                    // R6: the object group caption (Model, Stock, Tool,
-                    // Obstacles, Pins) above the first row of its group.
-                    if last_group != Some(row.group) {
-                        last_group = Some(row.group);
-                        if let Some(text) = row.group.caption() {
-                            ui.label(
-                                egui::RichText::new(text)
-                                    .size(tokens::SIZE_CAPTION)
-                                    .color(tokens::TEXT_MUTED),
-                            );
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        let control = if row.radio {
-                            RowControl::Choice
-                        } else {
-                            RowControl::Check
-                        };
-                        draw_control(ui, state, row, row.label, control);
-                        ui.label(
-                            egui::RichText::new(row.id)
-                                .monospace()
-                                .size(tokens::SIZE_CAPTION)
-                                .color(tokens::TEXT_MUTED),
-                        );
-                    });
-                    draw_reason(ui, state, events, row);
-                    if row.id == "simulated_stock" {
-                        draw_stock_opacity(ui, state);
-                    }
-                }
-            }
-            if listed == 0 && !query.trim().is_empty() {
-                ui.label(
-                    egui::RichText::new(format!("No option matches \"{}\".", query.trim()))
-                        .color(tokens::TEXT_MUTED),
-                );
-            }
-        });
-    ui.add_space(tokens::SPACE_2);
-    ui.label(
-        egui::RichText::new(format!(
-            "{} options \u{00B7} {} changed from this workspace's defaults",
-            registry::rows().len(),
-            registry::non_default_count(state),
-        ))
-        .size(tokens::SIZE_CAPTION)
-        .color(tokens::TEXT_MUTED),
-    );
+    }
+    let hover = hover.join("\n");
+    let prop = components::PropRow::new(label).hover(Some(&hover));
+    if components::choice::pick(ui, prop, id_salt, &mut value, &options)
+        && let Some((row, _)) = rows.get(value)
+    {
+        registry::set_overlay(state, row, true);
+    }
 }

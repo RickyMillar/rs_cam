@@ -608,13 +608,16 @@ impl RsCamApp {
             // DC7: the bar carries the load-warnings count and reports the
             // click. The controller owns the list, so the open decision is
             // taken here.
+            let mut bar_events = Vec::new();
             let open_warnings = crate::ui::status_bar::draw(
                 ui,
                 self.controller.state(),
                 col_count,
                 &lane_snapshots,
                 self.controller.load_warnings(),
+                &mut bar_events,
             );
+            self.controller.events_mut().extend(bar_events);
             if open_warnings {
                 self.controller.set_show_load_warnings(true);
             }
@@ -650,13 +653,16 @@ impl RsCamApp {
             // DC7: the bar carries the load-warnings count and reports the
             // click. The controller owns the list, so the open decision is
             // taken here.
+            let mut bar_events = Vec::new();
             let open_warnings = crate::ui::status_bar::draw(
                 ui,
                 self.controller.state(),
                 col_count,
                 &lane_snapshots,
                 self.controller.load_warnings(),
+                &mut bar_events,
             );
+            self.controller.events_mut().extend(bar_events);
             if open_warnings {
                 self.controller.set_show_load_warnings(true);
             }
@@ -738,13 +744,16 @@ impl RsCamApp {
             // DC7: the bar carries the load-warnings count and reports the
             // click. The controller owns the list, so the open decision is
             // taken here.
+            let mut bar_events = Vec::new();
             let open_warnings = crate::ui::status_bar::draw(
                 ui,
                 self.controller.state(),
                 col_count,
                 &lane_snapshots,
                 self.controller.load_warnings(),
+                &mut bar_events,
             );
+            self.controller.events_mut().extend(bar_events);
             if open_warnings {
                 self.controller.set_show_load_warnings(true);
             }

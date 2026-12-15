@@ -1905,14 +1905,6 @@ pub fn toggle_overlay(state: &mut AppState, row: &OverlayRow) {
     }
 }
 
-/// The context rows whose precondition holds now, in list order: the
-/// chips of the context rail (R6, ruling Q5).
-pub fn context_rows_ready(state: &AppState) -> Vec<&'static OverlayRow> {
-    ROWS.iter()
-        .filter(|r| r.context && r.precondition(state).is_ready())
-        .collect()
-}
-
 /// Switch off every row on one surface. This is the `Off` choice of the
 /// model colour. A radio surface has no `Off`, so the call does nothing
 /// there.

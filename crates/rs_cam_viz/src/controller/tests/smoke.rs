@@ -37,7 +37,7 @@ fn ui_harness_records_lane_status_overlay_and_stock_to_leave() {
     assert!(snapshot.widgets.contains_key("status_lane_toolpath"));
     assert!(snapshot.widgets.contains_key("status_lane_analysis"));
     assert!(snapshot.widgets.contains_key("overlay_cancel_all"));
-    assert!(snapshot.widgets.contains_key("overlay_collision_check"));
+    assert!(snapshot.widgets.contains_key("dock.grid"));
     assert!(snapshot.widgets.contains_key("properties_stock_to_leave"));
 }
 

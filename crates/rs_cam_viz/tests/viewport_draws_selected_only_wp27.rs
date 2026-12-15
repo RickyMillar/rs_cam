@@ -322,7 +322,7 @@ fn ur5_has_no_isolate_routes() {
         (
             "viewport overlay",
             source("src/ui/viewport_overlay.rs"),
-            "show_all_toolpaths",
+            "DOCK_AREA_ID",
         ),
         (
             "toolpath panel",

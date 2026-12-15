@@ -10,10 +10,11 @@
 //! - (d) every active colour encoding has a real legend line, over at least
 //!   seven distinct encodings;
 //! - (e) at 320 × 600 pt with six legends, the dock stack stays inside its
-//!   height budget and every popover stays inside the viewport;
-//! - (f) Tab reaches the four section buttons in order and then the open
-//!   popover; a click outside closes the popover; `Escape` closes one
-//!   surface at a time;
+//!   height budget and the open Moves chip popover stays inside the
+//!   viewport;
+//! - (f) Tab walks the bar controls left to right; a click outside closes
+//!   the chip popover; `Escape` closes one surface at a time (the rest
+//!   confirm, then the chip popover);
 //! - (g) the compact legend (operator ruling 2026-10-02): it never covers
 //!   the dock or the view cube corner at any common viewport size, its
 //!   caveat lines paint only in the popover that a click on a chip opens
@@ -52,7 +53,6 @@ use rs_cam_core::stock::collision::{CollisionEvent, CollisionKind, CollisionRepo
 use rs_cam_core::surface::rest_field::RestGrid;
 use rs_cam_core::toolpath::Toolpath;
 use rs_cam_core::trace::toolpath_spans::AnnotatedToolpath;
-use rs_cam_viz::compute::{ComputeLane, LaneSnapshot};
 use rs_cam_viz::render::camera::ProjectionMode;
 use rs_cam_viz::state::job::{ModelKind, ModelUnits};
 use rs_cam_viz::state::overlays::OverlayPanelState;
@@ -851,15 +851,6 @@ fn raw_input(width: f32, height: f32, events: Vec<egui::Event>) -> egui::RawInpu
     }
 }
 
-fn idle_lanes() -> [LaneSnapshot; 4] {
-    [
-        LaneSnapshot::idle(ComputeLane::Toolpath),
-        LaneSnapshot::idle(ComputeLane::Analysis),
-        LaneSnapshot::idle(ComputeLane::Job),
-        LaneSnapshot::idle(ComputeLane::Reach),
-    ]
-}
-
 /// One frame of the dock with `events` as input. Returns the dock outcome.
 fn frame(
     ctx: &egui::Context,
@@ -867,13 +858,12 @@ fn frame(
     viewport: egui::Rect,
     events: Vec<egui::Event>,
 ) -> viewport_overlay::DockOutcome {
-    let lanes = idle_lanes();
     let mut app_events: Vec<AppEvent> = Vec::new();
     let mut outcome = viewport_overlay::DockOutcome::default();
     let mut output = ctx.run_ui(
         raw_input(viewport.width(), viewport.height(), events),
         |ui| {
-            outcome = viewport_overlay::draw(ui, state, &lanes, &mut app_events, viewport);
+            outcome = viewport_overlay::draw(ui, state, &mut app_events, viewport);
         },
     );
     output.textures_delta.clear();
@@ -884,13 +874,24 @@ fn area(ctx: &egui::Context, id: &str) -> Option<egui::Rect> {
     ctx.memory(|m| m.area_rect(egui::Id::new(id)))
 }
 
+/// The legend fixture with the Moves chip popover open: the longest
+/// popover.
+fn moves_popover_fixture() -> AppState {
+    let mut state = legend_fixture();
+    state.overlays.legend_open = Some("moves");
+    state
+}
+
 #[test]
 fn the_dock_keeps_its_height_budget_at_320_by_600_g_vpstate() {
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 600.0));
-    // DOCK_DECLUTTER: the bar alone, then the bar with `More` open.
-    for more in [false, true] {
-        let mut state = legend_fixture();
-        state.overlays.more_open = more;
+    // The bar alone, then the bar with the Moves chip popover open.
+    for open in [false, true] {
+        let mut state = if open {
+            moves_popover_fixture()
+        } else {
+            legend_fixture()
+        };
         let ctx = ctx(viewport.width(), viewport.height());
         for _ in 0..3 {
             frame(&ctx, &mut state, viewport, Vec::new());
@@ -907,12 +908,12 @@ fn the_dock_keeps_its_height_budget_at_320_by_600_g_vpstate() {
             "measured: the dock is {:.1} pt wide; 288 pt is available at 320 pt",
             dock.width()
         );
-        if more {
+        if open {
             let popover = area(&ctx, POPOVER_AREA_ID)
-                .unwrap_or_else(|| panic!("the More popover never drew"));
+                .unwrap_or_else(|| panic!("the Moves popover never drew"));
             assert!(
                 viewport.contains_rect(popover.shrink(0.5)),
-                "measured: the More popover {popover:?} overflows the 320 × 600 viewport"
+                "measured: the Moves popover {popover:?} overflows the 320 × 600 viewport"
             );
         }
     }
@@ -922,16 +923,16 @@ fn the_dock_keeps_its_height_budget_at_320_by_600_g_vpstate() {
 #[test]
 fn a_popover_scrolls_inside_a_short_viewport_g_vpstate() {
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 300.0));
-    let mut state = legend_fixture();
-    state.overlays.more_open = true;
+    let mut state = moves_popover_fixture();
     let ctx = ctx(viewport.width(), viewport.height());
     for _ in 0..3 {
         frame(&ctx, &mut state, viewport, Vec::new());
     }
-    let popover = area(&ctx, POPOVER_AREA_ID).unwrap_or_else(|| panic!("More never drew"));
+    let popover =
+        area(&ctx, POPOVER_AREA_ID).unwrap_or_else(|| panic!("the Moves popover never drew"));
     assert!(
         popover.top() >= viewport.top() - 0.5 && popover.bottom() <= viewport.bottom() + 0.5,
-        "measured: the More popover {popover:?} leaves a 320 × 300 viewport"
+        "measured: the Moves popover {popover:?} leaves a 320 × 300 viewport"
     );
 }
 
@@ -948,19 +949,16 @@ fn tab() -> egui::Event {
 }
 
 #[test]
-fn tab_walks_the_bar_in_order_then_more_g_vpstate() {
+fn tab_walks_the_bar_in_order_g_vpstate() {
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
     let mut state = fresh_state();
-    state.overlays.more_open = true;
     let ctx = ctx(viewport.width(), viewport.height());
     for _ in 0..3 {
         frame(&ctx, &mut state, viewport, Vec::new());
     }
     let dock = area(&ctx, DOCK_AREA_ID).expect("the dock never drew");
-    let popover = area(&ctx, POPOVER_AREA_ID).expect("the popover never drew");
 
     let mut dock_lefts = Vec::new();
-    let mut reached_popover = false;
     for _ in 0..30 {
         frame(&ctx, &mut state, viewport, vec![tab()]);
         let Some(id) = ctx.memory(|m| m.focused()) else {
@@ -970,34 +968,31 @@ fn tab_walks_the_bar_in_order_then_more_g_vpstate() {
             continue;
         };
         let centre = response.rect.center();
-        if popover.contains(centre) {
-            reached_popover = true;
-            break;
-        }
         if dock.contains(centre) {
+            if dock_lefts
+                .last()
+                .is_some_and(|left: &f32| *left >= response.rect.left())
+            {
+                break;
+            }
             dock_lefts.push(response.rect.left());
         }
     }
     assert!(
         dock_lefts.len() >= 4,
-        "Tab reached only {} bar controls before More",
+        "Tab reached only {} bar controls",
         dock_lefts.len()
     );
     assert!(
         dock_lefts.windows(2).all(|w| w[0] < w[1]),
         "Tab must walk the bar left to right: {dock_lefts:?}"
     );
-    assert!(
-        reached_popover,
-        "Tab never moved into the open More popover"
-    );
 }
 
 #[test]
 fn an_outside_click_closes_the_popover_and_selects_nothing_g_vpstate() {
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-    let mut state = fresh_state();
-    state.overlays.more_open = true;
+    let mut state = moves_popover_fixture();
     let ctx = ctx(viewport.width(), viewport.height());
     for _ in 0..3 {
         frame(&ctx, &mut state, viewport, Vec::new());
@@ -1005,7 +1000,8 @@ fn an_outside_click_closes_the_popover_and_selects_nothing_g_vpstate() {
     let outside = egui::pos2(20.0, 20.0);
     let dock = area(&ctx, DOCK_AREA_ID).unwrap();
     let popover = area(&ctx, POPOVER_AREA_ID).unwrap();
-    assert!(!dock.contains(outside) && !popover.contains(outside));
+    let legend = area(&ctx, legend_rail::LEGEND_AREA_ID).unwrap();
+    assert!(!dock.contains(outside) && !popover.contains(outside) && !legend.contains(outside));
     // The viewport receives input outside the dock: no dock layer is there.
     let layer = ctx.layer_id_at(outside).map(|layer| layer.id);
     assert!(
@@ -1026,7 +1022,7 @@ fn an_outside_click_closes_the_popover_and_selects_nothing_g_vpstate() {
         vec![egui::Event::PointerMoved(outside), press(true)],
     );
     let outcome = frame(&ctx, &mut state, viewport, vec![press(false)]);
-    assert!(!state.overlays.more_open, "More stayed open");
+    assert_eq!(state.overlays.legend_open, None, "the popover stayed open");
     assert!(
         outcome.closed_popover_on_click,
         "the closing click must not also select in the viewport (MOCKUPS Q1)"
@@ -1036,26 +1032,16 @@ fn an_outside_click_closes_the_popover_and_selects_nothing_g_vpstate() {
 #[test]
 fn escape_closes_one_surface_at_a_time_g_vpstate() {
     let mut overlays = OverlayPanelState::new();
-    overlays.open = true;
-    overlays.more_open = true;
     overlays.rest_confirm = Some(ToolpathId::from_raw(3));
+    overlays.toggle_legend("rest");
     assert!(overlays.takes_escape_first());
     assert!(overlays.close_one_for_escape());
     assert_eq!(overlays.rest_confirm, None, "the confirm closes first");
-    assert!(overlays.more_open);
-    // Stage 6 P4: a chip popover and More share one popover slot; opening
-    // one closes the other, and Escape closes the chip popover first.
-    overlays.toggle_legend("rest");
-    assert!(!overlays.more_open, "a chip popover closes More");
+    assert_eq!(overlays.legend_open, Some("rest"));
     assert!(overlays.takes_escape_first());
     assert!(overlays.close_one_for_escape());
     assert_eq!(overlays.legend_open, None, "then the chip popover");
-    overlays.toggle_more();
-    assert!(overlays.close_one_for_escape());
-    assert!(!overlays.more_open, "then More");
     assert!(!overlays.takes_escape_first());
-    assert!(overlays.close_one_for_escape());
-    assert!(!overlays.open, "then the catalogue");
     assert!(
         !overlays.close_one_for_escape(),
         "with nothing open, Escape keeps its workspace meaning (Simulation: back to Toolpaths)"
@@ -1072,12 +1058,11 @@ fn painted_frame(
     viewport: egui::Rect,
     events: Vec<egui::Event>,
 ) -> Vec<(String, egui::Rect)> {
-    let lanes = idle_lanes();
     let mut app_events: Vec<AppEvent> = Vec::new();
     let mut output = ctx.run_ui(
         raw_input(viewport.width(), viewport.height(), events),
         |ui| {
-            viewport_overlay::draw(ui, state, &lanes, &mut app_events, viewport);
+            viewport_overlay::draw(ui, state, &mut app_events, viewport);
         },
     );
     output.textures_delta.clear();

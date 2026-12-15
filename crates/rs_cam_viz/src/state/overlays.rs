@@ -1,6 +1,6 @@
-//! State for the viewport dock and the All viewport options catalogue.
+//! State for the viewport dock and the legend.
 //!
-//! The dock and the catalogue hold no copy of any overlay flag. They read
+//! The dock and the legend hold no copy of any overlay flag. They read
 //! every flag from [`crate::state::AppState`] each frame and cache nothing,
 //! because the planner and the workspace switch write those flags behind
 //! their backs (audit §5, rule 2). What lives here is the shape of the two
@@ -44,8 +44,8 @@ impl ModelVisibility {
 
 /// One section of the viewport options (viewport redesign, MOCKUPS §1).
 ///
-/// Three sections in a fixed order. The dock's one "More" popover and the
-/// catalogue group the rows by section (DOCK_DECLUTTER, 2026-10-29). R6
+/// Three sections in a fixed order. The registry groups the rows by
+/// section (DOCK_DECLUTTER, 2026-10-29). R6
 /// (2026-10-30) removed the Inspect section: its rows went to the object
 /// groups of Scene and to Paths. This type lives in `state` so that
 /// `state` does not depend on `ui`; the section of each registry row is
@@ -62,7 +62,7 @@ pub enum DockSection {
 }
 
 impl DockSection {
-    /// Every section, in the order "More" and the catalogue list them.
+    /// Every section, in registry order.
     pub const ALL: [Self; 3] = [Self::View, Self::Scene, Self::Paths];
 
     /// The section button text, without a suffix.
@@ -86,18 +86,6 @@ pub enum StockDisplay {
     Box,
     /// The opaque stock block (`stock_solid`).
     Solid,
-}
-
-/// Which rows the catalogue lists (MOCKUPS §10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CatalogueFilter {
-    /// Every row, in every state.
-    #[default]
-    All,
-    /// Rows whose value differs from the workspace default.
-    Changed,
-    /// Rows whose precondition is not `Ready`.
-    CannotDraw,
 }
 
 /// A `Compute & show` request that waits for its data (viewport redesign,
@@ -125,19 +113,8 @@ pub struct PendingShow {
     pub seen_computing: bool,
 }
 
-/// The state of the dock and the catalogue.
+/// The state of the viewport dock and the legend.
 pub struct OverlayPanelState {
-    /// `true` while the All viewport options catalogue is on screen. The
-    /// dock's catalogue button and the `O` shortcut both toggle it.
-    pub open: bool,
-    /// `true` while the dock's one "More" popover is open (DOCK_DECLUTTER:
-    /// the four section popovers went; "More" groups the rows by section).
-    pub more_open: bool,
-    /// The catalogue search text. It is a draft with content, so it lives
-    /// here and not in egui temporary memory (`state/CLAUDE.md`).
-    pub catalogue_query: String,
-    /// The catalogue filter choice.
-    pub catalogue_filter: CatalogueFilter,
     /// The workspace whose defaults are currently applied, and the values
     /// they displaced.
     ///
@@ -161,8 +138,8 @@ pub struct OverlayPanelState {
     pub legend_collapsed: bool,
     /// The key of the legend chip whose popover is open (Stage 6 P4), or
     /// `"folded"` for the list of the chips that do not fit the one line.
-    /// One popover at a time: opening it closes "More", and "More" closes
-    /// it. A view choice of this window, as `legend_collapsed` is.
+    /// One popover at a time. A view choice of this window, as
+    /// `legend_collapsed` is.
     pub legend_open: Option<&'static str>,
     /// The models the viewport draws (geometry selection P4.D).
     pub model_visibility: ModelVisibility,
@@ -171,10 +148,6 @@ pub struct OverlayPanelState {
 impl OverlayPanelState {
     pub fn new() -> Self {
         Self {
-            open: false,
-            more_open: false,
-            catalogue_query: String::new(),
-            catalogue_filter: CatalogueFilter::All,
             defaults_applied_for: None,
             displaced: Vec::new(),
             rest_confirm: None,
@@ -185,54 +158,34 @@ impl OverlayPanelState {
         }
     }
 
-    /// A click on "More": open the popover, or close it when it is open.
-    /// It closes an open legend popover (one popover at a time).
-    pub fn toggle_more(&mut self) {
-        self.more_open = !self.more_open;
-        self.legend_open = None;
-    }
-
     /// A click on the legend chip `key`: open its popover, or close it when
-    /// it is open. It closes "More" (one popover at a time).
+    /// it is open. One popover shows at a time.
     pub fn toggle_legend(&mut self, key: &'static str) {
         self.legend_open = if self.legend_open == Some(key) {
             None
         } else {
             Some(key)
         };
-        self.more_open = false;
-    }
-
-    /// Close the "More" popover.
-    pub fn close_more(&mut self) {
-        self.more_open = false;
     }
 
     /// Is a surface open that takes `Escape` before any other handler?
     ///
-    /// The `Compute rest` confirm, a legend popover and a dock popover take
-    /// it even when a widget has focus. The catalogue takes it only when no widget has
-    /// focus, so its search field keeps its own `Escape`.
+    /// The `Compute rest` confirm and a legend popover take it even when a
+    /// widget has focus.
     pub fn takes_escape_first(&self) -> bool {
-        self.rest_confirm.is_some() || self.legend_open.is_some() || self.more_open
+        self.rest_confirm.is_some() || self.legend_open.is_some()
     }
 
     /// Escape closes the `Compute rest` confirm first, then the open legend
-    /// popover, then the "More" popover, then the catalogue. Returns `true` when it closed
-    /// something, so the caller consumes the key. With nothing open, the
-    /// key keeps the meaning that the workspace gives it.
+    /// popover. Returns `true` when it closed something, so the caller
+    /// consumes the key. With nothing open, the key keeps the meaning that
+    /// the workspace gives it.
     pub fn close_one_for_escape(&mut self) -> bool {
         if self.rest_confirm.is_some() {
             self.rest_confirm = None;
             true
         } else if self.legend_open.is_some() {
             self.legend_open = None;
-            true
-        } else if self.more_open {
-            self.more_open = false;
-            true
-        } else if self.open {
-            self.open = false;
             true
         } else {
             false

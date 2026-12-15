@@ -552,30 +552,23 @@ impl RsCamApp {
         crate::ui::actions::dispatch_workspace_keys(ctx, state, events);
     }
 
-    /// Escape closes the `Compute rest` confirm first, then the open dock
-    /// popover, and then the All viewport options catalogue (MOCKUPS §0.4).
-    /// The key is consumed, so no workspace handler sees it.
+    /// Escape closes the `Compute rest` confirm first, then the open legend
+    /// popover (MOCKUPS §0.4). The key is consumed, so no workspace handler
+    /// sees it.
     ///
     /// The shortcut handlers run BEFORE the layout draws, so this guard must
     /// sit here. A check inside the dock's own draw would come too late: the
     /// pick mode would already have taken the key.
     ///
-    /// The `Compute rest` confirm closes first, then the popover; each
-    /// closes whatever has focus. With only the catalogue open, a focused
-    /// widget keeps its own Escape: the search field clears its query and
-    /// gives up focus, and the next Escape closes the window. With nothing
-    /// open, the key goes on to the next surface (the pick mode). No Escape
-    /// changes the workspace (R5).
+    /// Each surface closes whatever has focus. With nothing open, the key
+    /// goes on to the next surface (the pick mode). No Escape changes the
+    /// workspace (R5).
     fn escape_closes_a_viewport_surface(&mut self, ctx: &egui::Context) {
         let state = self.controller.state();
         if state.workspace == Workspace::Readiness {
             return;
         }
-        let takes_first = state.overlays.takes_escape_first();
-        if !takes_first && !state.overlays.open {
-            return;
-        }
-        if !takes_first && ctx.memory(|m| m.focused().is_some()) {
+        if !state.overlays.takes_escape_first() {
             return;
         }
         let pressed = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));

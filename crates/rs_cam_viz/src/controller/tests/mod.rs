@@ -385,21 +385,15 @@ fn render_snapshot(
                 &controller.state,
                 collision_count,
                 &lanes,
-                controller.load_warnings(),
+                &controller.load_warnings,
+                &mut controller.events,
             );
         });
 
         CentralPanel::default().show(ui, |ui| {
-            let lanes = controller.lane_snapshots();
             let events = &mut controller.events;
             let viewport_rect = ui.max_rect();
-            crate::ui::viewport_overlay::draw(
-                ui,
-                &mut controller.state,
-                &lanes,
-                events,
-                viewport_rect,
-            );
+            crate::ui::viewport_overlay::draw(ui, &mut controller.state, events, viewport_rect);
         });
 
         // DC7 deleted the "Project Load Warnings" window this harness used to

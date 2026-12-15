@@ -28,21 +28,24 @@
 
 use crate::compute::{ComputeLane, LaneSnapshot, LaneState};
 use crate::state::AppState;
+use crate::ui::AppEvent;
 use crate::ui::automation;
-use crate::ui::components::text;
+use crate::ui::components::{self, text};
 use crate::ui::tokens;
+use crate::ui_command::{NoArgs, UiCommand};
 
 /// Draw the status bar.
 ///
 /// Returns true when the operator clicks the warnings count. This function
 /// reads state and never mutates it, so the caller owns the decision to open
-/// the warnings modal.
+/// the warnings modal. "Cancel all jobs" pushes its command into `events`.
 pub fn draw(
     ui: &mut egui::Ui,
     state: &AppState,
     _collision_count: usize,
     lanes: &[LaneSnapshot; 4],
     load_warnings: &[String],
+    events: &mut Vec<AppEvent>,
 ) -> bool {
     let mut open_warnings = false;
 
@@ -109,6 +112,19 @@ pub fn draw(
                 .response
                 .on_hover_text(lane_tooltip(lane));
             automation::record(ui, lane_automation_id(lane.lane), &response, &recorded);
+        }
+
+        // Stage 6 P6: the one cancel of the compute lanes, right of the lane
+        // chips, while any lane runs. `UiCommand::CancelCompute` cancels
+        // EVERY lane, so the label says so.
+        if lanes.iter().any(LaneSnapshot::is_active) {
+            let cancel = ui
+                .add(components::Button::new("Cancel all jobs"))
+                .on_hover_text("Cancels every running and queued compute job, not only this one.");
+            automation::record(ui, "overlay_cancel_all", &cancel, "Cancel all jobs");
+            if cancel.clicked() {
+                events.push(AppEvent::Ui(UiCommand::CancelCompute(NoArgs)));
+            }
         }
 
         if state.simulation.has_results() {
