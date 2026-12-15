@@ -7,7 +7,7 @@
 //! last slot and starts an empty map.
 //!
 //! An id is a dotted path, for example `menu.file.save` or
-//! `passes.entry_style`. The absolute doors ([`record`], [`record_as`])
+//! `linking.entry_style`. The absolute doors ([`record`], [`record_as`])
 //! take the whole id. The scoped doors ([`record_in`], [`menu_button`],
 //! [`combo`], [`Recorded`], [`record_field`]) put the current scope in
 //! front of a local part; a [`Scope`] guard sets the scope for a panel or

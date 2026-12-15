@@ -66,7 +66,7 @@ site names it. A popup item has the id of its opener as the scope.
 | Setup rail | `rail.setup.setup.<i>` (row), `rail.setup.add_setup`, `rail.setup.models.<i>`, `rail.setup.tools.<i>` (rows), `rail.setup.<row>.more` (row_menu, items under it), the Tools menu `…add_tool`, `…from_library`, `…<library>` and its tool items, `…manage_library` |
 | Toolpaths rail | `rail.toolpaths.<i>` (row), `rail.toolpaths.<i>.more` (row_menu: `generate`, `duplicate`, `move_up`, `move_down`, `delete`, `inspect_in_simulation`, the enable item), `rail.toolpaths.add` (menu; one item per op), `rail.toolpaths.setup.<n>.more`, `rail.toolpaths.setup.<n>.add`, the move visibility items |
 | Simulation rail | `rail.sim.setup_run` (drawer), `rail.sim.<i>` (row), `rail.sim.<i>.more` (row_menu) |
-| Inspector | `inspector.tab.<tab>` (geometry, passes, heights, linking), `inspector.tab.more` and `inspector.tab.more.<tab>`; fields `<tab>.<field>` (for example `passes.entry_style`); outside a toolpath the scope is the focus kind (`setup.face_up`, `tool.type`, `stock.material`, `machine.collet`) |
+| Inspector | `inspector.tab.<tab>` (geometry, passes, heights, linking), `inspector.tab.more` and `inspector.tab.more.<tab>`; fields `<tab>.<field>` (for example `linking.entry_style`); outside a toolpath the scope is the focus kind (`setup.face_up`, `tool.type`, `stock.material`, `machine.collet`) |
 | Simulation inspector | `sim.inspector.tab.<tab>` (metrics, warnings, navigate, project) |
 | Dock | `dock.<row id>`, `dock.display_mode.<mode>`, `dock.stock_display.<mode>`, `dock.more` (menu), `dock.more.<row id>`; the catalogue `catalogue.<row id>` |
 | Drawers | `<scope>.<slug of title>` with `open` |

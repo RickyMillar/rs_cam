@@ -35,16 +35,16 @@ use rs_cam_core::compute::toolpath_stats::ClaimsReferenceFinding;
 
 use super::validate::{DepthBeyondStock, ThroughCut};
 use super::{
-    StepoverPattern, draw_adaptive_params, draw_adaptive3d_params, draw_alignment_pin_drill_params,
-    draw_bore_params, draw_chamfer_params, draw_drill_params, draw_dropcutter_params,
-    draw_face_params, draw_hole_diagram, draw_horizontal_finish_params, draw_inlay_diagram,
-    draw_inlay_params, draw_inlay_plug_params, draw_outline_diagram, draw_pencil_diagram,
-    draw_pencil_params, draw_pocket_params, draw_profile_params, draw_project_curve_params,
-    draw_radial_diagram, draw_radial_finish_params, draw_ramp_finish_diagram,
-    draw_ramp_finish_params, draw_scallop_params, draw_spiral_diagram, draw_spiral_finish_params,
-    draw_steep_shallow_diagram, draw_steep_shallow_params, draw_stepover_diagram,
-    draw_trace_params, draw_unified_finish_params, draw_vcarve_params, draw_waterline_params,
-    draw_zigzag_params,
+    StepoverPattern, draw_adaptive_params, draw_adaptive3d_entry_rows, draw_adaptive3d_params,
+    draw_alignment_pin_drill_params, draw_bore_params, draw_chamfer_params, draw_drill_params,
+    draw_dropcutter_params, draw_face_params, draw_hole_diagram, draw_horizontal_finish_params,
+    draw_inlay_diagram, draw_inlay_params, draw_inlay_plug_params, draw_outline_diagram,
+    draw_pencil_diagram, draw_pencil_params, draw_pocket_params, draw_profile_params,
+    draw_project_curve_params, draw_radial_diagram, draw_radial_finish_params,
+    draw_ramp_finish_diagram, draw_ramp_finish_params, draw_scallop_params, draw_spiral_diagram,
+    draw_spiral_finish_params, draw_steep_shallow_diagram, draw_steep_shallow_params,
+    draw_stepover_diagram, draw_trace_params, draw_unified_finish_params, draw_vcarve_params,
+    draw_waterline_params, draw_zigzag_params,
 };
 use crate::state::job::{ModelId, ToolId};
 use crate::state::toolpath::{
@@ -97,8 +97,6 @@ pub(in crate::ui::properties) struct OpDrawCtx<'a> {
     pub boundary_enabled: bool,
     /// W3b: the field state of each parameter row, from
     /// `placement::place(..).by_field`. Every editor passes it to its rows.
-    /// The stock material: the ramp angle rule reads its class (P29-8 8b).
-    pub material: &'a rs_cam_core::material::Material,
     pub fields: crate::ui::properties::linking_dressup::Fields<'a>,
 }
 
@@ -140,6 +138,14 @@ impl OpDiagram {
 /// tool checks, or `None` when it adds none.
 type ValidateFn = fn(&OperationConfig, &OpValidateCtx<'_>, &mut Vec<String>);
 
+/// The entry rows of one operation in the Linking tab ([`OpUiRow::entry`]).
+type EntryRowsFn = fn(
+    &mut egui::Ui,
+    &mut OperationConfig,
+    &rs_cam_core::material::Material,
+    crate::ui::properties::linking_dressup::Fields<'_>,
+);
+
 /// What a per-operation validation arm reads.
 pub(in crate::ui::properties) struct OpValidateCtx<'a> {
     /// The chosen tool, as the validation context models it.
@@ -157,6 +163,12 @@ pub struct OpUiRow {
     pub(in crate::ui::properties) draw: fn(&mut egui::Ui, &mut OperationConfig, &mut OpDrawCtx<'_>),
     pub diagram: OpDiagram,
     pub(in crate::ui::properties) validate: Option<ValidateFn>,
+    /// F25 (GUI fix plan Stage 5 P4): the entry rows of an op that plans
+    /// its own entries (core `EntryContract::Planner`) and has the
+    /// parameter `entry_style`. The "Entry & exit" section of the Linking
+    /// tab draws them. `None` for every other op: a dressup entry op draws
+    /// the dressup rows there, and an op with no entry choice draws none.
+    pub(in crate::ui::properties) entry: Option<EntryRowsFn>,
 }
 
 /// The row for one operation. The `match` has no wildcard: a new
@@ -366,7 +378,6 @@ editor!(ed_adaptive3d, Adaptive3d, |ui, cfg, cx| {
         cx.strategy_suggestion,
         cx.stock_source == StockSource::FromRemainingStock && cx.boundary_enabled,
         cx.stock_source == StockSource::FromRemainingStock,
-        cx.material,
         cx.fields,
     );
 });
@@ -573,18 +584,21 @@ const ROW_FACE: OpUiRow = OpUiRow {
     draw: ed_face,
     diagram: OpDiagram::Stepover,
     validate: None,
+    entry: None,
 };
 const ROW_POCKET: OpUiRow = OpUiRow {
     op: OperationType::Pocket,
     draw: ed_pocket,
     diagram: OpDiagram::Stepover,
     validate: None,
+    entry: None,
 };
 const ROW_PROFILE: OpUiRow = OpUiRow {
     op: OperationType::Profile,
     draw: ed_profile,
     diagram: OpDiagram::Draw(dia_profile),
     validate: None,
+    entry: None,
 };
 const ROW_ADAPTIVE: OpUiRow = OpUiRow {
     op: OperationType::Adaptive,
@@ -594,42 +608,49 @@ const ROW_ADAPTIVE: OpUiRow = OpUiRow {
          viewport shows the real path",
     ),
     validate: None,
+    entry: None,
 };
 const ROW_V_CARVE: OpUiRow = OpUiRow {
     op: OperationType::VCarve,
     draw: ed_vcarve,
     diagram: OpDiagram::Stepover,
     validate: None,
+    entry: None,
 };
 const ROW_INLAY: OpUiRow = OpUiRow {
     op: OperationType::Inlay,
     draw: ed_inlay,
     diagram: OpDiagram::Draw(dia_inlay),
     validate: None,
+    entry: None,
 };
 const ROW_INLAY_PLUG: OpUiRow = OpUiRow {
     op: OperationType::InlayPlug,
     draw: ed_inlay_plug,
     diagram: OpDiagram::Draw(dia_inlay_plug),
     validate: None,
+    entry: None,
 };
 const ROW_ZIGZAG: OpUiRow = OpUiRow {
     op: OperationType::Zigzag,
     draw: ed_zigzag,
     diagram: OpDiagram::Stepover,
     validate: None,
+    entry: None,
 };
 const ROW_TRACE: OpUiRow = OpUiRow {
     op: OperationType::Trace,
     draw: ed_trace,
     diagram: OpDiagram::Draw(dia_trace),
     validate: None,
+    entry: None,
 };
 const ROW_DRILL: OpUiRow = OpUiRow {
     op: OperationType::Drill,
     draw: ed_drill,
     diagram: OpDiagram::Holes,
     validate: Some(val_drill),
+    entry: None,
 };
 const ROW_BORE: OpUiRow = OpUiRow {
     op: OperationType::Bore,
@@ -638,18 +659,21 @@ const ROW_BORE: OpUiRow = OpUiRow {
         "A Bore cuts one helix in each circle; the viewport shows the circles and the helix.",
     ),
     validate: None,
+    entry: None,
 };
 const ROW_CHAMFER: OpUiRow = OpUiRow {
     op: OperationType::Chamfer,
     draw: ed_chamfer,
     diagram: OpDiagram::Draw(dia_chamfer),
     validate: None,
+    entry: None,
 };
 const ROW_DROP_CUTTER: OpUiRow = OpUiRow {
     op: OperationType::DropCutter,
     draw: ed_dropcutter,
     diagram: OpDiagram::Stepover,
     validate: None,
+    entry: None,
 };
 const ROW_ADAPTIVE3D: OpUiRow = OpUiRow {
     op: OperationType::Adaptive3d,
@@ -659,6 +683,7 @@ const ROW_ADAPTIVE3D: OpUiRow = OpUiRow {
          not an Archimedean spiral; the viewport shows the real path",
     ),
     validate: None,
+    entry: Some(draw_adaptive3d_entry_rows),
 };
 const ROW_WATERLINE: OpUiRow = OpUiRow {
     op: OperationType::Waterline,
@@ -668,12 +693,14 @@ const ROW_WATERLINE: OpUiRow = OpUiRow {
          XY stepover",
     ),
     validate: None,
+    entry: None,
 };
 const ROW_PENCIL: OpUiRow = OpUiRow {
     op: OperationType::Pencil,
     draw: ed_pencil,
     diagram: OpDiagram::Draw(dia_pencil),
     validate: None,
+    entry: None,
 };
 const ROW_SCALLOP: OpUiRow = OpUiRow {
     op: OperationType::Scallop,
@@ -683,6 +710,7 @@ const ROW_SCALLOP: OpUiRow = OpUiRow {
          contour picture with a fixed step misreported it",
     ),
     validate: None,
+    entry: None,
 };
 const ROW_UNIFIED_FINISH: OpUiRow = OpUiRow {
     op: OperationType::UnifiedFinish,
@@ -695,36 +723,42 @@ const ROW_UNIFIED_FINISH: OpUiRow = OpUiRow {
          misreport two of them",
     ),
     validate: None,
+    entry: None,
 };
 const ROW_STEEP_SHALLOW: OpUiRow = OpUiRow {
     op: OperationType::SteepShallow,
     draw: ed_steep_shallow,
     diagram: OpDiagram::Draw(dia_steep_shallow),
     validate: None,
+    entry: None,
 };
 const ROW_RAMP_FINISH: OpUiRow = OpUiRow {
     op: OperationType::RampFinish,
     draw: ed_ramp_finish,
     diagram: OpDiagram::Draw(dia_ramp_finish),
     validate: None,
+    entry: None,
 };
 const ROW_SPIRAL_FINISH: OpUiRow = OpUiRow {
     op: OperationType::SpiralFinish,
     draw: ed_spiral_finish,
     diagram: OpDiagram::Draw(dia_spiral_finish),
     validate: None,
+    entry: None,
 };
 const ROW_RADIAL_FINISH: OpUiRow = OpUiRow {
     op: OperationType::RadialFinish,
     draw: ed_radial_finish,
     diagram: OpDiagram::Draw(dia_radial_finish),
     validate: None,
+    entry: None,
 };
 const ROW_HORIZONTAL_FINISH: OpUiRow = OpUiRow {
     op: OperationType::HorizontalFinish,
     draw: ed_horizontal_finish,
     diagram: OpDiagram::Stepover,
     validate: None,
+    entry: None,
 };
 const ROW_PROJECT_CURVE: OpUiRow = OpUiRow {
     op: OperationType::ProjectCurve,
@@ -734,12 +768,14 @@ const ROW_PROJECT_CURVE: OpUiRow = OpUiRow {
          of the op",
     ),
     validate: None,
+    entry: None,
 };
 const ROW_ALIGNMENT_PIN_DRILL: OpUiRow = OpUiRow {
     op: OperationType::AlignmentPinDrill,
     draw: ed_alignment_pin_drill,
     diagram: OpDiagram::Holes,
     validate: None,
+    entry: None,
 };
 
 /// Every row, in catalogue order. `operations_registry` holds it against
@@ -771,3 +807,43 @@ pub static OP_UI_ROWS: &[&OpUiRow] = &[
     &ROW_PROJECT_CURVE,
     &ROW_ALIGNMENT_PIN_DRILL,
 ];
+
+#[cfg(test)]
+mod tests {
+    use rs_cam_core::compute::catalog::EntryContract;
+
+    /// F25 (GUI fix plan Stage 5 P4): a row has entry rows exactly when
+    /// core says that the op plans its own entries (K4
+    /// `EntryContract::Planner`) AND the op has the parameter `entry_style`.
+    /// Such an op draws its entry choice in "Entry & exit" on Linking; a
+    /// Planner op with no `entry_style` (it has no entry choice) draws none.
+    ///
+    /// Red proof: set `entry: None` in `ROW_ADAPTIVE3D`.
+    #[test]
+    fn the_entry_rows_follow_the_planner_contract_f25() {
+        let mut with_rows = 0_usize;
+        let mut planner = 0_usize;
+        for row in super::OP_UI_ROWS {
+            let core = row.op.registry_entry();
+            let plans = match core.entry {
+                EntryContract::Planner { .. } => true,
+                EntryContract::Dressup { .. }
+                | EntryContract::DescentIsCut
+                | EntryContract::StraightPlunge { .. } => false,
+            };
+            let has_style = core.params.defs.iter().any(|d| d.name == "entry_style");
+            planner += usize::from(plans);
+            with_rows += usize::from(row.entry.is_some());
+            assert_eq!(
+                row.entry.is_some(),
+                plans && has_style,
+                "{:?}: entry rows {}, planner {plans}, entry_style {has_style}",
+                row.op,
+                row.entry.is_some()
+            );
+        }
+        // Non-vacuity: core has a Planner op, and one row draws entry rows.
+        assert!(planner > 0, "core has no Planner op");
+        assert!(with_rows > 0, "no row draws entry rows");
+    }
+}

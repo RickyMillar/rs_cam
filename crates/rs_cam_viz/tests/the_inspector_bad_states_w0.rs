@@ -880,3 +880,155 @@ fn the_move_count_paints_beside_a_word_f07() {
     }
     eprintln!("F07 meta measure at {PANEL_WIDTH}:\n{table}");
 }
+
+/// The rows of the 3D Rough entry with the style Helix (`surface_3d.rs`,
+/// `draw_adaptive3d_entry_rows`).
+const A3D_HELIX_ROWS: [&str; 4] = [
+    "Entry style",
+    "Helix radius",
+    "Helix pitch",
+    "Entry clearance",
+];
+
+/// One frame of the inspector at `PANEL_WIDTH` with the input `events`.
+/// The frame records the automation widgets (`automation::begin_frame`).
+fn recorded_frame(
+    ctx: &egui::Context,
+    state: &mut rs_cam_viz::state::AppState,
+    events: Vec<egui::Event>,
+) {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, 6000.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| {
+        rs_cam_viz::ui::automation::begin_frame(ui.ctx());
+        egui::Panel::right("f25_inspector")
+            .default_size(PANEL_WIDTH)
+            .max_size(PANEL_WIDTH)
+            .resizable(false)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut events = Vec::new();
+                    rs_cam_viz::ui::properties::draw(ui, state, &mut events);
+                });
+            });
+    });
+    out.textures_delta.clear();
+}
+
+/// The `helix_radius_factor` of the 3D Rough `id` in the session.
+fn a3d_helix_radius_factor(
+    state: &rs_cam_viz::state::AppState,
+    id: rs_cam_core::ToolpathId,
+) -> f64 {
+    let (_, tc) = state
+        .session()
+        .find_toolpath_config_by_id(id)
+        .expect("the 3D Rough");
+    let rs_cam_viz::state::toolpath::OperationConfig::Adaptive3d(c) = &tc.operation else {
+        unreachable!("the fixture op is not a 3D Rough: {:?}", tc.operation);
+    };
+    c.helix_radius_factor
+}
+
+/// F25 (GUI fix plan Stage 5 P4): the entry settings of every op are in ONE
+/// tab. A 3D Rough with the entry style Helix paints its entry rows in
+/// "Entry & exit" on the Linking tab, and none on the Passes tab. A drag
+/// on the "Helix radius" field of the Linking tab writes the same key as
+/// before (`helix_radius_factor`) to the session config.
+#[test]
+fn the_3d_rough_entry_rows_are_on_linking_f25() {
+    use rs_cam_core::session::{Command, SetToolpathParamArgs};
+    let (mut state, id) = fixture(Family::Rough3d, State::Clean);
+    let index = state
+        .session()
+        .find_toolpath_config_by_id(id)
+        .map(|(index, _)| index)
+        .expect("the 3D Rough");
+    let _ = state
+        .apply(Command::SetToolpathParam(SetToolpathParamArgs {
+            index,
+            param: "entry_style".to_owned(),
+            value: serde_json::Value::String("helix".to_owned()),
+        }))
+        .expect("the entry style edit applies");
+
+    let linking = screen(&mut state, id, ToolpathTab::Linking);
+    let passes = screen(&mut state, id, ToolpathTab::Passes);
+    // Non-vacuity: both tabs paint their anchor rows.
+    assert!(
+        linking.iter().any(|p| p.text == "Lead-in / out"),
+        "the Linking tab paints"
+    );
+    assert!(
+        passes.iter().any(|p| p.text == "Stepover"),
+        "the Passes tab paints"
+    );
+    for row in A3D_HELIX_ROWS {
+        assert!(
+            linking.iter().any(|p| p.text == row),
+            "the Linking tab does not paint {row:?}: {:?}",
+            linking.iter().map(|p| &p.text).collect::<Vec<_>>()
+        );
+        assert!(
+            !passes.iter().any(|p| p.text == row),
+            "the Passes tab paints {row:?}"
+        );
+    }
+
+    // The edit: a drag to the left on the Helix radius field.
+    let ctx = inspector_bad_states::ctx();
+    state.gui.pending_toolpath_tab = Some((id, ToolpathTab::Linking));
+    let _ = state.set_focus(rs_cam_viz::state::selection::Selection::Toolpath(id));
+    for _ in 0..3 {
+        recorded_frame(&ctx, &mut state, Vec::new());
+    }
+    let snapshot = rs_cam_viz::ui::automation::snapshot(&ctx);
+    assert!(
+        snapshot.widgets.contains_key("linking.helix_radius"),
+        "the frame records no `linking.helix_radius`: {:?}",
+        snapshot.widgets.keys().collect::<Vec<_>>()
+    );
+    let field = snapshot
+        .widgets
+        .get("linking.helix_radius")
+        .expect("the Linking field");
+    assert!(
+        !snapshot.widgets.contains_key("passes.helix_radius"),
+        "the old id `passes.helix_radius` is recorded"
+    );
+    let at = field.rect.center();
+    let before = a3d_helix_radius_factor(&state, id);
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    recorded_frame(
+        &ctx,
+        &mut state,
+        vec![egui::Event::PointerMoved(at), press(at, true)],
+    );
+    let mut x = at.x;
+    for _ in 0..4 {
+        x -= 10.0;
+        recorded_frame(
+            &ctx,
+            &mut state,
+            vec![egui::Event::PointerMoved(egui::pos2(x, at.y))],
+        );
+    }
+    recorded_frame(&ctx, &mut state, vec![press(egui::pos2(x, at.y), false)]);
+    let after = a3d_helix_radius_factor(&state, id);
+    eprintln!("F25 helix_radius_factor: {before} -> {after}");
+    assert!(
+        after < before,
+        "the drag on Linking does not reach `helix_radius_factor`: {before} -> {after}"
+    );
+}

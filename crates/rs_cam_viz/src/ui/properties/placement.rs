@@ -197,8 +197,9 @@ impl<'a> Placement<'a> {
 /// - Geometry: the selection, on an op with a selection (the Cuts row).
 /// - Feeds: `feed_rate` and `spindle_rpm`; `plunge_rate` on an op that is
 ///   not Z-only; `ramp_feed_rate` on an op that has it.
-/// - Linking: `entry_style` where core `OpRegistryEntry::entry_style_applies`;
-///   the 3D Rough draws its own Entry style row on Passes.
+/// - Linking: `entry_style` where core `OpRegistryEntry::entry_style_applies`.
+///   The 3D Rough draws its own entry rows (`operations::A3D_ENTRY_KEYS`)
+///   in "Entry & exit" on Linking too (F25, `OpUiRow::entry`).
 /// - Passes: every other parameter of the op, with the exceptions of its
 ///   editor: `peck_depth` only for a Peck or Chip-break cycle;
 ///   `scallop_height` not on the Drop Cutter.
@@ -238,7 +239,13 @@ pub(crate) fn field_tab(
             ToolpathTab::Passes
         }
         "ramp_feed_rate" => ToolpathTab::Passes,
-        "entry_style" if op == OperationType::Adaptive3d => ToolpathTab::Passes,
+        // F25 (Stage 5 P4): the entry rows of a 3D Rough are in "Entry &
+        // exit" on Linking (`OpUiRow::entry`).
+        _ if op == OperationType::Adaptive3d
+            && super::operations::A3D_ENTRY_KEYS.contains(&name) =>
+        {
+            ToolpathTab::Linking
+        }
         "entry_style" => {
             if !op.registry_entry().entry_style_applies() {
                 return None;
@@ -546,8 +553,16 @@ mod tests {
         );
         assert_eq!(
             tab(OperationType::Adaptive3d, "entry_style"),
-            Some(ToolpathTab::Passes)
+            Some(ToolpathTab::Linking)
         );
+        // F25: every entry row of a 3D Rough is on Linking.
+        for key in super::super::operations::A3D_ENTRY_KEYS {
+            assert_eq!(
+                tab(OperationType::Adaptive3d, key),
+                Some(ToolpathTab::Linking),
+                "{key}"
+            );
+        }
         assert_eq!(tab(OperationType::Trace, "entry_style"), None);
         assert_eq!(
             tab(OperationType::Pocket, "selection"),

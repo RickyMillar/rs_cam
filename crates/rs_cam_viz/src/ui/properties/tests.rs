@@ -1777,7 +1777,6 @@ fn the_strategy_row_carries_the_suggest_chip_g_d() {
                     suggestion,
                     false,
                     false,
-                    &rs_cam_core::material::Material::default(),
                     Default::default(),
                 );
             });
@@ -1876,9 +1875,13 @@ fn the_boundary_summary_is_the_source_hover_d1() {
     );
 }
 
-/// W3e (F5): an op that plans its own entries (3D Rough) draws no dressup
-/// Entry style row, so the inspector never shows a second Entry style
-/// control. A Pocket draws it. "Lead-in / out" draws for both (the anchor).
+/// W3e (F5) and F25 (Stage 5 P4): the Linking tab holds the ONE Entry
+/// style row of every op. A Pocket draws the dressup row. A 3D Rough plans
+/// its own entries and draws its own row there (`OpUiRow::entry`); its
+/// Passes tab draws no Entry style row. "Lead-in / out" draws for both
+/// (the anchor).
+///
+/// Red proof: leave the Passes copy of the 3D Rough rows in place.
 #[test]
 #[expect(
     clippy::wildcard_enum_match_arm,
@@ -1932,10 +1935,19 @@ fn the_entry_style_row_hides_where_the_op_owns_the_entry_w3e() {
             "non-vacuity: the tab draws: {texts:?}"
         );
     }
-    assert!(pocket.iter().any(|t| t == "Entry style"), "{pocket:?}");
+    for texts in [&pocket, &rough] {
+        let rows = texts.iter().filter(|t| *t == "Entry style").count();
+        assert_eq!(rows, 1, "one Entry style row on Linking: {texts:?}");
+    }
+    let (session, _mesh) = one_pocket_session();
+    let passes = tab_texts(&session, OperationType::Adaptive3d, ToolpathTab::Passes);
     assert!(
-        !rough.iter().any(|t| t.contains("Entry style")),
-        "{rough:?}"
+        passes.iter().any(|t| t == "Stepover"),
+        "non-vacuity: the Passes tab draws: {passes:?}"
+    );
+    assert!(
+        !passes.iter().any(|t| t.contains("Entry style")),
+        "the 3D Rough Passes tab draws an Entry style row: {passes:?}"
     );
 }
 
@@ -2331,7 +2343,6 @@ fn contour_each_level_shows_where_it_acts_c4() {
                 None,
                 offered,
                 false,
-                &rs_cam_core::material::Material::default(),
                 Default::default(),
             );
         });

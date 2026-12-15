@@ -921,7 +921,8 @@ pub(super) fn draw_linking_params(
     // `Dressup` (the strip-all ops, 3D Rough, Drill, Trace, Pin Drill)
     // ignores the dressup entry style. The row, its diagram and its
     // dependent rows then do not draw, so the tab never shows a second
-    // Entry style control.
+    // Entry style control. An op with its own entry rows (`OpUiRow::entry`,
+    // F25) draws them in their place.
     let entry_applies = row.entry_style_applies();
     // The rapid-order pass reads the op's own capability (Face, 2D Adaptive
     // and 3D Rough refuse it: the planner stock depends on the cut order).
@@ -1070,6 +1071,13 @@ pub(super) fn draw_linking_params(
             }
             DressupEntryStyle::None => {}
         }
+    } else if let Some(entry_rows) =
+        super::operations::registry::row(entry.operation.op_type()).entry
+    {
+        // F25 (Stage 5 P4): an op that plans its own entries (3D Rough)
+        // draws its own entry rows here, so every op has its entry
+        // settings in this ONE section.
+        entry_rows(ui, &mut entry.operation, material, fields);
     }
 
     // CUT-13: the parameters live inside the `Option`. The box reads a

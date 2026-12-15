@@ -93,10 +93,6 @@ pub(in crate::ui::properties) fn draw_dropcutter_params(
     });
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the editor inputs of the op, and the stock material that the ramp angle rule reads (P29-8 8b)"
-)]
 pub(in crate::ui::properties) fn draw_adaptive3d_params(
     ui: &mut egui::Ui,
     cfg: &mut Adaptive3dConfig,
@@ -104,7 +100,6 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
     strategy_suggestion: Option<ClearingStrategy>,
     contour_each_level_offered: bool,
     remaining_stock: bool,
-    material: &rs_cam_core::material::Material,
     fields: Fields<'_>,
 ) {
     // Spec: pill stepover + depth_per_pass. Removal step R2: the
@@ -141,88 +136,6 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
         0.05,
         fields,
     );
-    // F5 (W3b): the ONE Entry style control of a 3D Rough. The planner
-    // plans its own entries from these rows (`rough_3d.rs`), and the
-    // registry row takes no dressup entry (K4 `EntryContract::Planner`), so the
-    // Linking tab draws no Entry style row for this op.
-    let entry_state = fields.state("entry_style");
-    let _ = choice::pick(
-        ui,
-        keyed_row("Entry style", A3D_ENTRY_STYLE_HOVER, &entry_state),
-        "a3d_entry",
-        &mut cfg.entry_style,
-        &[
-            (Adaptive3dEntryStyle::Plunge, "Plunge"),
-            (Adaptive3dEntryStyle::Helix, "Helix"),
-            (Adaptive3dEntryStyle::Ramp, "Ramp"),
-        ],
-    );
-    // Entry-style-specific parameters — only shown for the style in use.
-    match cfg.entry_style {
-        Adaptive3dEntryStyle::Plunge => {}
-        Adaptive3dEntryStyle::Ramp => {
-            // P29-8 8b: an empty field is the rule of the stock material; the
-            // hint names its value and source, the "×" goes back to it.
-            let hint = crate::ui::properties::linking_dressup::ramp_rule_hint(material);
-            let mut stated = cfg.ramp_angle_deg.stated();
-            dv_opt(
-                ui,
-                p(OperationType::Adaptive3d, "ramp_angle_deg", "Ramp angle"),
-                &mut stated,
-                " deg",
-                0.5,
-                Some(&hint),
-                fields,
-            );
-            cfg.ramp_angle_deg = rs_cam_core::feeds::entry_rule::EntryAngle::from_stated(stated);
-            dv(
-                ui,
-                p(
-                    OperationType::Adaptive3d,
-                    "entry_clearance_mm",
-                    "Entry clearance",
-                ),
-                &mut cfg.entry_clearance_mm,
-                " mm",
-                0.1,
-                fields,
-            );
-        }
-        Adaptive3dEntryStyle::Helix => {
-            dv(
-                ui,
-                p(
-                    OperationType::Adaptive3d,
-                    "helix_radius_factor",
-                    "Helix radius",
-                ),
-                &mut cfg.helix_radius_factor,
-                " × D",
-                0.05,
-                fields,
-            );
-            dv(
-                ui,
-                p(OperationType::Adaptive3d, "helix_pitch", "Helix pitch"),
-                &mut cfg.helix_pitch,
-                " mm",
-                0.1,
-                fields,
-            );
-            dv(
-                ui,
-                p(
-                    OperationType::Adaptive3d,
-                    "entry_clearance_mm",
-                    "Entry clearance",
-                ),
-                &mut cfg.entry_clearance_mm,
-                " mm",
-                0.1,
-                fields,
-            );
-        }
-    }
     // G-D (§3): the Suggest advice is a "Use <strategy>" button inside the
     // Strategy well, not a row. It goes when the draft already holds the recommendation.
     let suggestion = strategy_suggestion.filter(|s| *s != cfg.clearing_strategy);
@@ -356,6 +269,112 @@ pub(in crate::ui::properties) fn draw_adaptive3d_params(
             ],
         );
     });
+}
+
+/// The field keys of the entry rows of a 3D Rough
+/// ([`draw_adaptive3d_entry_rows`]). `placement::field_tab` puts each on
+/// the Linking tab.
+pub(in crate::ui::properties) const A3D_ENTRY_KEYS: [&str; 5] = [
+    "entry_style",
+    "ramp_angle_deg",
+    "entry_clearance_mm",
+    "helix_radius_factor",
+    "helix_pitch",
+];
+
+/// F25 (GUI fix plan Stage 5 P4): the entry rows of a 3D Rough, in the
+/// "Entry & exit" section of the Linking tab (`OpUiRow::entry`). The
+/// planner plans its own entries from these rows (`rough_3d.rs`). The
+/// registry row takes no dressup entry (K4 `EntryContract::Planner`), so
+/// these rows are the ONE Entry style control of the op. Another op draws
+/// nothing here.
+pub(in crate::ui::properties) fn draw_adaptive3d_entry_rows(
+    ui: &mut egui::Ui,
+    op: &mut OperationConfig,
+    material: &rs_cam_core::material::Material,
+    fields: Fields<'_>,
+) {
+    let OperationConfig::Adaptive3d(cfg) = op else {
+        return;
+    };
+    let entry_state = fields.state("entry_style");
+    let _ = choice::pick(
+        ui,
+        keyed_row("Entry style", A3D_ENTRY_STYLE_HOVER, &entry_state),
+        "a3d_entry",
+        &mut cfg.entry_style,
+        &[
+            (Adaptive3dEntryStyle::Plunge, "Plunge"),
+            (Adaptive3dEntryStyle::Helix, "Helix"),
+            (Adaptive3dEntryStyle::Ramp, "Ramp"),
+        ],
+    );
+    // Entry-style-specific parameters — only shown for the style in use.
+    match cfg.entry_style {
+        Adaptive3dEntryStyle::Plunge => {}
+        Adaptive3dEntryStyle::Ramp => {
+            // P29-8 8b: an empty field is the rule of the stock material; the
+            // hint names its value and source, the "×" goes back to it.
+            let hint = crate::ui::properties::linking_dressup::ramp_rule_hint(material);
+            let mut stated = cfg.ramp_angle_deg.stated();
+            dv_opt(
+                ui,
+                p(OperationType::Adaptive3d, "ramp_angle_deg", "Ramp angle"),
+                &mut stated,
+                " deg",
+                0.5,
+                Some(&hint),
+                fields,
+            );
+            cfg.ramp_angle_deg = rs_cam_core::feeds::entry_rule::EntryAngle::from_stated(stated);
+            dv(
+                ui,
+                p(
+                    OperationType::Adaptive3d,
+                    "entry_clearance_mm",
+                    "Entry clearance",
+                ),
+                &mut cfg.entry_clearance_mm,
+                " mm",
+                0.1,
+                fields,
+            );
+        }
+        Adaptive3dEntryStyle::Helix => {
+            dv(
+                ui,
+                p(
+                    OperationType::Adaptive3d,
+                    "helix_radius_factor",
+                    "Helix radius",
+                ),
+                &mut cfg.helix_radius_factor,
+                " × D",
+                0.05,
+                fields,
+            );
+            dv(
+                ui,
+                p(OperationType::Adaptive3d, "helix_pitch", "Helix pitch"),
+                &mut cfg.helix_pitch,
+                " mm",
+                0.1,
+                fields,
+            );
+            dv(
+                ui,
+                p(
+                    OperationType::Adaptive3d,
+                    "entry_clearance_mm",
+                    "Entry clearance",
+                ),
+                &mut cfg.entry_clearance_mm,
+                " mm",
+                0.1,
+                fields,
+            );
+        }
+    }
 }
 
 /// The hover of the Regions map row of a 3D Rough.

@@ -467,9 +467,13 @@ fn surfaces(state: &AppState) -> Vec<Surface> {
     // drawer header adds one line: Pocket Passes 44 -> 45, 3D Rough
     // 40 -> 41, 3D Finish 32 -> 33. The closed drawer has its own caps in
     // `the_closed_charts_drawer_is_bounded_ic1`.
+    // GUI fix plan Stage 5 P4 (F25): the 3D Rough entry rows move from
+    // Passes to "Entry & exit" on Linking (`OpUiRow::entry`). The fixture
+    // style is Plunge, so only "Entry style" moves: 3D Rough Passes
+    // 41 -> 40, Linking 15 -> 16.
     let caps: [(&str, [usize; 4]); 3] = [
         ("Pocket", [10, 45, 17, 22]),
-        ("3D Rough", [7, 41, 15, 15]),
+        ("3D Rough", [7, 40, 15, 16]),
         ("3D Finish", [9, 33, 16, 15]),
     ];
     for (name, tab_caps) in caps {
@@ -674,8 +678,9 @@ fn face_line_fixture() -> (AppState, ToolpathId) {
 fn the_closed_charts_drawer_is_bounded_ic1() {
     let mut state = fixture();
     state.panels.passes_charts_open = false;
-    // The measures of 2026-12-16 at `INSPECTOR_DEFAULT_WIDTH`.
-    let caps: [(&str, usize); 3] = [("Pocket", 26), ("3D Rough", 22), ("3D Finish", 21)];
+    // The measures of 2026-12-16 at `INSPECTOR_DEFAULT_WIDTH`. Stage 5 P4
+    // (F25): the 3D Rough "Entry style" row moves to Linking, 22 -> 21.
+    let caps: [(&str, usize); 3] = [("Pocket", 26), ("3D Rough", 21), ("3D Finish", 21)];
     let ids: Vec<(String, ToolpathId)> = state
         .session()
         .toolpath_configs()
@@ -733,9 +738,10 @@ fn the_face_line_is_bounded_ic1() {
     // cap" among them (P29-10 review, 2026-11-14). Stage 6 P3
     // (2026-12-15): the "Rest" map row adds one line, 39 -> 40. Stage 5
     // P3 (F09): the header of the open "Charts" drawer adds one line,
-    // 40 -> 41.
+    // 40 -> 41. Stage 5 P4 (F25): the "Entry style" row moves to
+    // Linking, 41 -> 40.
     for (width, cap) in [
-        (INSPECTOR_DEFAULT_WIDTH, 41_usize),
+        (INSPECTOR_DEFAULT_WIDTH, 40_usize),
         (RAIL_WIDTH, usize::MAX),
     ] {
         let frame = surface(&mut state, Selection::Toolpath(id), Some(passes), width);
