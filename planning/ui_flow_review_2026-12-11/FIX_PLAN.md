@@ -432,3 +432,7 @@ Design and rulings L1 to L11: `STAGE4_DESIGN.md` (`01fe76075`). Reports:
   runs over 60 s in a full `--lib` run.
 - The running GUI is the P4 build; the release binary on disk is from
   `9f57a2963`.
+
+- Operator rulings, 2026-12-16 evening (`STAGE5_DESIGN.md`, last
+  section): O3: the Charts drawer starts open (as built; closed). O4: a
+  project with no model opens in Setup (to build, its own part).

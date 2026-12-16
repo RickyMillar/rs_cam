@@ -379,3 +379,13 @@ The P1 agent stopped on two stop rules (`stage5_p1_report.md`).
   generated"; the cause is the hover of the red Tool row only. A change
   of the core line for a `NotGenerated` op with a to-act-on finding is a
   separate part (P1b), not P1.
+
+## Operator rulings (2026-12-16, evening)
+
+- **O3 is closed: the "Charts" drawer of the Passes tab starts OPEN.** The
+  built default (`PanelDrafts::passes_charts_open = true`, lead ruling L2)
+  stands. No stored state: the drawer starts open in each session.
+- **O4 is ruled: a project with no model opens in the Setup workspace.** A
+  project with a model opens as it does now. The lead builds it as its own
+  part (the workspace at project open and at start; the default table of
+  `ViewportState::new` and its sentry follow).
