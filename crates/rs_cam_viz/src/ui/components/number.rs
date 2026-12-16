@@ -21,6 +21,8 @@
 use super::suggest::Suggestion;
 use super::{PropRow, PropRowResponse};
 use crate::ui::tokens;
+use rs_cam_core::compute::tool_config::SizeUnits;
+use rs_cam_core::tool::size_units;
 
 /// How a numeric field drags, clamps and prints.
 #[derive(Clone, Debug)]
@@ -30,6 +32,7 @@ pub struct NumberSpec<'a> {
     clamp_existing: bool,
     decimals: Option<usize>,
     max_decimals: Option<usize>,
+    length_units: Option<SizeUnits>,
     empty: &'a str,
     unit: Option<&'a str>,
 }
@@ -45,6 +48,7 @@ impl<'a> NumberSpec<'a> {
             clamp_existing: true,
             decimals: None,
             max_decimals: None,
+            length_units: None,
             empty: tokens::GLYPH_UNKNOWN,
             unit: None,
         }
@@ -90,6 +94,15 @@ impl<'a> NumberSpec<'a> {
         self
     }
 
+    /// Show and accept a LENGTH in `units` (the fn `length_entry`). The stored
+    /// value stays in mm. [`number_field`] reads this dial;
+    /// [`optional_number_field`] does not.
+    #[must_use]
+    pub fn length_units(mut self, units: SizeUnits) -> Self {
+        self.length_units = Some(units);
+        self
+    }
+
     /// The text of an unset value ([`optional_number_field`]).
     #[must_use]
     pub fn empty(mut self, empty: &'a str) -> Self {
@@ -121,6 +134,9 @@ impl<'a> NumberSpec<'a> {
         if let Some(n) = self.max_decimals {
             drag = drag.max_decimals(n);
         }
+        if let Some(units) = self.length_units {
+            drag = length_entry(drag, units);
+        }
         drag
     }
 
@@ -128,6 +144,21 @@ impl<'a> NumberSpec<'a> {
         self.range
             .as_ref()
             .map_or(value, |r| value.clamp(*r.start(), *r.end()))
+    }
+}
+
+/// THE length entry rule of a numeric field (P6c): the field reads a typed
+/// length in `units` with `size_units::parse_length_entry` (`1/4`, `1/4"`,
+/// `0.25in`, `6mm`). In inches it prints `size_units::entry_text`: the
+/// nearest 1/64" fraction or decimal inches. In mm the egui text stays.
+/// The value stays in mm. `ValueRow::length_units` calls this fn too.
+pub(super) fn length_entry(drag: egui::DragValue<'_>, units: SizeUnits) -> egui::DragValue<'_> {
+    let drag = drag.custom_parser(move |text| size_units::parse_length_entry(text, units));
+    match units {
+        SizeUnits::Imperial => {
+            drag.custom_formatter(move |mm, _| size_units::entry_text(mm, units))
+        }
+        SizeUnits::Metric => drag,
     }
 }
 
@@ -242,6 +273,10 @@ pub fn optional_number_field(
     } else {
         tokens::GLYPH_UNKNOWN.to_owned()
     };
+    debug_assert!(
+        spec.length_units.is_none(),
+        "an optional field has its own parser; it takes no `length_units`"
+    );
     let decimals = spec.decimals;
     let mut local = f64::NAN;
     let drag = spec
@@ -500,6 +535,32 @@ mod tests {
         assert!(
             plain.iter().any(|t| t == "0.01235"),
             "non-vacuity: with no dial egui prints five decimals: {plain:?}"
+        );
+    }
+
+    /// P6c: a `length_units` spec prints a length in inches as
+    /// `size_units::entry_text` gives it, and in mm as egui prints it.
+    /// The tool diameter row reads this spec.
+    #[test]
+    fn a_length_units_spec_prints_the_entry_text_p6c() {
+        let ctx = ctx();
+        let draw = |spec: NumberSpec<'static>| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(340.0);
+                let mut v = 6.35_f64;
+                let _ = PropRow::new("Diameter").number(ui, &mut v, &spec);
+            });
+            let texts: Vec<String> = painted(&out).into_iter().map(|(t, _)| t).collect();
+            out.textures_delta.clear();
+            texts
+        };
+        let inch = size_units::entry_text(6.35, SizeUnits::Imperial);
+        let imperial = draw(NumberSpec::new(0.1).length_units(SizeUnits::Imperial));
+        assert!(imperial.contains(&inch), "{inch:?} in {imperial:?}");
+        let metric = draw(NumberSpec::new(0.1).length_units(SizeUnits::Metric));
+        assert!(
+            metric.iter().any(|t| t == "6.35") && !metric.contains(&inch),
+            "{metric:?}"
         );
     }
 

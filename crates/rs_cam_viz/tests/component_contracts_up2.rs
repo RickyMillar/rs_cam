@@ -894,11 +894,9 @@ const RAW_DRAG_VALUE_ALLOWANCE: &[(&str, usize, &str)] = &[
         "the Safe Z override is a conditional horizontal row and the spindle \
          warm-up is an integer",
     ),
-    (
-        "ui/properties/tool.rs",
-        1,
-        "the diameter entry takes a custom formatter and parser (inch entry)",
-    ),
+    // GUI fix plan Stage 5 P6c: the tool diameter row is `PropRow::number`
+    // with `NumberSpec::length_units`, so the `ui/properties/tool.rs` row
+    // is gone.
     (
         "ui/feeds/compare.rs",
         1,

@@ -1,12 +1,13 @@
 use crate::state::job::{BitCutDirection, ToolConfig, ToolId, ToolMaterial, ToolType};
 use crate::ui::AppEvent;
-use crate::ui::components::{DropDown, NumberSpec, OneLine, PropRow, choice};
+use crate::ui::components::{
+    Banner, Button, ButtonRow, DropDown, NumberSpec, OneLine, PropRow, Role, SectionHeader, choice,
+};
 use crate::ui::theme;
 use crate::ui_command::{SaveToolToLibraryArgs, UiCommand};
 use rs_cam_core::compute::tool_config::{
     CentreCutting, NonCentreCuttingGeometry, SizeUnits, ToolDimension, ToolFact,
 };
-use rs_cam_core::tool::size_units;
 
 /// The "Size in" choices, in the order the selector shows them.
 const SIZE_UNIT_CHOICES: &[(SizeUnits, &str)] = &[
@@ -43,7 +44,7 @@ pub fn draw(
     events: &mut Vec<AppEvent>,
 ) -> ToolEditAction {
     let _ = crate::ui::components::PanelTitle::new(&tool.name).show(ui);
-    ui.label(egui::RichText::new(tool.label()).color(crate::ui::tokens::TEXT_FAINT));
+    ui.add(OneLine::new(tool.label()).color(crate::ui::tokens::TEXT_FAINT));
 
     draw_tool_fields(ui, tool, Some(head), Some(&mut panels.focus_name));
 
@@ -53,33 +54,31 @@ pub fn draw(
     ui.separator();
     let mut action = ToolEditAction::None;
     // F029: the editor commits only a draft inside its domain. The core
-    // door refuses the rest too; this line says why before the click.
-    let refusal = tool.validate().err();
-    if let Some(e) = &refusal {
-        ui.label(egui::RichText::new(format!("Cannot apply: {e}")).color(theme::ERROR));
+    // door refuses the rest too; the Danger banner says why before the
+    // click, with no hover. The disabled Apply gives the same text on hover
+    // (ruling L19).
+    let refusal = tool.validate().err().map(|e| format!("Cannot apply: {e}"));
+    if let Some(text) = &refusal {
+        let _ = Banner::new(Role::Danger, text.as_str()).show(ui);
     }
     if modified {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("\u{25CF} Not applied")
-                    .small()
-                    .color(theme::WARNING),
-            );
-            if ui
-                .add_enabled(refusal.is_none(), egui::Button::new("Apply"))
-                .on_hover_text("Commit these edits to the project tool.")
-                .clicked()
-            {
-                action = ToolEditAction::Apply;
-            }
-            if ui
-                .button("Revert")
-                .on_hover_text("Discard these edits and restore the project tool.")
-                .clicked()
-            {
-                action = ToolEditAction::Revert;
-            }
-        });
+        let mut apply = Button::primary("Apply").enabled(refusal.is_none());
+        if let Some(text) = &refusal {
+            apply = apply.disabled_reason(text.as_str());
+        }
+        match ButtonRow::new()
+            .lead("\u{25CF} Not applied", crate::ui::tokens::CAUTION)
+            .button(apply, "Commit these edits to the project tool.")
+            .button(
+                Button::quiet("Revert"),
+                "Discard these edits and restore the project tool.",
+            )
+            .show(ui)
+        {
+            Some(0) => action = ToolEditAction::Apply,
+            Some(1) => action = ToolEditAction::Revert,
+            Some(_) | None => {}
+        }
     }
 
     draw_save_to_library(ui, tool.id, modified, panels, events);
@@ -220,8 +219,9 @@ pub(crate) fn draw_tool_fields(
     // The name names a tip size the geometry does not have (for example
     // "2mm tip" on a Ø1.00 tool). Advisory: the name is free text.
     if let Some(caution) = tool.name_tip_size_mismatch().and_then(|m| m.caution_line()) {
-        ui.label(
-            egui::RichText::new(format!("{} {caution}", crate::ui::tokens::GLYPH_CAUTION))
+        // The line truncates; its hover gives the full text.
+        ui.add(
+            OneLine::new(format!("{} {caution}", crate::ui::tokens::GLYPH_CAUTION))
                 .color(crate::ui::tokens::CAUTION),
         );
         ui.add_space(4.0);
@@ -254,9 +254,7 @@ pub(crate) fn draw_tool_fields(
     // `diameter` is the TIP, so its label says "Tip Ø", and a ball tip
     // shows its radius under the field so the operator can compare it with
     // an "R1.0" vendor name. The field shows and accepts the size in
-    // `units` (`1/4`, `1/4"`, `0.25in`, `6mm`). The kit numeric field has
-    // no entry formatter, so this row keeps its own DragValue (the size
-    // entry text and parser of `size_units`).
+    // `units` (`1/4`, `1/4"`, `0.25in`, `6mm`): `NumberSpec::length_units`.
     let diameter_label = tool.diameter_field_label();
     let tip_radius = tool.derived_tip_radius_text();
     let diameter_range = ToolDimension::Diameter.ui_range(tool.diameter);
@@ -264,23 +262,14 @@ pub(crate) fn draw_tool_fields(
         SizeUnits::Metric => "mm",
         SizeUnits::Imperial => "",
     };
-    let _ = PropRow::new(diameter_label)
-        .unit(diameter_unit)
-        .numeric()
-        .show(ui, |ui| {
-            let drag = egui::DragValue::new(&mut tool.diameter)
-                .speed(0.1)
-                .range(diameter_range)
-                .clamp_existing_to_range(false)
-                .custom_parser(move |text| size_units::parse_length_entry(text, units));
-            let drag = match units {
-                SizeUnits::Imperial => {
-                    drag.custom_formatter(move |mm, _| size_units::entry_text(mm, units))
-                }
-                SizeUnits::Metric => drag,
-            };
-            ui.add_sized(ui.available_size(), drag)
-        });
+    let _ = PropRow::new(diameter_label).unit(diameter_unit).number(
+        ui,
+        &mut tool.diameter,
+        &NumberSpec::new(0.1)
+            .range(diameter_range)
+            .keep_out_of_range()
+            .length_units(units),
+    );
     if let Some(tip_radius) = tip_radius {
         let _ = PropRow::note(
             ui,
@@ -438,7 +427,7 @@ pub(crate) fn draw_tool_fields(
     // so the two diameters live under distinct headers, not as sibling rows.
     if matches!(tool.tool_type, ToolType::TaperedBallNose) {
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("Cutter geometry").strong());
+        SectionHeader::new("Cutter geometry").show(ui);
         let _ = PropRow::new("Upper shaft \u{00D8} (taper top)")
             .unit("mm")
             .number(
@@ -520,7 +509,7 @@ pub(crate) fn draw_tool_fields(
 
     // Cross-section preview
     ui.add_space(12.0);
-    ui.label("Cross-Section Preview");
+    SectionHeader::new("Cross-Section Preview").show(ui);
     draw_tool_preview(ui, tool, head);
 
     ui.add_space(12.0);

@@ -26,7 +26,6 @@
 //! so a pill never stays lit for a click that would change nothing.
 
 use rs_cam_core::compute::tool_config::SizeUnits;
-use rs_cam_core::tool::size_units;
 
 use super::number::{near_match, suggest_hover};
 use super::provenance::{ProvKind, ProvenanceBadge};
@@ -166,13 +165,13 @@ impl<'a> ValueRow<'a> {
                 .speed(self.speed)
                 .range(self.range.clone())
                 .clamp_existing_to_range(!self.keep_existing);
+            // The one length entry rule is `number::length_entry`. An inch
+            // field drops the mm suffix.
             drag = match self.length_units {
-                Some(units @ SizeUnits::Imperial) => drag
-                    .custom_formatter(move |mm, _| size_units::entry_text(mm, units))
-                    .custom_parser(move |text| size_units::parse_length_entry(text, units)),
-                Some(units @ SizeUnits::Metric) => drag
-                    .suffix(self.suffix)
-                    .custom_parser(move |text| size_units::parse_length_entry(text, units)),
+                Some(units @ SizeUnits::Imperial) => super::number::length_entry(drag, units),
+                Some(units @ SizeUnits::Metric) => {
+                    super::number::length_entry(drag, units).suffix(self.suffix)
+                }
                 None => drag.suffix(self.suffix),
             };
             let mut resp = ui

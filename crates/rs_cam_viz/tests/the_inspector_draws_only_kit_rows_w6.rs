@@ -36,8 +36,13 @@
 //! `obstacles.rs` and `stock_changes.rs`: a list row is `ItemRow` (keyed
 //! by the entity id, ruling L17) and a row of buttons is `ButtonRow`.
 //! Stage 5 P6b joins `machine_panel.rs` and `head.rs`: the GRBL `$$`
-//! preview is a `DataTable`. The other Setup-side panels (tool, model and
-//! simulation) take the same doors in P6c.
+//! preview is a `DataTable`. Stage 5 P6c joins `tool.rs` and
+//! `model_sim_panels.rs`: the tool diameter is `PropRow::number` with
+//! `NumberSpec::length_units`, and a Simulation toolpath row is an
+//! `ItemRow`. The panel of every selection (toolpath, setup, stock, post,
+//! machine, tool, model and simulation) is now in the scan and is
+//! kit-only. The scan does not read the dispatcher `mod.rs` and the
+//! helper files outside the panels.
 //!
 //! Red proof: add `ui.label("x");` to `toolpath_panel/tabs/feeds.rs`, or
 //! `egui::ComboBox::from_id_salt("x").show_ui(ui, |_| {});` to
@@ -80,6 +85,10 @@ const FILES: &[(&str, &str)] = &[
     // GUI fix plan Stage 5 P6b: the machine panel and the head section.
     ("machine_panel.rs", "fn draw_grbl_import"),
     ("head.rs", "fn draw_shoe"),
+    // GUI fix plan Stage 5 P6c: the tool panel and the model and simulation
+    // panels.
+    ("tool.rs", "fn draw_save_to_library"),
+    ("model_sim_panels.rs", "fn draw_simulation_panel"),
 ];
 
 /// The folders of the inspector, each with the files it must hold and

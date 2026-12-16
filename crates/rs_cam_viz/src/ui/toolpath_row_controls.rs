@@ -20,7 +20,16 @@ use crate::state::toolpath::ToolpathId;
 use crate::state::viewport::ViewportState;
 use crate::ui::AppEvent;
 use crate::ui::components::eye;
-use crate::ui::theme;
+use crate::ui::{theme, tokens};
+
+/// The size of the cut and the rapid button.
+const GLYPH_BUTTON: egui::Vec2 = egui::vec2(18.0, 16.0);
+
+/// The width of the three controls of [`draw`]: the eye (a `ROW_DENSE`
+/// square, `components::eye`), the cut and the rapid button, and the
+/// `item_spacing` (`SPACE_2`) between them. A caller row keeps this width
+/// for the controls (the Simulation boundary row, P6c).
+pub const WIDTH: f32 = tokens::ROW_DENSE + 2.0 * GLYPH_BUTTON.x + 2.0 * tokens::SPACE_2;
 use crate::ui_command::UiCommand;
 
 /// Draw the three per-toolpath viewport toggles for one row. The eye
@@ -58,7 +67,7 @@ pub fn draw(
             theme::TEXT_DIM
         },
     ))
-    .min_size(egui::vec2(18.0, 16.0));
+    .min_size(GLYPH_BUTTON);
     let cut_resp = ui.add_enabled(global_cutting, cut_btn);
     let cut_resp = if global_cutting {
         cut_resp.on_hover_text(if entry.show_cutting {
@@ -84,7 +93,7 @@ pub fn draw(
             theme::TEXT_DIM
         },
     ))
-    .min_size(egui::vec2(18.0, 16.0));
+    .min_size(GLYPH_BUTTON);
     let rapid_resp = ui.add_enabled(global_rapids, rapid_btn);
     let rapid_resp = if global_rapids {
         rapid_resp.on_hover_text(if entry.show_rapids {

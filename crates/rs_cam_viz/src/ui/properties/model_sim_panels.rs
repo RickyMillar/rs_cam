@@ -330,7 +330,7 @@ fn draw_open_shapes(
     panels: &mut crate::state::panels::PanelDrafts,
     events: &mut Vec<AppEvent>,
 ) {
-    use crate::ui::components::{Button, Details};
+    use crate::ui::components::{Button, ButtonRow, Details};
     use crate::ui::tokens;
     use rs_cam_core::selection::DrawingEdit;
     use rs_cam_core::session::LedgerEdit;
@@ -384,37 +384,33 @@ fn draw_open_shapes(
                 keys: vec![shape.key.clone()],
             });
         }
-        ui.horizontal(|ui| {
-            if ui
-                .add(
-                    Button::quiet(format!("Close with line ({:.2} mm)", shape.gap_mm))
-                        .enabled(shape.can_close_with_line),
-                )
-                .on_hover_text("Add a straight line from the end of the path to its start.")
-                .clicked()
-            {
-                send(
-                    events,
-                    LedgerEdit::Add(DrawingEdit::CloseWithLine {
-                        path: shape.key.clone(),
-                    }),
-                );
-            }
-            if ui
-                .add(Button::quiet("Move ends together").enabled(shape.can_move_ends_together))
-                .on_hover_text(
-                    "Move the end point of the path onto its start point. No line is added.",
-                )
-                .clicked()
-            {
-                send(
-                    events,
-                    LedgerEdit::Add(DrawingEdit::MoveEndsTogether {
-                        path: shape.key.clone(),
-                    }),
-                );
-            }
-        });
+        // The two buttons wrap to a second line in a narrow panel.
+        match ButtonRow::new()
+            .button(
+                Button::quiet(format!("Close with line ({:.2} mm)", shape.gap_mm))
+                    .enabled(shape.can_close_with_line),
+                "Add a straight line from the end of the path to its start.",
+            )
+            .button(
+                Button::quiet("Move ends together").enabled(shape.can_move_ends_together),
+                "Move the end point of the path onto its start point. No line is added.",
+            )
+            .show(ui)
+        {
+            Some(0) => send(
+                events,
+                LedgerEdit::Add(DrawingEdit::CloseWithLine {
+                    path: shape.key.clone(),
+                }),
+            ),
+            Some(1) => send(
+                events,
+                LedgerEdit::Add(DrawingEdit::MoveEndsTogether {
+                    path: shape.key.clone(),
+                }),
+            ),
+            Some(_) | None => {}
+        }
     }
     if open.len() > OPEN_SHAPE_ROWS {
         ui.add(
@@ -561,23 +557,6 @@ pub(super) fn draw_simulation_panel(
         let color = crate::ui::tokens::from_linear_rgb(pc);
         let is_current = current_boundary_id == Some(*id);
 
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("\u{25CF}").color(color));
-            let text = if is_current {
-                egui::RichText::new(name)
-                    .strong()
-                    .color(egui::Color32::WHITE)
-            } else {
-                egui::RichText::new(name).color(crate::ui::tokens::TEXT_STRONG)
-            };
-            ui.label(text);
-            ui.label(
-                egui::RichText::new(tool_name)
-                    .small()
-                    .color(crate::ui::tokens::TEXT_MUTED),
-            );
-        });
-
         // Per-toolpath visibility controls: eye / cut / rapid.
         //
         // P6 (audit §2d, fix §6.7) — these two lines used to be plain "Cut" /
@@ -589,17 +568,23 @@ pub(super) fn draw_simulation_panel(
         // these checkboxes stayed clickable and appeared to work with
         // `show_cutting` ANDing them away. One state, one affordance — the
         // richer one, which is also the one the Inspector points at.
+        //
+        // P6c (ruling L22): the row is one `ItemRow`: the palette dot, the
+        // name, the tool name as the summary line, the selected fill for
+        // the current boundary, and the controls at the row end. The eye
+        // keeps its id `inspector.simulation.toolpaths.<raw>.eye`.
         let overall_visible = state.gui.toolpath_rt.get(id).is_none_or(|rt| rt.visible);
-        ui.horizontal(|ui| {
-            ui.add_space(14.0);
-            crate::ui::toolpath_row_controls::draw(
-                ui,
-                *id,
-                overall_visible,
-                &mut state.viewport,
-                events,
-            );
-        });
+        let row_id = format!("inspector.simulation.toolpaths.{}", id.raw());
+        let viewport = &mut state.viewport;
+        let _ = crate::ui::components::ItemRow::new(&row_id, name)
+            .lead(crate::ui::components::Lead::Dot(color))
+            .selected(is_current)
+            .summary(tool_name)
+            .menu_room(false)
+            .trailing_ui(crate::ui::toolpath_row_controls::WIDTH, |ui| {
+                crate::ui::toolpath_row_controls::draw(ui, *id, overall_visible, viewport, events);
+            })
+            .show(ui);
 
         // Progress bar for this toolpath
         let current = state.simulation.playback.current_move;
@@ -617,12 +602,13 @@ pub(super) fn draw_simulation_panel(
 
         // Jump-to-boundary button
         let boundary_start = *start_move;
-        ui.horizontal(|ui| {
-            if ui.small_button("Jump to start").clicked() {
-                state.simulation.playback.current_move = boundary_start;
-                state.simulation.playback.playing = false;
-            }
-        });
+        if ui
+            .add(crate::ui::components::Button::quiet("Jump to start"))
+            .clicked()
+        {
+            state.simulation.playback.current_move = boundary_start;
+            state.simulation.playback.playing = false;
+        }
 
         ui.add_space(2.0);
     }

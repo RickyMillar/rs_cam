@@ -407,3 +407,12 @@ occurs only at :184. The generator trace switch
   lead does not start P2 or P3 before the operator says yes.
 - **S7-L8 (order).** P1 (F03), then P4 (F10), P5 (F05/F06), P7 (M18, F15,
   F17). P2, P3 and P6 (P6 needs the P3 band row) follow the Q1 answer.
+- **S7-L9 (found at the P6c captures).** `draw_simulation_panel`
+  (`properties/model_sim_panels.rs`) and `ui/toolpath_row_controls.rs`
+  are dead in the app: the Simulation layout never calls
+  `properties::draw`. Part P0 deletes both, the branch in
+  `properties::draw`, and the test
+  `the_sim_boundary_row_is_an_item_row_p6c`. The sentries that read the
+  dead source (`viewport_draws_selected_only_wp27`, `overlays_registry`)
+  move their claim to the live rail (`sim_op_list.rs`) or lose the claim
+  with a stated reason. P0 runs before P1.
