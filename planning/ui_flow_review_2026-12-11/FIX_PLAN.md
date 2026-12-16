@@ -436,3 +436,25 @@ Design and rulings L1 to L11: `STAGE4_DESIGN.md` (`01fe76075`). Reports:
 - Operator rulings, 2026-12-16 evening (`STAGE5_DESIGN.md`, last
   section): O3: the Charts drawer starts open (as built; closed). O4: a
   project with no model opens in Setup (to build, its own part).
+
+### State on 2026-12-16, night (Stage 5 P5 and O4 built; P6a in work)
+
+- P5 `448b3700d`: `PanelTitle` on each panel ("Setup", "Stock",
+  "Machine", "Post processor"); M13 closed; `stock.rs`, `post.rs` and
+  `pins/*` are in the w6 scan. Lead rulings L16 to L18.
+- O4 `77ea5d7ec`: the workspace follows the project at open (no model:
+  Setup; a model: Toolpaths, lead ruling L24). The app starts in Setup.
+  The whole viz suite ran for it (214 targets green after two fixes).
+- P6 design `aaddc1093` (`STAGE5_P6_DESIGN.md`): `ItemRow`, `ButtonRow`,
+  the GRBL preview as a `DataTable`; parts P6a, P6b, P6c. Lead rulings
+  L19 to L23. P6a is in work.
+- The operator rules from the captures on three built points (L22): the
+  Caution "M6 ignored" in the GRBL preview (P6b), the layout of the
+  Simulation boundary row (P6c), five captions as section headers.
+- The operator can overrule L24 ("keep the workspace" for a project with
+  a model): one function, `registry::workspace_at_open`.
+- Lead gate list: `s10gate.sh` (121 files) now holds
+  `folder_maps_name_real_files_f140`.
+- Open: part P1b (F07 b); `ToolpathTab::parse` accepts "feeds"; the tests
+  with a bare `state.workspace = ..` write (`o4_report.md`); the camera at
+  the app start sits close to the empty stock.
