@@ -8,7 +8,7 @@
 //! project happened to contain a rest chain.
 //!
 //! Disabling an op promises exclusion "from generation, simulation and
-//! output" (`toolpath_row_controls.rs` hover). Core's own `generate_all` skips
+//! output" (the hover of the old row controls). Core's own `generate_all` skips
 //! disabled ops and `io::export::emitted_toolpaths` filters them out, so this
 //! was the one surface that generated them anyway: compute-lane time spent on
 //! work nothing downstream would read, and a disabled card left reading `OK`.

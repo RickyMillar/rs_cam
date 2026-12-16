@@ -7,7 +7,7 @@
 - `mod.rs`, `workspace_bar.rs`, `menu_bar.rs`, `status_bar.rs`: chrome.
 - `tokens.rs`: every token (`PATH_OPEN` too); `theme.rs` re-exports it.
 - `components/`, `feeds/`, `overlays/`, `properties/`: see each.
-- `setup_panel.rs`, `toolpath_panel.rs`, `toolpath_row_controls.rs`: the Setup rail and the toolpath rows; `add_menu_offers` calls `LoadedModel::serves`.
+- `setup_panel.rs`, `toolpath_panel.rs`: the Setup rail and the toolpath rows; `add_menu_offers` calls `LoadedModel::serves`.
 - `sim_*.rs`: the Simulation workspace (`sim_cut_chart.rs` the heat map; `sim_op_list.rs` "Run order"). Inspector: the verdict line, then ONE `TabStrip`.
 - `readiness.rs`, `readiness_panel.rs`, `preflight.rs`: is this safe to cut? `shoe_list.rs`: the dust shoe run sheet.
 - `export_wizard.rs`, `pin_wizard.rs` (the only pin editor), `multitool_planner.rs`, `*_modal.rs`, `viewport_overlay.rs`, `view_cube.rs` (logic: `../interaction/view_cube.rs`), `preferences.rs`.

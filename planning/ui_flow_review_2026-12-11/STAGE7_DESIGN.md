@@ -416,6 +416,14 @@ occurs only at :184. The generator trace switch
   dead source (`viewport_draws_selected_only_wp27`, `overlays_registry`)
   move their claim to the live rail (`sim_op_list.rs`) or lose the claim
   with a stated reason. P0 runs before P1.
+- **S7-L10 (the P0 stop, `stage7_p0_report.md`).** The dead panel held
+  two readouts with no live home. The move counter ("Move within /
+  total" from `current_toolpath_progress`) moves to the "Now playing"
+  table in `sim_diagnostics.rs` as one row: it is the index the jump
+  buttons and `sim_jump_to_move` use. The tool position table (X, Y, Z
+  from `playback.tool_position`) goes with the panel: the app never drew
+  it, and the viewport shows the tool. The operator can ask for it back
+  as rows of the same table.
 
 ## Operator rulings (2026-12-17)
 

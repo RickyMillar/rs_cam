@@ -85,10 +85,10 @@ const FILES: &[(&str, &str)] = &[
     // GUI fix plan Stage 5 P6b: the machine panel and the head section.
     ("machine_panel.rs", "fn draw_grbl_import"),
     ("head.rs", "fn draw_shoe"),
-    // GUI fix plan Stage 5 P6c: the tool panel and the model and simulation
-    // panels.
+    // GUI fix plan Stage 5 P6c: the tool panel and the model panel (Stage 7
+    // P0 deletes the dead simulation panel).
     ("tool.rs", "fn draw_save_to_library"),
-    ("model_sim_panels.rs", "fn draw_simulation_panel"),
+    ("model_sim_panels.rs", "fn draw_model_properties"),
 ];
 
 /// The folders of the inspector, each with the files it must hold and

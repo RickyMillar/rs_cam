@@ -854,9 +854,18 @@ fn the_retired_controls_have_no_second_home() {
         !properties.contains("\"Cut\")"),
         "the duplicate per-toolpath Cut checkbox is back in the properties panel"
     );
+    // Stage 7 P0 (S7-L9): the per-toolpath move filters have one home,
+    // `toolpath_panel::move_visibility_items`. The toolpath card menu and
+    // the Simulation row menu both call it.
+    let toolpath_panel = source("src/ui/toolpath_panel.rs");
     assert!(
-        properties.contains("toolpath_row_controls::draw"),
-        "the properties panel no longer delegates to the one row-control home"
+        toolpath_panel.contains("fn move_visibility_items<")
+            && toolpath_panel.contains("view.extend(move_visibility_items("),
+        "the toolpath card menu no longer uses the one move-filter home"
+    );
+    assert!(
+        source("src/ui/sim_op_list.rs").contains("toolpath_panel::move_visibility_items("),
+        "the Simulation row menu no longer uses the one move-filter home"
     );
 }
 

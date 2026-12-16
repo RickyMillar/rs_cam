@@ -34,7 +34,6 @@ pub mod theme;
 pub mod tokens;
 pub mod tool_library_modal;
 pub mod toolpath_panel;
-pub mod toolpath_row_controls;
 pub mod verdict;
 pub mod view_cube;
 pub mod viewport_overlay;

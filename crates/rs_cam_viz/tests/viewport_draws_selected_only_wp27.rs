@@ -329,11 +329,8 @@ fn ur5_has_no_isolate_routes() {
             source("src/ui/toolpath_panel.rs"),
             "ToggleToolpathVisibility",
         ),
-        (
-            "shared controls",
-            source("src/ui/toolpath_row_controls.rs"),
-            "ToggleToolpathVisibility",
-        ),
+        // Stage 7 P0 deletes the shared row-control file. The "toolpath
+        // panel" and "simulation rows" entries hold the live eye routes.
         (
             "properties",
             source("src/ui/properties/mod.rs"),

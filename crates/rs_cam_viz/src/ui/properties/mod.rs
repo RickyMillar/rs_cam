@@ -49,7 +49,7 @@ pub use tab_badges::{REST_MACHINING_LABEL, height_order_badge, rest_machining_ro
 use feeds_speeds::prov_from_chipload;
 use linking_dressup::{advanced, dv, dv_narrowed, dv_opt, dv_pill_opt, p, through_cut_line};
 use machine_panel::draw_machine_panel;
-use model_sim_panels::{draw_model_properties, draw_simulation_panel};
+use model_sim_panels::draw_model_properties;
 use panel_apply::{
     apply_panel_command, apply_setup_draft, flush_machine_snapshot, flush_post_snapshot,
     flush_tool_draft, flush_toolpath_snapshot,
@@ -246,12 +246,6 @@ pub fn draw(ui: &mut egui::Ui, state: &mut AppState, events: &mut Vec<AppEvent>)
     // default minimum (100 points) does not; every inspector combo also
     // truncates its text at the panel edge.
     ui.spacing_mut().combo_width = crate::ui::tokens::INSPECTOR_COMBO_WIDTH;
-    // Show simulation panel only when in the Simulation workspace
-    if state.workspace == crate::state::Workspace::Simulation && state.simulation.has_results() {
-        draw_simulation_panel(ui, state, events);
-        return;
-    }
-
     // Flush pending undo snapshots when selection changes away from a tracked panel.
     flush_tool_draft(state);
     flush_post_snapshot(state);

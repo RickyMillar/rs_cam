@@ -15,8 +15,9 @@
 //!
 //! That generalises the two good precedents already in the app: the
 //! `Deviation` mode's "No deviation data — [Re-run simulation]"
-//! (`ui/sim_diagnostics.rs`) and the row controls' disabled hover that NAMES
-//! the control blocking them (`ui/toolpath_row_controls.rs`). It replaces the
+//! (`ui/sim_diagnostics.rs`) and the move filters' disabled hover that NAMES
+//! the control blocking them (`ui/toolpath_panel.rs`
+//! `move_visibility_items`). It replaces the
 //! `Show generator steps` precedent, which hid a feature until it was
 //! already in use.
 //!

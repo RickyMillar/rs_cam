@@ -993,8 +993,12 @@ fn draw_now_playing(ui: &mut egui::Ui, sim: &SimulationState, events: &mut Vec<A
             .show(ui);
         return;
     };
+    // S7-L10: the move counter of the operation under the playhead. It moved
+    // here from the deleted Simulation inspector panel.
+    let (within, total) = sim.current_toolpath_progress();
     DataTable::new("now_playing")
         .row(DataRow::value("Operation", name))
+        .row(DataRow::value("Move", format!("{within} / {total}")))
         .show(ui);
     if ui.small_button("Jump to start").clicked() {
         events.push(AppEvent::Ui(UiCommand::SimJumpToMove(SimJumpToMoveArgs {
