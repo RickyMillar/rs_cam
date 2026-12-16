@@ -12,9 +12,15 @@ use super::panel_apply::{
 use crate::state::AppState;
 use crate::ui::AppEvent;
 use crate::ui::components::drop_down::group_header;
-use crate::ui::components::{DataRow, DataTable, DropDown, NumberSpec, PropRow, Source};
+use crate::ui::components::{
+    Button, ButtonRow, DataRow, DataTable, DropDown, NumberSpec, OneLine, PropRow, Role,
+    SectionHeader, Source,
+};
+use crate::ui::tokens;
 use crate::ui_command::{NoArgs, UiCommand};
+use rs_cam_core::machine::ControllerFirmware;
 use rs_cam_core::machine::domain::MachineDimension;
+use rs_cam_core::machine::kinematics::GrblImport;
 
 /// Stage 4 P2: the one Machine list. The closed face is the preset name,
 /// or "{name} (edited)" for a machine that matches no preset (R6:
@@ -417,24 +423,22 @@ pub(super) fn draw_machine_kinematics(
             edit.drag(&response);
         }
 
-        // UI-10: `max_decimals(4)` is the reason this row keeps its own
-        // DragValue. `NumberSpec::decimals` fixes the printed decimals, and
-        // a junction deviation reads in thousandths of a millimetre.
+        // A junction deviation reads in thousandths of a millimetre:
+        // `max_decimals(4)` prints 0.01 as "0.01" and 0.0125 as "0.0125".
+        // `NumberSpec::decimals` would fix the printed decimals.
         let response = PropRow::new("Junction dev")
             .unit("mm")
             .hover(Some(
                 "GRBL $11 \u{2014} how far the cornering arc may bow from the vertex",
             ))
-            .numeric()
-            .show(ui, |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut delta)
-                        .speed(0.001)
-                        .range(MachineDimension::JunctionDeviation.ui_range())
-                        .clamp_existing_to_range(false)
-                        .max_decimals(4),
-                )
-            })
+            .number(
+                ui,
+                &mut delta,
+                &NumberSpec::new(0.001)
+                    .range(MachineDimension::JunctionDeviation.ui_range())
+                    .keep_out_of_range()
+                    .max_decimals(4),
+            )
             .inner;
         changed |= response.changed();
         edit.drag(&response);
@@ -479,6 +483,19 @@ pub(super) fn draw_machine_kinematics(
     draw_grbl_import(ui, state, draft, edit, events);
 }
 
+/// H1: the hover of the grblHAL row of the preview.
+const GRBLHAL_HOVER: &str = "The text names grblHAL (the welcome line or $I). The project \
+     exports with the grblHAL post.";
+/// H2: the hover of the S range row.
+const S_RANGE_HOVER: &str = "The export clamps every S word into this range, with a warning.";
+/// H3: the hover of the `$30` row when the export does not clamp S.
+const RPM_INFO_HOVER: &str = "$30/$31 are the PWM spindle range. A spindle plugin (VFD) can \
+     override them. $I shows a spindle plugin, or no $I was pasted, so the \
+     export does not clamp S to them.";
+/// H4: the hover of the tool change row when the board ignores M6.
+const IGNORES_M6_HOVER: &str = "$341=4: the board ignores M6. A multi-tool file will not stop for \
+     the change. The export warns.";
+
 /// "Import GRBL `$$`" — paste or load a settings dump, preview the mapped
 /// values, then Apply (the confirm step; reversible via the machine undo
 /// snapshot). Applying sets kinematics + Max Feed and breaks any library
@@ -495,21 +512,30 @@ pub(super) fn draw_grbl_import(
     // the whole pasted dump was re-parsed on every frame the disclosure was
     // open. `GrblImportDraft::parsed` parses only when the text changed.
     ui.collapsing("Import GRBL $$", |ui| {
-        ui.horizontal(|ui| {
-            // F218: the dialog runs off the frame. The app reads the file
-            // after the pick (`AfterPick::LoadGrblSettings`), not this draw.
-            if ui.button("Load from file\u{2026}").clicked() {
-                events.push(
-                    crate::app::file_dialog::FileDialogRequest::pick_file()
-                        .filter("GRBL settings", &["txt", "nc", "gcode", "cfg"])
-                        .event(crate::app::file_dialog::AfterPick::LoadGrblSettings),
-                );
-            }
-            if ui.button("Clear").clicked() {
+        // F218: the dialog runs off the frame. The app reads the file
+        // after the pick (`AfterPick::LoadGrblSettings`), not this draw.
+        let picked = ButtonRow::new()
+            .button(
+                Button::quiet("Load from file\u{2026}"),
+                "Read a $$ dump from a text file.",
+            )
+            .button(
+                Button::quiet("Clear"),
+                "Clear the pasted text and the status line.",
+            )
+            .show(ui);
+        match picked {
+            Some(0) => events.push(
+                crate::app::file_dialog::FileDialogRequest::pick_file()
+                    .filter("GRBL settings", &["txt", "nc", "gcode", "cfg"])
+                    .event(crate::app::file_dialog::AfterPick::LoadGrblSettings),
+            ),
+            Some(_) => {
                 state.panels.grbl.clear();
                 state.panels.grbl.status.clear();
             }
-        });
+            None => {}
+        }
 
         ui.add(
             egui::TextEdit::multiline(&mut state.panels.grbl.buffer)
@@ -524,133 +550,18 @@ pub(super) fn draw_grbl_import(
         let preview = state.panels.grbl.parsed().cloned();
         let Some(imp) = preview else {
             if !state.panels.grbl.status.is_empty() {
-                ui.label(
-                    egui::RichText::new(&state.panels.grbl.status)
-                        .small()
-                        .weak(),
-                );
+                ui.add(OneLine::new(&state.panels.grbl.status));
             }
             return;
         };
 
-        let recognized = imp.is_recognized();
-
-        if !recognized {
-            ui.label(
-                egui::RichText::new("No GRBL settings recognised in this text.")
-                    .small()
-                    .color(crate::ui::tokens::DANGER),
-            );
+        if !imp.is_recognized() {
+            ui.add(OneLine::new("No GRBL settings recognised in this text.").color(tokens::DANGER));
         } else {
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new("Will apply:").small().strong());
-            if let Some(a) = imp.acceleration_xyz_mm_s2 {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "\u{2022} Accel X/Y/Z = {:.0}/{:.0}/{:.0} mm/s\u{b2}",
-                        a[0], a[1], a[2]
-                    ))
-                    .small(),
-                );
-            }
-            if let Some(jd) = imp.junction_deviation_mm {
-                ui.label(
-                    egui::RichText::new(format!("\u{2022} Junction dev ($11) = {jd:.3} mm"))
-                        .small(),
-                );
-            }
-            if let Some(r) = imp.max_rate_xyz_mm_min {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "\u{2022} Max rate X/Y/Z = {:.0}/{:.0}/{:.0} mm/min",
-                        r[0], r[1], r[2]
-                    ))
-                    .small(),
-                );
-            }
-            if let Some(mf) = imp.max_feed_mm_min {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "\u{2022} Max Feed: {current_max_feed:.0} \u{2192} {mf:.0} mm/min"
-                    ))
-                    .small(),
-                );
-            }
-            if let Some(at) = imp.arc_tolerance_mm {
-                ui.label(
-                    egui::RichText::new(format!("\u{2022} Arc tol ($12) = {at:.3} mm (advisory)"))
-                        .small()
-                        .weak(),
-                );
-            }
-            // G10: the controller facts, and the dialect they select.
-            let c = &imp.controller;
-            if c.firmware == rs_cam_core::machine::ControllerFirmware::GrblHal {
-                ui.label(
-                    egui::RichText::new("\u{2022} Controller: grblHAL (post dialect follows)")
-                        .small(),
-                )
-                .on_hover_text(
-                    "The text names grblHAL (the welcome line or $I). The project \
-                         exports with the grblHAL post.",
-                );
-            }
-            if let Some((lo, hi)) = c.rpm_range() {
-                ui.label(
-                    egui::RichText::new(format!("\u{2022} S range ($31/$30) = {lo:.0}..{hi:.0}"))
-                        .small(),
-                )
-                .on_hover_text("The export clamps every S word into this range, with a warning.");
-            } else if let Some(hi) = c.rpm_max {
-                ui.label(
-                    egui::RichText::new(format!("\u{2022} $30 = {hi:.0} (info only)"))
-                        .small()
-                        .weak(),
-                )
-                .on_hover_text(
-                    "$30/$31 are the PWM spindle range. A spindle plugin (VFD) can \
-                     override them. $I shows a spindle plugin, or no $I was pasted, so the \
-                     export does not clamp S to them.",
-                );
-            }
-            if let Some(mode) = c.tool_change_mode {
-                let row = ui.label(
-                    egui::RichText::new(format!("\u{2022} Tool change ($341) = {mode}")).small(),
-                );
-                if c.ignores_m6() {
-                    row.on_hover_text(
-                        "$341=4: the board ignores M6. A multi-tool file will not stop for \
-                         the change. The export warns.",
-                    );
-                }
-            }
-            if let Some(d) = c.spindle_on_delay_s {
-                ui.label(
-                    egui::RichText::new(format!("\u{2022} Spindle delay ($394) = {d:.1} s"))
-                        .small(),
-                );
-            }
-            if let Some(m) = c.mist_output {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "\u{2022} Mist output: {}",
-                        if m { "yes" } else { "no" }
-                    ))
-                    .small(),
-                );
-            }
-            if imp.ignored_count > 0 {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "({} unrelated $ settings ignored)",
-                        imp.ignored_count
-                    ))
-                    .small()
-                    .weak(),
-                );
-            }
+            SectionHeader::new("Will apply").small_caps().show(ui);
+            let _ = grbl_preview(&imp, current_max_feed).show(ui);
 
-            if ui.button("Apply import").clicked() {
+            if ui.add(Button::primary("Apply import")).clicked() {
                 // B6: the draft takes the same merge the core row applies,
                 // so the panel does not put the pre-import numbers back on
                 // the next commit. Only the stated fields change. The
@@ -665,11 +576,252 @@ pub(super) fn draw_grbl_import(
         }
 
         if !state.panels.grbl.status.is_empty() {
-            ui.label(
-                egui::RichText::new(&state.panels.grbl.status)
-                    .small()
-                    .weak(),
-            );
+            ui.add(OneLine::new(&state.panels.grbl.status));
         }
     });
+}
+
+/// GUI fix plan Stage 5 P6b: the preview of what "Apply import" writes,
+/// as ONE table. Each stated value is one row; a row that the dump does not
+/// state does not show. `current_max_feed` is the Max Feed of the machine
+/// now, so the Max Feed row shows the change.
+fn grbl_preview(imp: &GrblImport, current_max_feed: f64) -> DataTable {
+    let c = &imp.controller;
+    let s_range = c.rpm_range();
+    // G10: the controller facts, and the dialect they select.
+    let tool_change = c.tool_change_mode.map(|mode| {
+        let row = DataRow::value("Tool change ($341)", mode.to_string());
+        // L22: the board ignores M6, so the row is a caution.
+        if c.ignores_m6() {
+            row.status(Role::Caution, "M6 ignored")
+                .hover(IGNORES_M6_HOVER)
+        } else {
+            row
+        }
+    });
+    DataTable::new("grbl_import")
+        .row_opt(imp.acceleration_xyz_mm_s2.map(|a| {
+            DataRow::value(
+                "Accel X/Y/Z",
+                format!("{:.0}/{:.0}/{:.0}", a[0], a[1], a[2]),
+            )
+            .unit("mm/s\u{b2}")
+        }))
+        .row_opt(
+            imp.junction_deviation_mm
+                .map(|jd| DataRow::value("Junction dev ($11)", format!("{jd:.3}")).unit("mm")),
+        )
+        .row_opt(imp.max_rate_xyz_mm_min.map(|r| {
+            DataRow::value(
+                "Max rate X/Y/Z",
+                format!("{:.0}/{:.0}/{:.0}", r[0], r[1], r[2]),
+            )
+            .unit("mm/min")
+        }))
+        .row_opt(imp.max_feed_mm_min.map(|mf| {
+            DataRow::value(
+                "Max Feed",
+                format!("{current_max_feed:.0} \u{2192} {mf:.0}"),
+            )
+            .unit("mm/min")
+        }))
+        .row_opt(imp.arc_tolerance_mm.map(|at| {
+            DataRow::value("Arc tol ($12)", format!("{at:.3}"))
+                .unit("mm")
+                .status(Role::Info, "advisory")
+        }))
+        .row_opt((c.firmware == ControllerFirmware::GrblHal).then(|| {
+            DataRow::value("Controller", "grblHAL (post dialect follows)").hover(GRBLHAL_HOVER)
+        }))
+        .row_opt(s_range.map(|(lo, hi)| {
+            DataRow::value("S range ($31/$30)", format!("{lo:.0}..{hi:.0}")).hover(S_RANGE_HOVER)
+        }))
+        .row_opt(s_range.is_none().then_some(c.rpm_max).flatten().map(|hi| {
+            DataRow::value("$30", format!("{hi:.0}"))
+                .status(Role::Info, "info only")
+                .hover(RPM_INFO_HOVER)
+        }))
+        .row_opt(tool_change)
+        .row_opt(
+            c.spindle_on_delay_s
+                .map(|d| DataRow::value("Spindle delay ($394)", format!("{d:.1}")).unit("s")),
+        )
+        .row_opt(
+            c.mist_output
+                .map(|m| DataRow::value("Mist output", if m { "yes" } else { "no" })),
+        )
+        .row_opt((imp.ignored_count > 0).then(|| {
+            DataRow::record(format!(
+                "{} unrelated $ settings ignored",
+                imp.ignored_count
+            ))
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rs_cam_core::machine::kinematics::MachineKinematics;
+
+    /// A `$$` dump with the grblHAL welcome line, a max rate that moves
+    /// Max Feed, `$341=4`, a `$30` and one unrelated setting (`$0`). It
+    /// holds no `$I` output, so the export does not clamp S to `$30`.
+    const DUMP: &str = "GrblHAL 1.1f ['$' or '$HELP' for help]\n\
+        $0=10\n$11=0.020\n$12=0.002\n$30=1000\n$31=0\n\
+        $110=8000\n$111=8000\n$112=1000\n\
+        $120=500\n$121=500\n$122=270\n\
+        $341=4\n$394=2.5\n";
+
+    /// The `$I` option line of a board with a PWM spindle and a mist
+    /// output (`M`): the S range clamps, and the mist row shows.
+    const OPT_PWM_MIST: &str = "[OPT:VNMSL,35,1024,3]\n";
+
+    /// One painted text run: the full text, the elided flag, the colour.
+    struct Run {
+        text: String,
+        elided: bool,
+        color: egui::Color32,
+    }
+
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "test: foreign enum egui Shape; the arm skips every shape that this test does not read"
+    )]
+    fn runs(out: &egui::FullOutput) -> Vec<Run> {
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t) => Some(Run {
+                    text: t.galley.job.text.clone(),
+                    elided: t.galley.elided,
+                    color: t
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map_or(t.fallback_color, |s| s.format.color),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The preview table in the inspector frame: a right panel of `width`,
+    /// a vertical scroll area and the indent of the disclosure body.
+    fn draw_preview(imp: &GrblImport, width: f32) -> Vec<Run> {
+        let ctx = egui::Context::default();
+        tokens::apply(&ctx);
+        tokens::apply_fonts(&ctx);
+        let frame = |ctx: &egui::Context| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::Panel::right("p6b_inspector")
+                    .default_size(width)
+                    .max_size(width)
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            ui.indent("p6b_body", |ui| {
+                                let _ = grbl_preview(imp, 5000.0).show(ui);
+                            });
+                        });
+                    });
+            })
+        };
+        let mut warm = frame(&ctx);
+        warm.textures_delta.clear();
+        let mut out = frame(&ctx);
+        let found = runs(&out);
+        out.textures_delta.clear();
+        found
+    }
+
+    /// GUI fix plan Stage 5 P6b: the GRBL preview is ONE table, and each
+    /// fact of the old bullet list paints in it, whole, at the default
+    /// inspector width. Ruling L22: the `$341=4` row has the Caution
+    /// status "M6 ignored".
+    #[test]
+    fn the_grbl_preview_paints_every_fact_p6b() {
+        let imp = MachineKinematics::from_grbl_settings(DUMP);
+        assert!(imp.is_recognized());
+        assert!(imp.controller.ignores_m6(), "the dump sets $341=4");
+        assert!(
+            imp.ignored_count > 0,
+            "the dump holds $0, an unrelated setting"
+        );
+        let ignored = format!("{} unrelated $ settings ignored", imp.ignored_count);
+
+        let runs = draw_preview(&imp, 340.0);
+        let texts: Vec<&str> = runs.iter().map(|r| r.text.as_str()).collect();
+        let facts: &[&str] = &[
+            "Accel X/Y/Z",
+            "500/500/270",
+            "mm/s\u{b2}",
+            "Junction dev ($11)",
+            "0.020",
+            "Max rate X/Y/Z",
+            "8000/8000/1000",
+            "mm/min",
+            "Max Feed",
+            "5000 \u{2192} 8000",
+            "Arc tol ($12)",
+            "0.002",
+            "advisory",
+            "Controller",
+            "grblHAL (post dialect follows)",
+            "$30",
+            "1000",
+            "info only",
+            "Tool change ($341)",
+            "M6 ignored",
+            "Spindle delay ($394)",
+            "2.5",
+            ignored.as_str(),
+        ];
+        for fact in facts {
+            assert!(
+                texts.iter().any(|t| t.contains(fact)),
+                "the preview paints {fact:?}: {texts:?}"
+            );
+        }
+        // The rows with a hover carry the detail mark after the name.
+        for name in ["Controller", "$30", "Tool change ($341)"] {
+            assert!(
+                texts
+                    .iter()
+                    .any(|t| t.starts_with(name) && t.contains(tokens::GLYPH_DETAIL)),
+                "the {name:?} row has its hover: {texts:?}"
+            );
+        }
+        let m6 = runs
+            .iter()
+            .find(|r| r.text.contains("M6 ignored"))
+            .map(|r| r.color);
+        assert_eq!(m6, Some(tokens::CAUTION), "L22: M6 ignored is a caution");
+        let elided: Vec<&str> = runs
+            .iter()
+            .filter(|r| r.elided)
+            .map(|r| r.text.as_str())
+            .collect();
+        assert!(elided.is_empty(), "no fact elides at 340 px: {elided:?}");
+    }
+
+    /// The S range row shows when the dump states a PWM spindle (`$I`
+    /// with no spindle plugin), and then the `$30` "info only" row does
+    /// not show. The mist row shows from the `$I` option letters.
+    #[test]
+    fn the_grbl_preview_paints_the_s_range_and_the_mist_p6b() {
+        let pwm = MachineKinematics::from_grbl_settings(&format!("{DUMP}{OPT_PWM_MIST}"));
+        assert_eq!(pwm.controller.rpm_range(), Some((0.0, 1000.0)));
+        let runs = draw_preview(&pwm, 340.0);
+        let has = |fact: &str| runs.iter().any(|r| r.text.contains(fact));
+        assert!(
+            runs.iter().any(|r| r.text.starts_with("S range ($31/$30)")
+                && r.text.contains(tokens::GLYPH_DETAIL)),
+            "the S range row has its hover"
+        );
+        assert!(has("0..1000"));
+        assert!(has("Mist output") && has("yes"));
+        assert!(!has("info only"), "the S range replaces the $30 row");
+        assert!(!runs.iter().any(|r| r.elided), "no fact elides at 340 px");
+    }
 }

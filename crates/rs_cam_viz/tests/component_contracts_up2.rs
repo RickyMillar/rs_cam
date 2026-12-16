@@ -720,11 +720,9 @@ const HAND_ROLLED_EMPHASIS: &[(&str, usize, &str)] = &[
         "one grid column-header loop and one inline lead-in inside a \
          horizontal row",
     ),
-    (
-        "ui/properties/machine_panel.rs",
-        1,
-        "\"Will apply:\" leads a bullet list inside the GRBL import preview",
-    ),
+    // GUI fix plan Stage 5 P6b: "Will apply" is a small-caps
+    // `SectionHeader` above the preview table; the machine_panel.rs row
+    // is gone.
     (
         "app.rs",
         1,
@@ -887,12 +885,9 @@ const RAW_DRAG_VALUE_ALLOWANCE: &[(&str, usize, &str)] = &[
         "inline dial ribbons — several dials share one horizontal row, so \
          there is no label:value row to render",
     ),
-    (
-        "ui/properties/machine_panel.rs",
-        1,
-        "junction deviation needs `max_decimals(4)`, which the kit number \
-         field has no dial for",
-    ),
+    // GUI fix plan Stage 5 P6b: the junction deviation row is
+    // `PropRow::number` with `NumberSpec::max_decimals(4)`, so the
+    // `ui/properties/machine_panel.rs` row is gone.
     (
         "ui/export_wizard.rs",
         2,

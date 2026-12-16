@@ -34,9 +34,10 @@
 //! `post.rs` and every file under `pins/`. A panel title is `PanelTitle`,
 //! so the scan refuses `ui.heading(` too. Stage 5 P6a joins `setup.rs`,
 //! `obstacles.rs` and `stock_changes.rs`: a list row is `ItemRow` (keyed
-//! by the entity id, ruling L17) and a row of buttons is `ButtonRow`. The
-//! other Setup-side panels (machine, tool, head, model and simulation)
-//! take the same doors in P6b and P6c.
+//! by the entity id, ruling L17) and a row of buttons is `ButtonRow`.
+//! Stage 5 P6b joins `machine_panel.rs` and `head.rs`: the GRBL `$$`
+//! preview is a `DataTable`. The other Setup-side panels (tool, model and
+//! simulation) take the same doors in P6c.
 //!
 //! Red proof: add `ui.label("x");` to `toolpath_panel/tabs/feeds.rs`, or
 //! `egui::ComboBox::from_id_salt("x").show_ui(ui, |_| {});` to
@@ -76,6 +77,9 @@ const FILES: &[(&str, &str)] = &[
     ("setup.rs", "pub fn draw("),
     ("obstacles.rs", "fn draw_row"),
     ("stock_changes.rs", "fn draw_outline_pick"),
+    // GUI fix plan Stage 5 P6b: the machine panel and the head section.
+    ("machine_panel.rs", "fn draw_grbl_import"),
+    ("head.rs", "fn draw_shoe"),
 ];
 
 /// The folders of the inspector, each with the files it must hold and

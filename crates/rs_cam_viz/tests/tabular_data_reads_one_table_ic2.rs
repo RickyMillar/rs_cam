@@ -294,10 +294,14 @@ fn code_only(rel: &str) -> String {
 }
 
 /// The files that show derived data, and the fewest table sites each holds.
-const TABLE_SURFACES: [(&str, usize); 4] = [
+///
+/// GUI fix plan Stage 5 P6b: the machine panel holds the rigidity table
+/// and the GRBL `$$` preview table, 15 sites in all.
+const TABLE_SURFACES: [(&str, usize); 5] = [
     ("ui/feeds/compare.rs", 3),
     ("ui/feeds/why.rs", 1),
     ("ui/properties/feeds_speeds.rs", 2),
+    ("ui/properties/machine_panel.rs", 15),
     ("ui/sim_diagnostics.rs", 3),
 ];
 

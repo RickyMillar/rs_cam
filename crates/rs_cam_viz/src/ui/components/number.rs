@@ -29,6 +29,7 @@ pub struct NumberSpec<'a> {
     range: Option<std::ops::RangeInclusive<f64>>,
     clamp_existing: bool,
     decimals: Option<usize>,
+    max_decimals: Option<usize>,
     empty: &'a str,
     unit: Option<&'a str>,
 }
@@ -43,6 +44,7 @@ impl<'a> NumberSpec<'a> {
             range: None,
             clamp_existing: true,
             decimals: None,
+            max_decimals: None,
             empty: tokens::GLYPH_UNKNOWN,
             unit: None,
         }
@@ -66,7 +68,25 @@ impl<'a> NumberSpec<'a> {
     /// Print the value with `decimals` fixed decimals.
     #[must_use]
     pub fn decimals(mut self, decimals: usize) -> Self {
+        debug_assert!(
+            self.max_decimals.is_none(),
+            "a spec takes `decimals` or `max_decimals`, not both"
+        );
         self.decimals = Some(decimals);
+        self
+    }
+
+    /// Print the value with at most `n` decimals. A value with fewer
+    /// decimals prints short (a junction deviation of 0.01 mm prints
+    /// "0.01", and 0.0125 mm prints "0.0125"). It excludes
+    /// [`Self::decimals`].
+    #[must_use]
+    pub fn max_decimals(mut self, n: usize) -> Self {
+        debug_assert!(
+            self.decimals.is_none(),
+            "a spec takes `decimals` or `max_decimals`, not both"
+        );
+        self.max_decimals = Some(n);
         self
     }
 
@@ -97,6 +117,9 @@ impl<'a> NumberSpec<'a> {
         }
         if let Some(decimals) = self.decimals {
             drag = drag.fixed_decimals(decimals);
+        }
+        if let Some(n) = self.max_decimals {
+            drag = drag.max_decimals(n);
         }
         drag
     }
@@ -450,6 +473,33 @@ mod tests {
         assert!(
             mm.zip(mm_min).is_some_and(|(a, b)| (a - b).abs() < 1.0),
             "{texts:?}"
+        );
+    }
+
+    /// P6b: `max_decimals(4)` prints at most four decimals. The same value
+    /// with the same speed and no dial prints five ("0.01235"), so the
+    /// test reads the dial and not the egui default.
+    #[test]
+    fn a_max_decimals_spec_prints_at_most_that_many_decimals_p6b() {
+        let ctx = ctx();
+        let draw = |spec: NumberSpec<'static>| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(340.0);
+                let mut v = 0.012_345_67_f64;
+                let _ = PropRow::new("Junction dev")
+                    .unit("mm")
+                    .number(ui, &mut v, &spec);
+            });
+            let texts: Vec<String> = painted(&out).into_iter().map(|(t, _)| t).collect();
+            out.textures_delta.clear();
+            texts
+        };
+        let dial = draw(NumberSpec::new(0.001).max_decimals(4));
+        assert!(dial.iter().any(|t| t == "0.0123"), "{dial:?}");
+        let plain = draw(NumberSpec::new(0.001));
+        assert!(
+            plain.iter().any(|t| t == "0.01235"),
+            "non-vacuity: with no dial egui prints five decimals: {plain:?}"
         );
     }
 

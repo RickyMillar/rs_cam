@@ -18,7 +18,7 @@ use rs_cam_core::machine::head::{
 
 use crate::state::panels::HeadEditor;
 use crate::ui::components::{
-    Banner, Button, DataRow, DataTable, NumberSpec, PropRow, Role, choice,
+    Banner, Button, ButtonRow, DataRow, DataTable, NumberSpec, PropRow, Role, choice, list_line,
 };
 use crate::ui::tokens;
 
@@ -156,18 +156,16 @@ pub fn draw_head(
 ) -> HeadAction {
     let mut action = HeadAction::None;
     let before = editor.draft.clone();
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Preset");
-        for name in MachineHead::PRESETS {
-            if ui
-                .add(Button::new(name))
-                .on_hover_text(PRESET_HOVER)
-                .clicked()
-            {
-                action = HeadAction::Preset(name);
-            }
-        }
-    });
+    let presets = MachineHead::PRESETS
+        .iter()
+        .fold(
+            ButtonRow::new().lead("Preset", tokens::TEXT_BODY),
+            |row, name| row.button(Button::new(*name), PRESET_HOVER),
+        )
+        .show(ui);
+    if let Some(name) = presets.and_then(|i| MachineHead::PRESETS.get(i)) {
+        action = HeadAction::Preset(name);
+    }
     let _ =
         PropRow::new("Name").show_widget(ui, egui::TextEdit::singleline(&mut editor.draft.name));
     // F210: each drag range in this editor is `HeadDimension::ui_range`,
@@ -183,12 +181,13 @@ pub fn draw_head(
                 .keep_out_of_range(),
         );
 
-    ui.label(
-        egui::RichText::new("Fixed parts, from the holder face up")
-            .small()
-            .color(tokens::TEXT_MUTED),
-    )
-    .on_hover_text(FIXED_HOVER);
+    let _ = list_line(
+        ui,
+        "Fixed parts, from the holder face up",
+        tokens::TEXT_MUTED,
+        FIXED_HOVER,
+        &[],
+    );
     draw_part_list(ui, PartList::Fixed, &mut editor.draft.parts, open);
 
     ui.add_space(4.0);
@@ -221,46 +220,36 @@ pub fn draw_head(
         let _ = Banner::new(Role::Danger, refusal.clone()).show(ui);
     }
     if dirty {
-        ui.horizontal(|ui| {
-            if ui
-                .add(Button::primary("Apply head"))
-                .on_hover_text("Write this head to the machine. Undo puts the old head back.")
-                .clicked()
-            {
-                action = HeadAction::Apply;
-            }
-            if ui
-                .add(Button::quiet("Cancel"))
-                .on_hover_text("Put the section back to the head that the machine holds.")
-                .clicked()
-            {
-                action = HeadAction::Cancel;
-            }
-        });
+        match ButtonRow::new()
+            .button(
+                Button::primary("Apply head"),
+                "Write this head to the machine. Undo puts the old head back.",
+            )
+            .button(
+                Button::quiet("Cancel"),
+                "Put the section back to the head that the machine holds.",
+            )
+            .show(ui)
+        {
+            Some(0) => action = HeadAction::Apply,
+            Some(_) => action = HeadAction::Cancel,
+            None => {}
+        }
     }
     action
 }
 
 /// Draw the dust shoe block. Returns true when the operator removed it.
 fn draw_shoe(ui: &mut egui::Ui, shoe: &mut DustShoe, open: &mut Option<(PartList, usize)>) -> bool {
-    let mut remove = false;
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Dust shoe, from the brush end up")
-                .small()
-                .color(tokens::TEXT_MUTED),
-        )
-        .on_hover_text(SHOE_HOVER);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(Button::quiet("Remove"))
-                .on_hover_text("Remove the dust shoe from the machine head.")
-                .clicked()
-            {
-                remove = true;
-            }
-        });
-    });
+    let remove = list_line(
+        ui,
+        "Dust shoe, from the brush end up",
+        tokens::TEXT_MUTED,
+        SHOE_HOVER,
+        &[("Remove", "Remove the dust shoe from the machine head.")],
+    )
+    .clicked
+        == Some(0);
     draw_part_list(ui, PartList::Shoe, &mut shoe.parts, open);
     let _ = PropRow::new("Normal gap")
         .hover(Some(GAP_HOVER))
@@ -273,9 +262,10 @@ fn draw_shoe(ui: &mut egui::Ui, shoe: &mut DustShoe, open: &mut Option<(PartList
                 .keep_out_of_range(),
         );
     let mut limited = shoe.travel_mm.is_some();
-    if ui
-        .checkbox(&mut limited, "Travel limit")
-        .on_hover_text(TRAVEL_HOVER)
+    if PropRow::new("Travel limit")
+        .hover(Some(TRAVEL_HOVER))
+        .checkbox(ui, &mut limited, "")
+        .inner
         .changed()
     {
         shoe.travel_mm = limited.then_some(ShoeTravel {
