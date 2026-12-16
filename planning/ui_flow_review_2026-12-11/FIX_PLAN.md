@@ -410,3 +410,25 @@ Design and rulings L1 to L11: `STAGE4_DESIGN.md` (`01fe76075`). Reports:
   - F07 (b): an op with no result and a wrong tool reads "Not generated";
     the cause is only the hover of the red Tool row (part P1b).
   - The face "Tool fact not stated" does not name the fact.
+
+### State on 2026-12-16, evening (Stage 5 P1 to P4 built; P5 next)
+
+- P2 `742ab98ff`: a drawer header reads a count with a noun.
+- P3 `2e37f1877` (captures `e40b7928c`): the Passes tab shows the daily
+  fields first; the two charts are ONE "Charts" drawer after the feeds
+  card. Break: `properties_tab: "feeds"` is refused; new
+  `set_ui_view passes_charts`.
+- P4 `e41726f7d`: the 3D Rough entry rows are in "Entry & exit" on
+  Linking. Break: the ids `passes.entry_style` and so on are `linking.*`.
+- `9f57a2963`: the viz `--lib` hang is fixed. `ThreadedComputeBackend::drop`
+  lost a wake notice (no lane lock). Stress test
+  `a_backend_that_drops_at_once_joins_its_lanes`.
+- Next: P5 (`PanelTitle`, the M13 rest, setup.rs, stock.rs, post.rs,
+  obstacles.rs and pins/* join w6). The brief was sent once and the agent
+  was stopped before any edit (usage limit); send it again. Then P6, then
+  Stages 7 to 9 (a designer agent first for each).
+- Still open: O3, O4, part P1b (F07 b), `ToolpathTab::parse` accepts
+  "feeds". One slow test: `drawn_field_rows_match_the_painted_rows_w3f`
+  runs over 60 s in a full `--lib` run.
+- The running GUI is the P4 build; the release binary on disk is from
+  `9f57a2963`.
