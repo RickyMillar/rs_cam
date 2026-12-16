@@ -610,6 +610,10 @@ impl<B: ComputeBackend> AppController<B> {
         self.load_pin_warnings = pin_warnings;
         self.load_warnings = warning_messages;
         self.show_load_warnings = !self.load_warnings.is_empty();
+        // O4, L24: the workspace follows the project (no model: Setup;
+        // a model: Toolpaths).
+        let workspace = crate::ui::overlays::registry::workspace_at_open(self.state.session());
+        crate::ui::overlays::registry::switch_workspace(&mut self.state, workspace);
     }
     /// The single-file export with every check it ran (F067/F051) and the
     /// finding warnings (K6). The File menu export takes it.

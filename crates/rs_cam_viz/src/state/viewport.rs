@@ -257,18 +257,19 @@ pub enum ToolpathColorMode {
 }
 
 impl ViewportState {
-    /// The Toolpaths column of the per-workspace default table (UX §6.4).
+    /// The Setup column of the per-workspace default table (UX §6.4).
     ///
-    /// The app opens in `Workspace::Toolpaths`, so the constructed state must
-    /// equal that column — otherwise the first frame contradicts the table
-    /// and the workspace-default sentry passes vacuously.
+    /// The app opens an empty project in `Workspace::Setup` (operator
+    /// ruling O4), so the constructed state must equal that column.
+    /// Otherwise the first frame contradicts the table and the
+    /// workspace-default sentry passes vacuously.
     pub fn new() -> Self {
         Self {
             show_grid: true,
             show_model: true,
             display_mode: rs_cam_core::settings::DisplayMode::ShadedWithEdges,
             show_stock: true,
-            show_stock_solid: false,
+            show_stock_solid: true,
             show_origin_axes: true,
             show_datum: true,
             show_obstacles: true,
@@ -276,21 +277,21 @@ impl ViewportState {
             show_flip_axis: true,
             show_pin_ghost: true,
             show_polygons: true,
-            show_selection_states: true,
-            show_selection_outline: true,
+            show_selection_states: false,
+            show_selection_outline: false,
             show_open_path_ends: true,
             show_boundary_outline: false,
             show_orientation_gizmo: true,
-            show_cutting: true,
-            show_rapids: true,
-            show_entry_markers: true,
+            show_cutting: false,
+            show_rapids: false,
+            show_entry_markers: false,
             show_height_planes: false,
             show_collisions: false,
             show_tool_profile_preview: false,
             show_rest_heatmap: false,
             show_tier_preview: false,
             show_area_regions: false,
-            show_reach_map: true,
+            show_reach_map: false,
             show_sim_stock: false,
             show_tool_deflection: false,
             show_all_toolpaths: false,

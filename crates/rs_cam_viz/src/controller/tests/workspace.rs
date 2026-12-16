@@ -6,13 +6,75 @@ use super::*;
 // Workspace behavior tests (Phase 7)
 // ---------------------------------------------------------------------------
 
+/// O4 door 1: the app start with no project file shows Setup, and the
+/// first frame shows the Setup column of the overlay defaults.
 #[test]
-fn workspace_defaults_to_toolpaths() {
+fn a_new_controller_starts_in_setup_o4() {
     let controller = AppController::with_backend(ScriptedBackend::new());
+    assert_eq!(controller.state.workspace, crate::state::Workspace::Setup);
+    assert!(controller.state.viewport.show_stock_solid);
+    assert!(!controller.state.viewport.show_cutting);
     assert_eq!(
-        controller.state.workspace,
-        crate::state::Workspace::Toolpaths
+        crate::ui::overlays::registry::non_default_count(&controller.state),
+        0
     );
+}
+
+/// O4 door 2: File ▸ New project from Toolpaths shows Setup, with the
+/// Setup defaults applied.
+#[test]
+fn a_new_project_opens_in_setup_o4() {
+    use crate::state::Workspace;
+    let mut controller = sample_controller();
+    crate::ui::overlays::registry::switch_workspace(&mut controller.state, Workspace::Toolpaths);
+    assert_eq!(controller.state.workspace, Workspace::Toolpaths);
+    controller.new_project();
+    assert_eq!(controller.state.workspace, Workspace::Setup);
+    assert_eq!(
+        controller.state.overlays.defaults_applied_for,
+        Some(Workspace::Setup)
+    );
+}
+
+/// O4 door 3: a project file with no model opens in Setup.
+#[test]
+fn a_project_file_with_no_model_opens_in_setup_o4() {
+    use crate::state::Workspace;
+    let path = temp_path("o4_no_model", "toml");
+    AppController::with_backend(ScriptedBackend::new())
+        .save_job_to_path(&path)
+        .expect("save the empty project");
+    let mut controller = sample_controller();
+    crate::ui::overlays::registry::switch_workspace(&mut controller.state, Workspace::Toolpaths);
+    let opened = controller.open_job_from_path(&path);
+    let _ = std::fs::remove_file(&path);
+    opened.expect("open the empty project");
+    assert!(controller.state.session().models().is_empty());
+    assert_eq!(controller.state.workspace, Workspace::Setup);
+}
+
+/// O4, L24: a project file with a model opens in Toolpaths from each
+/// workspace: the workspace follows the project.
+#[test]
+fn a_project_file_with_a_model_opens_in_toolpaths_o4() {
+    use crate::state::Workspace;
+    for before in [Workspace::Setup, Workspace::Simulation] {
+        let mut controller = AppController::with_backend(ScriptedBackend::new());
+        crate::ui::overlays::registry::switch_workspace(&mut controller.state, before);
+        controller
+            .open_job_from_path(&fixture_path("sample_3d_project.toml"))
+            .expect("open the 3d fixture");
+        assert_eq!(controller.state.session().models().len(), 1);
+        assert_eq!(
+            controller.state.workspace,
+            Workspace::Toolpaths,
+            "{before:?}"
+        );
+        assert_eq!(
+            controller.state.overlays.defaults_applied_for,
+            Some(Workspace::Toolpaths)
+        );
+    }
 }
 
 #[test]

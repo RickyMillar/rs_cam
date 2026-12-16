@@ -340,6 +340,13 @@ pub fn fixture_with_stock_z(
     }
     let mut state = AppState::new();
     state.replace_session(builder.build());
+    // The toolpath inspector shows in Toolpaths. An empty project starts
+    // in Setup (operator ruling O4), so the fixture takes the workspace
+    // door; the Toolpaths defaults apply with it.
+    rs_cam_viz::ui::overlays::registry::switch_workspace(
+        &mut state,
+        rs_cam_viz::state::Workspace::Toolpaths,
+    );
     let configs = state.session().toolpath_configs();
     let ids: Vec<_> = configs.iter().map(|c| c.id).collect();
     let index = configs

@@ -2083,6 +2083,25 @@ pub fn switch_workspace(state: &mut AppState, target: Workspace) {
     crate::state::pick::end_pick_off_focus(state);
 }
 
+/// The workspace that a project shows when it opens (operator ruling O4,
+/// 2026-12-16; lead ruling L24). The workspace follows the project:
+///
+/// - no model: Setup. The import and the stock are there, and the
+///   "Getting started" guide starts with the import;
+/// - one model or more: Toolpaths, the start workspace before the ruling.
+///
+/// The app start (`AppState::new`), File ▸ New project, File ▸ Open and
+/// MCP `load_project` (all through `AppController::install_project`) read
+/// it; the caller applies the answer through [`switch_workspace`].
+#[must_use]
+pub fn workspace_at_open(session: &rs_cam_core::session::ProjectSession) -> Workspace {
+    if session.models().is_empty() {
+        Workspace::Setup
+    } else {
+        Workspace::Toolpaths
+    }
+}
+
 /// Record in `kept` the rows of `workspace` that the operator holds
 /// different from the default of `workspace` (lead ruling L11). The record
 /// replaces the old record of `workspace`. Call it before the exit from

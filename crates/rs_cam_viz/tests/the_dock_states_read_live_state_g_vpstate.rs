@@ -145,7 +145,9 @@ fn fresh_state() -> AppState {
             })
             .build(),
     );
-    state.workspace = Workspace::Toolpaths;
+    // O4: the app starts in Setup. Through `switch_workspace`, so the
+    // fixture shows the Toolpaths default column.
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
     state
 }
 

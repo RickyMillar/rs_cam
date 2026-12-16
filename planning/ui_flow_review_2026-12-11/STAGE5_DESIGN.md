@@ -404,3 +404,14 @@ The P1 agent stopped on two stop rules (`stage5_p1_report.md`).
   a list with no label that reads "Front-Left" above the labelled
   "Z Method" row does not say what it sets. The closed text is
   `corner.label()` (L7), so it fits the well at 340; that closes M13.
+
+## Ruling on O4 (lead, 2026-12-16)
+
+- **L24. The workspace follows the project when it opens.** No model:
+  Setup (the operator ruling O4). One model or more: Toolpaths, the start
+  workspace before the ruling. Reason: the app now starts in Setup, so
+  "a project with a model keeps the workspace" left the operator in Setup
+  after start-then-open, where the old start gave Toolpaths. One function
+  owns it: `registry::workspace_at_open`. Break: an open from Simulation
+  or Readiness lands in Toolpaths (before: it kept the workspace). The
+  operator can ask for "keep the workspace"; it is one function.

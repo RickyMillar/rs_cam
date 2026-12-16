@@ -577,9 +577,14 @@ impl AppState {
     }
 
     pub fn new() -> Self {
+        let session = rs_cam_core::session::ProjectSession::new_empty();
         Self {
-            workspace: Workspace::Toolpaths,
-            session: rs_cam_core::session::ProjectSession::new_empty(),
+            // O4: an empty project starts in Setup. `ViewportState::new`
+            // is the Setup column; the sentry
+            // `the_constructed_state_equals_the_start_default_column`
+            // holds the two together.
+            workspace: crate::ui::overlays::registry::workspace_at_open(&session),
+            session,
             gui: GuiState::new(),
             selection: Selection::None,
             viewport: ViewportState::new(),

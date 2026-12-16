@@ -1,7 +1,7 @@
 # `ui/properties/` — the inspector: setup, tool, stock, post and op tabs
 
 ## Files
-- `mod.rs` (`draw`, `PanelEdit`, `ToolpathTab::ALL`: Geometry, Passes, Heights, Linking; `apply_auto_enable`), `panel_apply.rs`, `machine_panel.rs`, `feeds_speeds.rs`, `tab_badges.rs` (`draw_tool_row`), `tests.rs`, `getting_started.rs`, `placement.rs` (`place`), `linking_dressup.rs` (`dv`, `dv_pill`, `dv_opt`, `advanced`), `lineage.rs`, `geometry_tab.rs`, `selection_section.rs`, `model_sim_panels.rs`.
+- `mod.rs` (`draw`, `PanelEdit`, `ToolpathTab::ALL`: Geometry, Passes, Heights, Linking; `apply_auto_enable`), `panel_apply.rs`, `machine_panel.rs`, `feeds_speeds.rs`, `tab_badges.rs` (`draw_tool_row`), `tests.rs`, `getting_started.rs`, `placement.rs` (`place`), `map_row.rs`, `linking_dressup.rs` (`dv`, `dv_pill`, `dv_opt`, `advanced`), `lineage.rs`, `geometry_tab.rs`, `selection_section.rs`, `model_sim_panels.rs`.
 - `toolpath_panel.rs`, the tab host; `toolpath_panel/`: `header.rs`, `issues.rs`, `tabs/{geometry,passes,heights,linking}.rs`.
 - `operations/` (an editor per op family, `registry.rs`, `height_diagram.rs`, `validate.rs`), `setup.rs`, `obstacles.rs`, `stock_changes.rs`, `stock.rs`, `pins/`, `tool.rs`, `post.rs`, `pills.rs`, `head.rs`, `shoe_row.rs`.
 

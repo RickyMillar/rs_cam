@@ -336,6 +336,8 @@ mod tests {
         use crate::ui::overlays::registry;
 
         let mut state = AppState::new();
+        // O4: the app starts in Setup; the test is about Toolpaths.
+        registry::switch_workspace(&mut state, Workspace::Toolpaths);
         assert_eq!(state.workspace, Workspace::Toolpaths);
         assert!(state.viewport.show_grid, "fixture: the grid default is on");
         // The operator kept "origin axes off" in Toolpaths before the

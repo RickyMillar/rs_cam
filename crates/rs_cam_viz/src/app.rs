@@ -496,6 +496,7 @@ impl RsCamApp {
         if let Ok(val) = std::env::var("RS_CAM_SCREENSHOT") {
             let target = match val.to_lowercase().as_str() {
                 "setup" => Some(Workspace::Setup),
+                "toolpaths" => Some(Workspace::Toolpaths),
                 "simulation" | "sim" => Some(Workspace::Simulation),
                 _ => None,
             };

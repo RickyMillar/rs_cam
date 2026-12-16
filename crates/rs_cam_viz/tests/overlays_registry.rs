@@ -431,7 +431,8 @@ fn set_ui_view_refuses_a_not_ready_id_with_the_panels_own_reason() {
 #[test]
 fn switching_an_overlay_off_is_applied_even_when_it_cannot_draw() {
     let mut state = AppState::new();
-    state.workspace = Workspace::Toolpaths;
+    // O4: the app starts in Setup; this test is about Toolpaths.
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
     // Reach is ON by default and cannot DRAW on an empty project (no
     // selection, so no map), which is exactly the case that must still
     // accept an "off".
@@ -599,11 +600,12 @@ fn reach_owns_the_model_surface_default_and_the_rest_heatmap_is_off() {
     assert_eq!((reach.default_for)(Workspace::Toolpaths), Some(true));
     assert_eq!((rest.default_for)(Workspace::Toolpaths), Some(false));
 
-    let state = AppState::new();
-    assert!(
-        state.viewport.show_reach_map,
-        "the constructed state agrees"
-    );
+    // O4: the app starts in Setup, where Reach is off; the Toolpaths
+    // entry shows it.
+    let mut state = AppState::new();
+    assert!(!state.viewport.show_reach_map, "Setup: Reach is off");
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
+    assert!(state.viewport.show_reach_map, "the Toolpaths entry agrees");
     assert!(!state.viewport.show_rest_heatmap);
 
     // And the pair still cannot both be on, in any workspace.
@@ -675,27 +677,47 @@ fn a_territory_overlay_stacks_with_a_scalar_field() {
 
 // ── per-workspace defaults ─────────────────────────────────────────────────
 
-/// The app opens in Toolpaths, so the constructed state must equal that
-/// column of the default table — otherwise the first frame contradicts the
-/// table and every default test below starts from a state the design does
-/// not describe.
+/// The app opens an empty project in Setup (operator ruling O4), so the
+/// constructed state must equal that column of the default table.
+/// Otherwise the first frame contradicts the table and every default test
+/// below starts from a state the design does not describe.
 #[test]
-fn the_constructed_state_equals_the_toolpaths_default_column() {
+fn the_constructed_state_equals_the_start_default_column() {
     let state = AppState::new();
-    assert_eq!(state.workspace, Workspace::Toolpaths);
+    let start = registry::workspace_at_open(&rs_cam_core::session::ProjectSession::new_empty());
+    assert_eq!(
+        start,
+        Workspace::Setup,
+        "O4: an empty project starts in Setup"
+    );
+    assert_eq!(state.workspace, start);
+    assert_eq!(state.overlays.defaults_applied_for, None);
     for row in ROWS {
-        let Some(default) = (row.default_for)(Workspace::Toolpaths) else {
+        let Some(default) = (row.default_for)(start) else {
             continue;
         };
         assert_eq!(
             (row.get)(&state),
             default,
-            "`{}` starts at {} but the Toolpaths column says {default}",
+            "`{}` starts at {} but the Setup column says {default}",
             row.id,
             (row.get)(&state)
         );
     }
     assert_eq!(registry::non_default_count(&state), 0);
+    // Not vacuous: the Setup column differs from the Toolpaths column, so
+    // a constructed state on the old Toolpaths column fails the loop above.
+    let differ = ROWS
+        .iter()
+        .filter(|row| {
+            (row.default_for)(Workspace::Setup).is_some()
+                && (row.default_for)(Workspace::Setup) != (row.default_for)(Workspace::Toolpaths)
+        })
+        .count();
+    assert!(
+        differ > 0,
+        "the Setup and Toolpaths columns are equal; the start check is vacuous"
+    );
 }
 
 #[test]
@@ -882,6 +904,8 @@ fn the_moves_family_is_on_in_toolpaths_and_off_elsewhere() {
     // And a workspace round trip through Setup restores them, which is the
     // path the live look most plausibly took.
     let mut state = AppState::new();
+    // O4: the app starts in Setup; this test is about Toolpaths.
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
     assert!(state.viewport.show_cutting && state.viewport.show_rapids);
     registry::switch_workspace(&mut state, Workspace::Setup);
     assert!(
@@ -1275,6 +1299,8 @@ fn the_stock_control_owns_the_two_stock_rows() {
 #[test]
 fn a_workspace_keeps_the_operators_value() {
     let mut state = AppState::new();
+    // O4: the app starts in Setup; this test is about Toolpaths.
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
     let reach = registry::row("reach_map").unwrap();
     let grid = registry::row("grid").unwrap();
     let rapids = registry::row("rapids").unwrap();
@@ -1309,6 +1335,8 @@ fn a_workspace_keeps_the_operators_value() {
 #[test]
 fn a_kept_value_does_not_leak_into_another_workspace() {
     let mut state = AppState::new();
+    // O4: the app starts in Setup; this test is about Toolpaths.
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
     for row in ROWS {
         let Some(default) = (row.default_for)(Workspace::Toolpaths) else {
             continue;
@@ -1349,6 +1377,8 @@ fn a_kept_value_does_not_leak_into_another_workspace() {
 #[test]
 fn a_row_the_operator_did_not_change_takes_its_default_on_each_entry() {
     let mut state = AppState::new();
+    // O4: the app starts in Setup; this test is about Toolpaths.
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
     let reach = registry::row("reach_map").unwrap();
     let grid = registry::row("grid").unwrap();
     let rapids = registry::row("rapids").unwrap();
@@ -1434,6 +1464,8 @@ fn a_kept_value_never_breaks_exclusivity() {
 
     // The operator's choice: the rest heatmap in place of Reach.
     let mut state = AppState::new();
+    // O4: the app starts in Setup; this test is about Toolpaths.
+    registry::switch_workspace(&mut state, Workspace::Toolpaths);
     focus_with_rest_grid(&mut state);
     assert!(rest.precondition(&state).is_ready());
     registry::toggle_overlay(&mut state, rest);
