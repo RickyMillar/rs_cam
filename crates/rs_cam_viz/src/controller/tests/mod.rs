@@ -12,6 +12,7 @@
 //! freshness and undo fixtures. A child reaches them with
 //! `use super::*;`.
 
+mod an_edit_keeps_the_result_out_of_date_s7;
 mod automatic_submit_skips_not_ready_w2c;
 mod crud;
 mod diagnostics_null_without_trace_u2;
@@ -1187,6 +1188,50 @@ fn core_result() -> ToolpathComputeResult {
     }
 }
 
+/// Adopt an empty core simulation through the command door, as a run
+/// landing does. A fixture that writes the view result by hand calls it,
+/// so [`crate::state::simulation::SimulationState::is_current`] reads that
+/// view result as current (Stage 7 S7-L11): the evidence readers read
+/// empty evidence for a result that is not current. It records the core's
+/// run number in the view's `last_run`, as the GUI adopt does (S7-L12
+/// amendment: identity, not presence).
+pub(crate) fn adopt_a_core_run<B: ComputeBackend>(controller: &mut AppController<B>) {
+    let core = rs_cam_core::compute::simulate::SimulationResult {
+        display: None,
+        total_moves: 0,
+        boundaries: Vec::new(),
+        checkpoints: Vec::new(),
+        rapid_collisions: Vec::new(),
+        rapid_collision_move_indices: Vec::new(),
+        cut_trace: None,
+        column_grid_cell_mm: 1.0,
+        prior_stocks: std::collections::HashMap::new(),
+        prior_stock_sources: std::collections::HashMap::new(),
+        display_degrade: None,
+        group_starts: Vec::new(),
+        stock_change_volumes: Vec::new(),
+        obstacle_collisions: Vec::new(),
+        non_centre_cutting_descents: Vec::new(),
+        flute_overreach: Vec::new(),
+        body_contacts: Vec::new(),
+    };
+    let epoch = controller.state.session().simulation_epoch();
+    let _ = controller
+        .state
+        .apply(Command::AdoptSimulation(
+            rs_cam_core::session::AdoptSimulationArgs {
+                result: Box::new(core),
+                epoch,
+                modulation: None,
+            },
+        ))
+        .expect("the fixture epoch is the live epoch");
+    controller.state.simulation.last_run = Some(crate::state::simulation::SimulationRunMeta {
+        epoch: None,
+        core_run: controller.state.session().simulation_run(),
+    });
+}
+
 /// Put every toolpath in the project into the `Current` state: a core
 /// result, a `Done` status, and a drawable GUI result (the fixture already
 /// gives toolpath 0 one).
@@ -1284,8 +1329,10 @@ fn controller_ready_for_undo() -> (AppController<ScriptedBackend>, ToolpathId) {
     let mut controller = sample_controller();
     generate_all_for_test(&mut controller);
     let tp_id = controller.state.session().toolpath_configs()[0].id;
-    controller.state.simulation.last_run =
-        Some(crate::state::simulation::SimulationRunMeta { epoch: None });
+    controller.state.simulation.last_run = Some(crate::state::simulation::SimulationRunMeta {
+        epoch: None,
+        core_run: None,
+    });
     controller.state.gui.dirty = false;
     (controller, tp_id)
 }

@@ -326,11 +326,12 @@ pub fn feeds_above_stated_detail(count: usize) -> String {
 }
 
 /// Rapid-traverse collisions: Fail on any `project.rapid_collision` row,
-/// Warning until a simulation has run. `warnings` are the pre-flight
+/// Warning until a current simulation (`SimulationState::is_current`,
+/// S7-L11): an edit after the run reads as no run. `warnings` are the pre-flight
 /// warnings (`io::export::preflight_warnings`), so the card reads the
 /// rows the export names (Q6).
 pub fn rapid_collision_check(state: &AppState, warnings: &[ExportWarning]) -> CheckStatus {
-    if !state.simulation.has_results() {
+    if !state.simulation.is_current(state.session()) {
         CheckStatus::Warning
     } else if rapid_collision_rows(warnings) == 0 {
         CheckStatus::Pass
@@ -343,7 +344,7 @@ pub fn rapid_collision_check(state: &AppState, warnings: &[ExportWarning]) -> Ch
 /// Readiness panel read it. The unit is the toolpath (Q6), not the move.
 /// The move list stays in the Simulation workspace.
 pub fn rapid_collision_detail(state: &AppState, warnings: &[ExportWarning]) -> String {
-    if !state.simulation.has_results() {
+    if !state.simulation.is_current(state.session()) {
         return "Run simulation first".to_owned();
     }
     match rapid_collision_rows(warnings) {
@@ -511,11 +512,13 @@ pub fn tool_load_check(report: &ToolLoadReport) -> CheckStatus {
 
 /// The project tool-load report against the current simulation trace.
 /// (The cut trace lives in viz sim state, not `session.simulation`.)
+/// S7-L12: the trace counts only while the core holds the run on screen
+/// (`SimulationState::current_load_report`); else the report after Reset.
 ///
 /// The session memo builds it once per change; see
 /// `ProjectSession::tool_load_report_for`.
 pub fn load_report(state: &AppState) -> std::sync::Arc<ToolLoadReport> {
-    state.simulation.cached_load_report(state.session())
+    state.simulation.current_load_report(state.session())
 }
 
 /// The viz-side half of [`CycleTimeBasis`] — the pieces core cannot own.
@@ -744,16 +747,14 @@ pub fn project_cycle_time(
     total
 }
 
-/// [`project_cycle_time`] against the live app state.
+/// [`project_cycle_time`] against the live app state. The trace counts
+/// only while the run is current (S7-L11); an out-of-date run gives the
+/// estimate that Reset gives.
 pub fn estimate_total_time(state: &AppState) -> CycleTime {
     project_cycle_time(
         state.session(),
         &state.gui,
-        state
-            .simulation
-            .results
-            .as_ref()
-            .and_then(|r| r.cut_trace.as_ref()),
+        state.simulation.current_cut_trace_arc(state.session()),
     )
 }
 

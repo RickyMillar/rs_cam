@@ -143,8 +143,10 @@ const MIN_FILES_WALKED: usize = 100;
 /// controller theme child `run_book_runs_on_the_job_lane_runbook.rs`
 /// (`fac782cff`) and `ui/automation/tests.rs` (Stage 0, `6310dcd14`). Each
 /// excluded file is a test file; the resolver reads 47 on 2026-12-12, so
-/// the bar is 47.
-const MAX_EXCLUDED_FILES: usize = 47;
+/// the bar is 47. Stage 7 P2 adds the controller theme child
+/// `an_edit_keeps_the_result_out_of_date_s7.rs`, a test file, so the bar
+/// is 48.
+const MAX_EXCLUDED_FILES: usize = 48;
 
 /// The lowest number of CLI sites the one path rule must exempt.
 ///
@@ -592,7 +594,7 @@ fn no_production_site_discards_an_effects_answer() {
          view mirrors both halves of it — `stale` reaches the toolpath \
          cards through `state::stale::stamp_stale`, and \
          `simulation_cleared` reaches the viewport through \
-         `AppController::invalidate_simulation`. A site that discards \
+         `AppController::mark_simulation_out_of_date`. A site that discards \
          the answer mirrors neither: the cards stay green and the \
          viewport goes on drawing a simulation the session no longer \
          holds. Take a door — `AppController::apply` (or \

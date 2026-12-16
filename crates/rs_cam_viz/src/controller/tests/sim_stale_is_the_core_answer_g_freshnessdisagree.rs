@@ -70,7 +70,7 @@ fn edit_a_toolpath_parameter(controller: &mut AppController<ScriptedBackend>) {
     panel_edit(controller, tp_id, |entry| {
         entry.operation.set_feed_rate(4321.0);
     });
-    // The panel raises `PanelSideEffects::invalidate_simulation`; the frame
+    // The panel raises `PanelSideEffects::simulation_out_of_date`; the frame
     // loop discharges it. The controller harness runs no frame loop, so the
     // arm discharges it by hand rather than measure a half-applied edit.
     controller.discharge_panel_side_effects();
@@ -225,14 +225,14 @@ fn unmirrored_doors() -> Vec<EditClass> {
 
 // ── the contract ───────────────────────────────────────────────────────────
 
-/// A mirrored GUI edit leaves NOTHING on screen, so the state is `NoRun`.
+/// A mirrored GUI edit keeps the old run on screen under "Out of date"
+/// (operator ruling O5), so the state is `EditedSince`, never `Current`.
 ///
-/// This is the arm that says why the sentry cannot assert
-/// `is_stale == simulation_result().is_none()`. The core answer is "no
-/// simulation" for every class here, and the view answer is "nothing to
-/// draw" — one reading, not two.
+/// The core answer is "no simulation" for every class here. The view
+/// keeps the old run to look at, and the verdict reads it as not checked:
+/// the verdict after the edit equals the verdict after Reset.
 #[test]
-fn a_mirrored_edit_leaves_no_run_g_freshnessdisagree() {
+fn a_mirrored_edit_marks_the_run_out_of_date_g_freshnessdisagree() {
     let classes = mirroring_doors();
     assert!(
         !classes.is_empty(),
@@ -258,14 +258,37 @@ fn a_mirrored_edit_leaves_no_run_g_freshnessdisagree() {
             class.name,
             class.input
         );
+        assert!(
+            matches!(
+                controller.state.simulation_freshness(),
+                SimFreshness::EditedSince(_)
+            ),
+            "after the '{}' edit: the door keeps the old run in the view and \
+             marks it out of date (O5), got {:?}",
+            class.name,
+            controller.state.simulation_freshness()
+        );
+        assert!(
+            controller.state.simulation.results.is_some(),
+            "after the '{}' edit: the view keeps the old run (O5)",
+            class.name
+        );
+        let after_edit = verdict_of(&controller);
+        controller.reset_simulation();
         assert_eq!(
-            controller.state.simulation_freshness(),
-            SimFreshness::NoRun,
-            "after the '{}' edit: the door mirrors the drop into the view, so \
-             there is no trace left to qualify",
+            after_edit,
+            verdict_of(&controller),
+            "after the '{}' edit: the kept run must count as not checked, so \
+             the verdict equals the verdict after Reset",
             class.name
         );
     }
+}
+
+/// The verdict that every surface reads.
+fn verdict_of(controller: &AppController<ScriptedBackend>) -> rs_cam_core::session::VerdictReport {
+    let state = &controller.state;
+    crate::state::freshness::verdict_report(state.session(), &state.gui, &state.simulation)
 }
 
 /// A door that does not mirror leaves the view drawing an old trace, so the

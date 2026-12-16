@@ -19,11 +19,35 @@ impl<B: ComputeBackend> AppController<B> {
     // ── Simulation helpers ───────────────────────────────────────────────
 
     pub(crate) fn handle_reset_simulation(&mut self) {
-        self.invalidate_simulation();
+        self.reset_simulation();
     }
 
-    /// Clear all cached simulation state.
-    pub(crate) fn invalidate_simulation(&mut self) {
+    /// Mark the viewport simulation out of date after an edit, and keep it
+    /// (GUI fix plan stage 7, F02, operator ruling O5).
+    ///
+    /// The door of every edit. It cancels the Analysis lane, so a run or a
+    /// collision check in flight cannot land on the edited project, and it
+    /// clears the three submit stamps that the lane carried. It stops the
+    /// playback. It keeps `results`, `last_run`, the playhead, the live
+    /// stock, `checks` and the collision markers (the markers draw
+    /// `checks`), so the viewport shows the old stock.
+    ///
+    /// `simulation_freshness` then reads `SimFreshness::EditedSince`, and
+    /// `SimulationState::refresh_triage_cache` builds the findings from
+    /// empty evidence: an old finding never counts as current.
+    pub(crate) fn mark_simulation_out_of_date(&mut self) {
+        self.compute.cancel_lane(ComputeLane::Analysis);
+        let sim = &mut self.state.simulation;
+        sim.submitted_simulation_epoch = None;
+        sim.submitted_edit_counter = None;
+        sim.submitted_collision_epoch = None;
+        sim.submitted_collision_scope = None;
+        sim.playback.playing = false;
+    }
+
+    /// Clear all cached simulation state. Only Reset calls it; an edit
+    /// calls [`Self::mark_simulation_out_of_date`].
+    pub(crate) fn reset_simulation(&mut self) {
         self.compute.cancel_lane(ComputeLane::Analysis);
         let sim = &mut self.state.simulation;
         sim.results = None;
@@ -482,7 +506,7 @@ impl<B: ComputeBackend> AppController<B> {
         // while the run works and after a cancel or a failure.
         //
         // The analysis lane is not cancelled here: `submit_simulation`
-        // replaces the queued job itself. `invalidate_simulation` is not
+        // replaces the queued job itself. `reset_simulation` is not
         // used, because it also clears the holder-clearance verdict, and a
         // re-run does not change that verdict.
         self.state.simulation.release_for_new_run();
@@ -923,6 +947,7 @@ mod release_for_new_run_m1 {
                 modulation: None,
             }))
             .expect("the fixture epoch is the live epoch");
+        let core_run = controller.state.session().simulation_run();
 
         let sim = &mut controller.state.simulation;
         sim.results = Some(SimulationResults {
@@ -939,7 +964,10 @@ mod release_for_new_run_m1 {
             column_grid_cell_mm: 1.0,
             prior_stocks,
         });
-        sim.last_run = Some(SimulationRunMeta { epoch: None });
+        sim.last_run = Some(SimulationRunMeta {
+            epoch: None,
+            core_run,
+        });
         sim.playback.live_stock = Some(TriDexelStock::from_bounds(&bbox(), 1.0));
         sim.playback.live_stock_group = Some(0);
         sim.playback.live_sim_move = 4;
@@ -1082,7 +1110,8 @@ mod release_for_new_run_m1 {
     }
 
     /// F096: the state door raises the simulation flag, and the frame
-    /// loop clears the view when it discharges the flag.
+    /// loop marks the view out of date when it discharges the flag. The
+    /// view keeps the result (stage 7 F02, operator ruling O5).
     #[test]
     fn the_state_door_raises_the_simulation_flag_f096() {
         let mut controller = controller_holding_a_run();
@@ -1096,39 +1125,53 @@ mod release_for_new_run_m1 {
             "non-vacuity: the stock edit drops the session's simulation"
         );
         assert!(
-            controller.state.panel_side_effects.invalidate_simulation,
+            controller.state.panel_side_effects.simulation_out_of_date,
             "the state door must raise the flag for the frame loop"
         );
         assert!(
             controller.state.simulation.results.is_some(),
-            "the view clears at the discharge, not before"
+            "the view keeps the result before the discharge"
         );
         controller.discharge_panel_side_effects();
         assert!(
-            controller.state.simulation.results.is_none(),
-            "the discharge must clear the view simulation"
+            controller.state.simulation.results.is_some(),
+            "the discharge must keep the view simulation"
+        );
+        assert!(
+            matches!(
+                controller.state.simulation_freshness(),
+                SimFreshness::EditedSince(_)
+            ),
+            "the discharge must leave the view simulation out of date"
         );
     }
 
-    /// F096: the controller door clears the view at once, and the frame
-    /// loop owes nothing after it. Every controller and MCP write takes
-    /// this door, so an MCP row that drops the session's simulation
-    /// clears the view too.
+    /// F096: the controller door marks the view out of date at once, and
+    /// the frame loop owes nothing after it. Every controller and MCP
+    /// write takes this door, so an MCP row that drops the session's
+    /// simulation marks the view out of date too. The view keeps the
+    /// result (stage 7 F02, operator ruling O5).
     #[test]
-    fn the_controller_door_clears_the_view_at_once_f096() {
+    fn the_controller_door_marks_the_view_out_of_date_at_once_f096() {
         let mut controller = controller_holding_a_run();
         let command = stock_edit(&controller);
         let effects = controller.apply(command).expect("the stock edit applies");
         assert!(effects.simulation_cleared, "non-vacuity");
         assert!(
-            controller.state.simulation.results.is_none(),
-            "the controller door must clear the view simulation at once"
+            controller.state.simulation.results.is_some(),
+            "the controller door must keep the view simulation"
         );
         assert!(
-            !controller.state.panel_side_effects.invalidate_simulation,
+            !controller.state.panel_side_effects.simulation_out_of_date,
             "the controller door did the work, so no flag stays raised"
         );
-        assert_eq!(controller.state.simulation_freshness(), SimFreshness::NoRun);
+        assert!(
+            matches!(
+                controller.state.simulation_freshness(),
+                SimFreshness::EditedSince(_)
+            ),
+            "the controller door must mark the view out of date at once"
+        );
     }
 
     /// F056: a refused command reaches the caller as `Err`, and the door
@@ -1142,7 +1185,7 @@ mod release_for_new_run_m1 {
             },
         ));
         assert!(refused.is_err(), "a cell that is not positive must refuse");
-        assert!(!controller.state.panel_side_effects.invalidate_simulation);
+        assert!(!controller.state.panel_side_effects.simulation_out_of_date);
         assert!(
             controller.state.simulation.results.is_some(),
             "a refusal must leave the view simulation alone"

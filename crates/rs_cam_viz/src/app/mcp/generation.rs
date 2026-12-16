@@ -360,15 +360,13 @@ impl RsCamApp {
         let state = self.controller.state();
         // The cut trace is held in viz simulation state, not in
         // `session.simulation`. Pull it from there so chipload/power can be
-        // evaluated against the active simulation run.
-        let sim_trace = state
-            .simulation
-            .results
-            .as_ref()
-            .and_then(|r| r.cut_trace.as_deref());
+        // evaluated against the active simulation run. S7-L12: only while
+        // the core holds the run on screen; else the answer after Reset.
+        let current_trace = state.simulation.current_cut_trace_arc(state.session());
+        let sim_trace = current_trace.map(std::sync::Arc::as_ref);
         // The session memo, so this answer and the GUI panels read one
         // report (GUI/MCP number parity).
-        let report = state.simulation.cached_load_report(state.session());
+        let report = state.simulation.current_load_report(state.session());
 
         // Per-DepthPass MRR/feed/engagement histogram (S2.5). Keyed by
         // toolpath raw id, then a list of one entry per `SpanKind::DepthPass`
@@ -400,10 +398,7 @@ impl RsCamApp {
             "per_depth_pass": per_depth_pass,
             // P29-10: the verdict rows of the one door, beside
             // `load_report`.
-            "limit_rows": load_report_limit_rows_json(
-                state.session(),
-                state.simulation.cut_trace_arc(),
-            ),
+            "limit_rows": load_report_limit_rows_json(state.session(), current_trace),
             // P30-1: the record of the feeds that an export emits now, one
             // per toolpath with a result (`ProjectSession::emitted_feeds`,
             // the record of the G-code header).

@@ -362,7 +362,8 @@ pub fn preflight_warnings(
         &indices,
         &emitted.left_out,
         &viz_load_report(session, sim),
-        sim.cut_trace_arc().map(std::sync::Arc::as_ref),
+        sim.current_cut_trace_arc(session)
+            .map(std::sync::Arc::as_ref),
     )
 }
 
@@ -401,11 +402,15 @@ fn gcode_phase_for_session_toolpath<'a>(
 /// the export names. The cut trace lives on viz `SimulationState`, not on
 /// `session.simulation`, so the report reads it from there. The session
 /// memo answers, so the gate and the panels read one report.
+///
+/// S7-L11: the trace counts only while the run is current
+/// (`SimulationState::current_load_report`); an out-of-date run gives the
+/// report that Reset gives.
 fn viz_load_report(
     session: &ProjectSession,
     sim: &SimulationState,
 ) -> std::sync::Arc<rs_cam_core::tool_load::ToolLoadReport> {
-    sim.cached_load_report(session)
+    sim.current_load_report(session)
 }
 
 /// F067: hand the GUI's phases to the one core door. The door runs the
@@ -433,7 +438,9 @@ fn export_through_core(
             report: &report,
             // K5: the trace the report was built from (freshness of the
             // simulation rows).
-            sim_trace: sim.cut_trace_arc().map(std::sync::Arc::as_ref),
+            sim_trace: sim
+                .current_cut_trace_arc(session)
+                .map(std::sync::Arc::as_ref),
             overlay: &overlay,
         })
         .map_err(|e| crate::error::VizError::Export(e.to_string()))
@@ -872,7 +879,9 @@ pub fn run_book_args(
     rs_cam_core::session::WriteRunBookArgs {
         exported: Box::new(exported.clone()),
         emitted,
-        sim_trace: sim.cut_trace_arc().cloned(),
+        // S7-L12: the run book reads the trace only while the core holds
+        // the run on screen.
+        sim_trace: sim.current_cut_trace_arc(session).cloned(),
         boundary_ids,
         checkpoints: rs_cam_core::session::RunBookCheckpoints(checkpoints),
         program: program.to_path_buf(),

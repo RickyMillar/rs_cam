@@ -75,9 +75,13 @@ fn a_core_contact_reaches_every_gui_surface_p22_0c() {
     // This bare view holds no run results, so the cut trace (which the
     // triage needs) comes from the session run; every other part is the
     // GUI's own evidence.
+    // The raw builder is private to the view (S7-L11), so the test builds
+    // the same value: the contacts of the checks, the session trace.
     let evidence = rs_cam_core::session::ProjectEvidence {
         cut_trace: trace.as_deref(),
-        ..sim.project_evidence()
+        core_contacts: &sim.checks.core_contacts,
+        flute_contacts: &sim.checks.flute_contacts,
+        ..rs_cam_core::session::ProjectEvidence::default()
     };
     let project = session.diagnose_project_with_evidence(&evidence);
     assert!(
@@ -116,7 +120,8 @@ fn the_gui_holder_outcome_reads_the_session_door_p22_0c_5() {
     use rs_cam_core::stock::collision::HolderCollisionCheck;
     let session = k6_project::generated_and_simulated();
     let sim = SimulationState::new();
-    assert!(sim.project_evidence().holder_collisions.is_empty());
+    // The raw GUI evidence holds no outcome: no mesh check ran.
+    assert!(sim.checks.collision_report.is_none());
     let evidence = sim.project_evidence_for(&session);
     assert_eq!(
         evidence.holder_collisions,

@@ -316,11 +316,11 @@ pub struct PanelSideEffects {
     /// one (WP19).
     ///
     /// `Effects::simulation_cleared` reports the drop. Only the
-    /// controller can run `invalidate_simulation`, so
-    /// [`AppState::apply`] raises this and the frame loop clears the
-    /// view. `AppController::apply` clears the view at once and lowers
-    /// the flag (F096).
-    pub invalidate_simulation: bool,
+    /// controller can run `mark_simulation_out_of_date`, so
+    /// [`AppState::apply`] raises this and the frame loop marks the
+    /// view out of date. `AppController::apply` does it at once and
+    /// lowers the flag (F096).
+    pub simulation_out_of_date: bool,
     /// The notices that a panel write owes the operator, in order. The
     /// notifications live on the controller, so the frame loop shows each
     /// one at `Severity::Info`. R7b: a model change through the panel
@@ -472,10 +472,10 @@ impl AppState {
     /// - `Effects::stale` goes to [`stale::stamp_stale`], so every
     ///   toolpath that core dropped shows stale on its card.
     /// - `Effects::simulation_cleared` raises
-    ///   `panel_side_effects.invalidate_simulation`. The viewport
+    ///   `panel_side_effects.simulation_out_of_date`. The viewport
     ///   simulation lives partly on the controller, so the controller
-    ///   clears it: at once in `AppController::apply`, or at the end of
-    ///   the frame in `discharge_panel_side_effects`.
+    ///   marks it out of date: at once in `AppController::apply`, or at
+    ///   the end of the frame in `discharge_panel_side_effects`.
     ///
     /// A refusal goes to the log here (F056) and returns to the caller.
     /// The caller decides what the operator sees. A caller must read the
@@ -489,7 +489,7 @@ impl AppState {
             Ok(effects) => {
                 stale::stamp_stale(self, &effects.stale);
                 if effects.simulation_cleared {
-                    self.panel_side_effects.invalidate_simulation = true;
+                    self.panel_side_effects.simulation_out_of_date = true;
                 }
                 Ok(effects)
             }

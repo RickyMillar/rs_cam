@@ -975,6 +975,9 @@ impl<B: ComputeBackend> AppController<B> {
                 // a claim only the submit door can make. The view keeps
                 // the result either way; the core stays empty and every
                 // reader calls it not current.
+                // S7-L12 amendment: the core's number of the run that this
+                // adopt stores, so the view can test identity later.
+                let mut adopted_core_run = None;
                 match self.state.simulation.submitted_simulation_epoch {
                     Some(epoch) => {
                         // The trace: a live run MOVES the view's trace into
@@ -1012,6 +1015,7 @@ impl<B: ComputeBackend> AppController<B> {
                         };
                         match self.apply(Command::AdoptSimulation(args)) {
                             Ok(effects) => {
+                                adopted_core_run = self.state.session().simulation_run();
                                 self.mirror_adopted_simulation(&effects);
                                 // G-ROUGHCOV A2: the session copy keeps no
                                 // checkpoint (W2-E), so the 3D Rough coverage
@@ -1101,7 +1105,10 @@ impl<B: ComputeBackend> AppController<B> {
                 // The run keeps the epoch it was submitted at, so a stale
                 // reading can name the edits after it (a machine import
                 // reads "machine settings changed", not "parameters").
-                self.state.simulation.last_run = Some(SimulationRunMeta { epoch: run_epoch });
+                self.state.simulation.last_run = Some(SimulationRunMeta {
+                    epoch: run_epoch,
+                    core_run: adopted_core_run,
+                });
 
                 self.pending_upload = true;
 
@@ -1929,7 +1936,7 @@ impl<B: ComputeBackend> AppController<B> {
             match next {
                 PumpNext::Wait => break,
                 PumpNext::Cancel { simulating } => {
-                    // Not `invalidate_simulation`: it clears `results`,
+                    // Not `reset_simulation`: it clears `results`,
                     // `prior_stocks` and playback, which throws away the
                     // snapshots the plan already earned.
                     self.compute

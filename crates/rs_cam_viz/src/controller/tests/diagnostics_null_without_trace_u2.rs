@@ -63,6 +63,9 @@ const TRACE_FIGURES: [&str; 4] = [
 #[test]
 fn a_trace_less_simulation_publishes_null_not_zero() {
     let mut controller = sample_controller();
+    // S7-L11: the run is current, so its evidence counts.
+    generate_all_for_test(&mut controller);
+    adopt_a_core_run(&mut controller);
     controller.state.simulation.results = Some(trace_less_results());
 
     let diag = controller.build_mcp_diagnostics();

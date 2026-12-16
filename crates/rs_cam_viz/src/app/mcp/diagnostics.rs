@@ -623,11 +623,8 @@ impl RsCamApp {
         let state = self.controller.state();
         // The trace in its `Arc`: the per-toolpath walk below then reads
         // the memoised load report (one build, not one per toolpath).
-        let sim_trace = state
-            .simulation
-            .results
-            .as_ref()
-            .and_then(|r| r.cut_trace.as_ref());
+        // S7-L12: only while the core holds the run on screen.
+        let sim_trace = state.simulation.current_cut_trace_arc(state.session());
         let mut values = Vec::new();
         let evidence = viz_project_evidence(state);
         values.extend(

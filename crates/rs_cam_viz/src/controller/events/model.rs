@@ -383,11 +383,11 @@ impl<B: ComputeBackend> AppController<B> {
         else {
             return;
         };
-        // `apply_quietly` clears the view when a stored core simulation was
-        // dropped. An in-flight-only run has no stored core value yet, but
-        // still has to be cancelled after the epoch moves.
+        // `apply_quietly` marks the view out of date when a stored core
+        // simulation was dropped. An in-flight-only run has no stored core
+        // value yet, but still has to be cancelled after the epoch moves.
         if !effects.simulation_cleared {
-            self.invalidate_simulation();
+            self.mark_simulation_out_of_date();
         }
 
         for id in &removed_ids {

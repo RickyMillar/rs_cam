@@ -1,5 +1,5 @@
-//! WP19 — an edit clears the view simulation, and a stamped row reads the
-//! catalogue's auto-regen.
+//! WP19 — an edit marks the view simulation out of date (Stage 7 O5), and
+//! a stamped row reads the catalogue's auto-regen.
 
 use super::*;
 
@@ -7,16 +7,17 @@ use super::*;
 ///
 /// `Command::SetStockConfig` reaches `drop_all_results`, which clears
 /// the session's simulation. A draw site holds an `AppState` and
-/// nothing else, so it cannot call `invalidate_simulation` itself: it
-/// raises a `PanelSideEffects` flag and the frame loop discharges it,
+/// nothing else, so it cannot call `mark_simulation_out_of_date` itself:
+/// it raises a `PanelSideEffects` flag and the frame loop discharges it,
 /// the mechanism WP6 built.
 ///
-/// Red before the fix: `state.simulation.results` is still `Some`. The
-/// operator reads collision counts off a simulation of a stock that no
-/// longer exists.
+/// Stage 7 O5: the view keeps the old run under "Out of date". The
+/// safety intent of WP19 stays: the operator must not read collision
+/// counts off a simulation of a stock that no longer exists, so the
+/// verdict equals the verdict after Reset.
 #[cfg(feature = "mcp")]
 #[test]
-fn a_panel_stock_edit_clears_the_view_simulation_wp19() {
+fn a_panel_stock_edit_marks_the_view_simulation_out_of_date_wp19() {
     let mut controller = controller_holding_a_simulation();
 
     let mut draft = controller.state.session().stock_config().clone();
@@ -35,11 +36,39 @@ fn a_panel_stock_edit_clears_the_view_simulation_wp19() {
          session's simulation with them"
     );
     controller.discharge_panel_side_effects();
+    assert_kept_and_not_checked(&mut controller);
+}
+
+/// O5: the view keeps the run, marks it out of date, and every finding
+/// reads as after Reset.
+#[cfg(feature = "mcp")]
+fn assert_kept_and_not_checked<B: ComputeBackend>(controller: &mut AppController<B>) {
     assert!(
-        controller.state.simulation.results.is_none(),
-        "the session dropped its simulation and the viewport still \
-         draws one. The panel owes the frame loop that work, and the \
-         frame loop runs it."
+        controller.state.simulation.results.is_some(),
+        "the view keeps the old run to look at (O5)"
+    );
+    assert!(
+        matches!(
+            controller.state.simulation_freshness(),
+            crate::state::freshness::SimFreshness::EditedSince(_)
+        ),
+        "the kept run reads out of date, got {:?}",
+        controller.state.simulation_freshness()
+    );
+    let verdict = |c: &AppController<B>| {
+        crate::state::freshness::verdict_report(
+            c.state.session(),
+            &c.state.gui,
+            &c.state.simulation,
+        )
+    };
+    let after_edit = verdict(controller);
+    controller.reset_simulation();
+    assert_eq!(
+        after_edit,
+        verdict(controller),
+        "the kept run must count as not checked: the verdict after the \
+         edit equals the verdict after Reset"
     );
 }
 
@@ -130,23 +159,16 @@ fn an_undone_stock_change_stales_every_toolpath_wp19() {
     }
 }
 
-/// b1 — a toolpath edit clears the view's simulation (plan §28).
+/// b1 — a toolpath edit marks the view's simulation out of date.
 ///
-/// The operator ruled ONE rule for every row: a session that drops its
-/// simulation leaves no viewport showing one. A toolpath-scoped edit
-/// used to STALE the view's instead, under the F2.5 banner, while
-/// `ProjectSession::start` was already refusing every
-/// `FromRemainingStock` operation because the session held none. A
-/// banner does not say that; an empty viewport does.
-///
-/// RED: this arm lands in the same commit as its fix, so the red is
-/// read by running it against the commit BEFORE. There the first
-/// assertion passes — `set_toolpath_enabled` writes
-/// `session.simulation = None` — and the last two fail, because
-/// `apply_quietly` cleared nothing in the view.
+/// Plan §28 ruled ONE rule for every row: a session that drops its
+/// simulation leaves no viewport showing it as current. Stage 7 operator
+/// ruling O5 keeps the old run in the view under "Out of date"; the
+/// safety half stays: the verdict after the edit equals the verdict
+/// after Reset, so no old finding counts as current.
 #[cfg(feature = "mcp")]
 #[test]
-fn a_toolpath_edit_clears_the_view_simulation_wp19() {
+fn a_toolpath_edit_marks_the_view_simulation_out_of_date_wp19() {
     let mut controller = controller_holding_a_simulation();
     let id = controller.state.session().toolpath_configs()[0].id;
 
@@ -157,11 +179,10 @@ fn a_toolpath_edit_clears_the_view_simulation_wp19() {
         "the control: the toggle drops the session's simulation"
     );
     assert!(
-        controller.state.simulation.results.is_none(),
-        "and the viewport must not go on drawing the run of a job that \
-         no longer exists"
+        controller.state.simulation.last_run.is_some(),
+        "O5: the view keeps the run meta with the run"
     );
-    assert!(controller.state.simulation.last_run.is_none());
+    assert_kept_and_not_checked(&mut controller);
 }
 
 // ── WP24 — a GUI job is state, not a lockout ─────────────────────────

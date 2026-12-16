@@ -45,7 +45,7 @@ use rs_cam_viz::compute::{
 };
 use rs_cam_viz::controller::AppController;
 use rs_cam_viz::state::runtime::{ToolpathRun, ToolpathRuntime};
-use rs_cam_viz::state::simulation::{SimulationResults, SimulationState};
+use rs_cam_viz::state::simulation::{SimulationResults, SimulationRunMeta, SimulationState};
 use rs_cam_viz::state::toolpath::ToolpathResult;
 use rs_cam_viz::state::{AppState, Workspace};
 use rs_cam_viz::ui::components::TabBadge;
@@ -177,6 +177,11 @@ fn simulated_state() -> AppState {
         cut_trace_path: None,
         column_grid_cell_mm: sim_result.column_grid_cell_mm,
         prior_stocks: HashMap::new(),
+    });
+    // The view record of the GUI adopt: the view shows the core run (S7-L12 amended: identity).
+    simulation.last_run = Some(SimulationRunMeta {
+        epoch: None,
+        core_run: session.simulation_run(),
     });
 
     // The GUI runs: `Done` with the session result where the session holds

@@ -47,7 +47,7 @@ impl<B: ComputeBackend> AppController<B> {
                         machine: Box::new(old),
                     });
                     let _ = self.apply_quietly(command);
-                    self.invalidate_simulation();
+                    self.mark_simulation_out_of_date();
                 }
                 UndoAction::ObstacleChange {
                     setup_id,
@@ -126,7 +126,7 @@ impl<B: ComputeBackend> AppController<B> {
                         machine: Box::new(new),
                     });
                     let _ = self.apply_quietly(command);
-                    self.invalidate_simulation();
+                    self.mark_simulation_out_of_date();
                 }
                 UndoAction::ObstacleChange {
                     setup_id,
@@ -237,7 +237,7 @@ impl<B: ComputeBackend> AppController<B> {
             }
         } else {
             let _ = self.apply_quietly(command);
-            self.invalidate_simulation();
+            self.mark_simulation_out_of_date();
         }
     }
 
@@ -265,7 +265,7 @@ impl<B: ComputeBackend> AppController<B> {
             config: Box::new(tool),
         });
         self.apply_controller_command(command, "the tool");
-        self.invalidate_simulation();
+        self.mark_simulation_out_of_date();
     }
 
     /// Install an operation, dressup, boundary and provenance snapshot.

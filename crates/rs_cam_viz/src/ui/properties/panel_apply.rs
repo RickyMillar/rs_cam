@@ -212,11 +212,11 @@ pub(crate) fn part_models_first(
 ///
 /// WP19: it mirrors the OTHER half of the answer too. A row that drops
 /// the session's simulation reports `Effects::simulation_cleared`, and
-/// the viewport must not go on drawing a simulation the session no
-/// longer holds (WP11b, N12 item 10). A draw site cannot clear the
-/// view itself. F096: `AppState::apply` raises
-/// `PanelSideEffects::invalidate_simulation`, and the frame loop
-/// discharges it.
+/// the viewport must not go on showing a simulation the session no
+/// longer holds as current (WP11b, N12 item 10; Stage 7 O5 keeps it
+/// under "Out of date"). A draw site cannot mark the view itself. F096:
+/// `AppState::apply` raises `PanelSideEffects::simulation_out_of_date`,
+/// and the frame loop discharges it.
 pub(super) fn apply_panel_command(
     state: &mut AppState,
     command: rs_cam_core::session::Command,

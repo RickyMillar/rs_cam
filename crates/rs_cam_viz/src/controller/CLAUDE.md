@@ -14,7 +14,7 @@
 - One undo step per act (`push_act_step`, `edit_drawing_ledger`). `TogglePick` / `AddPick` ask core `click_edit`; a `RemovePick` answer is no edit.
 - The view mirrors `Effects`: use `Effects.stale`, never a narrower answer. Every controller and MCP write takes `AppController::apply`; it re-points the view copy of each toolpath in `Effects::modulated` (`mirror_modulated`). `set_feed_modulation` is the GUI and MCP door of the switch; core reads the mode (`FeedModulationSwitch::mode`).
 - A focus write takes `AppController::set_focus`. `discharge_panel_side_effects` shows each `PanelSideEffects.notes` entry as an Info notice.
-- A toolpath edit clears the viewport simulation; a stale mesh beside a new toolpath is a wrong picture.
+- An edit marks the viewport simulation out of date and keeps it. Only Reset clears it. Findings read empty evidence while the result is out of date.
 - A GUI `Job` (`process_model_faces`, `process_model_pick_index`, the tier-map preview) sets `AppState::job_run`; only `deliver_gui_job` clears it. The run book (`submit_run_book`) takes no row and clears none.
 - Generate is a PLAN over the dependency edges; core owns its order. Do not make it one pass or re-derive the walk. A `SimulatePrefix` step carves (`submit_plan_carve`); only its own `ComputeMessage::PlanCarve` closes it, through `Command::AdoptPlanStock`; a simulation closes only `SimulateAll`.
 - Trap: the plan advances by DIRECT CALL from `drain_compute_results`. An `AppEvent` step waits for a painted frame, which a parked compositor never gives (a 137 s stall).

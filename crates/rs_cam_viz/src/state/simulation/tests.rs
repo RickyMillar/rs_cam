@@ -421,7 +421,7 @@ fn poison(sim: &mut SimulationState) {
 // The four viz caches below used to key on `Arc::as_ptr(trace) as usize`
 // — three of them paired with the GUI edit counter, `SpanAggregateCache`
 // with nothing at all. Neither component closes the ABA window: the
-// reachable gesture is `invalidate_simulation` (`controller::events::
+// reachable gesture is `reset_simulation` (`controller::events::
 // simulation`), which sets `results = None` — freeing the trace with
 // nothing replacing it — and bumps no counter and clears no cache.
 // Every `ArcInner<SimulationCutTrace>` is the same fixed size, so a
@@ -442,7 +442,7 @@ fn a_weak_key_pins_the_freed_address_so_it_cannot_false_hit() {
     let freed_addr = Arc::as_ptr(&trace) as usize;
     let stored: Weak<SimulationCutTrace> = Arc::downgrade(&trace);
     drop(trace);
-    sim.results = None; // the `invalidate_simulation` gesture
+    sim.results = None; // the `reset_simulation` gesture
 
     assert!(
         stored.upgrade().is_none(),
@@ -469,7 +469,50 @@ fn a_weak_key_pins_the_freed_address_so_it_cannot_false_hit() {
     assert!(!weak_matches(None, replacements.first()));
 }
 
-/// The ABA scenario end to end: cache the triage, invalidate the
+/// Adopt a core simulation through the command door, as a run landing
+/// does, so [`SimulationState::is_current`] reads the view result as
+/// current (Stage 7 S7-L11). The triage build reads empty evidence for a
+/// result that is not current. It records the core's run number in
+/// `sim.last_run`, as the GUI adopt does (S7-L12 amendment: identity).
+fn adopt_core_simulation(
+    session: &mut rs_cam_core::session::ProjectSession,
+    sim: &mut SimulationState,
+) {
+    use rs_cam_core::session::{AdoptSimulationArgs, Command};
+    let core = rs_cam_core::compute::simulate::SimulationResult {
+        display: None,
+        total_moves: 10,
+        boundaries: Vec::new(),
+        checkpoints: Vec::new(),
+        rapid_collisions: Vec::new(),
+        rapid_collision_move_indices: Vec::new(),
+        cut_trace: None,
+        column_grid_cell_mm: 1.0,
+        prior_stocks: std::collections::HashMap::new(),
+        prior_stock_sources: std::collections::HashMap::new(),
+        display_degrade: None,
+        group_starts: Vec::new(),
+        stock_change_volumes: Vec::new(),
+        obstacle_collisions: Vec::new(),
+        non_centre_cutting_descents: Vec::new(),
+        flute_overreach: Vec::new(),
+        body_contacts: Vec::new(),
+    };
+    let epoch = session.simulation_epoch();
+    let _ = session
+        .apply(Command::AdoptSimulation(AdoptSimulationArgs {
+            result: Box::new(core),
+            epoch,
+            modulation: None,
+        }))
+        .expect("the fixture epoch is the live epoch");
+    sim.last_run = Some(SimulationRunMeta {
+        epoch: None,
+        core_run: session.simulation_run(),
+    });
+}
+
+/// The ABA scenario end to end: cache the triage, reset the
 /// simulation (no edit-counter bump, no cache clear), re-simulate, and
 /// ask again. The cache must miss.
 ///
@@ -477,8 +520,9 @@ fn a_weak_key_pins_the_freed_address_so_it_cannot_false_hit() {
 /// keeps both.
 #[test]
 fn invalidate_then_resimulate_misses_the_triage_cache() {
-    let session = rs_cam_core::session::ProjectSession::new_empty();
+    let mut session = rs_cam_core::session::ProjectSession::new_empty();
     let mut sim = simulation_for_toolpath();
+    adopt_core_simulation(&mut session, &mut sim);
     let first = attach_cut_trace(&mut sim);
     let first_addr = Arc::as_ptr(&first) as usize;
     drop(first); // only `sim.results` holds the trace, as in the GUI
@@ -496,7 +540,7 @@ fn invalidate_then_resimulate_misses_the_triage_cache() {
         "an unchanged project must still hit the cache"
     );
 
-    // `invalidate_simulation`: results dropped, counter untouched.
+    // `reset_simulation`: results dropped, counter untouched.
     sim.results = None;
     let mut refreshed = simulation_for_toolpath();
     let second = attach_cut_trace(&mut refreshed);
@@ -530,8 +574,9 @@ fn invalidate_then_resimulate_misses_the_triage_cache() {
 /// `project_evidence` input and must invalidate.
 #[test]
 fn evidence_movement_invalidates_the_cached_triage() {
-    let session = rs_cam_core::session::ProjectSession::new_empty();
+    let mut session = rs_cam_core::session::ProjectSession::new_empty();
     let mut sim = simulation_for_toolpath();
+    adopt_core_simulation(&mut session, &mut sim);
     attach_cut_trace(&mut sim);
 
     let _ = sim.cached_simulation_triage(&session);
@@ -768,7 +813,11 @@ fn session_for_toolpath_one() -> rs_cam_core::session::ProjectSession {
 #[test]
 fn a_result_adoption_rebuilds_the_triage_once_g_cachekeys() {
     let mut session = session_for_toolpath_one();
+    // S7-L11: the triage reads the run only while it is current, so every
+    // enabled row holds a result and the core holds the run.
+    adopt(&mut session, 0, plunging_result(1200.0));
     let mut sim = simulation_for_toolpath();
+    adopt_core_simulation(&mut session, &mut sim);
     attach_cut_trace(&mut sim);
 
     let _ = sim.cached_simulation_triage(&session);
@@ -781,7 +830,9 @@ fn a_result_adoption_rebuilds_the_triage_once_g_cachekeys() {
     );
 
     // The old defect: a regenerate with no edit and no new simulation.
+    // The adoption drops the core run; the next run lands again.
     adopt(&mut session, 1, plunging_result(1500.0));
+    adopt_core_simulation(&mut session, &mut sim);
     let _ = sim.cached_simulation_triage(&session);
     assert_eq!(
         sim.debug.triage_cache.builds(),
@@ -791,7 +842,7 @@ fn a_result_adoption_rebuilds_the_triage_once_g_cachekeys() {
     let cached = format!("{:?}", sim.cached_simulation_triage(&session));
     assert_eq!(sim.debug.triage_cache.builds(), 2, "a repeat call rebuilt");
 
-    let fresh = session.simulation_triage(&sim.project_evidence());
+    let fresh = session.simulation_triage(&sim.project_evidence_for(&session));
     assert!(
         fresh
             .actions

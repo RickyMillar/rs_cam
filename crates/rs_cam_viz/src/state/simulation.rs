@@ -1479,6 +1479,12 @@ pub struct SimulationRunMeta {
     /// freshness read compares it with the core's drop record to name why
     /// a stale run is stale.
     pub epoch: Option<u64>,
+    /// `ProjectSession::simulation_run` right after the core adopted this
+    /// run, or `None` when the core refused it (lead amendment to S7-L12).
+    /// [`crate::state::freshness::core_holds_the_view_run`] compares it
+    /// with the core's run number: presence alone is not identity once
+    /// the view keeps its result across an edit.
+    pub core_run: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------

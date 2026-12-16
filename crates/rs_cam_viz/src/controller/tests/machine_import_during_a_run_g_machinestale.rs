@@ -203,8 +203,7 @@ fn a_machine_import_during_a_run_reads_machine_stale_g_machinestale() {
         "the banner must not call a machine edit a parameter change: {banner}"
     );
 
-    // The drain kept the late run's trace, so the cycle time reads the run
-    // on screen and not "not simulated".
+    // The drain kept the late run's trace in the view.
     assert!(
         controller
             .state
@@ -214,17 +213,22 @@ fn a_machine_import_during_a_run_reads_machine_stale_g_machinestale() {
             .is_some_and(|results| results.cut_trace.is_some()),
         "the drain must keep the trace of a run the core refused"
     );
+    // Lead ruling S7-L11: the trace of a run that is not current does not
+    // count. The cycle time is the estimate after Reset (no trace).
     let cycle = crate::ui::readiness::estimate_total_time(&controller.state);
-    assert_eq!(cycle.basis, Some(CycleTimeBasis::MachineModel));
-    assert!(
-        (cycle.seconds - TRACE_SECONDS).abs() < 1e-9,
-        "the cycle time reads the trace on screen: {}",
-        cycle.seconds
+    assert_ne!(
+        cycle.basis,
+        Some(CycleTimeBasis::MachineModel),
+        "the trace of a stale run must not time the job"
     );
-    assert!(
-        !cycle.label().contains("not simulated"),
-        "a run is on screen, so the cycle time must not read 'not simulated': {}",
-        cycle.label()
+    assert_eq!(
+        cycle,
+        crate::ui::readiness::project_cycle_time(
+            controller.state.session(),
+            &controller.state.gui,
+            None
+        ),
+        "the cycle time of a stale run is the estimate with no trace"
     );
 
     // 4. The operator re-runs. The session holds no run, and the panel

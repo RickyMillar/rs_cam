@@ -380,6 +380,8 @@ fn mcp_get_diagnostics_row_is_a_superset_of_the_core_diagnostic_wire() {
 fn mcp_get_diagnostics_collision_count_comes_from_evidence() {
     let mut controller = parity_controller();
     drain_one_result(&mut controller);
+    // S7-L11: the run is current, so its evidence counts.
+    crate::controller::tests::adopt_a_core_run(&mut controller);
     // Holder evidence exactly as the GUI holds it: a stored collision report
     // plus the checked toolpath in the check's scope.
     controller.state.simulation.results = Some(crate::state::simulation::SimulationResults {

@@ -45,7 +45,7 @@ use rs_cam_core::session::{
     AddToolpathArgs, Command, ProjectSession, SimulationOptions, ToolpathConfig,
 };
 use rs_cam_core::trace::debug_trace::ToolpathDebugOptions;
-use rs_cam_viz::state::simulation::{SimulationResults, SimulationState};
+use rs_cam_viz::state::simulation::{SimulationResults, SimulationRunMeta, SimulationState};
 use rs_cam_viz::state::{AppState, Workspace};
 use rs_cam_viz::ui::tokens;
 
@@ -291,6 +291,11 @@ pub fn simulated_state(cut: Cut) -> AppState {
         cut_trace_path: None,
         column_grid_cell_mm,
         prior_stocks: HashMap::new(),
+    });
+    // The view record of the GUI adopt: the view shows the core run (S7-L12 amended: identity).
+    simulation.last_run = Some(SimulationRunMeta {
+        epoch: None,
+        core_run: session.simulation_run(),
     });
 
     let mut state = AppState::new();

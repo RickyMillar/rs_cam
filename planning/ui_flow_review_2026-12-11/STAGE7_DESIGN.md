@@ -424,6 +424,42 @@ occurs only at :184. The generator trace switch
   from `playback.tool_position`) goes with the panel: the app never drew
   it, and the viewport shows the tool. The operator can ask for it back
   as rows of the same table.
+- **S7-L11 (the P2 stop, `stage7_p2_report.md`).** The gate moves down
+  to ONE predicate and ONE evidence door. `SimulationState::is_current(
+  &self, session) -> bool` (`simulation_freshness == Current`) is the only
+  test of "the kept result counts". `project_evidence_for(session)` is
+  the gated public door: out of date, it returns empty evidence (no
+  rapid, obstacle, contact or holder rows; no trace; no rough coverage).
+  The raw builder becomes private to the module (the cache fingerprint
+  and tests read it). Rule: the kept result is for LOOKING (viewport
+  stock, playhead, timeline, the Simulation rail and its issue list,
+  under the P3 band). Every reader that answers "is it checked" or "what
+  did the run measure" reads through the gate and sees what it saw after
+  Reset: the triage and verdict, MCP `get_diagnostics`,
+  `get_project_diagnostics`, `get_toolpath_diagnostics`, the diagnostic
+  snapshot, the narration coverage line, `inspect_collisions`, the
+  pre-flight and export warnings (trace and load report), the Readiness
+  rapid row ("Run simulation first" until a current run), the cycle-time
+  estimate, `toolpath_lineage` `lineage_measured`. The three tests that
+  pin the cleared result restate O5; the three fixtures with a view
+  result and no core run take a core adopt.
+- **S7-L12 (the P2 stop 3).** `is_current` means "the core holds the run
+  on screen": the view holds a result and `session.simulation_result()`
+  is `Some` (freshness `Current`, `Ungenerated` or `Running` with a
+  result). An edit that changes the run's inputs drops the core run, so
+  the freshness is `EditedSince` before `Ungenerated` can be read
+  (freshness.rs `simulation_freshness`). `Ungenerated` keeps the evidence
+  of the core's run, as before P2; the band (P3) says "Not complete". The
+  q6 pins stay. Also gated by S7-L11: every "what did the run measure"
+  reader of the load report and the trace (Readiness `load_report`,
+  generation, the run book trace, the diagnostic snapshot); the
+  Simulation rail and the GPU colours are looking and stay raw.
+  AMENDED (same day, before commit): presence is not enough, because
+  the view now keeps its result across edits. `is_current` compares
+  identity: the view records `ProjectSession::simulation_run()` at adopt,
+  and the run counts only while the core holds that same run number.
+  `simulation_freshness` uses the same test. A gate on the generation
+  reader that would change a feed or a move is a stop (CAM output).
 
 ## Operator rulings (2026-12-17)
 

@@ -82,6 +82,11 @@ impl SimulationState {
     /// F187: the evidence is built once. Its fingerprint and the build read
     /// that same value, so the key cannot miss an evidence part the build
     /// reads.
+    ///
+    /// Stage 7 F02 (operator ruling O5, lead ruling S7-L11): the build
+    /// reads the gated door ([`Self::project_evidence_for`]) and the gated
+    /// trace ([`Self::current_cut_trace_arc`]), so an out-of-date result
+    /// builds what Reset builds. The key holds [`Self::is_current`].
     fn refresh_triage_cache(
         &self,
         session: &ProjectSession,
@@ -89,8 +94,20 @@ impl SimulationState {
         Arc<rs_cam_core::stock::sim_triage::SimulationTriage>,
         Arc<rs_cam_core::session::VerdictFindings>,
     ) {
-        let report = self.cached_load_report(session);
-        let evidence_fp = Self::evidence_fingerprint(&self.project_evidence());
+        let current = self.is_current(session);
+        let trace = if current { self.cut_trace_arc() } else { None };
+        let report = session.tool_load_report_for(trace);
+        let evidence_fp = {
+            let raw = if current {
+                self.project_evidence()
+            } else {
+                rs_cam_core::session::ProjectEvidence::default()
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            Self::evidence_fingerprint(&raw).hash(&mut hasher);
+            current.hash(&mut hasher);
+            hasher.finish()
+        };
         if let Some(entry) = self.debug.triage_cache.lock().as_ref()
             && entry.matches(&report, session, evidence_fp)
         {
@@ -103,7 +120,7 @@ impl SimulationState {
         // session key) moves with every input of the freshness rule.
         let evidence = self.project_evidence_for(session);
         let triage = Arc::new(session.simulation_triage_with_report(&evidence, &report));
-        let findings = Arc::new(session.verdict_findings(&evidence, self.cut_trace_arc()));
+        let findings = Arc::new(session.verdict_findings(&evidence, trace));
         let elapsed = start.elapsed();
         if elapsed > std::time::Duration::from_millis(8) {
             tracing::debug!(
@@ -125,13 +142,57 @@ impl SimulationState {
         (triage, findings)
     }
 
-    /// Build the core [`ProjectEvidence`](rs_cam_core::session::ProjectEvidence) borrow view from viz state.
+    /// True when the kept result counts: the view holds a result and the
+    /// core holds the run on screen (lead rulings S7-L11, S7-L12). THE one
+    /// test of "the kept result counts".
     ///
-    /// One builder, so the GUI panel, the MCP handlers and anything else on
-    /// the viz side hand core the same evidence. It lives here rather than in
-    /// `app::mcp` because that module is behind the `mcp` feature and the GUI
-    /// needs this with or without it.
-    pub fn project_evidence(&self) -> rs_cam_core::session::ProjectEvidence<'_> {
+    /// An edit keeps the old run in the view
+    /// (`AppController::mark_simulation_out_of_date`) for LOOKING: the
+    /// stock, the playhead, the timeline and the Simulation rail. A reader
+    /// that answers "is it checked" or "what did the run measure" reads
+    /// through this test and sees what it sees after Reset.
+    ///
+    /// The test is not `SimFreshness::Current`. An edit that changes an
+    /// input of the run drops the core run, and
+    /// [`crate::state::freshness::simulation_freshness`] returns
+    /// `EditedSince` before it can return `Ungenerated`. So `Ungenerated`
+    /// (an enabled op with no result) and `Running` with a result still
+    /// read the core's own run, as before Stage 7 P2.
+    ///
+    /// The test is identity, not presence (amendment to S7-L12): the core
+    /// must hold THE run on screen
+    /// ([`crate::state::freshness::core_holds_the_view_run`]), so a second
+    /// core run that the view did not adopt does not count.
+    pub fn is_current(&self, session: &ProjectSession) -> bool {
+        self.has_results() && crate::state::freshness::core_holds_the_view_run(session, self)
+    }
+
+    /// The accepted run's cut trace when the run is current
+    /// ([`Self::is_current`]); else `None`, as after Reset.
+    pub fn current_cut_trace_arc(
+        &self,
+        session: &ProjectSession,
+    ) -> Option<&Arc<rs_cam_core::stock::simulation_cut::SimulationCutTrace>> {
+        if self.is_current(session) {
+            self.cut_trace_arc()
+        } else {
+            None
+        }
+    }
+
+    /// The tool-load report of [`Self::current_cut_trace_arc`]: the report
+    /// of the run when it is current, else the report with no trace (as
+    /// after Reset).
+    pub fn current_load_report(&self, session: &ProjectSession) -> Arc<ToolLoadReport> {
+        session.tool_load_report_for(self.current_cut_trace_arc(session))
+    }
+
+    /// Build the core [`ProjectEvidence`](rs_cam_core::session::ProjectEvidence)
+    /// borrow view from viz state, with no freshness gate.
+    ///
+    /// Raw: only the cache key and tests read it. Every other reader takes
+    /// the gated door [`Self::project_evidence_for`].
+    pub(crate) fn project_evidence(&self) -> rs_cam_core::session::ProjectEvidence<'_> {
         let boundaries = self
             .results
             .as_ref()
@@ -172,11 +233,21 @@ impl SimulationState {
     /// MCP diagnostics build reads. It hashes each toolpath for the
     /// freshness rule, so a per-frame reader (a cache key) reads
     /// [`Self::project_evidence`] instead.
+    ///
+    /// THE gated door (lead ruling S7-L11). When the run is not current
+    /// ([`Self::is_current`]), it reads empty evidence: no rapid,
+    /// obstacle, contact or holder rows of the view, no trace, no rough
+    /// coverage. That is the evidence of the view after Reset. The holder
+    /// outcomes still pass the session door, as after Reset.
     pub fn project_evidence_for(
         &self,
         session: &ProjectSession,
     ) -> rs_cam_core::session::ProjectEvidence<'_> {
-        let mut evidence = self.project_evidence();
+        let mut evidence = if self.is_current(session) {
+            self.project_evidence()
+        } else {
+            rs_cam_core::session::ProjectEvidence::default()
+        };
         evidence.holder_collisions =
             session.holder_checks_with_stock(std::mem::take(&mut evidence.holder_collisions));
         evidence

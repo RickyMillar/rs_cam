@@ -522,8 +522,8 @@ impl<B: ComputeBackend> AppController<B> {
     /// its edit through one `Command`. Three things are outside that
     /// command's reach: the GPU upload flag lives here, the pin-drill
     /// synchronisation adds or removes a toolpath, and the viewport's
-    /// simulation is cleared through
-    /// [`Self::invalidate_simulation`]. The panel raises a flag for
+    /// simulation is marked out of date through
+    /// [`Self::mark_simulation_out_of_date`]. The panel raises a flag for
     /// each; this runs them once per frame and clears them.
     ///
     /// R7b added the notes: a panel write owes the operator a notice
@@ -543,8 +543,8 @@ impl<B: ComputeBackend> AppController<B> {
         if owed.pin_drill_sync {
             let _ = self.sync_alignment_pin_drill();
         }
-        if owed.invalidate_simulation {
-            self.invalidate_simulation();
+        if owed.simulation_out_of_date {
+            self.mark_simulation_out_of_date();
         }
         for note in owed.notes {
             self.push_notification(note, Severity::Info);
@@ -555,9 +555,9 @@ impl<B: ComputeBackend> AppController<B> {
     ///
     /// The controller face of [`AppState::apply`]. The state door stamps
     /// `Effects::stale` and raises the simulation flag. This door then
-    /// clears the viewport simulation at once, so a reply that reads the
-    /// state after the command (an MCP reply, the next event arm) sees
-    /// the cleared view. Every controller and MCP write goes through it.
+    /// marks the viewport simulation out of date at once, so a reply that
+    /// reads the state after the command (an MCP reply, the next event
+    /// arm) sees the out-of-date view. Every controller and MCP write goes through it.
     #[must_use = "a refused command changed nothing; read the answer before you mark the project edited"]
     pub fn apply(
         &mut self,
@@ -567,8 +567,8 @@ impl<B: ComputeBackend> AppController<B> {
         if effects.simulation_cleared {
             // The state door raised the flag. The work runs now, so the
             // frame loop owes nothing for this command.
-            self.state.panel_side_effects.invalidate_simulation = false;
-            self.invalidate_simulation();
+            self.state.panel_side_effects.simulation_out_of_date = false;
+            self.mark_simulation_out_of_date();
         }
         self.mirror_modulated(&effects.modulated);
         Ok(effects)

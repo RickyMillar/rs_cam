@@ -166,13 +166,15 @@ pub fn verdict_report(
 /// wizard field, a machine saved to the library) and stays still for edits
 /// the core clears it on, so the two stores disagreed (G-FRESHNESSDISAGREE).
 ///
-/// [`Self::EditedSince`] is RARE on a GUI path. Three controller doors
-/// mirror `Effects::simulation_cleared` into
-/// `AppController::invalidate_simulation`, which wipes `last_run` as well
-/// as the results, so a mirrored GUI edit reads [`Self::NoRun`]. The
-/// `EditedSince` arm is reached where no door mirrors: the MCP surface,
-/// a panel edit the frame loop has not discharged yet, and a late run the
-/// core refused.
+/// [`Self::EditedSince`] is the normal state after an edit (stage 7 F02,
+/// operator ruling O5). Every controller door mirrors
+/// `Effects::simulation_cleared` into
+/// `AppController::mark_simulation_out_of_date`, which keeps the results
+/// and `last_run`, so the viewport shows the old stock under "Out of
+/// date". The findings read empty evidence in this arm
+/// (`SimulationState::refresh_triage_cache`): an old finding never counts
+/// as current. Only Reset (`AppController::reset_simulation`) clears the
+/// view and gives [`Self::NoRun`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimFreshness {
     /// No run has landed, or an edit cleared both the core and the view.
@@ -289,8 +291,9 @@ impl SimFreshness {
 ///    before the new run starts, and keeps `last_run` and the core
 ///    simulation. So "the view holds no result, `last_run` names a run, and
 ///    the core holds a simulation" is a release, with the run in flight or
-///    not. `invalidate_simulation` (an edit, or Reset) clears `last_run`,
-///    so it never reads as a release.
+///    not. Reset (`reset_simulation`) clears `last_run`, so it never reads
+///    as a release. An edit (`mark_simulation_out_of_date`) keeps the
+///    results, so it never reads as a release either.
 /// 2. A run in flight with no release: the first run of the project, or a
 ///    run after Reset.
 /// 3. The view: with nothing to draw there is no claim to qualify.
@@ -311,8 +314,9 @@ pub fn simulation_freshness(
     if !sim.has_results() {
         return SimFreshness::NoRun;
     }
-    if session.simulation_result().is_none() {
+    if !core_holds_the_view_run(session, sim) {
         // The causes of the drops after the run on screen was submitted.
+        // A core run that is not the view's run counts here too.
         // A run with no submit stamp cannot name them.
         let causes = sim
             .last_run
@@ -330,6 +334,25 @@ pub fn simulation_freshness(
         return SimFreshness::Ungenerated(ungenerated);
     }
     SimFreshness::Current
+}
+
+/// True when the core holds THE run on screen: the view's `last_run`
+/// recorded a core run number at its adopt, and the core's run number is
+/// that number now (amendment to S7-L12). THE one identity test;
+/// [`simulation_freshness`] and `SimulationState::is_current` read it.
+///
+/// Presence (`session.simulation_result().is_some()`) is not enough: the
+/// view keeps its result across an edit (O5), and a later store in the
+/// core (a run that the view did not adopt) gives the core a run that is
+/// not the one on screen.
+pub fn core_holds_the_view_run(
+    session: &ProjectSession,
+    sim: &crate::state::simulation::SimulationState,
+) -> bool {
+    sim.last_run
+        .as_ref()
+        .and_then(|run| run.core_run)
+        .is_some_and(|run| session.simulation_run() == Some(run))
 }
 
 /// The first enabled operation, in plan order, with no core result.
@@ -370,7 +393,8 @@ pub fn toolpath_lineage_reply(state: &crate::state::AppState, index: usize) -> s
         });
     };
     let run_state = run_state_of(session, &state.gui, tc.id).map(|s| s.label());
-    let evidence = state.simulation.project_evidence();
+    // S7-L11: the gated door, so an out-of-date trace measures nothing.
+    let evidence = state.simulation.project_evidence_for(session);
     match session.lineage_measured(index, evidence.cut_trace) {
         None => serde_json::json!({
             "toolpath_id": tc.id,

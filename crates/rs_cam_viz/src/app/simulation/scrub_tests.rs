@@ -558,7 +558,7 @@ fn a_failed_scrub_build_asks_once_per_target() {
 
 /// A release of the live stock (the adopt of a new result calls
 /// `release_live_stock`, `release_for_new_run` calls it too), the reset of
-/// the simulation (`invalidate_simulation`) and a project open (a new
+/// the simulation (`reset_simulation`) and a project open (a new
 /// `SimulationState`) each drop the open request; the late answer then
 /// installs no stock.
 #[test]
@@ -571,10 +571,7 @@ fn a_release_or_an_edit_drops_an_open_scrub_request() {
         ("release_for_new_run", |c| {
             c.state_mut().simulation.release_for_new_run();
         }),
-        (
-            "invalidate_simulation",
-            AppController::invalidate_simulation,
-        ),
+        ("reset_simulation", AppController::reset_simulation),
         ("a project open", |c| {
             c.state_mut().simulation = crate::state::simulation::SimulationState::new();
         }),

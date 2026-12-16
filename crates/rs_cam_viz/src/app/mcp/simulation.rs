@@ -1196,7 +1196,9 @@ pub(crate) fn inspect_collisions_json(
     sim: &crate::state::simulation::SimulationState,
     session: &rs_cam_core::session::ProjectSession,
 ) -> serde_json::Value {
-    if !sim.has_results() {
+    // S7-L11: an out-of-date result (an edit after the run) answers as no
+    // result, so no old collision row reads as current.
+    if !sim.has_results() || !sim.is_current(session) {
         return serde_json::json!({
             "error": "No simulation results. Call run_simulation first."
         });
@@ -1226,7 +1228,7 @@ pub(crate) fn inspect_collisions_json(
     }
 
     // Rapid collisions: the run-global index finds the toolpath.
-    let evidence = sim.project_evidence();
+    let evidence = sim.project_evidence_for(session);
     for hit in evidence.attributed_rapid_collisions() {
         let (tp_id, local_move) = match hit.toolpath {
             Some((id, local)) => (id.raw(), Some(local)),

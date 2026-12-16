@@ -57,14 +57,16 @@ impl<B: ComputeBackend> AppController<B> {
     /// `Effects::simulation_cleared` reaches the viewport, because the
     /// session and the viewport hold ONE simulation (WP11b, N12 item
     /// 10). The operator ruling is one rule for every row: a session
-    /// that drops its simulation leaves no viewport showing one.
+    /// that drops its simulation leaves no viewport showing it as
+    /// current. Stage 7 O5: the viewport keeps the old run under "Out of
+    /// date" (`mark_simulation_out_of_date`).
     ///
-    /// A caller that calls `invalidate_simulation` itself KEEPS that
-    /// call. The flag is `before && !after` over the SESSION's
+    /// A caller that calls `mark_simulation_out_of_date` itself KEEPS
+    /// that call. The flag is `before && !after` over the SESSION's
     /// simulation, so it is false when the session held none — and the
-    /// view can hold playback state, collision positions and a pending
-    /// upload the session never mirrored. `invalidate_simulation` is
-    /// idempotent, so the two together cost one pass.
+    /// view can hold playback state and a pending submit the session
+    /// never mirrored. `mark_simulation_out_of_date` is idempotent, so
+    /// the two together cost one pass.
     fn apply_controller_command(&mut self, command: Command, subject: &str) -> bool {
         match self.apply(command) {
             Ok(_) => true,
@@ -93,7 +95,7 @@ impl<B: ComputeBackend> AppController<B> {
     /// It mirrors `Effects::simulation_cleared` too, on the rule and
     /// for the reasons [`Self::apply_controller_command`] states
     /// (WP19, plan §28). A caller that also calls
-    /// `invalidate_simulation` keeps that call.
+    /// `mark_simulation_out_of_date` keeps that call.
     fn apply_quietly(&mut self, command: Command) -> Option<Effects> {
         self.apply(command).ok()
     }
