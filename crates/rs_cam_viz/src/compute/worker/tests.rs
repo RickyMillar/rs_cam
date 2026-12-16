@@ -3117,6 +3117,31 @@ fn with_no_settings_the_budget_is_half_of_the_system_memory() {
     );
 }
 
+/// A backend that drops at once joins its four lane threads. The drop
+/// once wrote the `shutdown` flag and sent the notice with no lane lock:
+/// a lane thread that had read the flag and had not yet parked on `wake`
+/// lost the notice, and `join` never came back. That hung a viz `--lib`
+/// run about one time in three (2026-12-16), each time on a test that
+/// builds a backend and drops it at once.
+///
+/// Red proof: delete the lock line of `LaneQueue::shut_down`. The loop
+/// then stops on a lost notice and the time limit fails the test.
+#[test]
+fn a_backend_that_drops_at_once_joins_its_lanes() {
+    const BACKENDS: usize = 3000;
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let _loop_thread = std::thread::spawn(move || {
+        for _ in 0..BACKENDS {
+            drop(ThreadedComputeBackend::new());
+        }
+        let _ = done_tx.send(());
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(60)).is_ok(),
+        "a backend drop did not join its lane threads in 60 s"
+    );
+}
+
 /// File ▸ Preferences ▸ Apply: the backend reads the new budget, the guard
 /// of a job that started before keeps the old one, and the guard of the
 /// next job reads the new one.

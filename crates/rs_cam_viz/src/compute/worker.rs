@@ -964,6 +964,17 @@ struct LaneQueue<Request> {
 }
 
 impl<Request> LaneQueue<Request> {
+    /// Stop the lane thread: write the `shutdown` flag, then wake the
+    /// thread. The lane lock between the two closes a lost notice. The
+    /// thread reads the flag with the lock held and then parks on `wake`;
+    /// with no lock here, a notice sent between its read and its park was
+    /// lost, and the `join` of the drop never came back.
+    fn shut_down(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        drop(self.inner.lock().unwrap_or_else(|e| e.into_inner()));
+        self.wake.notify_all();
+    }
+
     /// Wait for a request, take it, and mark the lane running.
     ///
     /// `None` means the lane is shutting down and the thread must return.
@@ -1285,14 +1296,10 @@ impl ThreadedComputeBackend {
 
 impl Drop for ThreadedComputeBackend {
     fn drop(&mut self) {
-        self.toolpath_lane.shutdown.store(true, Ordering::SeqCst);
-        self.analysis_lane.shutdown.store(true, Ordering::SeqCst);
-        self.reach_lane.shutdown.store(true, Ordering::SeqCst);
-        self.job_lane.shutdown.store(true, Ordering::SeqCst);
-        self.toolpath_lane.wake.notify_all();
-        self.analysis_lane.wake.notify_all();
-        self.reach_lane.wake.notify_all();
-        self.job_lane.wake.notify_all();
+        self.toolpath_lane.shut_down();
+        self.analysis_lane.shut_down();
+        self.reach_lane.shut_down();
+        self.job_lane.shut_down();
         // A heavy lane that waits for the ledger waits on the ledger.
         self.ledger.wake_all();
         if let Some(h) = self.toolpath_handle.take() {
