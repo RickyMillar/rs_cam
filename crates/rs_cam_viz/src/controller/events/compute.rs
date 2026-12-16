@@ -1055,7 +1055,11 @@ impl<B: ComputeBackend> AppController<B> {
                     self.state.simulation.playback.current_move = move_index;
                     self.state.simulation.playback.playing = false;
                 } else {
-                    self.state.simulation.playback.current_move = 0;
+                    // F03: a run ends at its last move, so the stock shows
+                    // the result. Play at the end restarts at move 0
+                    // (`SimulationState::toggle_playback`).
+                    self.state.simulation.playback.current_move =
+                        self.state.simulation.total_moves();
                     self.state.simulation.playback.playing = false;
                 }
 

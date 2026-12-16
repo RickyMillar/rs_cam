@@ -221,6 +221,22 @@ impl SimulationState {
         }
     }
 
+    /// Play or pause the simulation playback. This is the one owner of Play.
+    ///
+    /// Play at the end of the run restarts at move 0: a run leaves the
+    /// playhead at `total_moves()` (the final stock), and `advance` does
+    /// nothing there. Pause keeps the playhead where it is.
+    pub fn toggle_playback(&mut self) {
+        if self.playback.playing {
+            self.playback.playing = false;
+            return;
+        }
+        if self.playback.current_move >= self.total_moves() {
+            self.playback.current_move = 0;
+        }
+        self.playback.playing = true;
+    }
+
     /// Advance playback by dt seconds. Returns true if still playing.
     ///
     /// Carries the fractional part of `speed * dt` across frames in

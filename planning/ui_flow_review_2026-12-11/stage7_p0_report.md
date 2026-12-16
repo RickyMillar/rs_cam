@@ -153,3 +153,12 @@ All through `scripts/cargo_lane.sh`, each in `timeout`.
 
 - The live Simulation eye draws only under `show_all_toolpaths`; the dead
   one drew always. A known difference, not a gap.
+
+## Lead closure (2026-12-17)
+
+- Reviewed by path: the `properties::draw` branch, the "Move" row in
+  `draw_now_playing`, the `overlays_registry` claim on
+  `move_visibility_items`, the `wp27` entry, the w6 anchor, the prose.
+- Accepted the deviation: the new test builds boundaries by hand; the row
+  reads only boundaries and the playhead.
+- The "Move" row on screen: `s7_p1_after_run_at_end.png` ("985 / 985").

@@ -904,10 +904,7 @@ impl<B: ComputeBackend> AppController<B> {
                 UiCommand::InspectToolpathInSimulation(tp_id) => {
                     self.handle_inspect_toolpath_in_simulation(tp_id);
                 }
-                UiCommand::ToggleSimPlayback(NoArgs) => {
-                    self.state.simulation.playback.playing =
-                        !self.state.simulation.playback.playing;
-                }
+                UiCommand::ToggleSimPlayback(NoArgs) => self.state.simulation.toggle_playback(),
                 UiCommand::ResetSimulation(NoArgs) => self.handle_reset_simulation(),
                 UiCommand::SimJumpToMove(SimJumpToMoveArgs { move_index }) => {
                     self.handle_sim_jump_to_move(move_index);

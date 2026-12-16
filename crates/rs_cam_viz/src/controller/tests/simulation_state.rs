@@ -362,6 +362,50 @@ fn playback_defaults_after_reset() {
     assert!((controller.state.simulation.playback.speed - 500.0).abs() < f32::EPSILON);
 }
 
+/// F03 (GUI fix plan Stage 7, P1): a run ends at its last move, so the
+/// stock shows the result. Play at the end restarts at move 0. Play in the
+/// middle keeps the playhead. The toggle goes through the command arm, so
+/// the arm is inside the proof.
+#[test]
+fn a_run_ends_at_the_last_move_s7() {
+    let toggle = |controller: &mut AppController<ScriptedBackend>| {
+        controller.handle_internal_event(crate::ui::AppEvent::Ui(UiCommand::ToggleSimPlayback(
+            NoArgs,
+        )));
+    };
+    let mut controller = sample_controller();
+    inject_sim_results(&mut controller, 1);
+
+    let total = controller.state.simulation.total_moves();
+    assert!(total > 0, "the fixture run has moves");
+    assert_eq!(
+        controller.state.simulation.playback.current_move, total,
+        "the adopt puts the playhead at the end of the run"
+    );
+    assert!(!controller.state.simulation.playback.playing);
+
+    toggle(&mut controller);
+    assert_eq!(
+        controller.state.simulation.playback.current_move, 0,
+        "Play at the end restarts at move 0"
+    );
+    assert!(controller.state.simulation.playback.playing);
+
+    toggle(&mut controller);
+    assert!(
+        !controller.state.simulation.playback.playing,
+        "Play again pauses"
+    );
+
+    controller.state.simulation.playback.current_move = 5;
+    toggle(&mut controller);
+    assert_eq!(
+        controller.state.simulation.playback.current_move, 5,
+        "Play in the middle of the run keeps the playhead"
+    );
+    assert!(controller.state.simulation.playback.playing);
+}
+
 #[test]
 fn toolpath_results_persist_debug_trace_metadata() {
     let mut controller = sample_controller();
