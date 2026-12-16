@@ -389,3 +389,18 @@ The P1 agent stopped on two stop rules (`stage5_p1_report.md`).
   project with a model opens as it does now. The lead builds it as its own
   part (the workspace at project open and at start; the default table of
   `ViewportState::new` and its sentry follow).
+
+## Rulings on P5 (lead, 2026-12-16)
+
+- **L16. `PanelTitle` records no automation widget.** The wire has no label
+  kind. A title is no control, and a record of the kind `row` misleads a
+  `get_ui_widgets` filter.
+- **L17. A model row of the Setup panel is a list row with a toggle, keyed
+  by the model id.** It is no field row: a `PropRow` keyed its id on the
+  model name (a text the operator types), which the sentry
+  `the_help_key_is_the_param_name_ui04` refuses. The kit gets that row in
+  P6. `setup.rs` and `obstacles.rs` join the w6 scan with it.
+- **L18. The XY datum row keeps its label "XY Method".** From the capture:
+  a list with no label that reads "Front-Left" above the labelled
+  "Z Method" row does not say what it sets. The closed text is
+  `corner.label()` (L7), so it fits the well at 340; that closes M13.

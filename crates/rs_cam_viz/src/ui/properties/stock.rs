@@ -3,7 +3,7 @@ use rs_cam_core::geo::BoundingBox3;
 use super::PanelEdit;
 use super::pins::PinSummary;
 use crate::state::job::StockConfig;
-use crate::ui::components::{DropDown, NumberSpec, PropRow};
+use crate::ui::components::{DropDown, NumberSpec, PanelTitle, PropRow, SectionHeader};
 use rs_cam_core::compute::stock_domain::StockDimension;
 
 /// Reconcile a finished stock draft with the `auto_from_model` rule.
@@ -78,8 +78,7 @@ pub fn draw(
     pins: &PinSummary,
     pin_view: &mut super::pins::PinView,
 ) -> StockPanelOut {
-    ui.heading("Stock Setup");
-    ui.separator();
+    let _ = PanelTitle::new("Stock").show(ui);
 
     let mut edit = PanelEdit::default();
 
@@ -140,7 +139,7 @@ pub fn draw(
     // F210: every drag range below is `StockDimension::ui_range`, a GUI
     // convenience. The domain that refuses a stock is
     // `StockDimension::domain`, which `StockConfig::validate` reads.
-    ui.label("Dimensions");
+    SectionHeader::new("Dimensions").show(ui);
     {
         let _scope = crate::ui::automation::Scope::child(ui.ctx(), "size");
         for (label, value, dimension) in [
@@ -181,7 +180,7 @@ pub fn draw(
     }
 
     ui.add_space(8.0);
-    ui.label("Stock corner");
+    SectionHeader::new("Stock corner").show(ui);
     {
         let _scope = crate::ui::automation::Scope::child(ui.ctx(), "corner");
         for (label, value, dimension) in [
@@ -211,8 +210,10 @@ pub fn draw(
         "Fit the stock to the model."
     };
     edit.click(
-        &ui.checkbox(&mut stock.auto_from_model, "Auto from model")
-            .on_hover_text(auto_hover),
+        &PropRow::new("Auto from model")
+            .hover(Some(auto_hover))
+            .checkbox(ui, &mut stock.auto_from_model, "")
+            .inner,
     );
     if stock.auto_from_model {
         let out = PropRow::new("Padding").unit("mm").number(

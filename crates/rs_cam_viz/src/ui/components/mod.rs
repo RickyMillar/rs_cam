@@ -44,6 +44,7 @@ pub mod motion;
 pub mod notes_counter;
 pub mod notice;
 pub mod number;
+pub mod panel_title;
 pub mod pill;
 pub mod precedence;
 pub mod prop_row;
@@ -78,6 +79,7 @@ pub use notice::{
     Resolved,
 };
 pub use number::{NumberSpec, number_field, optional_number_field};
+pub use panel_title::PanelTitle;
 pub use pill::{CountPill, PillFamily, PillRole};
 pub use precedence::PrecedenceField;
 pub use prop_row::{PropRow, PropRowResponse, RowRects};

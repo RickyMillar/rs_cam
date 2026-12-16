@@ -112,8 +112,7 @@ pub(super) fn draw_machine_panel(
     state: &mut AppState,
     events: &mut Vec<AppEvent>,
 ) {
-    ui.heading("Machine Setup");
-    ui.separator();
+    let _ = crate::ui::components::PanelTitle::new("Machine").show(ui);
 
     draw_machine_list(ui, state, events);
 

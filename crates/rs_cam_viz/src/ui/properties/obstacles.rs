@@ -25,7 +25,8 @@ use crate::ui::AppEvent;
 use crate::ui::actions::ViewAction;
 use crate::ui::components::eye;
 use crate::ui::components::{
-    Banner, Button, NumberSpec, PropRow, Role, RowMenu, RowMenuItem, SectionHeader, choice,
+    Banner, Button, NumberSpec, OneLine, PanelTitle, PropRow, Role, RowMenu, RowMenuItem,
+    SectionHeader, choice,
 };
 use crate::ui::tokens;
 use crate::ui_command::UiCommand;
@@ -322,12 +323,12 @@ pub fn draw_editor(
     let mut action = EditorAction::None;
     let before = editor.draft.clone();
     let draft = &mut editor.draft;
-    ui.heading(if inputs.is_new {
+    let _ = PanelTitle::new(if inputs.is_new {
         "New obstacle"
     } else {
         "Obstacle"
-    });
-    ui.separator();
+    })
+    .show(ui);
     let _ = PropRow::new("Name").show_widget(ui, egui::TextEdit::singleline(&mut draft.name));
     let mut kind = ObstacleKind::of(&draft.geometry);
     if choice::pick(
@@ -357,15 +358,13 @@ pub fn draw_editor(
         ObstacleGeometry::Box { .. } => {}
     }
 
-    ui.label(
-        egui::RichText::new(format!(
+    ui.add(
+        OneLine::new(format!(
             "Setup frame, fixed to the table. Stock: Z {:.2} to {:.2} mm",
             inputs.stock_z.0, inputs.stock_z.1
         ))
-        .small()
-        .color(tokens::TEXT_MUTED),
-    )
-    .on_hover_text(FRAME_HOVER);
+        .detail(FRAME_HOVER),
+    );
     let frame_row = |ui: &mut egui::Ui, label: &str, value: &mut f64, speed: f64| {
         let _ = PropRow::new(label)
             .unit("mm")

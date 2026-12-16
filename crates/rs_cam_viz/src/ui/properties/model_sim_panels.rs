@@ -24,8 +24,7 @@ pub(super) fn draw_model_properties(
         return;
     };
 
-    ui.heading(&model.name);
-    ui.separator();
+    let _ = crate::ui::components::PanelTitle::new(&model.name).show(ui);
 
     // IC1: the kind and the path are one row. The path is often longer than
     // the panel, so it truncates and its hover gives it in full.
@@ -535,8 +534,7 @@ pub(super) fn draw_simulation_panel(
     state: &mut AppState,
     events: &mut Vec<AppEvent>,
 ) {
-    ui.heading("Simulation");
-    ui.separator();
+    let _ = crate::ui::components::PanelTitle::new("Simulation").show(ui);
 
     // Toolpath checklist
     crate::ui::components::SectionHeader::new("Included Toolpaths").show(ui);

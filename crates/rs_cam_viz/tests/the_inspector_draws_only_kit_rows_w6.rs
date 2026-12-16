@@ -29,9 +29,13 @@
 //!    [`DIAGNOSTIC_ALLOWED`], which build the list that `place` reads.
 //!
 //! The inspector (operator ruling R5) is the toolpath panel: the files of
-//! [`FILES`] and every file under `toolpath_panel/` and `operations/`. The
-//! Setup-side panels (machine, tool, stock, setup, obstacles, stock
-//! changes, post, head, pins) take the same doors in a later pass.
+//! [`FILES`] and every file under `toolpath_panel/` and `operations/`.
+//! GUI fix plan Stage 5 P5 joins the first Setup-side panels: `stock.rs`,
+//! `post.rs` and every file under `pins/`. A panel title is `PanelTitle`,
+//! so the scan refuses `ui.heading(` too. The other Setup-side panels
+//! (setup, machine, tool, obstacles, stock changes, head, model and
+//! simulation) take the same doors in a later pass: `setup.rs` and
+//! `obstacles.rs` wait for a kit list row with a toggle (ruling L17).
 //!
 //! Red proof: add `ui.label("x");` to `toolpath_panel/tabs/feeds.rs`, or
 //! `egui::ComboBox::from_id_salt("x").show_ui(ui, |_| {});` to
@@ -64,6 +68,9 @@ const FILES: &[(&str, &str)] = &[
     ("linking_dressup.rs", "fn param_row"),
     ("feeds_speeds.rs", "fn draw_speed_controls"),
     ("shoe_row.rs", "fn seed_gap"),
+    // GUI fix plan Stage 5 P5: the first Setup-side panels.
+    ("stock.rs", "fn draw_hierarchical_material_picker"),
+    ("post.rs", "fn draw("),
 ];
 
 /// The folders of the inspector, each with the files it must hold and
@@ -92,6 +99,17 @@ const FOLDERS: &[(&str, &[(&str, &str)])] = &[
             ("operations/registry.rs", "pub fn row"),
         ],
     ),
+    (
+        "pins",
+        &[
+            ("pins/mod.rs", "fn keyed_pin_plan"),
+            ("pins/drills.rs", "fn drill_rows"),
+            ("pins/edit.rs", "fn move_along_axis"),
+            ("pins/flip_view.rs", "fn cycle_progress"),
+            ("pins/plan_view.rs", "fn scanline_spans"),
+            ("pins/status.rs", "fn chip_words"),
+        ],
+    ),
 ];
 
 /// The raw row calls. A pattern that starts or ends with an identifier
@@ -115,6 +133,8 @@ const RAW: &[&str] = &[
     "ComboBox::",
     ".context_menu(",
     "menu_button(",
+    // GUI fix plan Stage 5 P5: a panel title is `PanelTitle`.
+    "ui.heading(",
 ];
 
 /// An exception to claim 1: the file, the pattern, the count and the

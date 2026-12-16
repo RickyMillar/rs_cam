@@ -80,7 +80,7 @@ fn machine_panel_text(machine: Option<MachineProfile>) -> Vec<String> {
 fn the_machine_panel_names_the_hobby_default_p11c() {
     let text = machine_panel_text(None);
     assert!(
-        text.iter().any(|t| t.contains("Machine Setup")),
+        text.iter().any(|t| t == "Machine"),
         "non-vacuity: the Machine panel painted: {text:?}"
     );
     let want = format!(

@@ -42,9 +42,8 @@ pub fn draw(
     head: &rs_cam_core::machine::head::MachineHead,
     events: &mut Vec<AppEvent>,
 ) -> ToolEditAction {
-    ui.heading(&tool.name);
+    let _ = crate::ui::components::PanelTitle::new(&tool.name).show(ui);
     ui.label(egui::RichText::new(tool.label()).color(crate::ui::tokens::TEXT_FAINT));
-    ui.separator();
 
     draw_tool_fields(ui, tool, Some(head), Some(&mut panels.focus_name));
 

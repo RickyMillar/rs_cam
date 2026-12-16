@@ -2,7 +2,7 @@ use super::PanelEdit;
 use crate::state::job::{FaceUp, ModelId, SetupId, ZRotation};
 use crate::ui::AppEvent;
 use crate::ui::components::{
-    DropDown, NumberSpec, OneLine, PropRow, SectionHeader, choice, take_name_focus,
+    DropDown, NumberSpec, OneLine, PanelTitle, PropRow, SectionHeader, choice, take_name_focus,
 };
 use crate::ui_command::UiCommand;
 use rs_cam_core::session::{Corner, SetupData, XYDatum, ZDatum};
@@ -39,8 +39,7 @@ pub fn draw(
     focus_name: &mut bool,
     events: &mut Vec<AppEvent>,
 ) -> PanelEdit {
-    ui.heading("Setup Properties");
-    ui.separator();
+    let _ = PanelTitle::new("Setup").show(ui);
 
     let mut edit = PanelEdit::default();
 
@@ -106,8 +105,11 @@ pub fn draw(
 
     SectionHeader::new("Datum / Alignment").show(ui);
 
+    // M13 (rulings L7, L18): the closed text of a corner probe is the
+    // corner alone, so it fits the well at 340; the open list keeps the
+    // long labels. The row keeps its label, as "Z Method" below it does.
     let xy_label = match &setup_data.datum.xy_method {
-        XYDatum::CornerProbe(corner) => format!("Corner Probe ({})", corner.label()),
+        XYDatum::CornerProbe(corner) => corner.label().to_owned(),
         XYDatum::CenterOfStock => "Center of Stock".into(),
         XYDatum::AlignmentPins => "Alignment Pins".into(),
         XYDatum::Manual => "Manual".into(),
@@ -225,9 +227,8 @@ pub fn draw(
         // OK, because this line is the pass arm of a verdict: its sibling
         // below is the CAUTION that says no pins are defined. Both wore the
         // same green before.
-        ui.label(
-            egui::RichText::new(format!("{pin_count} alignment pin(s) on stock"))
-                .small()
+        ui.add(
+            OneLine::new(format!("{pin_count} alignment pin(s) on stock"))
                 .color(crate::ui::tokens::OK),
         );
     } else if setup_data.datum.xy_method == XYDatum::AlignmentPins {
@@ -242,22 +243,19 @@ pub fn draw(
     ui.add_space(8.0);
     SectionHeader::new("Models").show(ui);
     if all_models.is_empty() {
-        ui.label(
-            egui::RichText::new("No models loaded")
-                .italics()
-                .color(crate::ui::tokens::TEXT_MUTED),
-        );
+        ui.add(OneLine::new("No models loaded"));
     } else {
         if setup_data.model_ids.is_empty() {
-            // INFO, not OK. This states what the selection IS; it is not a
-            // verdict on it. It shared one green with the pin-count pass
-            // above, which is the collision §2.6 rules out.
-            ui.label(
-                egui::RichText::new("All models (unconstrained)")
-                    .small()
-                    .color(crate::ui::tokens::INFO),
-            );
+            // M13: a muted record, not a verdict and not a link colour. It
+            // states what the selection IS. "Unconstrained" is on the hover.
+            ui.add(OneLine::new("All models").detail(
+                "Unconstrained: this setup reads every model. Clear a box to limit the set.",
+            ));
         }
+        // Lead ruling L17: a model row is a list row with a toggle, keyed
+        // by the model id, not a field row keyed by its label. It stays a
+        // raw checkbox until the kit has that row (Stage 5 P6); this file
+        // joins the w6 scan with it.
         for &(model_id, ref model_name) in all_models {
             let mut checked =
                 setup_data.model_ids.is_empty() || setup_data.model_ids.contains(&model_id);

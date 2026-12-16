@@ -63,7 +63,7 @@ fn the_setup_inspector_has_no_delete_control_s4() {
     // Non-vacuity: the stripped text is the setup inspector.
     let draw = from_anchor(&source, "pub fn draw(", "src/ui/properties/setup.rs");
     assert!(
-        draw.contains("ui.heading(\"Setup Properties\")"),
+        draw.contains("PanelTitle::new(\"Setup\")"),
         "the bounded region must be the setup inspector"
     );
     for needle in ["RequestRemoveSetup", "RemoveSetup", "Delete setup"] {
