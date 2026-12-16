@@ -296,10 +296,128 @@ impl egui::Widget for Button {
     }
 }
 
+/// A wrapped row of kit buttons with an optional lead text
+/// (`STAGE5_P6_DESIGN.md` §2.2).
+///
+/// The lead comes first, then the buttons in the given order, `SPACE_2`
+/// apart. A narrow panel wraps the buttons to the next line; nothing
+/// clips. A disabled button shows its `Button::disabled_reason` on hover.
+/// The row records no automation widget, as `Button` (ruling L16).
+#[must_use]
+#[derive(Default)]
+pub struct ButtonRow<'a> {
+    lead: Option<(&'a str, egui::Color32)>,
+    buttons: Vec<(Button, &'a str)>,
+}
+
+impl<'a> ButtonRow<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A short status word before the buttons.
+    pub fn lead(mut self, text: &'a str, color: egui::Color32) -> Self {
+        self.lead = Some((text, color));
+        self
+    }
+
+    /// One button and its hover while it is enabled.
+    pub fn button(mut self, button: Button, hover: &'a str) -> Self {
+        self.buttons.push((button, hover));
+        self
+    }
+
+    /// Draw the row. The return is the index of the clicked button.
+    pub fn show(self, ui: &mut egui::Ui) -> Option<usize> {
+        let Self { lead, buttons } = self;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_2;
+            if let Some((text, color)) = lead {
+                let _ = ui.add(
+                    egui::Label::new(egui::RichText::new(text).color(color)).selectable(false),
+                );
+            }
+            let mut clicked = None;
+            for (index, (button, hover)) in buttons.into_iter().enumerate() {
+                if ui.add(button).on_hover_text(hover).clicked() {
+                    clicked = Some(index);
+                }
+            }
+            clicked
+        })
+        .inner
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Variant;
+    use super::{Button, ButtonRow, Variant};
     use crate::ui::tokens;
+
+    /// Three buttons in a 120-point panel wrap to more lines: the content
+    /// stays inside 120 points, and the labels paint in the given order.
+    #[test]
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "test: foreign enum egui Shape; the arm skips every shape that this test does not read"
+    )]
+    fn a_button_row_wraps_in_a_narrow_panel_p6() {
+        let ctx = egui::Context::default();
+        tokens::apply(&ctx);
+        tokens::apply_fonts(&ctx);
+        let mut warmup = ctx.run_ui(egui::RawInput::default(), |_ui| {});
+        warmup.textures_delta.clear();
+        let mut content = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(120.0);
+            let left = ui.max_rect().left();
+            content = ui
+                .scope(|ui| {
+                    let _ = ButtonRow::new()
+                        .button(Button::primary("Apply change"), "a")
+                        .button(Button::quiet("Cancel change"), "b")
+                        .button(Button::danger("Delete change"), "c")
+                        .show(ui);
+                })
+                .response
+                .rect;
+            content = content.translate(egui::vec2(-left, 0.0));
+        });
+        let labels: Vec<(String, egui::Pos2)> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                // The native label of `Button` is transparent; the
+                // painted label is the one the eye reads.
+                egui::epaint::Shape::Text(t)
+                    if t.galley.job.text.ends_with(" change")
+                        && t.galley
+                            .job
+                            .sections
+                            .first()
+                            .is_some_and(|s| s.format.color != egui::Color32::TRANSPARENT) =>
+                {
+                    Some((t.galley.job.text.clone(), t.pos))
+                }
+                _ => None,
+            })
+            .collect();
+        out.textures_delta.clear();
+        assert!(
+            content.right() <= 120.0 + 0.5,
+            "the row is {} wide in a 120-point panel",
+            content.right()
+        );
+        let names: Vec<&str> = labels.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(names, ["Apply change", "Cancel change", "Delete change"]);
+        assert!(
+            labels.windows(2).all(|w| match w {
+                [a, b] => a.1.y < b.1.y,
+                _ => false,
+            }),
+            "each button wraps to its own line: {labels:?}"
+        );
+    }
 
     const ALL: [Variant; 4] = [
         Variant::Primary,

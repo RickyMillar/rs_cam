@@ -25,10 +25,9 @@ use crate::ui::AppEvent;
 use crate::ui::actions::ViewAction;
 use crate::ui::components::eye;
 use crate::ui::components::{
-    Banner, Button, NumberSpec, OneLine, PanelTitle, PropRow, Role, RowMenu, RowMenuItem,
-    SectionHeader, choice,
+    Banner, Button, ButtonRow, ItemRow, Lead, NumberSpec, OneLine, PanelTitle, PropRow, Role,
+    RowMenu, RowMenuItem, SectionHeader, choice,
 };
-use crate::ui::tokens;
 use crate::ui_command::UiCommand;
 
 /// The geometry kinds, as the editor's closed choice.
@@ -256,55 +255,36 @@ fn draw_row(
             obstacle_id,
         )))
     };
-    // The row is a click scope behind its controls: the row menu ("…" and
-    // the right click) attaches to it. The right end of the row stays free
-    // for the "…" button.
-    let mut name_response = None;
-    let row = ui
-        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let mut enabled = obstacle.enabled;
-                if ui
-                    .checkbox(&mut enabled, "")
-                    .on_hover_text(ENABLE_HOVER)
-                    .changed()
-                {
-                    events.push(AppEvent::SetObstacleEnabled(setup_id, obstacle_id, enabled));
-                }
-                let name = if obstacle.name.is_empty() {
-                    format!("Obstacle {}", obstacle_id.raw() + 1)
-                } else {
-                    obstacle.name.clone()
-                };
-                let response = ui
-                    .selectable_label(inputs.selected == Some(obstacle_id), name)
-                    .on_hover_text("Click to edit this obstacle. Right-click for more actions.");
-                if response.clicked() {
-                    events.push(select());
-                }
-                name_response = Some(response);
-            });
-        })
-        .response;
-    let row = match name_response {
-        Some(name) => row.union(name),
-        None => row,
+    let name = if obstacle.name.is_empty() {
+        format!("Obstacle {}", obstacle_id.raw() + 1)
+    } else {
+        obstacle.name.clone()
     };
-    RowMenu::new(format!("setup.obstacles.{}", obstacle_id.raw()))
+    // The row id is the obstacle id (lead ruling L17). A click on the name
+    // selects the obstacle; only the toggle switches it on or off.
+    let row_id = format!("setup.obstacles.{}", obstacle_id.raw());
+    let summary = row_summary(obstacle, inputs.models);
+    let row = ItemRow::new(&row_id, &name)
+        .lead(Lead::Toggle {
+            on: obstacle.enabled,
+            hover: ENABLE_HOVER,
+        })
+        .selected(inputs.selected == Some(obstacle_id))
+        .name_hover("Click to edit this obstacle. Right-click for more actions.")
+        .summary(&summary)
+        .show(ui);
+    if let Some(enabled) = row.toggled {
+        events.push(AppEvent::SetObstacleEnabled(setup_id, obstacle_id, enabled));
+    }
+    if row.clicked {
+        events.push(select());
+    }
+    RowMenu::new(row_id)
         .section(vec![RowMenuItem::new("Edit", select())])
         .rename(None)
         .duplicate(None)
         .delete("Delete", AppEvent::RemoveObstacle(setup_id, obstacle_id))
-        .attach(ui, &row, events);
-    ui.horizontal(|ui| {
-        ui.add_space(tokens::SPACE_5);
-        ui.label(
-            egui::RichText::new(row_summary(obstacle, inputs.models))
-                .small()
-                .color(tokens::TEXT_MUTED),
-        );
-    });
+        .attach(ui, &row.row, events);
     if let Some((_, error)) = inputs.errors.iter().find(|(id, _)| *id == obstacle_id) {
         let _ = Banner::new(Role::Danger, error.clone()).show(ui);
     }
@@ -320,7 +300,6 @@ pub fn draw_editor(
     inputs: &ObstacleEditorInputs<'_>,
     editor: &mut ObstacleEditor,
 ) -> EditorAction {
-    let mut action = EditorAction::None;
     let before = editor.draft.clone();
     let draft = &mut editor.draft;
     let _ = PanelTitle::new(if inputs.is_new {
@@ -351,6 +330,7 @@ pub fn draw_editor(
         ),
         ObstacleGeometry::OutlineExtrude { model_ids, .. } => draw_outline_pick(
             ui,
+            "obstacle_editor",
             model_ids,
             inputs.models,
             "The 2D models whose closed outlines give the obstacle section.",
@@ -418,32 +398,19 @@ pub fn draw_editor(
             "Put the editor back to the obstacle that the setup holds.",
         )
     };
-    ui.horizontal(|ui| {
-        if ui
-            .add(Button::primary("Apply"))
-            .on_hover_text(apply_hover)
-            .clicked()
-        {
-            action = EditorAction::Apply;
-        }
-        if ui
-            .add(Button::quiet("Cancel"))
-            .on_hover_text(cancel_hover)
-            .clicked()
-        {
-            action = EditorAction::Cancel;
-        }
-        // M10: only a stored obstacle can be deleted.
-        if !inputs.is_new
-            && ui
-                .add(Button::danger("Delete"))
-                .on_hover_text(DELETE_HOVER)
-                .clicked()
-        {
-            action = EditorAction::Delete;
-        }
-    });
-    action
+    let mut buttons = ButtonRow::new()
+        .button(Button::primary("Apply"), apply_hover)
+        .button(Button::quiet("Cancel"), cancel_hover);
+    // M10: only a stored obstacle can be deleted.
+    if !inputs.is_new {
+        buttons = buttons.button(Button::danger("Delete"), DELETE_HOVER);
+    }
+    match buttons.show(ui) {
+        Some(0) => EditorAction::Apply,
+        Some(1) => EditorAction::Cancel,
+        Some(2) => EditorAction::Delete,
+        Some(_) | None => EditorAction::None,
+    }
 }
 
 #[cfg(test)]

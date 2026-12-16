@@ -17,8 +17,8 @@
 //!    code (a comment or a string literal does not count). Stage 2 (GUI
 //!    fix plan, P2) adds the raw menus: no `ComboBox::`, `.context_menu(`
 //!    or `menu_button(`. The kit rows are `PropRow`, `ListBox`,
-//!    `DataTable`, `Details`, `SectionHeader`, `Notice`, `OneLine` and
-//!    `StatusLine`; the kit menus are `DropDown`, `choice::pick` and
+//!    `DataTable`, `Details`, `SectionHeader`, `Notice`, `OneLine`,
+//!    `StatusLine`, `ItemRow` and `ButtonRow`; the kit menus are `DropDown`, `choice::pick` and
 //!    `RowMenu` (`ui/components/`).
 //!    [`RAW_ALLOWED`] holds the exceptions; it may only shrink. W3h
 //!    emptied it.
@@ -32,10 +32,11 @@
 //! [`FILES`] and every file under `toolpath_panel/` and `operations/`.
 //! GUI fix plan Stage 5 P5 joins the first Setup-side panels: `stock.rs`,
 //! `post.rs` and every file under `pins/`. A panel title is `PanelTitle`,
-//! so the scan refuses `ui.heading(` too. The other Setup-side panels
-//! (setup, machine, tool, obstacles, stock changes, head, model and
-//! simulation) take the same doors in a later pass: `setup.rs` and
-//! `obstacles.rs` wait for a kit list row with a toggle (ruling L17).
+//! so the scan refuses `ui.heading(` too. Stage 5 P6a joins `setup.rs`,
+//! `obstacles.rs` and `stock_changes.rs`: a list row is `ItemRow` (keyed
+//! by the entity id, ruling L17) and a row of buttons is `ButtonRow`. The
+//! other Setup-side panels (machine, tool, head, model and simulation)
+//! take the same doors in P6b and P6c.
 //!
 //! Red proof: add `ui.label("x");` to `toolpath_panel/tabs/feeds.rs`, or
 //! `egui::ComboBox::from_id_salt("x").show_ui(ui, |_| {});` to
@@ -71,6 +72,10 @@ const FILES: &[(&str, &str)] = &[
     // GUI fix plan Stage 5 P5: the first Setup-side panels.
     ("stock.rs", "fn draw_hierarchical_material_picker"),
     ("post.rs", "fn draw("),
+    // GUI fix plan Stage 5 P6a: the setup lists.
+    ("setup.rs", "pub fn draw("),
+    ("obstacles.rs", "fn draw_row"),
+    ("stock_changes.rs", "fn draw_outline_pick"),
 ];
 
 /// The folders of the inspector, each with the files it must hold and
@@ -378,7 +383,8 @@ fn the_inspector_draws_only_kit_rows_w6() {
             )),
             None => failures.push(format!(
                 "{file}: `{pattern}` {n} times; draw the row with the kit (PropRow, ListBox, \
-                 DataTable, Details, SectionHeader, Notice, OneLine, StatusLine)"
+                 DataTable, Details, SectionHeader, Notice, OneLine, StatusLine, ItemRow, \
+                 ButtonRow)"
             )),
         }
     }

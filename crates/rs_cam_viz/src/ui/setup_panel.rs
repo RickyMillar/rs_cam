@@ -35,7 +35,7 @@ use crate::state::overlays::StockDisplay;
 use crate::state::selection::Selection;
 use crate::ui::actions::ViewAction;
 use crate::ui::automation::{self, Recorded, WidgetKind};
-use crate::ui::components::{Card, Role, RowMenu, RowMenuItem, eye};
+use crate::ui::components::{Card, ItemRow, Lead, Role, RowMenu, RowMenuItem, eye};
 use crate::ui::overlays::registry;
 use crate::ui::tokens;
 use crate::ui_command::{NoArgs, UiCommand};
@@ -237,11 +237,15 @@ fn draw_models_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEven
             let mid = model.id;
             let selected = *state.focus() == Selection::Model(mid);
             let row_id = format!("rail.setup.models.{index}");
-            let response = list_row(ui, &row_id, selected, &model.name, |ui| {
-                // P4.D: the eye shows or hides the model in the viewport
-                // (its mesh and its drawing). A view choice only.
-                model_eye(ui, &row_id, state, model.id, events);
-            });
+            let response = ItemRow::new(&row_id, &model.name)
+                .selected(selected)
+                .lead(Lead::Custom(Box::new(|ui| {
+                    // P4.D: the eye shows or hides the model in the viewport
+                    // (its mesh and its drawing). A view choice only.
+                    model_eye(ui, &row_id, state, mid, events);
+                })))
+                .show(ui)
+                .row;
             if response.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Model(mid))));
             }
@@ -343,7 +347,11 @@ fn draw_tools_row(ui: &mut egui::Ui, state: &AppState, events: &mut Vec<AppEvent
         for (index, tool) in state.session().tools().iter().enumerate() {
             let selected = *state.focus() == Selection::Tool(tool.id);
             let row_id = format!("rail.setup.tools.{index}");
-            let response = list_row(ui, &row_id, selected, &tool.label(), |_| {});
+            let label = tool.label();
+            let response = ItemRow::new(&row_id, &label)
+                .selected(selected)
+                .show(ui)
+                .row;
             if response.clicked() {
                 events.push(AppEvent::Ui(UiCommand::Select(Selection::Tool(tool.id))));
             }
@@ -418,59 +426,6 @@ fn add_tool_line(ui: &mut egui::Ui, events: &mut Vec<AppEvent>) {
             ui.close();
         }
     });
-}
-
-/// One row of a nested resource list (a model or a tool), at
-/// [`tokens::ROW_DENSE`]: `leading · label`, then a free square at the right
-/// end for the "…" button of its [`RowMenu`].
-///
-/// The row's click sense is registered through `UiBuilder::sense`, so a
-/// widget of `leading` (the model eye) keeps its own clicks. The row records
-/// as `row_id`.
-fn list_row(
-    ui: &mut egui::Ui,
-    row_id: &str,
-    selected: bool,
-    label: &str,
-    leading: impl FnOnce(&mut egui::Ui),
-) -> egui::Response {
-    let response = ui
-        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
-            let fill = if selected {
-                tokens::ACCENT_QUIET
-            } else if ui.response().hovered() {
-                tokens::hover_lift(tokens::SURFACE_BASE)
-            } else {
-                tokens::SURFACE_BASE
-            };
-            egui::Frame::default()
-                .fill(fill)
-                .corner_radius(tokens::RADIUS_SM)
-                .inner_margin(egui::Margin::symmetric(tokens::SPACE_2 as i8, 0))
-                .show(ui, |ui| {
-                    let width = ui.available_width();
-                    ui.set_min_width(width);
-                    ui.horizontal(|ui| {
-                        ui.set_min_height(tokens::ROW_DENSE);
-                        leading(ui);
-                        // The square at the right end stays free for the
-                        // row menu button.
-                        let text_width = (ui.available_width() - tokens::ROW_DENSE).max(0.0);
-                        ui.allocate_ui(egui::vec2(text_width, tokens::ROW_DENSE), |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(label).color(tokens::TEXT_STRONG),
-                                )
-                                .truncate()
-                                .selectable(false),
-                            );
-                        });
-                    });
-                });
-        })
-        .response;
-    automation::record_as(ui, row_id, WidgetKind::Row, &response, label, None);
-    response
 }
 
 /// The row menu of one setup, on the Setup rail card and on the Toolpaths

@@ -2,7 +2,8 @@ use super::PanelEdit;
 use crate::state::job::{FaceUp, ModelId, SetupId, ZRotation};
 use crate::ui::AppEvent;
 use crate::ui::components::{
-    DropDown, NumberSpec, OneLine, PanelTitle, PropRow, SectionHeader, choice, take_name_focus,
+    DropDown, ItemRow, Lead, NumberSpec, OneLine, PanelTitle, PropRow, SectionHeader, choice,
+    take_name_focus,
 };
 use crate::ui_command::UiCommand;
 use rs_cam_core::session::{Corner, SetupData, XYDatum, ZDatum};
@@ -14,6 +15,9 @@ const Z_ROTATIONS: &[(ZRotation, &str)] = &[
     (ZRotation::Deg180, "180\u{00B0}"),
     (ZRotation::Deg270, "270\u{00B0}"),
 ];
+
+/// The hover of the toggle of a model row.
+const MODEL_HOVER: &str = "On: this setup reads this model. Off: it does not.";
 
 /// Draw the setup overview panel: the name, the orientation, the datum and
 /// the model scope. The caller draws the obstacle list (K2) and the stock
@@ -252,14 +256,19 @@ pub fn draw(
                 "Unconstrained: this setup reads every model. Clear a box to limit the set.",
             ));
         }
-        // Lead ruling L17: a model row is a list row with a toggle, keyed
-        // by the model id, not a field row keyed by its label. It stays a
-        // raw checkbox until the kit has that row (Stage 5 P6); this file
-        // joins the w6 scan with it.
         for &(model_id, ref model_name) in all_models {
-            let mut checked =
-                setup_data.model_ids.is_empty() || setup_data.model_ids.contains(&model_id);
-            if ui.checkbox(&mut checked, model_name.as_str()).changed() {
+            let on = setup_data.model_ids.is_empty() || setup_data.model_ids.contains(&model_id);
+            let row_id = format!("setup.models.{}", model_id.raw());
+            let toggled = ItemRow::new(&row_id, model_name)
+                .lead(Lead::Toggle {
+                    on,
+                    hover: MODEL_HOVER,
+                })
+                .menu_room(false)
+                .click_toggles()
+                .show(ui)
+                .toggled;
+            if let Some(checked) = toggled {
                 if checked {
                     // When toggling on: if currently "all", start explicit list with this one.
                     if setup_data.model_ids.is_empty() {

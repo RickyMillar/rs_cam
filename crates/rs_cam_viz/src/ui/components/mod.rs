@@ -37,6 +37,7 @@ pub mod freshness;
 #[cfg(test)]
 mod glyph_tests;
 pub mod histogram;
+pub mod item_row;
 pub mod kv_row;
 pub mod line;
 pub mod list_box;
@@ -58,7 +59,7 @@ pub mod tab_strip;
 pub mod text;
 pub mod value_row;
 
-pub use button::{Button, Variant as ButtonVariant};
+pub use button::{Button, ButtonRow, Variant as ButtonVariant};
 pub use card::{Card, SectionHeader, scrim};
 pub use chip::{Role, StatusChip, ToneSurface, role_of_tone, tone_color};
 pub use choice_row::ChoiceRow;
@@ -68,6 +69,7 @@ pub use drop_down::{DropDown, DropDownResponse};
 pub use eye::{eye, eye_dim};
 pub use freshness::{Freshness, FreshnessGate};
 pub use histogram::{DistributionChart, DistributionChartResponse};
+pub use item_row::{ItemRow, ItemRowResponse, Lead};
 pub use kv_row::{KeyValueRow, Value as KeyValue};
 pub use line::OneLine;
 pub use list_box::{
