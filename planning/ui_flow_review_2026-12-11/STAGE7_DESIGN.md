@@ -416,3 +416,14 @@ occurs only at :184. The generator trace switch
   dead source (`viewport_draws_selected_only_wp27`, `overlays_registry`)
   move their claim to the live rail (`sim_op_list.rs`) or lose the claim
   with a stated reason. P0 runs before P1.
+
+## Operator rulings (2026-12-17)
+
+- **O5 (Q1): yes.** After a toolpath edit the viewport keeps the old
+  simulated stock under "Out of date"; the findings and the verdict count
+  as not checked until Re-run. This reverses the invariant at
+  `controller/CLAUDE.md:17`; part P2 rewrites that line. S7-L7 is
+  released: P2, P3 and P6 are in the order after P1 (S7-L8).
+- **O6 (Q2): yes, as built in S7-L5.** A drill toolpath reads "Not
+  checked" for the holder and keeps the manual "Check holder clearance"
+  button. No chained mesh job.

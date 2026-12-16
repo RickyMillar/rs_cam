@@ -458,3 +458,21 @@ Design and rulings L1 to L11: `STAGE4_DESIGN.md` (`01fe76075`). Reports:
 - Open: part P1b (F07 b); `ToolpathTab::parse` accepts "feeds"; the tests
   with a bare `state.workspace = ..` write (`o4_report.md`); the camera at
   the app start sits close to the empty stock.
+
+### State on 2026-12-17 (Stage 5 closed; Stage 7 P0 next)
+
+- P6a `a02c1666e`, P6b `efa9d4cdf`, P6c `7b2bdf343`: the setup lists,
+  the machine panel, the head section, the tool panel and the model
+  panel are kit-only; the GRBL preview is one `DataTable`. Lead closure
+  in each `stage5_p6*_report.md`. Stage 5 is closed.
+- The L22 point "the layout of the Simulation boundary row" needs no
+  operator view: `draw_simulation_panel` and `toolpath_row_controls.rs`
+  are dead in the app (S7-L9).
+- Stage 7 design `7ef1c3fea` (`STAGE7_DESIGN.md`), lead rulings S7-L1 to
+  S7-L9. Operator rulings O5 (Q1: an edit keeps the old result under
+  "Out of date") and O6 (Q2: a drill reads "Not checked" for the holder).
+- Order: P0 (delete the dead Simulation inspector), P1 (F03), P2, P3,
+  P4 (F10), P5 (F05/F06), P6 (F26), P7 (M18, F15, F17); then F29/F30.
+- Open: part P1b (F07 b); `ToolpathTab::parse` accepts "feeds"; the w6
+  scan skips `properties/mod.rs` and `getting_started.rs`; the tests with
+  a bare `state.workspace = ..` write; the start camera.
