@@ -254,3 +254,19 @@ op 45; everything else is as batches i and j. Numbers from `metrics/{k,k01}.json
 - The 3-tier rows without the R3 still starve their middle tier (open defect above).
 - The planner's whole-board iso switch was compensation for the inverted offset ring (the cap it
   avoided was that defect). Proof and removal: `planning/territory_finish_2026-12-20/iso_switch_retire_2026-12-21.md`.
+
+## Batch k3 (2026-12-21): the R3 ladders, the R3 tier 0 at the R1-alone strategy
+
+The R3 ball at the printed chart row (5486 mm/min, stated 6 mm), as batch f. `same_strategy(r3=True)`;
+k3_r3_r1_iso keeps the planner's iso field on the R3 tier as a control. Numbers from `metrics/k3.json`.
+
+| variant | front min | tier min | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.2 mm2 | worst gouge mm |
+|---|---|---|---|---|---|---|
+| k3_r3_r1_iso | 260.6 | 113.9 / 104.9 | 4095 | 513 | 883 | -0.085 |
+| k3_r3_r1 | 270.8 | 124.1 / 105.0 | 4097 | 608 | 899 | -0.046 |
+| k3_r3_r2_r1 | 305.9 | 124.1 / 32.7 / 107.4 | 4808 | 486 | 1142 | -0.050 |
+| k3_r3_r15_r1 | 319.5 | 124.1 / 93.1 / 60.6 | 6678 | 514 | 1625 | -0.057 |
+
+- On the R3 the iso field wins: 10.2 min faster and 95 mm2 less over 0.5 mm. On the R2 and R1.5 (batch k)
+  the offset cascade wins by 39 and 68 min. The strategy is a per-tool choice, not one rule.
+- No R3 ladder beats the R1 alone (244.2) or R2→R1 (229.6).

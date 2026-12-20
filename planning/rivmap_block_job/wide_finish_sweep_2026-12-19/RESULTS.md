@@ -107,6 +107,10 @@ Uncut areas come from deviations.bin (cell 0.2 mm, the relief 3 mm in from the s
 | k_r1_r05_01 | 24.6 | - | 201.0 / 46.8 | 289.5 | 2.00 / 1.00 | 5.47 (2.0) / 2.85 (1.0) | 0/0 | 3357 / 225 / 426 | 2.85 | 0.1 | yes | R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
 | k_r15_r1_r05_01 | 24.6 | - | 112.6 / 12.7 / 46.2 | 213.2 | 3.00 / 1.01 / 1.02 | 5.69 (3.0) / 2.68 (2.0) / 2.90 (1.0) | 0/0 | 8259 / 674 / 3086 | 2.88 | 0.2 | no | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
 | k_r2_r1_r05_01 | 24.6 | - | 80.8 / 58.2 / 49.6 | 230.3 | 4.00 / 1.00 / 1.61 | 7.06 (4.0) / 3.55 (2.0) / 2.86 (1.0) | 0/0 | 7951 / 795 / 3644 | 2.89 | 0.1 | no | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| k3_r3_r1 | 24.6 | - | 124.1 / 105.0 | 270.8 | 5.35 / 1.99 | 6.91 (0.8) / 3.56 (2.0) | 0/0 | 4097 / 608 / 899 | 2.92 | 0.0 | no | 6 mm ball / R1 x 6 x 20 mm 2F tapered ball |
+| k3_r3_r2_r1 | 24.6 | - | 124.1 / 32.7 / 107.4 | 305.9 | 5.35 / 2.00 / 0.96 | 6.91 (0.8) / 2.74 (4.0) / 3.81 (2.0) | 0/0 | 4808 / 486 / 1142 | 2.88 | 0.0 | no | 6 mm ball / R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| k3_r3_r15_r1 | 24.6 | - | 124.1 / 93.1 / 60.6 | 319.5 | 5.35 / 1.52 / 2.00 | 6.91 (0.8) / 2.99 (3.0) / 3.93 (2.0) | 0/0 | 6678 / 514 / 1625 | 2.99 | 0.1 | no | 6 mm ball / R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| k3_r3_r1_iso | 24.6 | - | 113.9 / 104.9 | 260.6 | 5.38 / 1.99 | 6.69 (0.8) / 3.56 (2.0) | 0/0 | 4095 / 513 / 883 | 2.92 | 0.1 | no | 6 mm ball / R1 x 6 x 20 mm 2F tapered ball |
 
 How to run again (each step writes `variants/<batch>/`, then `run_batch.sh` runs it, then
 `extract.py <batch> [output dir]` writes `metrics/<batch>.json`):
@@ -297,3 +301,19 @@ op 45; everything else is as batches i and j. Numbers from `metrics/{k,k01}.json
 - The 3-tier rows without the R3 still starve their middle tier (open defect above).
 - The planner's whole-board iso switch was compensation for the inverted offset ring (the cap it
   avoided was that defect). Proof and removal: `planning/territory_finish_2026-12-20/iso_switch_retire_2026-12-21.md`.
+
+## Batch k3 (2026-12-21): the R3 ladders, the R3 tier 0 at the R1-alone strategy
+
+The R3 ball at the printed chart row (5486 mm/min, stated 6 mm), as batch f. `same_strategy(r3=True)`;
+k3_r3_r1_iso keeps the planner's iso field on the R3 tier as a control. Numbers from `metrics/k3.json`.
+
+| variant | front min | tier min | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.2 mm2 | worst gouge mm |
+|---|---|---|---|---|---|---|
+| k3_r3_r1_iso | 260.6 | 113.9 / 104.9 | 4095 | 513 | 883 | -0.085 |
+| k3_r3_r1 | 270.8 | 124.1 / 105.0 | 4097 | 608 | 899 | -0.046 |
+| k3_r3_r2_r1 | 305.9 | 124.1 / 32.7 / 107.4 | 4808 | 486 | 1142 | -0.050 |
+| k3_r3_r15_r1 | 319.5 | 124.1 / 93.1 / 60.6 | 6678 | 514 | 1625 | -0.057 |
+
+- On the R3 the iso field wins: 10.2 min faster and 95 mm2 less over 0.5 mm. On the R2 and R1.5 (batch k)
+  the offset cascade wins by 39 and 68 min. The strategy is a per-tool choice, not one rule.
+- No R3 ladder beats the R1 alone (244.2) or R2→R1 (229.6).

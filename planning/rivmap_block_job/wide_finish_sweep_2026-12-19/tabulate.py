@@ -122,11 +122,11 @@ def asserts() -> None:
     assert r["ops"]["45"]["vendor_row_id"] == "spetool-tapered-hardwood-parallel-2000-2f"
     assert r["ops"]["45"]["chip_max"] <= r["ops"]["45"]["chip_bound"]
     # 4. The contact height peak is above the row in every variant of batches a-d. Not a ladder claim: a
-    #    middle tier after a bigger bit stays under its row (f_r3c_r2_r1, i_r3c_*, i_r2_r15_r1, k_r2_r15_r1 op 45).
+    #    middle tier after a bigger bit stays under its row (f_r3c_r2_r1, i_r3c_*, i_r2_r15_r1, k_r2_r15_r1, k3_r3_r* op 45).
     abcd = [v for n, v in M.items() if n[0] in "abcd"]
     assert all(v["ops"][k]["contact_height_mm"] > v["ops"][k]["vendor_row_mm"] for v in abcd for k in tier_ops(v))
     under = sorted(n for n, v in M.items() for k in tier_ops(v) if v["ops"][k]["contact_height_mm"] <= v["ops"][k]["vendor_row_mm"])
-    assert under == ["f_r3c_r2_r1", "i_r2_r15_r1", "i_r3c_r15_r1", "i_r3c_r2_r1", "k_r2_r15_r1"], under
+    assert under == ["f_r3c_r2_r1", "i_r2_r15_r1", "i_r3c_r15_r1", "i_r3c_r2_r1", "k3_r3_r15_r1", "k3_r3_r2_r1", "k_r2_r15_r1"], under
     # 5. The runner-up: faster than now, the same surface as now, and the fastest two-tier [R3, R1] at 3 mm or less.
     u = M["d_t0md3_f1680"]
     assert u["surface"] == a["surface"] and front(u) < front(a)

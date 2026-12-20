@@ -318,13 +318,13 @@ def batch_j() -> dict:
     return {"j_r1only": p, **{"j" + k[1:]: v for k, v in batch_g().items()}}
 
 
-def same_strategy(p: dict) -> dict:
+def same_strategy(p: dict, r3: bool = False) -> dict:
     """Tier 0 runs the strategy of the R1 alone: tiers() clones tier 0 from op 44 (the R3 op, iso_field on,
     lead in/out on, hookup 3 mm), which is not the strategy of op 45 (2026-12-21: j_r1_r05 R1 tier 340.1
     min against 201.0 alone). The three keys come from op 45 of the ladder base."""
     src = op(load(LADDER_BASE), 45)
     for t in front(p)["toolpaths"]:
-        if t.get("planner_origin", {}).get("tier") == 0 and t["tool_id"] != T_R3:
+        if t.get("planner_origin", {}).get("tier") == 0 and (r3 or t["tool_id"] != T_R3):
             for k in ("iso_field", "intra_pass_hookup_mm"):
                 t["operation"]["params"][k] = src["operation"]["params"][k]
             t["dressups"]["lead_in_out"] = src["dressups"]["lead_in_out"]
@@ -338,8 +338,17 @@ def batch_k() -> dict:
     return v
 
 
+def batch_k3() -> dict:
+    """The R3 ladders with the R3 tier 0 at the strategy of the R1 alone too (same_strategy(r3=True));
+    the R3 at the printed chart feed and a stated 6 mm (ladder())."""
+    return {"k3_r3_r1": same_strategy(ladder([7, 4]), r3=True),
+            "k3_r3_r2_r1": same_strategy(ladder([7, 10, 4]), r3=True),
+            "k3_r3_r15_r1": same_strategy(ladder([7, 9, 4]), r3=True),
+            "k3_r3_r1_iso": ladder([7, 4])}
+
+
 BATCHES = {"a": batch_a, "b": batch_b, "b2": batch_b2, "c": batch_c, "d": batch_d, "d2": lambda: {k: v for k, v in batch_d().items() if k in ("d_r2_r1", "d_r15_r1", "d_r3_r15_r1")},
-            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j, "k": batch_k}
+            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j, "k": batch_k, "k3": batch_k3}
 
 if __name__ == "__main__":
     write(sys.argv[1], BATCHES[sys.argv[1]]())
