@@ -230,3 +230,128 @@ look). Not investigated further.
   descent 6.4 and 4.8 deg). I did not check it on HEAD. It is a cut
   descent, not an entry, so the dwell rule of the sweep is the likely
   place. Not in a sentry.
+
+## Follow-up 2026-12-20: no retry cap
+
+Lead ruling: constants are derived or they do not exist. A refused first
+entry tries the next seed until the seeds of the outline run out.
+Nothing is committed.
+
+### What I built
+
+- `crates/rs_cam_core/src/adaptive3d/clearing.rs`: `ENTRY_RETRY_CAP` and
+  the counter `entry_retries` are gone. New `requeue_without_bowl`
+  (line 3421) takes the outline and the bowl, and returns the outlines to
+  plan again, or `None`.
+- The termination invariant (doc of `requeue_without_bowl`): the seed is a
+  tool centre of the 2D plan, so it lies in the inset of the outline by the
+  tool radius, and the bowl lies in the outline. Each new outline is a
+  piece of the outline less the bowl. The least shrink is the bowl area
+  less the bowl perimeter times the cut tolerance (the clip can move each
+  bowl edge by up to the cut tolerance). A chain of new plans from an
+  outline of area `A` ends after at most `A / shrink` plans. No constant
+  is typed: the shrink comes from the tool radius and the cut tolerance of
+  the op.
+- The check: the function measures each returned piece against
+  `outline area - shrink`. A `debug_assert!` holds it. In a release build a
+  failed check gives `None`, and the outline stays uncut as `NoCoreEntry`
+  (the branch that the cap held before). So the loop ends by construction
+  in both builds. The debug assertion did not fire in any test of this
+  stage.
+- `crates/rs_cam_core/src/adaptive3d/left_stock.rs` (doc only, OUTSIDE the
+  brief): the `LeftWhy::NoCoreEntry` doc named `clearing::ENTRY_RETRY_CAP`.
+  It now names `clearing::requeue_without_bowl`.
+
+### Where the code differs from the ruling
+
+- The ruling says "until the candidate seeds of the outline are
+  exhausted". The 2D planner gives no seed list (`adaptive/` is not
+  owned); each new plan seeds at the distance-transform maximum of what is
+  left. The bound is the area shrink above, not a seed count.
+
+### The new sentry
+
+`more_than_eight_refused_first_entries_leave_only_their_bowls` in
+`crates/rs_cam_core/tests/a_rough_plans_its_cut_and_link_descents_to_the_core_limit_k5_centrecut.rs`:
+- Fixture: the 120 mm square plate (`WIDE_HALF`), ten cone pits (bottom
+  Z 2, slope 0.2, flat at Z 7 between them). The pits stand at the first
+  ten seeds of the 2D planner on that square, in its order (`PITS`). I
+  measured the seeds with a planner log (a temporary `eprintln`, now
+  removed): I put a pit at each accepted seed and ran again, until ten
+  seeds refused. The order holds while each seed refuses, because the
+  outline is the same square for any floor. Seed 8 splits the outline;
+  seeds 9 and 10 are first entries of its pieces (outline 14,373 mm² at
+  seed 9).
+- Measured: ten refusals, then four accepted first entries; 9
+  `NoCoreEntry` places (two corner bowls make one place), 3,483 mm² in
+  total, 0 core strikes.
+- Asserts: more than 8 pits hold a `NoCoreEntry` place; the uncut
+  `NoCoreEntry` area is at most ten discs of the tool diameter round the
+  pits (10,179 mm²); each `NoCoreEntry` place holds a pit; then
+  `assert_inside_the_limit` (0 core strikes, no CentreCut export warning).
+  The tool diameter comes from `bulk_18(false).diameter`.
+
+### Injection (the old cap of 8 in the new loop; restored with `command cp -f`, `cmp` confirms)
+
+- Cap 8: k5 `FAILED. 7 passed; 1 failed`: "a NoCoreEntry place holds no
+  pit: LeftPlace { lo: [-3.0, -64.5], hi: [0.0, -60.0], area_mm2: 22.5,
+  .. }". The left outline gives 12 places, 8 of them with no pit, and one
+  place over the whole plate (5,371 mm²); the `NoCoreEntry` total is about
+  6,128 mm² (no cap: 3,483 mm²). The cap also gives 1 core strike
+  (move 4026, 1.025 mm over the tip).
+- Note: the area bound alone does NOT catch the cap (6,128 < 10,179 mm²).
+  The "each place holds a pit" check is the one that goes red.
+- After the restore: k5 `ok. 8 passed; 0 failed`.
+
+### Gates (`test result:` lines)
+
+- k5 file: `ok. 8 passed; 0 failed`.
+- `a_non_centre_cutting_tool_never_plunges_into_stock_g_centrecut`: `ok. 3 passed; 0 failed`.
+- `a_turning_descent_holds_the_core_dwell_rule_p22_0c`: `ok. 3 passed; 0 failed`.
+- `adaptive3d_plan_matches_merged_path_g_plansimgap`: `ok. 2 passed; 0 failed`.
+- `adaptive3d_planner_never_ahead_of_emitted_path`: `ok. 2 passed; 0 failed`.
+- `--lib -- adaptive3d`: `FAILED. 114 passed; 6 failed; 7 ignored`, the
+  same 6 as HEAD (`planner_sim_dexel_parity_*` x4, `_p43`, `_p44`).
+- clippy `-p rs_cam_core --all-targets --keep-going -- -D warnings`: rc 101
+  with 2 errors, both in test files that another session holds dirty
+  (`a_pocket_feeds_its_slot_first_ring_unlifted_p23d.rs:164`, a wildcard
+  arm; `island_stay_down_links_o3.rs:131`, a redundant clone). No
+  diagnostic names a file of this stage.
+- `rustfmt --edition 2024 --check`: clean on the three changed files.
+- In a failed run of the new test, a `cavalier_contours` debug assertion
+  (`pline_view.rs:290`) printed in the captured output. The
+  `polygon.rs` chokepoint `catch_unwind` holds it by design; the test then
+  went on. It printed in the no-cap runs of the 10-pit fixture (plateau Z 9
+  and Z 7); the injection runs did not print it.
+
+### Real job (release CLI built from this tree, 2026-12-20 20:39)
+
+Command: `rs_cam_cli_noretrycap project planning/fixtures/nz_wanaka_wide/nz_wanaka_wide_r1.toml --setup "3 Front" --summary --memory-limit 16GiB --emit-gcode front.nc`.
+The tree held the dirty files of two other sessions (scallop, feeds); the
+binary has them too.
+- TP20 runtime 1475.40 s (commit: 1475.40 s). Move count 28164 (commit:
+  28164). 0 collisions.
+- Generation of op 20 (`debug_trace.summary.total_elapsed_us`): 17.75 s.
+  The commit report gives no generation time. Earlier runs in
+  `~/.cache/rs_cam_wide/run1..run5` (other sessions, 2026-12-19/20) give
+  18.10 to 21.11 s (run5, 2026-12-20 00:11: 19.70 s). Not more than 2x.
+- `NoCoreEntry` (planner log): one later-entry refusal at X309.28 Y260.09
+  Z18.30, and 327.7 + 3.3 + 12.4 + 1.3 = 344.7 mm², the same pieces as the
+  commit. No first entry refuses on this job, so the new-plan loop does
+  not run here.
+- 0 non-centre findings: no `non_centre_cutting` text in `front.nc` or
+  `summary.json`.
+- Wall clock 1:45, peak RSS 3.1 GB.
+
+### Breaks
+
+- None outside `clearing.rs`: `ENTRY_RETRY_CAP` was private.
+
+### Open points
+
+- The new sentry pins the seed order of the 2D planner. A change of the
+  seed rule moves the pits off the seeds; the test then goes red at
+  "more than 8 pits hold a place" and its `PITS` need a new measure.
+- The `NoCoreEntry` place count of a cap-style defect depends on the later
+  passes; a defect that left only whole bowls next to pits would pass the
+  "holds a pit" check.

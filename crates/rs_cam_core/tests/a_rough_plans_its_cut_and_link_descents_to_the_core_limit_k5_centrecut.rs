@@ -475,3 +475,99 @@ fn a_refused_later_entry_moves_along_its_cut() {
         "the uncut area {area:.0} mm2 is larger than one stepover square: {places:?}"
     );
 }
+
+/// The pits of the many-pits plate: the first ten entry seeds of the 2D
+/// planner on the 120 mm square region, in the order it takes them, when
+/// each seed before refuses (planner log, 2026-12-20). The planner seeds at
+/// the distance-transform maximum of the outline less the bowls before, and
+/// the outline is the same square whatever the floor, so the order holds
+/// while every seed refuses. Seed 8 splits the outline; seeds 9 and 10 are
+/// first entries of its pieces.
+const PITS: [(f64, f64); 10] = [
+    (-1.5, -1.5),
+    (31.5, 31.5),
+    (31.5, -33.0),
+    (-33.0, 31.5),
+    (-33.0, -33.0),
+    (-1.5, -45.0),
+    (-45.0, -1.5),
+    (-52.5, -52.5),
+    (43.5, -1.5),
+    (-1.5, 43.95),
+];
+/// The pit cones of the many-pits plate: bottom Z 2, slope 0.2 (as the
+/// bowl-and-flat plate), flat at Z 7 between the pits. The plate stays
+/// under the stock top, so the whole stock is one region at the Z 3 level.
+const PITS_SLOPE: f64 = 0.2;
+const PITS_PLATEAU_Z: f64 = 7.0;
+
+/// The height of the many-pits plate at `(x, y)`.
+fn many_pits_z(x: f64, y: f64) -> f64 {
+    let d = PITS
+        .iter()
+        .map(|&(px, py)| (x - px).hypot(y - py))
+        .fold(f64::INFINITY, f64::min);
+    (2.0 + PITS_SLOPE * d).min(PITS_PLATEAU_Z)
+}
+
+/// Lead ruling 2026-12-20: a refused first entry tries the next seed until
+/// the seeds of the outline run out; no cap of new plans exists. Here ten
+/// first entries refuse, one in each pit, before the eleventh takes the
+/// plate. With a cap of 8 new plans the ninth refusal left the rest of the
+/// outline (about 14,400 mm2) uncut.
+///
+/// The bound: each refused seed lies within the tool radius (9 mm) of its
+/// pit, and its bowl is the disc of the tool radius round the seed, so the
+/// stock that each pit leaves lies in the disc of the tool diameter round
+/// the pit. The lower level leaves only the part under it. So each
+/// `NoCoreEntry` place holds a pit, and the uncut `NoCoreEntry` area is at
+/// most ten such discs. More than 8 pits hold a `NoCoreEntry` place. With
+/// the cap, the left outline gives places that hold no pit (measured
+/// 2026-12-20: 12 places, 8 of them with no pit).
+#[test]
+fn more_than_eight_refused_first_entries_leave_only_their_bowls() {
+    let tool = bulk_18(false);
+    let tool_diameter = tool.diameter;
+    let session = rough_over(
+        common::meshes::height_field(WIDE_HALF, 1.0, many_pits_z),
+        tool,
+        WIDE_HALF,
+        op1(),
+    );
+    let result = session.result_at(0).expect("a result");
+    let places = &result
+        .stats
+        .rough_left_stock
+        .as_ref()
+        .expect("the left-stock record")
+        .left
+        .places;
+    let left: Vec<_> = places
+        .iter()
+        .filter(|p| p.why == PlaceWhy::NoCoreEntry)
+        .collect();
+    let holds = |p: &&rs_cam_core::adaptive3d::LeftPlace, (px, py): (f64, f64)| {
+        p.lo[0] <= px && px <= p.hi[0] && p.lo[1] <= py && py <= p.hi[1]
+    };
+    let refused = PITS
+        .iter()
+        .filter(|&&pit| left.iter().any(|p| holds(p, pit)))
+        .count();
+    assert!(
+        refused > 8,
+        "more than 8 first entries refuse, one in each pit: {refused} pits hold a place: {places:?}"
+    );
+    let bound = PITS.len() as f64 * std::f64::consts::PI * tool_diameter * tool_diameter;
+    let area: f64 = left.iter().map(|p| p.area_mm2).sum();
+    assert!(
+        area <= bound,
+        "the uncut area {area:.0} mm2 is larger than the pit discs ({bound:.0} mm2): {places:?}"
+    );
+    for p in &left {
+        assert!(
+            PITS.iter().any(|&pit| holds(p, pit)),
+            "a NoCoreEntry place holds no pit: {p:?}"
+        );
+    }
+    assert_inside_the_limit(&session, "many pits");
+}

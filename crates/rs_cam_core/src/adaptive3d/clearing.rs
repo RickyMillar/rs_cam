@@ -3268,12 +3268,6 @@ pub(super) fn unleave_pieces(
     removed
 }
 
-/// G-CENTRECUT: the most new plans one region gets after a refused first
-/// entry. The cap bounds the planner time, not the machining: an outline
-/// past the cap stays uncut and is recorded (`LeftWhy::NoCoreEntry`), so the
-/// cap never makes the tool plunge.
-const ENTRY_RETRY_CAP: usize = 8;
-
 /// The records that [`plan_one_outline`] writes, as they stand before the
 /// plan, so that a plan that does not go out takes its records back.
 struct OutlineRecords {
@@ -3406,6 +3400,49 @@ fn entry_bowl(seed: P2, tool_radius: f64, tolerance: f64) -> crate::polygon::Pol
         })
         .collect();
     crate::polygon::Polygon2::new(ring)
+}
+
+/// G-CENTRECUT: the outlines to plan again after a refused first entry of
+/// `outline` gives up `bowl`, or `None` when the bowl does not shrink the
+/// outline.
+///
+/// The invariant that ends the new plans: the seed is a tool centre of the
+/// 2D plan, so it lies in the inset of the outline by the tool radius, and
+/// the bowl (a polygon inside the disc of the tool radius round the seed)
+/// lies in the outline. Each new outline is a piece of the outline less the
+/// bowl, so its area is at most the outline area less the bowl area. The
+/// clip can move each edge of the bowl by up to the cut tolerance, so the
+/// least shrink is the bowl area less its perimeter times the cut
+/// tolerance. A chain of new plans from an outline of area `A` thus ends
+/// after at most `A / shrink` plans, and the queue holds finite outlines.
+/// The function checks the shrink on the outlines it returns; a failed
+/// check (only float noise or a seed outside the inset) gives `None`, and
+/// the caller leaves the outline.
+fn requeue_without_bowl(
+    outline: &crate::polygon::Polygon2,
+    bowl: &crate::polygon::Polygon2,
+    ctx: &ClearZLevelContext<'_>,
+) -> Option<Vec<crate::polygon::Polygon2>> {
+    let shrink = bowl.area().abs() - bowl.perimeter() * ctx.cut_tolerance.max(0.0);
+    let limit = outline.area().abs() - shrink;
+    let rest: Vec<crate::polygon::Polygon2> = outline
+        .difference(bowl)
+        .into_iter()
+        .filter(|p| p.area().abs() > 0.0)
+        .collect();
+    let pieces = grown_planner_outlines(&rest, ctx.tool_radius);
+    let shrinks = shrink > 0.0 && pieces.iter().all(|p| p.area().abs() <= limit);
+    debug_assert!(
+        shrinks,
+        "G-CENTRECUT: a new outline is not smaller than its parent by the bowl \
+         (shrink {shrink}, outline {}, pieces {:?})",
+        outline.area(),
+        pieces
+            .iter()
+            .map(crate::polygon::Polygon2::area)
+            .collect::<Vec<_>>()
+    );
+    shrinks.then_some(pieces)
 }
 
 /// The 2D plan of one outline and the feed cap of each segment (`None`: no
@@ -4276,10 +4313,12 @@ fn plan_and_emit_region(
     // G-CENTRECUT (lead ruling 2026-12-19, "option 2, then option 1"): the
     // outlines wait in order. An outline whose first entry has no core-legal
     // descent gives up the bowl round that entry, and the rest of the
-    // outline goes back to the front of the queue for a new plan.
+    // outline goes back to the front of the queue for a new plan
+    // (`requeue_without_bowl`). Each new outline is smaller than its parent
+    // by at least the bowl area less its tolerance band, so each chain of
+    // new plans ends: the loop ends by construction, with no cap.
     let mut queue: std::collections::VecDeque<crate::polygon::Polygon2> =
         outlines.iter().cloned().collect();
-    let mut entry_retries = 0usize;
     while let Some(outline) = queue.pop_front() {
         // P22b: the region the 2D plan's helix holes read
         // (`LinkLoad::entry_hole`); the 3D entries read the same.
@@ -4304,8 +4343,7 @@ fn plan_and_emit_region(
             mark.restore(ctx, dropped_short_regions);
             sink.bore_region.truncate(bore_mark);
             let bowl = entry_bowl(seed, ctx.tool_radius, ctx.cut_tolerance);
-            if entry_retries < ENTRY_RETRY_CAP {
-                entry_retries += 1;
+            if let Some(rest) = requeue_without_bowl(&outline, &bowl, ctx) {
                 for piece in region_polygon.intersection(&bowl) {
                     leave_piece(
                         ctx,
@@ -4315,19 +4353,12 @@ fn plan_and_emit_region(
                         super::LeftWhy::NoCoreEntry,
                     );
                 }
-                let rest: Vec<crate::polygon::Polygon2> = outline
-                    .difference(&bowl)
-                    .into_iter()
-                    .filter(|p| p.area().abs() > 0.0)
-                    .collect();
-                for piece in grown_planner_outlines(&rest, ctx.tool_radius)
-                    .into_iter()
-                    .rev()
-                {
+                for piece in rest.into_iter().rev() {
                     queue.push_front(piece);
                 }
             } else {
-                // The cap of new plans: the outline stays uncut.
+                // The bowl does not shrink the outline: a new plan could
+                // seed at the same point again, so the outline stays uncut.
                 for piece in region_polygon.intersection(&outline) {
                     leave_piece(
                         ctx,

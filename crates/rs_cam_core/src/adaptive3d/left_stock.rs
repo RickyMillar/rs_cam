@@ -60,8 +60,8 @@ pub enum LeftWhy {
     /// G-CENTRECUT (operator rule 2026-12-19): the tool does not cut at its
     /// centre, and no ramp or helix entry takes its core to the level floor
     /// there (`clearing::plan_entry`). The outline is the bowl round a
-    /// refused first entry (`clearing::entry_bowl`), the part of an outline
-    /// past the cap of new plans (`clearing::ENTRY_RETRY_CAP`), or the box,
+    /// refused first entry (`clearing::entry_bowl`), an outline that a bowl
+    /// does not shrink (`clearing::requeue_without_bowl`), or the box,
     /// grown by the tool radius, of the cut points that a later refused
     /// entry skips (`LevelSink::reenter_cut`). Each lower level leaves the
     /// part under it.
