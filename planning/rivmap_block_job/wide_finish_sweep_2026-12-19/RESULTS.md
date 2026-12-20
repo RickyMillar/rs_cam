@@ -101,6 +101,12 @@ Uncut areas come from deviations.bin (cell 0.2 mm, the relief 3 mm in from the s
 | j_r1_r05 | 24.6 | - | 340.1 / 42.5 | 424.3 | 2.00 / 1.00 | 4.75 (2.0) / 2.74 (1.0) | 0/0 | 3105 / 186 / 238 | 2.85 | 0.2 | yes | R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
 | j_r15_r1_r05 | 24.6 | - | 184.2 / 12.6 / 42.9 | 281.4 | 3.00 / 1.00 / 0.94 | 5.70 (3.0) / 2.30 (2.0) / 2.90 (1.0) | 0/0 | 8624 / 624 / 3181 | 2.88 | 0.2 | yes | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
 | j_r2_r1_r05 | 24.6 | - | 120.7 / 58.0 / 45.6 | 266.0 | 4.00 / 1.00 / 1.54 | 6.67 (4.0) / 3.54 (2.0) / 2.86 (1.0) | 0/0 | 8562 / 812 / 4143 | 2.89 | 0.2 | no | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| k_r2_r1 | 24.6 | - | 81.0 / 106.9 | 229.6 | 4.00 / 2.00 | 6.95 (4.0) / 3.21 (2.0) | 0/0 | 4406 / 407 / 900 | 2.90 | 0.1 | yes | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| k_r15_r1 | 24.6 | - | 114.0 / 59.6 | 215.4 | 3.00 / 1.89 | 5.86 (3.0) / 2.87 (2.0) | 0/0 | 6692 / 530 / 1678 | 3.03 | 0.2 | yes | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| k_r2_r15_r1 | 24.6 | - | 81.0 / 18.4 / 55.0 | 196.0 | 4.00 / 2.00 / 1.01 | 6.95 (4.0) / 2.80 (3.0) / 3.13 (2.0) | 0/0 | 9413 / 1010 / 4072 | 2.94 | 0.1 | yes | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| k_r1_r05_01 | 24.6 | - | 201.0 / 46.8 | 289.5 | 2.00 / 1.00 | 5.47 (2.0) / 2.85 (1.0) | 0/0 | 3357 / 225 / 426 | 2.85 | 0.1 | yes | R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| k_r15_r1_r05_01 | 24.6 | - | 112.6 / 12.7 / 46.2 | 213.2 | 3.00 / 1.01 / 1.02 | 5.69 (3.0) / 2.68 (2.0) / 2.90 (1.0) | 0/0 | 8259 / 674 / 3086 | 2.88 | 0.2 | no | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| k_r2_r1_r05_01 | 24.6 | - | 80.8 / 58.2 / 49.6 | 230.3 | 4.00 / 1.00 / 1.61 | 7.06 (4.0) / 3.55 (2.0) / 2.86 (1.0) | 0/0 | 7951 / 795 / 3644 | 2.89 | 0.1 | no | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
 
 How to run again (each step writes `variants/<batch>/`, then `run_batch.sh` runs it, then
 `extract.py <batch> [output dir]` writes `metrics/<batch>.json`):
@@ -264,3 +270,30 @@ Release CLI built from HEAD da4ed5efd (seed ring, entry feeds 1-5, no retry cap,
 - OPEN DEFECT: the two ladders that refused before (i_r2_r15_r1, j_r15_r1_r05) now generate, but their
   middle tier barely runs (18.4 / 12.6 min) and they leave about twice the stock. Diagnosis:
   `planning/territory_finish_2026-12-20/tier3_starved_middle_2026-12-21.md`.
+
+## Batch k (2026-12-21): tier 0 at the strategy of the R1 alone
+
+`tiers()` clones tier 0 from op 44, and the planner makes a whole-board tier iso_field (G-RINGLIMIT,
+`session/multitool.rs`), with lead in/out and a 3 mm hookup. The R1 alone (op 45) runs the offset cascade
+with no lead and a 40 mm hookup. Batch k (`mkv.py same_strategy`) gives a non-R3 tier 0 the three keys of
+op 45; everything else is as batches i and j. Numbers from `metrics/{k,k01}.json`.
+
+| variant (cell) | front min | tier min | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.2 mm2 | worst gouge mm |
+|---|---|---|---|---|---|---|
+| R1 alone, i_r1only (0.2) | 244.2 | 202.5 | 4198 | 490 | 772 | -0.066 |
+| k_r2_r1 (0.2) | 229.6 | 81.0 / 106.9 | 4406 | 407 | 900 | -0.051 |
+| k_r15_r1 (0.2) | 215.4 | 114.0 / 59.6 | 6692 | 530 | 1678 | -0.130 |
+| k_r2_r15_r1 (0.2) | 196.0 | 81.0 / 18.4 / 55.0 | 9413 | 1010 | 4072 | -0.053 |
+| k_r1_r05_01 (0.1) | 289.5 | 201.0 / 46.8 | 3357 | 225 | 426 | -0.072 |
+| k_r15_r1_r05_01 (0.1) | 213.2 | 112.6 / 12.7 / 46.2 | 8259 | 674 | 3086 | -0.158 |
+| k_r2_r1_r05_01 (0.1) | 230.3 | 80.8 / 58.2 / 49.6 | 7951 | 795 | 3644 | -0.180 |
+
+- The iso field costs the R2 tier 0 39.4 min (120.4 to 81.0) and the R1.5 67.7 min (181.7 to 114.0).
+  The R1 as tier 0 now equals the R1 alone (201.0 min).
+- R2→R1 (k_r2_r1) is 14.6 min faster than the R1 alone, with less uncut over 0.5 mm (407 against 490),
+  but more over 0.2 mm (4406 against 4198) and more R1-reachable (900 against 772).
+- R1→R0.5 (k_r1_r05_01) is the cleanest plan: over 0.5 mm 225, R1-reachable 426; +45.3 min on the R1
+  alone at 0.1 mm (242.7, j_r1only).
+- The 3-tier rows without the R3 still starve their middle tier (open defect above).
+- The planner's whole-board iso switch was compensation for the inverted offset ring (the cap it
+  avoided was that defect). Proof and removal: `planning/territory_finish_2026-12-20/iso_switch_retire_2026-12-21.md`.

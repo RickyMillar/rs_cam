@@ -318,8 +318,28 @@ def batch_j() -> dict:
     return {"j_r1only": p, **{"j" + k[1:]: v for k, v in batch_g().items()}}
 
 
+def same_strategy(p: dict) -> dict:
+    """Tier 0 runs the strategy of the R1 alone: tiers() clones tier 0 from op 44 (the R3 op, iso_field on,
+    lead in/out on, hookup 3 mm), which is not the strategy of op 45 (2026-12-21: j_r1_r05 R1 tier 340.1
+    min against 201.0 alone). The three keys come from op 45 of the ladder base."""
+    src = op(load(LADDER_BASE), 45)
+    for t in front(p)["toolpaths"]:
+        if t.get("planner_origin", {}).get("tier") == 0 and t["tool_id"] != T_R3:
+            for k in ("iso_field", "intra_pass_hookup_mm"):
+                t["operation"]["params"][k] = src["operation"]["params"][k]
+            t["dressups"]["lead_in_out"] = src["dressups"]["lead_in_out"]
+    return p
+
+
+def batch_k() -> dict:
+    """Batches i and j with tier 0 at the strategy of the R1 alone (same_strategy); the R3 tier 0 keeps its own."""
+    v = {"k" + k[1:]: same_strategy(p) for k, p in batch_i().items() if "r3c" not in k and k != "i_r1only"}
+    v.update({"k" + k[1:] + "_01": same_strategy(p) for k, p in batch_j().items() if k != "j_r1only"})
+    return v
+
+
 BATCHES = {"a": batch_a, "b": batch_b, "b2": batch_b2, "c": batch_c, "d": batch_d, "d2": lambda: {k: v for k, v in batch_d().items() if k in ("d_r2_r1", "d_r15_r1", "d_r3_r15_r1")},
-            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j}
+            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j, "k": batch_k}
 
 if __name__ == "__main__":
     write(sys.argv[1], BATCHES[sys.argv[1]]())
