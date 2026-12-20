@@ -830,6 +830,10 @@ impl std::fmt::Display for RoughLeftStockFinding {
                     PlaceWhy::LineMargin => {
                         "it is nearer to a wall than a contour line of the planner can run"
                     }
+                    PlaceWhy::NoCoreEntry => {
+                        "the tool does not cut at its centre, and no ramp or helix entry takes \
+                         its core to the level floor there"
+                    }
                     PlaceWhy::OnePassHold => {
                         "the tool stays off stock that stands more than one Depth/Pass above \
                          the cutter"

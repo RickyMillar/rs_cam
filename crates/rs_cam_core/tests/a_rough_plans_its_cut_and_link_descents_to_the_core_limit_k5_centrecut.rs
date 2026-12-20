@@ -46,6 +46,7 @@ mod common;
 
 use std::sync::atomic::AtomicBool;
 
+use rs_cam_core::adaptive3d::PlaceWhy;
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::{
     Adaptive3dConfig, Adaptive3dEntryStyle, ClearingStrategy,
@@ -89,9 +90,14 @@ fn bulk_18(centre: bool) -> ToolConfig {
 /// leave 0, feed 4200, ramp 3 deg, Geodesic Adaptive; the stay-down link
 /// at its default reach.
 fn op1() -> OperationConfig {
+    op1_at(9.0)
+}
+
+/// Op 1 with another depth per pass.
+fn op1_at(depth_per_pass: f64) -> OperationConfig {
     OperationConfig::Adaptive3d(Adaptive3dConfig {
         stepover: Some(3.16),
-        depth_per_pass: Some(9.0),
+        depth_per_pass: Some(depth_per_pass),
         stock_to_leave_axial: 0.0,
         feed_rate: Some(4200.0),
         entry_style: Adaptive3dEntryStyle::Ramp,
@@ -104,12 +110,23 @@ fn op1() -> OperationConfig {
 
 /// The rough of `mesh` with `tool`, generated and simulated.
 fn rough(mesh: TriangleMesh, tool: ToolConfig) -> ProjectSession {
+    rough_over(mesh, tool, HALF, op1())
+}
+
+/// The rough of `mesh` with `tool` and `op` over a stock of half width
+/// `half`, generated and simulated.
+fn rough_over(
+    mesh: TriangleMesh,
+    tool: ToolConfig,
+    half: f64,
+    op: OperationConfig,
+) -> ProjectSession {
     let mut session = common::session::single_op_session_with(
-        common::session::stock_over(HALF, STOCK_TOP_Z),
+        common::session::stock_over(half, STOCK_TOP_Z),
         tool,
         common::session::mesh_model(mesh, "k5_centrecut"),
         "Back bulk rough 18 mm",
-        op1(),
+        op,
         |tc| tc.dressups.arc_fitting = None,
     );
     common::session::generate(&mut session, 0);
@@ -145,6 +162,19 @@ fn pocket_block() -> TriangleMesh {
             STOCK_TOP_Z
         }
     })
+}
+
+/// The keep-down plunge case (nz-wanaka-wide front, TP20, 2026-12-19): a
+/// cone pit with its bottom at Z 2 and walls at a slope of 0.4 (22 deg),
+/// in a plate at the stock top. A flat 18 mm tool that stands in the pit
+/// has a drop-cutter floor that rises on each side faster than the ramp
+/// slope of the core (3 deg). So no zigzag leg in any direction lowers the
+/// start column to an entry at the bottom of the region
+/// (`dressup::entry_descent::replan_descent_at_limit` gives `None`), and
+/// before the fix the ramp emitter fed a straight plunge into the wood
+/// over the core.
+fn cone_pit() -> TriangleMesh {
+    common::meshes::height_field(HALF, 1.0, |x, y| (2.0 + 0.4 * x.hypot(y)).min(STOCK_TOP_Z))
 }
 
 #[track_caller]
@@ -186,6 +216,39 @@ fn the_plate_rough_keeps_its_limit() {
 fn the_pocket_rough_lays_its_entries_and_cuts_at_the_limit() {
     let session = rough(pocket_block(), bulk_18(false));
     assert_inside_the_limit(&session, "pocket");
+}
+
+/// The operator rule of 2026-12-19: "the r18 should always ramp or helix a
+/// big enough area to cut that center core". Where no ramp or helix at the
+/// core limit takes the core to the level floor (the cone pit), the rough
+/// leaves the bowl round that entry and plans the rest from another entry
+/// (lead ruling 2026-12-19, option 2 then option 1). The core strikes no
+/// wood, and the finding names the pit as stock left because no entry
+/// reaches it. Before the fix the ramp emitter
+/// fed a 6.016 mm plunge over the core.
+#[test]
+fn the_pit_rough_never_plunges_its_core_into_wood() {
+    let session = rough(cone_pit(), bulk_18(false));
+    let result = session.result_at(0).expect("a result");
+    assert!(
+        result.stats.non_centre_cutting_plunge.is_none(),
+        "pit: the generation names a plunge: {:?}",
+        result.stats.non_centre_cutting_plunge
+    );
+    assert_inside_the_limit(&session, "pit");
+    let left = result
+        .stats
+        .rough_left_stock
+        .as_ref()
+        .expect("pit: the rough reports the stock it leaves");
+    assert!(
+        left.left
+            .places
+            .iter()
+            .any(|p| p.why == PlaceWhy::NoCoreEntry && p.lo[0] < 0.0 && p.hi[0] > 0.0),
+        "pit: no left place over the pit names the core entry: {:?}",
+        left.left.places
+    );
 }
 
 #[test]
@@ -258,5 +321,157 @@ fn a_straight_plunge_op_with_a_no_tool_warns_on_each_deep_plunge() {
         1,
         "one G-CENTRECUT row, not doubled by the rule row: {:?}",
         exported.warnings
+    );
+}
+
+/// The half width of the bowl-and-flat plate and its stock (mm).
+const WIDE_HALF: f64 = 60.0;
+/// The bowl of the bowl-and-flat plate: centre `(PIT_X, 0)`, bottom Z 2,
+/// slope 0.2 (11 deg, steeper than the 3 deg ramp of op 1). The floor is
+/// flat at Z 2 for `x > FLAT_X`.
+const PIT_X: f64 = -30.0;
+const PIT_SLOPE: f64 = 0.2;
+const FLAT_X: f64 = 10.0;
+
+/// The height of the bowl-and-flat plate at `(x, y)`.
+fn bowl_and_flat_z(x: f64, y: f64) -> f64 {
+    if x > FLAT_X {
+        2.0
+    } else {
+        (2.0 + PIT_SLOPE * (x - PIT_X).hypot(y)).min(STOCK_TOP_Z)
+    }
+}
+
+/// The lead ruling of 2026-12-19 (option 2, then option 1): ONE region
+/// that holds a bowl and a wide area. The bowl is the widest part, so the
+/// planner seeds its first entry there, and that entry refuses: no 3 deg
+/// ramp or helix takes the core to the level floor in the bowl.
+fn bowl_and_flat() -> TriangleMesh {
+    common::meshes::height_field(WIDE_HALF, 1.0, bowl_and_flat_z)
+}
+
+/// A refused first entry leaves the bowl round it, and the planner cuts
+/// the rest of the region from another entry. Before the ruling (option 3)
+/// the whole region stayed uncut: about 11,000 mm2 of `NoCoreEntry`.
+///
+/// The bound: the uncut `NoCoreEntry` area is no larger than the bowl. The
+/// bowl is the stock where the model stands under the stock top and
+/// `x <= FLAT_X`; the test counts it on a 1 mm grid of the stock. Each
+/// place box lies in the box of the bowl disc (radius
+/// `(STOCK_TOP_Z - 2) / PIT_SLOPE = 50` mm) grown by the tool radius
+/// (9 mm). The flat is cut to its floor across its width.
+#[test]
+fn a_refusing_bowl_leaves_only_the_bowl_and_the_flat_is_cut() {
+    use rs_cam_core::toolpath::MoveType;
+    let session = rough_over(bowl_and_flat(), bulk_18(false), WIDE_HALF, op1());
+    assert_inside_the_limit(&session, "bowl and flat");
+    let result = session.result_at(0).expect("a result");
+    let places = &result
+        .stats
+        .rough_left_stock
+        .as_ref()
+        .expect("the left-stock record")
+        .left
+        .places;
+    let bowl: Vec<_> = places
+        .iter()
+        .filter(|p| p.why == PlaceWhy::NoCoreEntry)
+        .collect();
+    assert!(!bowl.is_empty(), "the bowl refuses an entry: {places:?}");
+    let cells = (2.0 * WIDE_HALF) as i32;
+    let bowl_area = (0..cells)
+        .flat_map(|i| (0..cells).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            (
+                -WIDE_HALF + 0.5 + f64::from(i),
+                -WIDE_HALF + 0.5 + f64::from(j),
+            )
+        })
+        .filter(|&(x, y)| x <= FLAT_X && bowl_and_flat_z(x, y) < STOCK_TOP_Z)
+        .count() as f64;
+    let area: f64 = bowl.iter().map(|p| p.area_mm2).sum();
+    assert!(
+        area <= bowl_area,
+        "the uncut area {area:.0} mm2 is larger than the bowl ({bowl_area:.0} mm2): {places:?}"
+    );
+    let reach = (STOCK_TOP_Z - 2.0) / PIT_SLOPE + 9.0;
+    for p in &bowl {
+        assert!(
+            p.lo[0] >= PIT_X - reach
+                && p.hi[0] <= FLAT_X + 9.0
+                && p.lo[1] >= -reach
+                && p.hi[1] <= reach,
+            "a NoCoreEntry place lies outside the bowl: {p:?}"
+        );
+    }
+    let floor: Vec<_> = result
+        .toolpath()
+        .moves
+        .iter()
+        .filter(|m| !matches!(m.move_type, MoveType::Rapid) && m.target.z <= 2.0 + 1e-6)
+        .map(|m| m.target)
+        .collect();
+    let span = |f: fn(&rs_cam_core::geo::P3) -> f64| {
+        floor
+            .iter()
+            .map(f)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                (lo.min(v), hi.max(v))
+            })
+    };
+    let (x_lo, x_hi) = span(|p| p.x);
+    let (y_lo, y_hi) = span(|p| p.y);
+    // The tool centre stands on the floor at `x >= FLAT_X + 9` (the tool
+    // radius from the bowl edge) and the plan keeps it inside the stock
+    // edge. Two stepovers of op 1 (3.16 mm) are the slack for the last pass
+    // at each side.
+    let slack = 2.0 * 3.16;
+    assert!(
+        x_lo <= FLAT_X + 9.0 + slack
+            && x_hi >= WIDE_HALF - slack
+            && y_lo <= -WIDE_HALF + slack
+            && y_hi >= WIDE_HALF - slack,
+        "the flat is cut to its floor across its width: x {x_lo:.1}..{x_hi:.1} y {y_lo:.1}..{y_hi:.1}"
+    );
+}
+
+/// A cone pit (bottom Z 2, slope 0.4) round `(-25, -25)`, near the corner
+/// of the plate, and a flat floor at Z 2 for `x > 0`. A later entry of the
+/// plan (not the first) stands in the pit and refuses.
+fn corner_pit() -> TriangleMesh {
+    common::meshes::height_field(HALF, 1.0, |x, y| {
+        let cone = (2.0 + 0.4 * (x + 25.0).hypot(y + 25.0)).min(STOCK_TOP_Z);
+        if x > 0.0 { cone.min(2.0) } else { cone }
+    })
+}
+
+/// A later entry that refuses moves along its cut to the first point with
+/// a core-legal descent (`LevelSink::reenter_cut`), and the cut goes out
+/// from there. The bound: the uncut `NoCoreEntry` area is at most one
+/// stepover square of op 1 (3.16 x 3.16 mm2). The cut skips only the
+/// points before the new entry, and the next pass, one stepover away,
+/// cuts the stock beside them. With no move along the cut (the whole cut
+/// stays uncut) the area is 90 mm2.
+#[test]
+fn a_refused_later_entry_moves_along_its_cut() {
+    let session = rough(corner_pit(), bulk_18(false));
+    assert_inside_the_limit(&session, "corner pit");
+    let result = session.result_at(0).expect("a result");
+    let places = &result
+        .stats
+        .rough_left_stock
+        .as_ref()
+        .expect("the left-stock record")
+        .left
+        .places;
+    let area: f64 = places
+        .iter()
+        .filter(|p| p.why == PlaceWhy::NoCoreEntry)
+        .map(|p| p.area_mm2)
+        .sum();
+    assert!(area > 0.0, "a later entry in the pit refuses: {places:?}");
+    assert!(
+        area <= 3.16 * 3.16,
+        "the uncut area {area:.0} mm2 is larger than one stepover square: {places:?}"
     );
 }

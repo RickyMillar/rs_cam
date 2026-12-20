@@ -775,6 +775,25 @@ pub(super) struct PlannerCursor {
     /// segment starts and its first piece needs an entry
     /// (`centre_clip::clip_segment`).
     pub(super) clip_gap: bool,
+    /// G-CENTRECUT: the style emitter refused an entry of a tool with a
+    /// core (`plan_entry` gives `None`). The planner then drops each cut
+    /// and link, unstamped, up to the next entry that it admits; the level
+    /// sink moves the entry of a cut along the cut to the first point that
+    /// it admits (`LevelSink::reenter_cut`).
+    pub(super) core_blocked: bool,
+}
+
+impl PlannerCursor {
+    /// G-CENTRECUT: does the planner drop `segment` (unstamped, not pushed)
+    /// because an entry before it has no core-legal descent?
+    fn drops(&self, segment: &Adaptive3dSegment) -> bool {
+        match segment {
+            Adaptive3dSegment::Cut(_) | Adaptive3dSegment::Link(_) => self.core_blocked,
+            Adaptive3dSegment::Rapid(_)
+            | Adaptive3dSegment::RapidWithFloor { .. }
+            | Adaptive3dSegment::Marker(_) => false,
+        }
+    }
 }
 
 /// Mirror in the planner's `material_stock` the swept-tube stamps that
@@ -934,17 +953,7 @@ fn stamp_emitted_segment(
             if let (EntryBore::Helix { radius, pitch }, Some(at)) = (bore, drape.bore.as_ref())
                 && descent_floor > entry.z + 1e-6
             {
-                let frame = super::path::EntryFrame {
-                    mesh: drape.mesh,
-                    index: drape.index,
-                    cutter: drape.cutter,
-                    stock_to_leave: drape.stock_to_leave,
-                    entry_clearance_mm: at.rule.entry_clearance_mm,
-                    // The feed does not move a point of the helix.
-                    ramp_feed: None,
-                    core: crate::tool::body::core_of(drape.cutter),
-                    chord_lift: super::path::EntryFrame::chord_lift(drape.probe, tolerance),
-                };
+                let frame = planner_entry_frame(drape, at.rule.entry_clearance_mm, tolerance);
                 let mut helix = crate::toolpath::Toolpath::new();
                 let _refusal = super::path::emit_bore_helix(
                     &mut helix,
@@ -968,17 +977,7 @@ fn stamp_emitted_segment(
             if let super::entry_ramp::EntryRamp::Legs { legs, rule } = ramp
                 && descent_floor > entry.z + 1e-6
             {
-                let frame = super::path::EntryFrame {
-                    mesh: drape.mesh,
-                    index: drape.index,
-                    cutter: drape.cutter,
-                    stock_to_leave: drape.stock_to_leave,
-                    entry_clearance_mm: rule.entry_clearance_mm,
-                    // The feed does not move a point of the ramp.
-                    ramp_feed: None,
-                    core: crate::tool::body::core_of(drape.cutter),
-                    chord_lift: super::path::EntryFrame::chord_lift(drape.probe, tolerance),
-                };
+                let frame = planner_entry_frame(drape, rule.entry_clearance_mm, tolerance);
                 let mut legs_tp = crate::toolpath::Toolpath::new();
                 let _refusal = super::entry_ramp::emit(
                     &mut legs_tp,
@@ -1030,6 +1029,26 @@ fn stamp_emitted_segment(
     }
 }
 
+/// The [`super::path::EntryFrame`] of a planner copy of an entry emitter:
+/// the emitter's frame, with no feed (the feed does not move a point of the
+/// helix or of the ramp).
+fn planner_entry_frame<'a>(
+    drape: &StampDrape<'a>,
+    entry_clearance_mm: f64,
+    tolerance: f64,
+) -> super::path::EntryFrame<'a> {
+    super::path::EntryFrame {
+        mesh: drape.mesh,
+        index: drape.index,
+        cutter: drape.cutter,
+        stock_to_leave: drape.stock_to_leave,
+        entry_clearance_mm,
+        ramp_feed: None,
+        core: crate::tool::body::core_of(drape.cutter),
+        chord_lift: super::path::EntryFrame::chord_lift(drape.probe, tolerance),
+    }
+}
+
 /// Where `segments_to_toolpath` leaves the tool after an entry: at the
 /// draped `entry` when the style emitter ran (`descent_floor > entry.z +
 /// 1e-6`: the peck, helix and ramp all end with a feed to `entry`), else at
@@ -1058,13 +1077,22 @@ fn emitted_entry_end(entry: P3, descent_floor: f64) -> P3 {
 ///
 /// With no stock under the disc (off the grid), the entry stays a plain
 /// `Rapid`: the emitter then feeds from safe Z and takes no keep-down link.
+///
+/// G-CENTRECUT (operator rule 2026-12-19: "the r18 should always ramp or
+/// helix a big enough area to cut that center core"): a tool that does not
+/// cut at its centre never plunges its core. Where the style emitter of
+/// the entry refuses the draped entry ([`core_entry_refused`]), the entry
+/// has no core-legal descent to the level floor: the return is `None`, and
+/// the caller leaves the region at this level ([`PlannerCursor`]).
 fn plan_entry(
     material_stock: &TriDexelStock,
     tool_radius: f64,
     last_pos: Option<P3>,
     entry: P3,
+    safe_z: f64,
+    tolerance: f64,
     drape: &StampDrape<'_>,
-) -> Adaptive3dSegment {
+) -> Option<Adaptive3dSegment> {
     // P22b: the bore of a Geodesic Adaptive helix entry; the floor read
     // covers its hole (`R + radius`) instead of the op-wide disc.
     let bore = drape
@@ -1078,7 +1106,7 @@ fn plan_entry(
     let Some(rapid_floor_z) =
         material_stock.max_conservative_top_z_in_disc(entry.x, entry.y, floor_radius)
     else {
-        return Adaptive3dSegment::Rapid(entry);
+        return Some(Adaptive3dSegment::Rapid(entry));
     };
     let stay_down = last_pos.and_then(|from| {
         let dx = entry.x - from.x;
@@ -1139,7 +1167,18 @@ fn plan_entry(
     let core_top_z = crate::tool::body::core_of(drape.cutter).and_then(|core| {
         crate::stock::contact::core_material_top(material_stock, &core, entry.x, entry.y)
     });
-    Adaptive3dSegment::RapidWithFloor {
+    let reads = EntryReads {
+        rapid_floor_z,
+        contact_z,
+        core_top_z,
+        bore,
+        ramp,
+        ramp_rule,
+    };
+    if core_entry_refused(&entry, &reads, safe_z, tolerance, drape) {
+        return None;
+    }
+    Some(Adaptive3dSegment::RapidWithFloor {
         entry,
         rapid_floor_z,
         contact_z,
@@ -1147,7 +1186,109 @@ fn plan_entry(
         stay_down,
         bore,
         ramp,
+    })
+}
+
+/// The reads of one entry that its style emitter takes
+/// (`path::segments_to_toolpath`, the `RapidWithFloor` arm).
+struct EntryReads {
+    rapid_floor_z: f64,
+    contact_z: f64,
+    core_top_z: Option<f64>,
+    bore: EntryBore,
+    ramp: super::entry_ramp::EntryRamp,
+    /// The ramp rule of the entry, or `None` when it does not ramp.
+    ramp_rule: Option<super::entry_ramp::RampRule>,
+}
+
+/// The planner copy of the style emitter of an entry at `entry` (draped),
+/// as `path::segments_to_toolpath` writes it into `tp`: the bore helix
+/// (`path::emit_bore_helix`) or the ramp (`entry_ramp::emit`). Returns
+/// `None` when the emitter writes no style entry here (the column is open,
+/// or the entry is not a bore and does not ramp), else `Some` with the
+/// G-CENTRECUT refusal of the emitter.
+fn emit_style_entry(
+    tp: &mut crate::toolpath::Toolpath,
+    entry: &P3,
+    reads: &EntryReads,
+    safe_z: f64,
+    tolerance: f64,
+    drape: &StampDrape<'_>,
+) -> Option<Option<crate::compute::tool_config::NonCentreCuttingRefusal>> {
+    let descent_floor = descent_start_z(Some(reads.rapid_floor_z), safe_z, entry.z);
+    if descent_floor <= entry.z + 1e-6 {
+        return None;
     }
+    let tops = (
+        reads.rapid_floor_z,
+        true,
+        Some(reads.contact_z),
+        reads.core_top_z,
+    );
+    if let (EntryBore::Helix { radius, pitch }, Some(at)) = (reads.bore, drape.bore.as_ref()) {
+        let frame = planner_entry_frame(drape, at.rule.entry_clearance_mm, tolerance);
+        return Some(super::path::emit_bore_helix(
+            tp,
+            &frame,
+            entry,
+            descent_floor,
+            tops,
+            radius,
+            pitch,
+            0.0,
+        ));
+    }
+    let rule = reads.ramp_rule?;
+    let legs = match reads.ramp {
+        super::entry_ramp::EntryRamp::Legs { legs, .. } => legs,
+        // The emitter's ramp along +X (`segments_to_toolpath`).
+        super::entry_ramp::EntryRamp::OpStyle => crate::dressup::RampLegs::along((1.0, 0.0)),
+        // The peck ladder of a centre-cutting tool: no refusal.
+        super::entry_ramp::EntryRamp::Peck => return None,
+    };
+    let frame = planner_entry_frame(drape, rule.entry_clearance_mm, tolerance);
+    Some(super::entry_ramp::emit(
+        tp,
+        &frame,
+        entry,
+        descent_floor,
+        tops,
+        legs,
+        rule.angle_deg,
+        0.0,
+    ))
+}
+
+/// G-CENTRECUT: does the style emitter of a tool with a core refuse the
+/// entry at `entry`, draped to the level floor?
+///
+/// The emitter refuses where no ramp or helix at the core limit gets down
+/// to the entry (`dressup::emit_ramp`: every direction of the descent
+/// replan fails, as at the bottom of a pit whose walls rise faster than the
+/// ramp). It then plunges the core straight into the wood. A centre-cutting
+/// tool never refuses (`false`), so its plan stays bit for bit.
+fn core_entry_refused(
+    entry: &P3,
+    reads: &EntryReads,
+    safe_z: f64,
+    tolerance: f64,
+    drape: &StampDrape<'_>,
+) -> bool {
+    if crate::tool::body::core_of(drape.cutter).is_none() {
+        return false;
+    }
+    let draped = drape_point(
+        entry,
+        drape.mesh,
+        drape.index,
+        drape.cutter,
+        drape.stock_to_leave,
+    );
+    let mut scratch = crate::toolpath::Toolpath::new();
+    matches!(
+        emit_style_entry(&mut scratch, &draped, reads, safe_z, tolerance, drape),
+        Some(Some(_))
+    )
 }
 
 /// The planner's link gate: may the tool feed from `lp` to `first` at
@@ -1580,6 +1721,52 @@ pub(super) fn push_segment_with_stamp(
     }
 }
 
+/// G-CENTRECUT: the regions of the level at `z_level` without the parts
+/// that lie under a region that a higher level left because no entry had a
+/// core-legal descent (`LeftWhy::NoCoreEntry`). The core cannot reach the
+/// lower level there either: the wood of the higher level stands, and a cut
+/// under it would take more than one Depth/Pass. Each such part is a left
+/// piece with the same reason at this level. A tool that cuts at its
+/// centre never leaves a region so, and keeps `regions`.
+pub(super) fn leave_no_core_entry_parts(
+    ctx: &ClearZLevelContext<'_>,
+    z_level: f64,
+    regions: Vec<crate::polygon::Polygon2>,
+) -> Vec<crate::polygon::Polygon2> {
+    let blocked: Vec<crate::polygon::Polygon2> = ctx
+        .unplanned
+        .borrow()
+        .iter()
+        .filter(|u| u.why == super::LeftWhy::NoCoreEntry && u.z_level > z_level + 1e-9)
+        .map(|u| u.outline.clone())
+        .collect();
+    if blocked.is_empty() {
+        return regions;
+    }
+    let blocked = crate::polygon::Polygon2::union_all(&blocked);
+    let mut kept = Vec::with_capacity(regions.len());
+    for (region_idx, region) in regions.iter().enumerate() {
+        let left: Vec<crate::polygon::Polygon2> = blocked
+            .iter()
+            .flat_map(|b| region.intersection(b))
+            .filter(|piece| piece.area() > 0.0)
+            .collect();
+        if left.is_empty() {
+            kept.push(region.clone());
+            continue;
+        }
+        for piece in &left {
+            leave_piece(ctx, z_level, region_idx, piece, super::LeftWhy::NoCoreEntry);
+        }
+        kept.extend(
+            crate::polygon::difference_all(std::slice::from_ref(region), &blocked)
+                .into_iter()
+                .filter(|piece| piece.area() > 0.0),
+        );
+    }
+    kept
+}
+
 /// [`push_segment_with_stamp`] for a segment that has passed the clip.
 #[expect(
     clippy::too_many_arguments,
@@ -1603,6 +1790,8 @@ fn push_segment_with_stamp_unclipped(
         &segment
         && let Some(route) = routed_entry(material_stock, tool_radius, cursor, *entry, drape)
     {
+        // The route stands for the entry: a free disc, so no core refusal.
+        cursor.core_blocked = false;
         for piece in route {
             let piece = stamp_and_advance(
                 material_stock,
@@ -1615,7 +1804,7 @@ fn push_segment_with_stamp_unclipped(
                 min_cutting_radius,
                 drape,
             );
-            segments.push(piece);
+            segments.extend(piece);
         }
         return;
     }
@@ -1630,7 +1819,7 @@ fn push_segment_with_stamp_unclipped(
         min_cutting_radius,
         drape,
     );
-    segments.push(segment);
+    segments.extend(segment);
 }
 
 /// The segments of a routed keep-down travel that replaces the entry
@@ -1716,7 +1905,11 @@ fn routed_entry(
 }
 
 /// Plan an entry (its floor and keep-down proof), stamp the segment into the
-/// planner stock and move the cursor past it. Returns the segment to emit.
+/// planner stock and move the cursor past it. Returns the segment to emit,
+/// or `None` (G-CENTRECUT): the entry has no core-legal descent, or the
+/// segment comes after such an entry ([`PlannerCursor::drops`]). The
+/// planner does not stamp or push a dropped segment, and the cursor does
+/// not move, so the stock stays for a later op.
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input that the callers supply"
@@ -1731,7 +1924,10 @@ fn stamp_and_advance(
     tolerance: f64,
     min_cutting_radius: f64,
     drape: &StampDrape<'_>,
-) -> Adaptive3dSegment {
+) -> Option<Adaptive3dSegment> {
+    if cursor.drops(&segment) {
+        return None;
+    }
     // Every entry the planner emits passes this door, so every entry gets
     // its floor and its keep-down proof from the same stock read.
     #[expect(
@@ -1740,7 +1936,26 @@ fn stamp_and_advance(
     )]
     let segment = match segment {
         Adaptive3dSegment::Rapid(entry) | Adaptive3dSegment::RapidWithFloor { entry, .. } => {
-            plan_entry(material_stock, tool_radius, cursor.last_pos, entry, drape)
+            let Some(planned) = plan_entry(
+                material_stock,
+                tool_radius,
+                cursor.last_pos,
+                entry,
+                safe_z,
+                tolerance,
+                drape,
+            ) else {
+                tracing::info!(
+                    x = %format!("{:.2}", entry.x),
+                    y = %format!("{:.2}", entry.y),
+                    z = %format!("{:.2}", entry.z),
+                    "G-CENTRECUT entry refused: no core-legal descent"
+                );
+                cursor.core_blocked = true;
+                return None;
+            };
+            cursor.core_blocked = false;
+            planned
         }
         other => other,
     };
@@ -1777,7 +1992,7 @@ fn stamp_and_advance(
     if emitted_end.is_some() {
         cursor.tool_pos = emitted_end;
     }
-    segment
+    Some(segment)
 }
 
 /// Clear a Z level using EDT-based contour-parallel strategy.
@@ -2703,6 +2918,10 @@ struct LevelSink<'a> {
     /// outlines planned so far at this level, the region a helix bore must
     /// stay inside. Empty unless the op has a bore rule.
     bore_region: Vec<crate::polygon::Polygon2>,
+    /// G-CENTRECUT: the boxes of the cuts that no core-legal entry reaches
+    /// ([`Self::reenter_cut`]), in tool-centre space. The region loop records
+    /// them as left pieces (`LeftWhy::NoCoreEntry`).
+    core_skipped: Vec<crate::polygon::Polygon2>,
 }
 
 impl LevelSink<'_> {
@@ -2723,6 +2942,51 @@ impl LevelSink<'_> {
 
     /// [`Self::emit`] for a segment that has passed the boundary clip.
     fn emit_clipped(&mut self, ctx: &ClearZLevelContext<'_>, segment: Adaptive3dSegment) {
+        if let Adaptive3dSegment::Cut(path) = &segment
+            && path.len() >= 2
+        {
+            // The entry before the cut commits first: its refusal blocks
+            // the cut.
+            self.commit_pending(ctx);
+            if self.cursor.core_blocked {
+                self.reenter_cut(ctx, path);
+                return;
+            }
+        }
+        self.push_unblocked(ctx, segment);
+    }
+
+    /// G-CENTRECUT (lead ruling 2026-12-19, "option 2, then option 1"): the
+    /// entry before this cut has no core-legal descent. The entry moves
+    /// along the cut to the first point that admits one ([`entry_refused`]),
+    /// and the cut goes out from there. The points before it stay uncut:
+    /// their box, grown by the tool radius, goes to `core_skipped`. With no
+    /// such point the whole cut stays uncut and the planner stays blocked.
+    fn reenter_cut(&mut self, ctx: &ClearZLevelContext<'_>, path: &[P3]) {
+        let drape = ctx.stamp_drape_with_bore(&self.bore_region);
+        let found = (0..path.len().saturating_sub(1)).find(|&i| {
+            path.get(i)
+                .is_some_and(|&p| !entry_refused(ctx, self.material_stock, self.cursor, &drape, p))
+        });
+        let skipped = path.get(..=found.unwrap_or(path.len())).unwrap_or(path);
+        if found != Some(0)
+            && let Some(piece) = skipped_box(skipped, ctx.tool_radius)
+        {
+            self.core_skipped.push(piece);
+        }
+        let Some(i) = found else {
+            return;
+        };
+        let (Some(&entry), Some(rest)) = (path.get(i), path.get(i..)) else {
+            return;
+        };
+        self.push_unblocked(ctx, Adaptive3dSegment::Rapid(entry));
+        self.push_unblocked(ctx, Adaptive3dSegment::Cut(rest.to_vec()));
+    }
+
+    /// Push one segment that has passed the boundary clip and the core
+    /// block test of [`Self::emit_clipped`].
+    fn push_unblocked(&mut self, ctx: &ClearZLevelContext<'_>, segment: Adaptive3dSegment) {
         if !self.defer_entries {
             push_segment_with_stamp_unclipped(
                 self.segments,
@@ -2799,9 +3063,12 @@ impl LevelSink<'_> {
             entry,
             &drape,
         ) {
+            // The route stands for the entry: a free disc, so no core
+            // refusal.
+            self.cursor.core_blocked = false;
             let mut stamped = Vec::with_capacity(route.len());
             for piece in route {
-                stamped.push(stamp_and_advance(
+                stamped.extend(stamp_and_advance(
                     self.material_stock,
                     ctx.lut,
                     ctx.tool_radius,
@@ -2816,7 +3083,7 @@ impl LevelSink<'_> {
             self.segments.splice(i..=i, stamped);
             return;
         }
-        *slot = stamp_and_advance(
+        match stamp_and_advance(
             self.material_stock,
             ctx.lut,
             ctx.tool_radius,
@@ -2826,7 +3093,14 @@ impl LevelSink<'_> {
             ctx.cut_tolerance,
             ctx.min_cutting_radius,
             &drape,
-        );
+        ) {
+            Some(planned) => *slot = planned,
+            // G-CENTRECUT: the entry leaves the plan; only markers stand
+            // after it, so the removal keeps the order.
+            None => {
+                self.segments.remove(i);
+            }
+        }
     }
 }
 
@@ -2945,6 +3219,7 @@ fn leave_piece(
         super::LeftWhy::NoField => "no field",
         super::LeftWhy::ShortGroup => "F-038 cut group",
         super::LeftWhy::NoLine => "no contour line",
+        super::LeftWhy::NoCoreEntry => "no core entry",
     };
     tracing::info!(
         z = z_level,
@@ -2991,6 +3266,146 @@ pub(super) fn unleave_pieces(
         false
     });
     removed
+}
+
+/// G-CENTRECUT: the most new plans one region gets after a refused first
+/// entry. The cap bounds the planner time, not the machining: an outline
+/// past the cap stays uncut and is recorded (`LeftWhy::NoCoreEntry`), so the
+/// cap never makes the tool plunge.
+const ENTRY_RETRY_CAP: usize = 8;
+
+/// The records that [`plan_one_outline`] writes, as they stand before the
+/// plan, so that a plan that does not go out takes its records back.
+struct OutlineRecords {
+    unplanned: usize,
+    left_pieces: usize,
+    dropped_short_regions: usize,
+    dropped_cut_groups: usize,
+    #[cfg(feature = "test-support")]
+    probe_pending: Option<usize>,
+}
+
+impl OutlineRecords {
+    fn mark(ctx: &ClearZLevelContext<'_>, dropped_short_regions: usize) -> Self {
+        Self {
+            unplanned: ctx.unplanned.borrow().len(),
+            left_pieces: ctx.left_pieces.borrow().len(),
+            dropped_short_regions,
+            dropped_cut_groups: ctx.dropped_cut_groups.get(),
+            #[cfg(feature = "test-support")]
+            probe_pending: ctx.level_probe.as_ref().map(|p| p.borrow().pending.len()),
+        }
+    }
+
+    fn restore(self, ctx: &ClearZLevelContext<'_>, dropped_short_regions: &mut usize) {
+        ctx.unplanned.borrow_mut().truncate(self.unplanned);
+        ctx.left_pieces.borrow_mut().truncate(self.left_pieces);
+        *dropped_short_regions = self.dropped_short_regions;
+        ctx.dropped_cut_groups.set(self.dropped_cut_groups);
+        #[cfg(feature = "test-support")]
+        if let (Some(probe), Some(len)) = (ctx.level_probe.as_ref(), self.probe_pending) {
+            probe.borrow_mut().pending.truncate(len);
+        }
+    }
+}
+
+/// G-CENTRECUT: the 2D point of the first entry of an outline plan when a
+/// tool that does not cut at its centre has no core-legal descent there,
+/// else `None`.
+///
+/// The read is the one the level sink makes when the entry commits
+/// (`LevelSink::commit_pending`): the routed keep-down travel first, then
+/// [`plan_entry`], on the stock as it stands before the plan. A
+/// centre-cutting tool never refuses, so its plan stays bit for bit.
+fn refused_first_entry(
+    ctx: &ClearZLevelContext<'_>,
+    sink: &LevelSink<'_>,
+    segs: &[crate::adaptive::AdaptiveSegment],
+    lift: &impl Fn(P2) -> P3,
+) -> Option<P2> {
+    let drape = ctx.stamp_drape_with_bore(&sink.bore_region);
+    let seed = segs.iter().find_map(|seg| match seg {
+        crate::adaptive::AdaptiveSegment::Rapid(p) => Some(*p),
+        crate::adaptive::AdaptiveSegment::Cut(_)
+        | crate::adaptive::AdaptiveSegment::Link(_)
+        | crate::adaptive::AdaptiveSegment::Marker(_) => None,
+    })?;
+    entry_refused(ctx, sink.material_stock, sink.cursor, &drape, lift(seed)).then_some(seed)
+}
+
+/// G-CENTRECUT: does a tool that does not cut at its centre have no
+/// core-legal descent at `entry`? The read is the one the level sink makes
+/// when an entry commits (`LevelSink::commit_pending`): the routed
+/// keep-down travel first, then [`plan_entry`]. A centre-cutting tool never
+/// refuses.
+fn entry_refused(
+    ctx: &ClearZLevelContext<'_>,
+    stock: &TriDexelStock,
+    cursor: &PlannerCursor,
+    drape: &StampDrape<'_>,
+    entry: P3,
+) -> bool {
+    if crate::tool::body::core_of(drape.cutter).is_none()
+        || routed_entry(stock, ctx.tool_radius, cursor, entry, drape).is_some()
+    {
+        return false;
+    }
+    plan_entry(
+        stock,
+        ctx.tool_radius,
+        cursor.last_pos,
+        entry,
+        ctx.safe_z,
+        ctx.cut_tolerance,
+        drape,
+    )
+    .is_none()
+}
+
+/// G-CENTRECUT: the XY box of the tool centres of a cut that stays uncut,
+/// grown by the tool radius, so that it holds the stock the cut would
+/// remove. `None` for no point.
+fn skipped_box(points: &[P3], tool_radius: f64) -> Option<crate::polygon::Polygon2> {
+    let first = points.first()?;
+    let (lo, hi) = points.iter().fold(
+        ((first.x, first.y), (first.x, first.y)),
+        |((x0, y0), (x1, y1)), p| ((x0.min(p.x), y0.min(p.y)), (x1.max(p.x), y1.max(p.y))),
+    );
+    Some(crate::polygon::Polygon2::rectangle(
+        lo.0 - tool_radius,
+        lo.1 - tool_radius,
+        hi.0 + tool_radius,
+        hi.1 + tool_radius,
+    ))
+}
+
+/// G-CENTRECUT: the bowl that a refused entry at `seed` gives up: the disc
+/// of the tool radius round it, the stock that the tool removes when its
+/// centre stands at the entry. A polygon of `n` sides holds the chord
+/// error `R (1 - cos(pi / n))` at or under `tolerance`. With no positive
+/// tolerance the bowl is the square round the disc.
+fn entry_bowl(seed: P2, tool_radius: f64, tolerance: f64) -> crate::polygon::Polygon2 {
+    let half_angle = (1.0 - (tolerance / tool_radius).min(1.0)).acos();
+    if half_angle.is_nan() || half_angle <= 0.0 {
+        return crate::polygon::Polygon2::rectangle(
+            seed.x - tool_radius,
+            seed.y - tool_radius,
+            seed.x + tool_radius,
+            seed.y + tool_radius,
+        );
+    }
+    // A ring has at least 3 sides.
+    let sides = (std::f64::consts::PI / half_angle).ceil().max(3.0) as usize;
+    let ring = (0..sides)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / sides as f64;
+            P2::new(
+                seed.x + tool_radius * a.cos(),
+                seed.y + tool_radius * a.sin(),
+            )
+        })
+        .collect();
+    crate::polygon::Polygon2::new(ring)
 }
 
 /// The 2D plan of one outline and the feed cap of each segment (`None`: no
@@ -3858,22 +4273,73 @@ fn plan_and_emit_region(
     // Geodesic Adaptive: the feed factor of each 2D segment and the rule
     // that capped it (`None`: no cap).
     let mut caps_2d: Vec<Option<(f64, super::FeedCapSource)>> = Vec::new();
-    for outline in outlines {
+    // G-CENTRECUT (lead ruling 2026-12-19, "option 2, then option 1"): the
+    // outlines wait in order. An outline whose first entry has no core-legal
+    // descent gives up the bowl round that entry, and the rest of the
+    // outline goes back to the front of the queue for a new plan.
+    let mut queue: std::collections::VecDeque<crate::polygon::Polygon2> =
+        outlines.iter().cloned().collect();
+    let mut entry_retries = 0usize;
+    while let Some(outline) = queue.pop_front() {
         // P22b: the region the 2D plan's helix holes read
         // (`LinkLoad::entry_hole`); the 3D entries read the same.
+        let bore_mark = sink.bore_region.len();
         if ctx.entry_bore.is_some() {
             sink.bore_region
-                .extend(crate::adaptive::bore_region(outline, ctx.tool_radius));
+                .extend(crate::adaptive::bore_region(&outline, ctx.tool_radius));
         }
+        let mark = OutlineRecords::mark(ctx, *dropped_short_regions);
         let (segs, caps) = plan_one_outline(
             ctx,
             params_2d,
-            outline,
+            &outline,
             region_polygon,
             (z_level, region_idx),
             dropped_short_regions,
             cancel,
         )?;
+        if let Some(seed) = refused_first_entry(ctx, sink, &segs, &lift) {
+            // The plan does not go out: its records go, and so does its
+            // bore region.
+            mark.restore(ctx, dropped_short_regions);
+            sink.bore_region.truncate(bore_mark);
+            let bowl = entry_bowl(seed, ctx.tool_radius, ctx.cut_tolerance);
+            if entry_retries < ENTRY_RETRY_CAP {
+                entry_retries += 1;
+                for piece in region_polygon.intersection(&bowl) {
+                    leave_piece(
+                        ctx,
+                        z_level,
+                        region_idx,
+                        &piece,
+                        super::LeftWhy::NoCoreEntry,
+                    );
+                }
+                let rest: Vec<crate::polygon::Polygon2> = outline
+                    .difference(&bowl)
+                    .into_iter()
+                    .filter(|p| p.area().abs() > 0.0)
+                    .collect();
+                for piece in grown_planner_outlines(&rest, ctx.tool_radius)
+                    .into_iter()
+                    .rev()
+                {
+                    queue.push_front(piece);
+                }
+            } else {
+                // The cap of new plans: the outline stays uncut.
+                for piece in region_polygon.intersection(&outline) {
+                    leave_piece(
+                        ctx,
+                        z_level,
+                        region_idx,
+                        &piece,
+                        super::LeftWhy::NoCoreEntry,
+                    );
+                }
+            }
+            continue;
+        }
         segs_2d.extend(segs);
         caps_2d.extend(
             caps.into_iter()
@@ -4492,6 +4958,10 @@ pub(super) fn clear_z_level_slice(
     else {
         return Ok(());
     };
+    let regions = leave_no_core_entry_parts(ctx, z_level, regions);
+    if regions.is_empty() {
+        return Ok(());
+    }
 
     let level_marker_index = level_marker.map(|event| {
         segments.push(Adaptive3dSegment::Marker(event));
@@ -4562,6 +5032,7 @@ pub(super) fn clear_z_level_slice(
             replaced_entries: 0,
             defer_entries: ctx.min_region_cut_length_mm > 0.0,
             bore_region: Vec::new(),
+            core_skipped: Vec::new(),
         },
         level_metrics: &mut level_metrics,
         cut_count: &mut cut_count,
@@ -4577,6 +5048,8 @@ pub(super) fn clear_z_level_slice(
     for (region_idx, region_polygon) in regions.iter().enumerate() {
         let cuts_before = *emission.cut_count;
         let records_before = [ctx.left_pieces.borrow().len(), ctx.unplanned.borrow().len()];
+        // G-CENTRECUT: a refused entry leaves the rest of this region.
+        emission.sink.cursor.core_blocked = false;
         let outcome = clear_one_region(
             ctx,
             &plan,
@@ -4584,7 +5057,20 @@ pub(super) fn clear_z_level_slice(
             region_polygon,
             region_idx,
             cancel,
-        )?;
+        );
+        // G-CENTRECUT: the cut that no core-legal entry reaches stays
+        // uncut, and each lower level leaves the part under it
+        // (`leave_no_core_entry_parts`).
+        for piece in std::mem::take(&mut emission.sink.core_skipped) {
+            leave_piece(
+                ctx,
+                z_level,
+                region_idx,
+                &piece,
+                super::LeftWhy::NoCoreEntry,
+            );
+        }
+        let outcome = outcome?;
         if *emission.cut_count > cuts_before {
             planned_regions.push(region_polygon);
         } else if outcome == RegionPlan::Planned {

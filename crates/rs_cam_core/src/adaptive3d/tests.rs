@@ -4918,3 +4918,51 @@ fn a_rim_place_has_the_reason_of_the_line_margin_p46() {
         "{text}"
     );
 }
+
+/// G-CENTRECUT, the levels under a refused entry (lead ruling 2026-12-19):
+/// a level leaves the part of its region that lies under a `NoCoreEntry`
+/// outline of a higher level, and records that part with the same reason
+/// at its own level. An outline of a lower level does not touch it.
+#[test]
+fn a_lower_level_leaves_the_part_under_a_no_core_entry_outline() {
+    use crate::geo::P2;
+    use crate::polygon::Polygon2;
+    let fixture = ContextFixture::new();
+    let ctx = fixture.ctx();
+    for (z_level, outline) in [
+        (6.0, Polygon2::rectangle(-5.0, -5.0, 5.0, 5.0)),
+        (2.0, Polygon2::rectangle(10.0, 10.0, 14.0, 14.0)),
+    ] {
+        ctx.unplanned.borrow_mut().push(left_stock::Unplanned {
+            z_level,
+            outline,
+            why: LeftWhy::NoCoreEntry,
+        });
+    }
+    let region = Polygon2::rectangle(-20.0, -20.0, 20.0, 20.0);
+    let kept = super::clearing::leave_no_core_entry_parts(&ctx, 3.0, vec![region]);
+    let kept_area: f64 = kept.iter().map(|p| p.area().abs()).sum();
+    assert!(
+        (kept_area - (1600.0 - 100.0)).abs() < 1e-6,
+        "the level keeps the region without the 10 x 10 outline: {kept_area}"
+    );
+    assert!(
+        !kept.iter().any(|p| p.contains_point(&P2::new(0.0, 0.0))),
+        "no kept part holds the centre of the outline"
+    );
+    assert!(
+        kept.iter().any(|p| p.contains_point(&P2::new(12.0, 12.0))),
+        "the outline of a lower level does not touch this level"
+    );
+    let unplanned = ctx.unplanned.borrow();
+    let here: Vec<_> = unplanned
+        .iter()
+        .filter(|u| u.why == LeftWhy::NoCoreEntry && (u.z_level - 3.0).abs() < 1e-9)
+        .collect();
+    assert_eq!(here.len(), 1, "one left piece at this level");
+    assert!(
+        here.iter()
+            .all(|u| (u.outline.area().abs() - 100.0).abs() < 1e-6),
+        "the left piece is the part under the outline"
+    );
+}
