@@ -108,18 +108,25 @@ def asserts() -> None:
     assert len({json.dumps(M[n]["surface"], sort_keys=True) for n in M if n.startswith("a_")}) == 1
     # 2. No collision in any variant.
     assert all(v["collision_count"] == 0 and v["rapid_collision_count"] == 0 for v in M.values())
-    # 3. The recommendation: its bites are in its row, it is the fastest variant whose bites are in rows,
-    #    and it leaves less uncut material over 0.5 mm and less R1-reachable material than now.
+    # 3. The recommendation: its bites are in its row, it is the fastest variant whose bites are in rows
+    #    among those that leave no more R1-reachable material (a faster plan that leaves more stock is not
+    #    a better plan: i_r2_r15_r1, the starved middle tier, batch i), and it leaves less uncut material
+    #    over 0.5 mm and less R1-reachable material than now.
     r = M["c_r1only"]
     assert in_rows(r)
-    fastest = min((n for n in M if in_rows(M[n])), key=lambda n: front(M[n]))
+    as_clean = [n for n in M if in_rows(M[n]) and M[n]["surface"]["over_r1_0.2_mm2"] <= r["surface"]["over_r1_0.2_mm2"]]
+    fastest = min(as_clean, key=lambda n: front(M[n]))
     assert fastest == "c_r1only", fastest
     assert r["surface"]["over_model_0.5_mm2"] < a["surface"]["over_model_0.5_mm2"]
     assert r["surface"]["over_r1_0.2_mm2"] < a["surface"]["over_r1_0.2_mm2"]
     assert r["ops"]["45"]["vendor_row_id"] == "spetool-tapered-hardwood-parallel-2000-2f"
     assert r["ops"]["45"]["chip_max"] <= r["ops"]["45"]["chip_bound"]
-    # 4. The contact height peak is above the row in every variant.
-    assert all(v["ops"][k]["contact_height_mm"] > v["ops"][k]["vendor_row_mm"] for v in M.values() for k in tier_ops(v))
+    # 4. The contact height peak is above the row in every variant of batches a-d. Not a ladder claim: a
+    #    middle tier after a bigger bit stays under its row (f_r3c_r2_r1, i_r3c_*, i_r2_r15_r1 op 45).
+    abcd = [v for n, v in M.items() if n[0] in "abcd"]
+    assert all(v["ops"][k]["contact_height_mm"] > v["ops"][k]["vendor_row_mm"] for v in abcd for k in tier_ops(v))
+    under = sorted(n for n, v in M.items() for k in tier_ops(v) if v["ops"][k]["contact_height_mm"] <= v["ops"][k]["vendor_row_mm"])
+    assert under == ["f_r3c_r2_r1", "i_r2_r15_r1", "i_r3c_r15_r1", "i_r3c_r2_r1"], under
     # 5. The runner-up: faster than now, the same surface as now, and the fastest two-tier [R3, R1] at 3 mm or less.
     u = M["d_t0md3_f1680"]
     assert u["surface"] == a["surface"] and front(u) < front(a)
@@ -139,8 +146,12 @@ def asserts() -> None:
     assert tier_bites(M["d_r1only_off"])[0] > M["d_r1only_off"]["ops"]["45"]["vendor_row_mm"]
     # The base safety line (op 20) is the same in every variant that keeps the base rough;
     # every variant has one safety line, on op 20.
-    assert all(v["safety_lines"] == a["safety_lines"] for n, v in M.items() if not n.startswith(("b_d2", "b_d3")))
-    assert all(len(v["safety_lines"]) == 1 and v["safety_lines"][0].startswith("TP20 ") for v in M.values())
+    # Batches a-h ran a binary from before 29f1ddeff (the 18 mm core entry): TP20 pushes its centre into
+    # wood 9 times. Batches i and j run da4ed5efd: no safety line at all (the fix, on the real job).
+    old_bin = {n: v for n, v in M.items() if n[0] not in "ij"}
+    assert all(v["safety_lines"] == a["safety_lines"] for n, v in old_bin.items() if not n.startswith(("b_d2", "b_d3")))
+    assert all(len(v["safety_lines"]) == 1 and v["safety_lines"][0].startswith("TP20 ") for v in old_bin.values())
+    assert all(v["safety_lines"] == [] for n, v in M.items() if n[0] in "ij")
     # 7. Most of the extra time of tier 0 "auto" is links: the rapid distance grows by more than 10 times.
     assert a["ops"]["44"]["rapid_distance_mm"] > 10 * M["a_t0off"]["ops"]["44"]["rapid_distance_mm"]
 

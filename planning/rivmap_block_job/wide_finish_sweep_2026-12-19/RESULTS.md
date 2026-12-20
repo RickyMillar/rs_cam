@@ -85,6 +85,22 @@ Uncut areas come from deviations.bin (cell 0.2 mm, the relief 3 mm in from the s
 | d_r15_r1 | 24.6 | - | 135.0 / 59.2 | 235.9 | 6.39 / 1.93 | 7.67 (3.0) / 2.96 (2.0) | 0/0 | 7054 / 508 / 1769 | 3.03 | 0.0 | no | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
 | d_r3_r15_r1 | 24.6 | - | 121.2 / 92.2 / 58.8 | 313.9 | 6.13 / 1.67 / 1.90 | 7.38 (0.8) / 3.02 (3.0) / 4.17 (2.0) | 0/0 | 6836 / 515 / 1719 | 2.99 | 0.2 | no | 6 mm ball / R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
 | d_r3_r1_r05 | 24.6 | - | 121.2 / 116.3 / 42.3 | 321.4 | 6.29 / 1.99 / 1.00 | 7.38 (0.8) / 4.23 (2.0) / 2.96 (1.0) | 0/0 | 3451 / 228 / 623 | 2.93 | 0.2 | no | 6 mm ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| f_r2_r1 | 24.6 | - | 115.7 / 105.6 | 263.1 | 4.00 / 2.00 | 6.46 (4.0) / 3.24 (2.0) | 0/0 | 4668 / 394 / 1021 | 2.90 | 0.2 | yes | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| f_r15_r1 | 24.6 | - | 173.6 / 59.2 | 274.5 | 3.00 / 1.93 | 5.70 (3.0) / 2.96 (2.0) | 0/0 | 7054 / 508 / 1769 | 3.03 | 0.0 | yes | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| f_r3c_r2_r1 | 24.6 | - | 113.9 / 32.6 / 106.0 | 294.2 | 5.38 / 1.99 / 1.12 | 6.69 (0.8) / 3.08 (4.0) / 4.11 (2.0) | 0/0 | 5058 / 448 / 1311 | 2.88 | 0.2 | no | 6 mm ball / R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| f_r3c_r15_r1 | 24.6 | - | 113.9 / 92.2 / 58.8 | 306.6 | 5.38 / 1.67 / 1.90 | 6.69 (0.8) / 3.02 (3.0) / 4.17 (2.0) | 0/0 | 6836 / 515 / 1719 | 2.99 | 0.2 | no | 6 mm ball / R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| g_r1_r05 | 24.6 | - | 379.9 / 41.6 | 463.2 | 2.00 / 1.00 | 4.75 (2.0) / 2.74 (1.0) | 0/0 | 3116 / 186 / 238 | 2.85 | 0.2 | yes | R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| g_r2_r1_r05 | 24.6 | - | 116.1 / 56.9 / 43.7 | 258.4 | 4.00 / 1.00 / 1.76 | 6.67 (4.0) / 3.33 (2.0) / 2.87 (1.0) | 0/0 | 8756 / 842 / 4287 | 2.89 | 0.2 | no | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| i_r1only | 24.6 | - | 202.5 | 244.2 | 2.00 | 5.48 (2.0) | 0/0 | 4198 / 490 / 772 | 2.93 | 0.0 | yes | R1 x 6 x 20 mm 2F tapered ball |
+| i_r2_r1 | 24.6 | - | 120.4 / 106.8 | 268.9 | 4.00 / 2.00 | 6.46 (4.0) / 3.24 (2.0) | 0/0 | 4590 / 393 / 984 | 2.90 | 0.2 | yes | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| i_r15_r1 | 24.6 | - | 181.7 / 59.3 | 282.8 | 3.00 / 2.00 | 5.70 (3.0) / 2.96 (2.0) | 0/0 | 6987 / 501 / 1740 | 3.03 | 0.0 | yes | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| i_r2_r15_r1 | 24.6 | - | 120.4 / 18.4 / 54.8 | 235.3 | 4.00 / 2.00 / 0.87 | 6.46 (4.0) / 2.70 (3.0) / 3.13 (2.0) | 0/0 | 10004 / 1017 / 4529 | 2.93 | 0.2 | yes | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| i_r3c_r2_r1 | 24.6 | - | 113.9 / 32.7 / 107.2 | 295.6 | 5.38 / 2.00 / 1.09 | 6.69 (0.8) / 3.06 (4.0) / 3.82 (2.0) | 0/0 | 4950 / 444 / 1247 | 2.88 | 0.2 | no | 6 mm ball / R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| i_r3c_r15_r1 | 24.6 | - | 113.9 / 93.1 / 60.1 | 308.9 | 5.38 / 1.49 / 2.00 | 6.69 (0.8) / 2.97 (3.0) / 3.93 (2.0) | 0/0 | 6755 / 508 / 1677 | 2.99 | 0.2 | no | 6 mm ball / R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| j_r1only | 24.6 | - | 201.0 | 242.7 | 2.00 | 5.47 (2.0) | 0/0 | 4288 / 527 / 867 | 3.04 | 0.1 | yes | R1 x 6 x 20 mm 2F tapered ball |
+| j_r1_r05 | 24.6 | - | 340.1 / 42.5 | 424.3 | 2.00 / 1.00 | 4.75 (2.0) / 2.74 (1.0) | 0/0 | 3105 / 186 / 238 | 2.85 | 0.2 | yes | R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| j_r15_r1_r05 | 24.6 | - | 184.2 / 12.6 / 42.9 | 281.4 | 3.00 / 1.00 / 0.94 | 5.70 (3.0) / 2.30 (2.0) / 2.90 (1.0) | 0/0 | 8624 / 624 / 3181 | 2.88 | 0.2 | yes | R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
+| j_r2_r1_r05 | 24.6 | - | 120.7 / 58.0 / 45.6 | 266.0 | 4.00 / 1.00 / 1.54 | 6.67 (4.0) / 3.54 (2.0) / 2.86 (1.0) | 0/0 | 8562 / 812 / 4143 | 2.89 | 0.2 | no | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball / R0.5mm x 6mm x 20mm 2F Tapered Ball |
 
 How to run again (each step writes `variants/<batch>/`, then `run_batch.sh` runs it, then
 `extract.py <batch> [output dir]` writes `metrics/<batch>.json`):
@@ -174,7 +190,7 @@ Variants:
 
 - [R1, R0.5] (the recommendation plus an R0.5 rest tier) is not measured. It needs a bit you may not own and
   a 0.1 mm cell.
-- A small area stays over the target by more than 2.89 mm in every variant (the "max uncut" column), also with the
+- A small area stays over the target by more than 2.85 mm in every variant (the "max uncut" column), also with the
   R0.5. Its place and cause are not examined.
 
 - The lead must rule the runner-up bite (3 mm on a semi-finish row with no source for its reduction).

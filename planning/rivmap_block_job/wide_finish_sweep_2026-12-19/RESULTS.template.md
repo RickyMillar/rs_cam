@@ -159,3 +159,71 @@ Variants:
 - The lead must rule the runner-up bite (3 mm on a semi-finish row with no source for its reduction).
 - The R1-only finish runs the R1 for {c_r1only.finish} min in oak. The wear of one R1 over that time is not
   measured.
+
+## Batches e, f, g (2026-12-20): owned-bit ladders, every tier in its own row
+
+The operator owns the R3 ball, R2, R1.5, R1 and R0.5 tapered balls. `mkv.py` batches f and g (`ladder()`):
+every tier max depth "auto" (R2 4.0, R1.5 3.0, R1 2.0, R0.5 1.0 mm rows); the R3 ball (tool 7) at the
+printed Amana v7 hardwood 1/4 in row (5486 mm/min, 18000 rpm) and a stated 6 mm (under 1 x D). Base
+`planning/fixtures/nz_wanaka_wide/nz_wanaka_wide_r3_r1_auto.toml`, keep-through 20, release CLI copy
+`rs_cam_cli_head` (as batches a-d). Numbers from `metrics/{e?,f,g}.json` (extract.py) and the CLI
+`variants.json` (front = ops 18 + 20 + tiers + 24). Batch e: the R3 tier with chart feed, stated 3 / 6 mm:
+tier 134.0 / 113.9 min, front 280.1 / 260.0 min (R1 tier after it 104.4).
+
+| variant (cell) | front min | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.2 mm2 |
+|---|---|---|---|---|
+| c_r1only (0.2) | 244.1 | 4198 | 490 | 772 |
+| f_r2_r1 (0.2) | 263.1 | 4668 | 394 | 1021 |
+| f_r15_r1 (0.2) | 274.5 | 7054 | 508 | 1769 |
+| f_r3c_r2_r1 (0.2) | 294.2 | 5058 | 448 | 1311 |
+| f_r3c_r15_r1 (0.2) | 306.6 | 6836 | 515 | 1719 |
+| f_r2_r15_r1 (0.2) | FAILED: tier 2 ring cap (352 rings, 85 731 mm2 uncut) | | | |
+| g_r1_r05 (0.1) | VOID (R1 tier at the R3 feeds, see defect 2); estimate with h_r1_01: 32.2 + 200.7 + 41.6 + 9.5 = 284.0 | 3116 | 186 | 238 |
+| g_r2_r1_r05 (0.1) | 258.4 | 8757 | 842 | 4287 |
+| g_r15_r1_r05 (0.1) | FAILED: tier 2 ring cap (499 rings, 27 788 mm2 uncut) | | | |
+
+Finding: on this relief the R1 alone is the fastest AND the cleanest of the 0.2 mm set. No owned ladder wins.
+
+Defects to examine (not examined):
+1. A planner tier >= 1 with a large region fails at the ring cap; G-RINGLIMIT switches only a whole-board tier 0
+   to iso_field.
+2. WITHDRAWN (batch h, 2026-12-20): the cell does not change the R1 finish. R1 alone (op 45) at 0.1 mm:
+   200.7 min with max depth auto, 113.6 off (0.2 mm: 202.4 / 113.6). The 379.9 of g_r1_r05 is a DEFECT OF
+   mkv.py: `tiers()` clones tier 0 from op 44 (the R3 op) and swaps the tool, and `tier_set()` sets the
+   feeds of catalogue tools only, so the R1 tier 0 ran at the R3 feeds (1365 mm/min, not 3657). Only
+   g_r1_r05 has an owned tool other than the R3 in tier 0; its row is void.
+3. In f_r3c_*, the sim_triage peak of tier 1 (R2 or R1.5, "auto") is 5.38 mm in both, over the 4.0 / 3.0 rows.
+4. g_r2_r1_r05 (R0.5 last) leaves more over 0.2 mm than the R1 alone.
+
+## Batches i, j (2026-12-21): every ladder again on one binary, after the fixes of 2026-12-20
+
+Release CLI built from HEAD da4ed5efd (seed ring, entry feeds 1-5, no retry cap, inverted offset ring).
+`mkv.py` fix: `tier_set()` gives an owned tool in a planner tier the feeds of the base op that runs it
+(defect 2 of batch g; j_r1_r05 is valid). Base: `fixtures/nz_wanaka_wide/nz_wanaka_wide_r3_r1_auto.toml`
+(batch i, 0.2 mm cell) and `variants/j/j_base_ladder_01.toml` (the same at 0.1 mm, batch j); keep-through
+20. A ladder base must hold ops 44 and 45 (a variant adds no op id). Numbers from `metrics/{i,j}.json`.
+
+| variant (cell) | front min | tier min | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.2 mm2 |
+|---|---|---|---|---|---|
+| i_r1only (0.2) | 244.2 | 202.5 | 4198 | 490 | 772 |
+| i_r2_r1 (0.2) | 268.9 | 120.4 / 106.8 | 4590 | 393 | 984 |
+| i_r15_r1 (0.2) | 282.8 | 181.7 / 59.3 | 6987 | 501 | 1740 |
+| i_r2_r15_r1 (0.2) | 235.3 | 120.4 / 18.4 / 54.8 | 10004 | 1017 | 4529 |
+| i_r3c_r2_r1 (0.2) | 295.6 | 113.9 / 32.7 / 107.2 | 4950 | 444 | 1247 |
+| i_r3c_r15_r1 (0.2) | 308.9 | 113.9 / 93.1 / 60.1 | 6755 | 508 | 1677 |
+| j_r1only (0.1) | 242.7 | 201.0 | 4288 | 527 | 867 |
+| j_r1_r05 (0.1) | 424.3 | 340.1 / 42.5 | 3105 | 186 | 238 |
+| j_r15_r1_r05 (0.1) | 281.4 | 184.2 / 12.6 / 42.9 | 8624 | 624 | 3181 |
+| j_r2_r1_r05 (0.1) | 266.0 | 120.7 / 58.0 / 45.6 | 8562 | 812 | 4143 |
+
+- Every variant generates: no ring-cap refusal. No collision; worst gouge -0.180 mm (j_r2_r1_r05, as g).
+- R1 alone is the same as c_r1only (244.2 against 244.1 min, the same surface). It stays the best
+  0.2 mm plan.
+- The 2-tier ladders are 2-8 min slower than batch f, and slightly cleaner: the entry feed rule holds the
+  plunges of tier 0.
+- j_r1_r05 (now at the R1 feeds) is the cleanest plan (over 0.5 mm: 186 mm2, R1-reachable 238), but it
+  takes 424.3 min. Its R1 tier takes 340.1 min, against 201.0 alone. The R1 as tier 0 of a ladder is
+  NOT the R1 alone: examine (tier 0 boundary and dials).
+- OPEN DEFECT: the two ladders that refused before (i_r2_r15_r1, j_r15_r1_r05) now generate, but their
+  middle tier barely runs (18.4 / 12.6 min) and they leave about twice the stock. Diagnosis:
+  `planning/territory_finish_2026-12-20/tier3_starved_middle_2026-12-21.md`.
