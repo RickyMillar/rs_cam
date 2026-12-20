@@ -6,6 +6,7 @@
 //! ([`super::UnifiedFinishOp`], W6.4) and the
 //! parameter/report types they read stay in the parent.
 
+use crate::feeds::entry_rule::EntryPlungeFeed;
 use crate::finish::finish_planner::FinishBand;
 use crate::finish::finish_setup::FinishSurface;
 use crate::finish::scallop::ScallopRuntimeAnnotation;
@@ -552,7 +553,8 @@ pub(super) fn candidate_floor(
 /// 1. `digest_moves` gives each fed move the command
 ///    `(feed_rate / 60).max(1e-6).min(max_feed_mm_s)`, with
 ///    `max_feed_mm_s = (max_feed_mm_min / 60).max(1e-6)`. `v_cap` below is
-///    that value.
+///    that value. A leg of the plunge class takes `min(feed_rate, plunge)`
+///    (entry feeds stage 5), so its command is at most `v_cap` too.
 /// 2. `solve_move` calls `trapezoidal_time` with the ceiling of
 ///    `cruise_ceiling`, which only lowers the command, so `v_cmd <= v_cap`.
 ///    `trapezoidal_time` clamps `v_in` and `v_out` to `v_cmd`, and its peak
@@ -664,6 +666,9 @@ pub(super) fn choose_link(
             from,
             &costed_path,
             params.feed_rate,
+            // Entry feeds stage 5: a landing leg costs at the op plunge
+            // rate, as the machine runs it.
+            EntryPlungeFeed::of_op_plunge_rate(Some(params.plunge_rate)).ok(),
             &lk.kinematics,
             lk.max_feed_mm_min,
             lk.rapid_feed_mm_min,

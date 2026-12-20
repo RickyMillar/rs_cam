@@ -88,6 +88,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::feeds::entry_rule::EntryPlungeFeed;
 use crate::geo::P3;
 use crate::toolpath::{MoveType, Toolpath};
 
@@ -963,10 +964,20 @@ pub fn retract_saves_time(
     let Some(&to) = path.last() else {
         return false;
     };
+    // The plunge rate of the op, where the caller states it: a `Plunge`
+    // descent carries the op plunge rate. A `Rapid` descent (the air-cut
+    // filter) carries none, so its legs keep the feed.
+    let plunge = match descent {
+        RetractDescent::Plunge { rate_mm_min } => {
+            EntryPlungeFeed::of_op_plunge_rate(Some(rate_mm_min)).ok()
+        }
+        RetractDescent::Rapid => None,
+    };
     let feed_s = surface_link_time(
         from,
         path,
         feed_rate_mm_min,
+        plunge,
         &timing.kinematics,
         timing.max_feed_mm_min,
         timing.rapid_feed_mm_min,
@@ -1002,18 +1013,35 @@ pub fn retract_saves_time(
 /// P1 quantitative linker — integrated time of a surface-following feed
 /// link. `path` are the sampled link points (drop-cutter gouge-checked by
 /// the caller); `from` is the tool's current position (seed only).
+///
+/// Entry feeds stage 5 (option A): the machine runs a leg of the plunge
+/// class at or below the op plunge rate (`EntryFeedRule`, operator ruling
+/// O1). So each leg costs at `min(feed_rate, plunge)` when
+/// `crate::feeds::entry_rule::plunge_limit` gives a limit for it. `plunge`
+/// is the op plunge rate; `None` means the op states no usable plunge rate
+/// (S11), and then no leg has a limit.
 pub fn surface_link_time(
     from: P3,
     path: &[P3],
     feed_rate_mm_min: f64,
+    plunge: Option<EntryPlungeFeed>,
     kinematics: &MachineKinematics,
     max_feed_mm_min: f64,
     rapid_feed_mm_min: f64,
 ) -> f64 {
     let mut tp = Toolpath::new();
     tp.rapid_to(from); // seed — move 0 contributes no segment
+    let mut prev = from;
     for p in path {
-        tp.feed_to(*p, feed_rate_mm_min);
+        let move_type = MoveType::Linear {
+            feed_rate: feed_rate_mm_min,
+        };
+        let delta = [p.x - prev.x, p.y - prev.y, p.z - prev.z];
+        let feed = plunge
+            .and_then(|plunge| crate::feeds::entry_rule::plunge_limit(plunge, move_type, delta))
+            .map_or(feed_rate_mm_min, |limit| feed_rate_mm_min.min(limit));
+        tp.feed_to(*p, feed);
+        prev = *p;
     }
     compute_cycle_time(&tp, kinematics, max_feed_mm_min, rapid_feed_mm_min)
 }
@@ -2586,10 +2614,59 @@ $130=845.000\n$131=850.000\n$132=95.000\n";
         ];
         let kin = shapeoko();
         let retract = retract_link_time(from, to, 4.0, None, 300.0, &kin, 4000.0, 5000.0);
-        let surface = surface_link_time(from, &path, 300.0, &kin, 4000.0, 5000.0);
+        let surface = surface_link_time(from, &path, 300.0, None, &kin, 4000.0, 5000.0);
         assert!(
             retract < surface,
             "long gap: retract {retract} should beat surface {surface}"
+        );
+    }
+
+    /// Entry feeds stage 5 (option A): the planner costs a hop with a
+    /// vertical landing at the time the machine runs it. The machine runs
+    /// the 0.5 mm landing at the op plunge rate (`EntryFeedRule`), so the
+    /// costed time equals the time of the same path with the landing fed at
+    /// the plunge rate. Both sides go through one `compute_cycle_time` on
+    /// the same moves, so they agree to the rounding of the sum: the
+    /// tolerance is 1e-12 of the time. The legs outside the plunge class
+    /// (the rise and the traverse) keep the cut feed.
+    #[test]
+    fn a_vertical_landing_costs_the_plunge_feed() {
+        let kin = shapeoko();
+        let (feed, plunge_mm_min) = (2000.0, 240.0);
+        let plunge = EntryPlungeFeed::of_op_plunge_rate(Some(plunge_mm_min)).ok();
+        let from = P3::new(0.0, 0.0, 0.0);
+        let path = [
+            P3::new(0.0, 0.0, 0.5),
+            P3::new(5.0, 0.0, 0.5),
+            P3::new(5.0, 0.0, 0.0),
+        ];
+        let costed = surface_link_time(from, &path, feed, plunge, &kin, 4000.0, 5000.0);
+
+        let mut run = Toolpath::new();
+        run.rapid_to(from);
+        run.feed_to(path[0], feed);
+        run.feed_to(path[1], feed);
+        run.feed_to(path[2], plunge_mm_min);
+        let machine = compute_cycle_time(&run, &kin, 4000.0, 5000.0);
+        assert!(
+            (costed - machine).abs() <= 1e-12 * machine,
+            "a hop with a vertical landing costs {costed} s; the machine runs it in {machine} s"
+        );
+
+        let at_feed = surface_link_time(from, &path, feed, None, &kin, 4000.0, 5000.0);
+        assert!(
+            costed > at_feed,
+            "the landing at the plunge feed ({costed} s) must cost more than at the cut feed \
+             ({at_feed} s)"
+        );
+
+        // A leg outside the 15 deg plunge cone keeps the cut feed.
+        let lateral = [P3::new(5.0, 0.0, -0.5)];
+        let with = surface_link_time(from, &lateral, feed, plunge, &kin, 4000.0, 5000.0);
+        let without = surface_link_time(from, &lateral, feed, None, &kin, 4000.0, 5000.0);
+        assert!(
+            (with - without).abs() <= 1e-12 * without,
+            "a lateral leg costs {with} s with the plunge rule, {without} s without it"
         );
     }
 
@@ -2604,7 +2681,7 @@ $130=845.000\n$131=850.000\n$132=95.000\n";
         let path = [to];
         let kin = shapeoko();
         let retract = retract_link_time(from, to, 10.0, None, 300.0, &kin, 4000.0, 5000.0);
-        let surface = surface_link_time(from, &path, 2000.0, &kin, 4000.0, 5000.0);
+        let surface = surface_link_time(from, &path, 2000.0, None, &kin, 4000.0, 5000.0);
         assert!(
             surface < retract,
             "short gap: surface {surface} should beat retract {retract}"
