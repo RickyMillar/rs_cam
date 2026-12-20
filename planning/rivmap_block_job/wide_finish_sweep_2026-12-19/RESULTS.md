@@ -215,3 +215,36 @@ Defects to examine (not examined):
    g_r1_r05 has an owned tool other than the R3 in tier 0; its row is void.
 3. In f_r3c_*, the sim_triage peak of tier 1 (R2 or R1.5, "auto") is 5.38 mm in both, over the 4.0 / 3.0 rows.
 4. g_r2_r1_r05 (R0.5 last) leaves more over 0.2 mm than the R1 alone.
+
+## Batches i, j (2026-12-21): every ladder again on one binary, after the fixes of 2026-12-20
+
+Release CLI built from HEAD da4ed5efd (seed ring, entry feeds 1-5, no retry cap, inverted offset ring).
+`mkv.py` fix: `tier_set()` gives an owned tool in a planner tier the feeds of the base op that runs it
+(defect 2 of batch g; j_r1_r05 is valid). Base: `fixtures/nz_wanaka_wide/nz_wanaka_wide_r3_r1_auto.toml`
+(batch i, 0.2 mm cell) and `variants/j/j_base_ladder_01.toml` (the same at 0.1 mm, batch j); keep-through
+20. A ladder base must hold ops 44 and 45 (a variant adds no op id). Numbers from `metrics/{i,j}.json`.
+
+| variant (cell) | front min | tier min | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.2 mm2 |
+|---|---|---|---|---|---|
+| i_r1only (0.2) | 244.2 | 202.5 | 4198 | 490 | 772 |
+| i_r2_r1 (0.2) | 268.9 | 120.4 / 106.8 | 4590 | 393 | 984 |
+| i_r15_r1 (0.2) | 282.8 | 181.7 / 59.3 | 6987 | 501 | 1740 |
+| i_r2_r15_r1 (0.2) | 235.3 | 120.4 / 18.4 / 54.8 | 10004 | 1017 | 4529 |
+| i_r3c_r2_r1 (0.2) | 295.6 | 113.9 / 32.7 / 107.2 | 4950 | 444 | 1247 |
+| i_r3c_r15_r1 (0.2) | 308.9 | 113.9 / 93.1 / 60.1 | 6755 | 508 | 1677 |
+| j_r1only (0.1) | 242.7 | 201.0 | 4288 | 527 | 867 |
+| j_r1_r05 (0.1) | 424.3 | 340.1 / 42.5 | 3105 | 186 | 238 |
+| j_r15_r1_r05 (0.1) | 281.4 | 184.2 / 12.6 / 42.9 | 8624 | 624 | 3181 |
+| j_r2_r1_r05 (0.1) | 266.0 | 120.7 / 58.0 / 45.6 | 8562 | 812 | 4143 |
+
+- Every variant generates: no ring-cap refusal. No collision; worst gouge -0.180 mm (j_r2_r1_r05, as g).
+- R1 alone is the same as c_r1only (244.2 against 244.1 min, the same surface). It stays the best
+  0.2 mm plan.
+- The 2-tier ladders are 2-8 min slower than batch f, and slightly cleaner: the entry feed rule holds the
+  plunges of tier 0.
+- j_r1_r05 (now at the R1 feeds) is the cleanest plan (over 0.5 mm: 186 mm2, R1-reachable 238), but it
+  takes 424.3 min. Its R1 tier takes 340.1 min, against 201.0 alone. The R1 as tier 0 of a ladder is
+  NOT the R1 alone: examine (tier 0 boundary and dials).
+- OPEN DEFECT: the two ladders that refused before (i_r2_r15_r1, j_r15_r1_r05) now generate, but their
+  middle tier barely runs (18.4 / 12.6 min) and they leave about twice the stock. Diagnosis:
+  `planning/territory_finish_2026-12-20/tier3_starved_middle_2026-12-21.md`.

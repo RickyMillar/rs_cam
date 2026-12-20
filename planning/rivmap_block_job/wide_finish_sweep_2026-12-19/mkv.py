@@ -222,8 +222,16 @@ def tier_set(p: dict, tool_ids: list[int], resolution_mm: float | None = None, *
     """tiers() plus the catalogue tools and their probe speeds; tier 0 max depth off (see batch_c).
     `tool_ids` holds owned project ids or NEW_TOOLS keys."""
     nf = new_tool_feeds()
+    # The feeds of each owned tool, read from the op of the base that already runs it (before tiers()
+    # replaces the planner ops). tiers() clones tier 0 from op 44 (the R3 op), so without this an owned
+    # tool in tier 0 ran at the R3 feeds (defect 2 of batch g, 2026-12-20).
+    own = {t["tool_id"]: {k: t["operation"]["params"][k] for k in ("feed_rate", "plunge_rate", "spindle_rpm")}
+           for t in front(p)["toolpaths"] if t.get("planner_origin")}
     pid = {tid: (add_catalogue_tool(p, tid) if tid in NEW_TOOLS else tid) for tid in tool_ids}
     tiers(p, [pid[t] for t in tool_ids], **dials)
+    for t in front(p)["toolpaths"]:
+        if t.get("planner_origin") and t["tool_id"] in own and t["tool_id"] not in NEW_TOOLS:
+            t["operation"]["params"].update(own[t["tool_id"]])
     set_md(p, 44, "off")
     for tid in tool_ids:
         if tid in NEW_TOOLS:
@@ -296,8 +304,22 @@ def batch_h() -> dict:
     return v
 
 
+def batch_i() -> dict:
+    """Re-run of the 0.2 mm ladders on one binary after the fixes of 2026-12-20 (seed ring, entry feeds,
+    no retry cap, inverted offset ring): R1 alone and every f ladder."""
+    p = load(LADDER_BASE); r1_only(p)
+    return {"i_r1only": p, **{"i" + k[1:]: v for k, v in batch_f().items()}}
+
+
+def batch_j() -> dict:
+    """The 0.1 mm ladders (the R0.5 needs it), base = j_r1only (R1 alone at 0.1 mm), with the owned-tool
+    feeds fixed in tier_set(); g_r1_r05 is valid again."""
+    p = load(LADDER_BASE); r1_only(p); p["job"]["simulation"]["resolution_mm"] = 0.1
+    return {"j_r1only": p, **{"j" + k[1:]: v for k, v in batch_g().items()}}
+
+
 BATCHES = {"a": batch_a, "b": batch_b, "b2": batch_b2, "c": batch_c, "d": batch_d, "d2": lambda: {k: v for k, v in batch_d().items() if k in ("d_r2_r1", "d_r15_r1", "d_r3_r15_r1")},
-            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h}
+            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j}
 
 if __name__ == "__main__":
     write(sys.argv[1], BATCHES[sys.argv[1]]())
