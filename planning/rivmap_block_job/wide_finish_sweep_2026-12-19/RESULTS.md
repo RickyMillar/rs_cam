@@ -299,8 +299,13 @@ op 45; everything else is as batches i and j. Numbers from `metrics/{k,k01}.json
 - R1→R0.5 (k_r1_r05_01) is the cleanest plan: over 0.5 mm 225, R1-reachable 426; +45.3 min on the R1
   alone at 0.1 mm (242.7, j_r1only).
 - The 3-tier rows without the R3 still starve their middle tier (open defect above).
-- The planner's whole-board iso switch was compensation for the inverted offset ring (the cap it
-  avoided was that defect). Proof and removal: `planning/territory_finish_2026-12-20/iso_switch_retire_2026-12-21.md`.
+- CORRECTED 2026-12-21: the planner's whole-board iso switch is NOT only compensation for the inverted
+  offset ring. On the 2026-12-07 wanaka case the offset cascade still reaches the ring cap at HEAD (cusp
+  0.05: 154 rings, 4 914 mm2; cusp 0.075: 128 rings, 4 640 mm2), because the ring budget
+  (`finish/scallop/research.rs` ~386) uses the flat-ground stepover and a ring on relief steps less. The
+  switch stays until the budget is derived from the smallest step the loop takes.
+  `planning/territory_finish_2026-12-20/iso_switch_retire_2026-12-21.md`. Of the 39.4 min on the R2 tier
+  0, the iso field alone is 25.0 min (x02: R2->R1 268.9 -> 244.0); hookup and lead give the other 14.4.
 
 ## Batch k3 (2026-12-21): the R3 ladders, the R3 tier 0 at the R1-alone strategy
 
