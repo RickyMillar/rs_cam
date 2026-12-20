@@ -1,0 +1,82 @@
+   Compiling rs_cam_core v0.1.0 (/home/ricky/personal_repos/rs_cam/crates/rs_cam_core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.43s
+     Running tests/every_op_keeps_its_toolpath_g_opgolden.rs (target/debug/deps/every_op_keeps_its_toolpath_g_opgolden-922199265c21401a)
+
+running 3 tests
+test rest_arm_times ... ignored, instrument: prints the rest arms' moves and times
+test every_arm_obeys_the_entry_feed_rule ... ok
+test every_op_keeps_its_toolpath ... FAILED
+
+failures:
+
+---- every_op_keeps_its_toolpath stdout ----
+unified_finish/claims: 2656 moves, rest output true
+unified_finish/claims_rest_clip: 7953 moves, rest output true
+unified_finish/no_c2_no_hookup: 1695 moves, rest output false
+pencil/rest_depth: 466 moves, rest output true
+pencil/rest_depth_rest: 2063 moves, rest output true
+pencil/curvature: 160 moves, rest output false
+adaptive3d/by_area_helix_cp: 646 moves, 6 rapids, ok
+adaptive3d/ramp_geodesic: 1092 moves, 9 rapids, ok
+project_curve/square: 68 moves, 3 rapids, ok
+project_curve/side_inside: 15 moves, 3 rapids, ok
+project_curve/point: 98 moves, 3 rapids, ok
+project_curve/split: 46 moves, 9 rapids, ok
+project_curve/split_chained: 44 moves, 3 rapids, ok
+project_curve/from_below_topup: 95 moves, 3 rapids, ok
+project_curve/from_below_flipped: 95 moves, 3 rapids, ok
+
+thread 'every_op_keeps_its_toolpath' (430168) panicked at crates/rs_cam_core/tests/every_op_keeps_its_toolpath_g_opgolden.rs:1602:5:
+the generated toolpaths moved (43 changes). Re-bless with RS_CAM_BLESS_OPGOLDEN=1 only for an intended change:
+pencil/rest  cutting_length_mm  1421.249 -> 1402.04
+pencil/rest  moves_hash  "b4fa72c97e502152" -> "d3f390e1f3e2698b"
+pencil/rest  rapid_length_mm  461.27 -> 471.131
+unified_finish/claims  arc_count  298 -> 275
+unified_finish/claims  cutting_length_mm  2368.77 -> 2457.127
+unified_finish/claims  gcode_hash  "768e56e23a14163f" -> "f694363774d49497"
+unified_finish/claims  linear_count  2168 -> 2202
+unified_finish/claims  move_count  2648 -> 2656
+unified_finish/claims  moves_hash  "9f7175c639408280" -> "22b1e217c73448cd"
+unified_finish/claims  rapid_count  182 -> 179
+unified_finish/claims  rapid_length_mm  1331.17 -> 1292.994
+unified_finish/claims  span_count  469 -> 443
+unified_finish/claims  spans_hash  "b18b48a5624611e7" -> "30be08c94949aa11"
+unified_finish/fresh  arc_count  126 -> 103
+unified_finish/fresh  cutting_length_mm  1290.124 -> 1378.481
+unified_finish/fresh  gcode_hash  "92b4cff2921321be" -> "b40e9fe79f9d26d2"
+unified_finish/fresh  linear_count  1492 -> 1526
+unified_finish/fresh  move_count  1635 -> 1643
+unified_finish/fresh  moves_hash  "a42b3a4fa7794cb5" -> "684cb21cfc2ba5b8"
+unified_finish/fresh  rapid_count  17 -> 14
+unified_finish/fresh  rapid_length_mm  123.366 -> 85.19
+unified_finish/fresh  span_count  155 -> 129
+unified_finish/fresh  spans_hash  "5a3985766c848bf2" -> "385ad7cea5e2b5a7"
+unified_finish/no_c2_no_hookup  arc_count  125 -> 103
+unified_finish/no_c2_no_hookup  cutting_length_mm  1426.012 -> 1491.059
+unified_finish/no_c2_no_hookup  gcode_hash  "77d00fb9209638ef" -> "4f37f4d3bf3e0330"
+unified_finish/no_c2_no_hookup  linear_count  1478 -> 1521
+unified_finish/no_c2_no_hookup  move_count  1686 -> 1695
+unified_finish/no_c2_no_hookup  moves_hash  "cc3ae7625f73a963" -> "56de0375e8b9420b"
+unified_finish/no_c2_no_hookup  rapid_count  83 -> 71
+unified_finish/no_c2_no_hookup  rapid_length_mm  440.016 -> 347.201
+unified_finish/no_c2_no_hookup  span_count  193 -> 164
+unified_finish/no_c2_no_hookup  spans_hash  "6e03ca3f231fc768" -> "571f7dd1de565474"
+unified_finish/rest  arc_count  125 -> 103
+unified_finish/rest  cutting_length_mm  1476.961 -> 1425.271
+unified_finish/rest  gcode_hash  "07226e7f5e946951" -> "bd490bc9beab12b0"
+unified_finish/rest  linear_count  1635 -> 1607
+unified_finish/rest  move_count  1776 -> 1723
+unified_finish/rest  moves_hash  "b2418b74f4a24713" -> "c2d0442276a13f07"
+unified_finish/rest  rapid_count  16 -> 13
+unified_finish/rest  rapid_length_mm  158.182 -> 115.699
+unified_finish/rest  span_count  162 -> 133
+unified_finish/rest  spans_hash  "760a99548fd7dfbb" -> "08a5d45dc3046864"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_op_keeps_its_toolpath
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 9.34s
+
+error: test failed, to rerun pass `-p rs_cam_core --test every_op_keeps_its_toolpath_g_opgolden`

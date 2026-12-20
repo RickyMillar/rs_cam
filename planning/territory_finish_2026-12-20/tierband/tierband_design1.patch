@@ -1,0 +1,743 @@
+diff --git a/crates/rs_cam_core/src/maps/rest_heatmap_mesh.rs b/crates/rs_cam_core/src/maps/rest_heatmap_mesh.rs
+index af36b581c..9a9ab0f32 100644
+--- a/crates/rs_cam_core/src/maps/rest_heatmap_mesh.rs
++++ b/crates/rs_cam_core/src/maps/rest_heatmap_mesh.rs
+@@ -685,6 +685,7 @@ mod tests {
+             per_tier: Vec::new(),
+             cell_mm: 1.0,
+             tier_count: 2,
++            band_dropped_area_mm2: 0.0,
+         };
+         assert!(tier_map_to_heatmap_mesh(&map, &islands).is_none());
+     }
+@@ -699,6 +700,7 @@ mod tests {
+             per_tier: vec![island_set(1, &[], Vec::new())],
+             cell_mm: 1.0,
+             tier_count: 2,
++            band_dropped_area_mm2: 0.0,
+         };
+         assert!(tier_map_to_heatmap_mesh(&map, &islands).is_none());
+     }
+@@ -731,6 +733,7 @@ mod tests {
+             per_tier: vec![tier1, tier2],
+             cell_mm: 1.0,
+             tier_count: 3,
++            band_dropped_area_mm2: 0.0,
+         };
+ 
+         let mesh = tier_map_to_heatmap_mesh(&map, &islands).expect("mesh");
+@@ -760,6 +763,7 @@ mod tests {
+             per_tier: vec![island_set(1, &owned, Vec::new())],
+             cell_mm: 1.0,
+             tier_count: 2,
++            band_dropped_area_mm2: 0.0,
+         };
+ 
+         let mesh = tier_map_to_heatmap_mesh(&map, &islands).expect("mesh");
+diff --git a/crates/rs_cam_core/src/maps/tier_islands.rs b/crates/rs_cam_core/src/maps/tier_islands.rs
+index 36eb364c8..a1b467551 100644
+--- a/crates/rs_cam_core/src/maps/tier_islands.rs
++++ b/crates/rs_cam_core/src/maps/tier_islands.rs
+@@ -29,19 +29,42 @@
+ //! ```text
+ //! covered      = map.covered_mask() minus the grid-edge ring
+ //! rim demotion = fine-tier cells within rim_erosion_mm of uncovered -> tier 0
+-//! for k = finest .. 1:                       (finest FIRST — see Ownership)
+-//!     allowed  = covered AND NOT owned-by-any-finer-tier
++//! select(raw, allowed, dials):
+ //!     loop i in 0 ..= min(max_close_raises, MAX_CLOSE_RAISES):
+ //!         r     = close_radius * CAP_CLOSE_RAISE_FACTOR^i
+-//!         mask  = close(raw_tier_mask, r) AND allowed
++//!         mask  = close(raw, r) AND allowed, small holes filled
+ //!         comps = 8-connected components of mask
+ //!         kept  = comps with cells*cell_area >= min_region_area_mm2
+ //!         break when kept.len() <= max_regions_per_tier
+ //!     truncate kept to the cap, largest first, and REPORT it
+-//!     owned     = one polygon per kept island
+-//!     machining = the same islands dilated by overlap_mm, clamped to covered
++//! band      = select(label >= 1, covered, dials of the FINEST tier)
++//! for k = 1 .. finest-1:                     (intermediate tiers, coarse first)
++//!     owned_k = select(label == k, band AND NOT taken AND label <= k, dials of k)
++//! owned_finest = band AND NOT every owned_k
++//! per tier: owned     = one polygon per owned component
++//!           machining = the same islands dilated by overlap_mm, clamped to covered
+ //! ```
+ //!
++//! # The fine band (2026-12-21)
++//!
++//! The fine territory is ONE band, `label >= 1`, with the close, the hole
++//! fill, the min area and the cap of the finest tier. So an added
++//! intermediate tool never shrinks the area that the fine tools own: the
++//! union of the fine tiers' owned cells is the band, and the band is the
++//! same with or without the intermediate tiers. Before this rule, each fine
++//! tier took only `label == k`. A 3-tier ladder splits the band into
++//! interleaved labels, each label alone is speckle, and the filter and the
++//! cap gave most of it to tier 0, which cannot reach it
++//! (`planning/territory_finish_2026-12-20/tier3_starved_middle_2026-12-21.md`:
++//! 40069 mm² fine-owned with R2→R1, 16306 mm² with R2→R1.5→R1). Sentry:
++//! `tier_islands_intermediate_tool_does_not_shrink_fine_territory`.
++//!
++//! An intermediate tier owns its own-label islands that pass its own dials,
++//! and its close spreads only onto cells its tool holds (`label <= k`).
++//! Every other band cell goes to the finest tier, whose tool reaches every
++//! cell a coarser tool reaches. A cell goes to tier 0 only when the band
++//! drops it; [`TierIslands::band_dropped_area_mm2`] states that area.
++//!
+ //! Steps 2 (close), 4 (min-area) and 6 (marching squares) of
+ //! [`crate::finish::finish_planner::decompose`] are the same three operations, reused
+ //! rather than re-implemented: [`crate::finish::finish_planner`]'s
+@@ -71,8 +94,8 @@
+ //!
+ //! # Ownership is a partition; overlap bands are not
+ //!
+-//! Tiers are processed **finest first**, and each tier's mask is clipped to
+-//! the cells no finer tier already took. So pre-overlap ownership
++//! The intermediate tiers take disjoint parts of the band, and the finest
++//! tier takes the rest of it. So pre-overlap ownership
+ //! ([`TierIslandSet::owned_mask`]) partitions the covered grid: no cell is
+ //! owned twice, and the coarsest tier (index 0) owns the complement — which is
+ //! why it gets no island set at all. The coarse tool is going to sweep its
+@@ -87,9 +110,10 @@
+ //!
+ //! # What a dropped island means
+ //!
+-//! An island under `min_region_area_mm2` is not deleted from the job — it
+-//! falls out of the fine tier's ownership and back into the complement, i.e.
+-//! the **coarser** tool keeps it. That is the conservative direction for time
++//! A band island under the finest tier's `min_region_area_mm2`, or over its
++//! cap, is not deleted from the job — it falls out of the fine band and back
++//! into the complement, i.e. the **coarsest** tool keeps it. An intermediate
++//! tier's dropped island stays in the band and goes to the finest tier. That is the conservative direction for time
+ //! and the honest one for quality: the operator's min-island dial says "not
+ //! worth a tool change here", and the coarse tool's own cusp is what remains.
+ 
+@@ -702,7 +726,10 @@ pub struct TierIslandSet {
+     /// Per-cell ownership over the tier map's grid, row-major `r·nx + c`.
+     /// The partition record, and the input a preview overlay renders.
+     pub owned_mask: Vec<bool>,
+-    /// What the cap did. See [`TierCapReport`].
++    /// What the cap did. See [`TierCapReport`]. On the FINEST tier this is
++    /// the record of the fine band (`label >= 1`, the finest tier's dials),
++    /// and [`Self::islands`] can exceed its `kept`: the intermediate tiers
++    /// cut band islands into more than one piece.
+     pub cap: TierCapReport,
+     /// Close radius (mm) actually in force, after coarseness and any
+     /// auto-raise. Equals `cap.final_close_radius_mm`.
+@@ -780,6 +807,12 @@ pub struct TierIslands {
+     pub cell_mm: f64,
+     /// Ladder length the source map was built with.
+     pub tier_count: usize,
++    /// Fine-label territory (mm², cell count × cell area) that the fine
++    /// band's min-area filter or cap gave to tier 0: cells with a label
++    /// `>= 1` that no fine tier owns. Tier 0 cannot hold these cells, so this
++    /// is the area that the plan leaves to a tool that is too coarse. Rim
++    /// demotion is not in it (that is a separate dial).
++    pub band_dropped_area_mm2: f64,
+ }
+ 
+ impl TierIslands {
+@@ -878,6 +911,7 @@ pub fn extract_tier_islands(
+             per_tier: Vec::new(),
+             cell_mm: map.grid.cell_mm,
+             tier_count: map.tier_count,
++            band_dropped_area_mm2: 0.0,
+         });
+     }
+ 
+@@ -927,138 +961,276 @@ pub fn extract_tier_islands(
+         })
+         .collect();
+ 
+-    // ── Per tier, FINEST FIRST ──────────────────────────────────────────
+-    let mut owned_by_finer = vec![false; total];
++    // ── The fine band: one territory, the finest tier's dials ───────────
++    // Every fine label is ONE band (`label >= 1`). The close, the hole fill,
++    // the min area and the cap act on the band, with the dials of the
++    // finest tool, exactly as on a 2-tier ladder. So an intermediate tool
++    // never shrinks the fine territory: a 3-tier ladder splits the band into
++    // interleaved labels, and each label alone is speckle that the filter
++    // and the cap drop (`planning/territory_finish_2026-12-20/
++    // tier3_starved_middle_2026-12-21.md`). A cell goes to tier 0 only when
++    // the band drops it.
++    let finest = map.tier_count - 1;
++    let finest_cusp = cusp_radii.get(finest).copied().unwrap_or(0.0);
++    let finest_min_area_mm2 = params.effective_min_region_area_mm2(finest_cusp);
++    let band_raw: Vec<bool> = base_labels
++        .iter()
++        .map(|&l| l >= 1 && l != NO_TIER)
++        .collect();
++    let band = select_islands(
++        &band_raw,
++        &covered,
++        params,
++        params.effective_close_radius_mm(finest_cusp),
++        finest_min_area_mm2,
++        (ny, nx, cell),
++        finest,
++    );
++    let mut band_mask = vec![false; total];
++    mark_cells(&mut band_mask, &band.kept);
++    let band_dropped_cells = band_raw
++        .iter()
++        .zip(band_mask.iter())
++        .filter(|&(&fine, &kept)| fine && !kept)
++        .count();
++
++    let extraction = ExtractionFrame {
++        map,
++        params,
++        covered: &covered,
++        total,
++    };
+     let mut sets: Vec<TierIslandSet> = Vec::new();
+ 
+-    for k in (1..map.tier_count).rev() {
++    // ── Intermediate tiers, coarse to fine, inside the band ─────────────
++    // Tier k owns the islands of its own label that pass its own dials. Its
++    // close may spread only onto band cells that its tool holds
++    // (`label <= k`) and that no coarser fine tier took. Every band cell it
++    // does not own goes to the finest tier below.
++    let mut taken = vec![false; total];
++    for k in 1..finest {
+         let Ok(tier) = u8::try_from(k) else { continue };
+         let cusp = cusp_radii.get(k).copied().unwrap_or(0.0);
+-        let first_close_radius_mm = params.effective_close_radius_mm(cusp);
+         let min_region_area_mm2 = params.effective_min_region_area_mm2(cusp);
++        let allowed: Vec<bool> = (0..total)
++            .map(|i| {
++                band_mask.get(i).copied().unwrap_or(false)
++                    && !taken.get(i).copied().unwrap_or(true)
++                    && base_labels.get(i).copied().unwrap_or(NO_TIER) <= tier
++            })
++            .collect();
++        let raw_mask: Vec<bool> = base_labels.iter().map(|&l| l == tier).collect();
++        let raw_island_count =
++            label_components(ny, nx, |i| raw_mask.get(i).copied().unwrap_or(false)).len();
++        let selected = select_islands(
++            &raw_mask,
++            &allowed,
++            params,
++            params.effective_close_radius_mm(cusp),
++            min_region_area_mm2,
++            (ny, nx, cell),
++            k,
++        );
++        mark_cells(&mut taken, &selected.kept);
++        sets.push(extraction.island_set(
++            tier,
++            &selected.kept,
++            raw_island_count,
++            selected.cap,
++            min_region_area_mm2,
++        ));
++    }
+ 
+-        // Cells no finer tier took, and that are on the part at all.
+-        let allowed: Vec<bool> = covered
++    // ── The finest tier: the rest of the band ───────────────────────────
++    // The finest tool reaches every cell that a coarser tool reaches, so it
++    // owns every band cell that no intermediate tier owns. Its cap record is
++    // the band's. On a 2-tier ladder the remainder is the band itself, and
++    // the islands, their order and their polygons are those of the band.
++    if let Ok(tier) = u8::try_from(finest) {
++        let remainder: Vec<bool> = band_mask
+             .iter()
+-            .zip(owned_by_finer.iter())
+-            .map(|(&cov, &taken)| cov && !taken)
++            .zip(taken.iter())
++            .map(|(&b, &t)| b && !t)
+             .collect();
++        let mut comps = label_components(ny, nx, |i| remainder.get(i).copied().unwrap_or(false));
++        sort_largest_first(&mut comps);
++        let raw_island_count = label_components(ny, nx, |i| {
++            base_labels.get(i).copied().unwrap_or(NO_TIER) == tier
++        })
++        .len();
++        sets.push(extraction.island_set(
++            tier,
++            &comps,
++            raw_island_count,
++            band.cap,
++            finest_min_area_mm2,
++        ));
++    }
+ 
+-        let raw_mask: Vec<bool> = base_labels.iter().map(|&l| l == tier).collect();
+-        let raw_comps = label_components(ny, nx, |i| raw_mask.get(i).copied().unwrap_or(false));
+-        let raw_island_count = raw_comps.len();
+-
+-        // ── The bounded cap loop ────────────────────────────────────────
+-        // Each pass re-closes the RAW mask at the raised radius rather than
+-        // re-closing the previous pass's output: closing is not idempotent
+-        // under a growing radius, and compounding it would merge by a
+-        // different (and unstateable) amount than the radius the report
+-        // publishes.
+-        let max_close_raises = params.effective_max_close_raises();
+-        let mut close_raises = 0usize;
+-        let mut close_radius_mm = first_close_radius_mm;
+-        let mut kept: Vec<Vec<usize>> = Vec::new();
+-        let mut islands_after_close = 0usize;
+-        for pass in 0..=max_close_raises {
+-            close_raises = pass;
+-            let exponent = i32::try_from(pass).unwrap_or(0);
+-            close_radius_mm = first_close_radius_mm * CAP_CLOSE_RAISE_FACTOR.powi(exponent);
+-
+-            let mut mask: Vec<bool> = raw_mask
+-                .iter()
+-                .zip(allowed.iter())
+-                .map(|(&m, &a)| m && a)
+-                .collect();
+-            if close_radius_mm > 0.0 {
+-                mask = morphological_close(&mask, ny, nx, close_radius_mm / cell);
+-                and_masks_in_place(&mut mask, &allowed);
+-            }
+-            if params.fill_holes_below_mm2 > 0.0 {
+-                fill_small_holes(
+-                    &mut mask,
+-                    &allowed,
+-                    ny,
+-                    nx,
+-                    params.fill_holes_below_mm2 / cell_area,
+-                );
+-            }
+-
+-            let comps = label_components(ny, nx, |i| mask.get(i).copied().unwrap_or(false));
+-            islands_after_close = comps.len();
+-            kept = comps
+-                .into_iter()
+-                .filter(|c| c.len() as f64 * cell_area >= min_region_area_mm2)
+-                .collect();
++    Ok(TierIslands {
++        per_tier: sets,
++        cell_mm: map.grid.cell_mm,
++        tier_count: map.tier_count,
++        band_dropped_area_mm2: band_dropped_cells as f64 * cell_area,
++    })
++}
+ 
+-            if kept.len() <= params.max_regions_per_tier {
+-                break;
+-            }
+-        }
++/// The islands that [`select_islands`] kept, and its cap record.
++struct SelectedIslands {
++    /// Kept components, largest first, cut to the cap.
++    kept: Vec<Vec<usize>>,
++    /// What the cap did.
++    cap: TierCapReport,
++}
+ 
+-        // Largest first, with a total tie-break on the component's smallest
+-        // cell index so equal-size islands order the same way on every run.
+-        kept.sort_by(|a, b| {
+-            let a_min = a.iter().copied().min().unwrap_or(0);
+-            let b_min = b.iter().copied().min().unwrap_or(0);
+-            b.len().cmp(&a.len()).then_with(|| a_min.cmp(&b_min))
+-        });
++/// Close `raw_mask` inside `allowed`, fill the small holes, drop the
++/// components under `min_region_area_mm2`, raise the close radius within the
++/// bound, and keep the largest components up to the cap. `log_tier` names
++/// the tier in the truncation warning. `shape` is `(rows, cols, cell_mm)`.
++fn select_islands(
++    raw_mask: &[bool],
++    allowed: &[bool],
++    params: &TierIslandParams,
++    first_close_radius_mm: f64,
++    min_region_area_mm2: f64,
++    shape: (usize, usize, f64),
++    log_tier: usize,
++) -> SelectedIslands {
++    let (ny, nx, cell) = shape;
++    let cell_area = cell * cell;
+ 
+-        let islands_after_min_area = kept.len();
+-        let dropped_cells: usize = kept
++    // ── The bounded cap loop ────────────────────────────────────────────
++    // Each pass re-closes the RAW mask at the raised radius rather than
++    // re-closing the previous pass's output: closing is not idempotent
++    // under a growing radius, and compounding it would merge by a
++    // different (and unstateable) amount than the radius the report
++    // publishes.
++    let max_close_raises = params.effective_max_close_raises();
++    let mut close_raises = 0usize;
++    let mut close_radius_mm = first_close_radius_mm;
++    let mut kept: Vec<Vec<usize>> = Vec::new();
++    let mut islands_after_close = 0usize;
++    for pass in 0..=max_close_raises {
++        close_raises = pass;
++        let exponent = i32::try_from(pass).unwrap_or(0);
++        close_radius_mm = first_close_radius_mm * CAP_CLOSE_RAISE_FACTOR.powi(exponent);
++
++        let mut mask: Vec<bool> = raw_mask
+             .iter()
+-            .skip(params.max_regions_per_tier)
+-            .map(Vec::len)
+-            .sum();
+-        if kept.len() > params.max_regions_per_tier {
+-            warn!(
+-                tier = k,
+-                total_islands = islands_after_min_area,
+-                cap = params.max_regions_per_tier,
+-                close_raises,
+-                final_close_radius_mm = close_radius_mm,
+-                "tier_islands: island count still over the cap after the bounded close-radius \
+-                 raise; keeping the largest by cell count. The typed record is \
+-                 TierIslandSet::cap."
++            .zip(allowed.iter())
++            .map(|(&m, &a)| m && a)
++            .collect();
++        if close_radius_mm > 0.0 {
++            mask = morphological_close(&mask, ny, nx, close_radius_mm / cell);
++            and_masks_in_place(&mut mask, allowed);
++        }
++        if params.fill_holes_below_mm2 > 0.0 {
++            fill_small_holes(
++                &mut mask,
++                allowed,
++                ny,
++                nx,
++                params.fill_holes_below_mm2 / cell_area,
+             );
+-            kept.truncate(params.max_regions_per_tier);
+         }
+ 
+-        let cap = TierCapReport {
+-            islands_after_close,
+-            islands_after_min_area,
+-            kept: kept.len(),
+-            cap: params.max_regions_per_tier,
+-            close_raises,
+-            max_close_raises,
+-            first_close_radius_mm,
+-            final_close_radius_mm: close_radius_mm,
+-            dropped_area_mm2: dropped_cells as f64 * cell_area,
+-        };
++        let comps = label_components(ny, nx, |i| mask.get(i).copied().unwrap_or(false));
++        islands_after_close = comps.len();
++        kept = comps
++            .into_iter()
++            .filter(|c| c.len() as f64 * cell_area >= min_region_area_mm2)
++            .collect();
+ 
+-        // ── Ownership, then polygons ────────────────────────────────────
+-        let mut owned_mask = vec![false; total];
+-        let mut owned_cells = 0usize;
+-        for comp in &kept {
+-            owned_cells += comp.len();
+-            for &i in comp {
+-                if let Some(slot) = owned_mask.get_mut(i) {
+-                    *slot = true;
+-                }
+-            }
++        if kept.len() <= params.max_regions_per_tier {
++            break;
+         }
+-        for (dst, &src) in owned_by_finer.iter_mut().zip(owned_mask.iter()) {
+-            *dst = *dst || src;
++    }
++
++    sort_largest_first(&mut kept);
++
++    let islands_after_min_area = kept.len();
++    let dropped_cells: usize = kept
++        .iter()
++        .skip(params.max_regions_per_tier)
++        .map(Vec::len)
++        .sum();
++    if kept.len() > params.max_regions_per_tier {
++        warn!(
++            tier = log_tier,
++            total_islands = islands_after_min_area,
++            cap = params.max_regions_per_tier,
++            close_raises,
++            final_close_radius_mm = close_radius_mm,
++            "tier_islands: island count still over the cap after the bounded close-radius \
++             raise; keeping the largest by cell count. The typed record is \
++             TierIslandSet::cap."
++        );
++        kept.truncate(params.max_regions_per_tier);
++    }
++
++    let cap = TierCapReport {
++        islands_after_close,
++        islands_after_min_area,
++        kept: kept.len(),
++        cap: params.max_regions_per_tier,
++        close_raises,
++        max_close_raises,
++        first_close_radius_mm,
++        final_close_radius_mm: close_radius_mm,
++        dropped_area_mm2: dropped_cells as f64 * cell_area,
++    };
++    SelectedIslands { kept, cap }
++}
++
++/// Largest first, with a total tie-break on the component's smallest cell
++/// index so equal-size islands order the same way on every run.
++fn sort_largest_first(comps: &mut [Vec<usize>]) {
++    comps.sort_by(|a, b| {
++        let a_min = a.iter().copied().min().unwrap_or(0);
++        let b_min = b.iter().copied().min().unwrap_or(0);
++        b.len().cmp(&a.len()).then_with(|| a_min.cmp(&b_min))
++    });
++}
++
++/// Set every cell of every component in `mask`.
++fn mark_cells(mask: &mut [bool], comps: &[Vec<usize>]) {
++    for &i in comps.iter().flatten() {
++        if let Some(slot) = mask.get_mut(i) {
++            *slot = true;
+         }
++    }
++}
++
++/// What every tier's polygon pass reads.
++struct ExtractionFrame<'a> {
++    map: &'a TierMap,
++    params: &'a TierIslandParams,
++    covered: &'a [bool],
++    total: usize,
++}
++
++impl ExtractionFrame<'_> {
++    /// One tier's set from its owned components (largest first).
++    fn island_set(
++        &self,
++        tier: u8,
++        comps: &[Vec<usize>],
++        raw_island_count: usize,
++        cap: TierCapReport,
++        min_region_area_mm2: f64,
++    ) -> TierIslandSet {
++        let (map, params, total) = (self.map, self.params, self.total);
++        let (nx, ny, cell) = (map.grid.nx, map.grid.ny, map.grid.cell_mm);
++
++        let mut owned_mask = vec![false; total];
++        mark_cells(&mut owned_mask, comps);
++        let owned_cells: usize = comps.iter().map(Vec::len).sum();
+ 
+         let mut owned: Vec<Polygon2> = Vec::new();
+         let mut machining: Vec<Polygon2> = Vec::new();
+-        for comp in &kept {
++        for comp in comps {
+             let mut island = vec![false; total];
+-            for &i in comp {
+-                if let Some(slot) = island.get_mut(i) {
+-                    *slot = true;
+-                }
+-            }
++            mark_cells(&mut island, std::slice::from_ref(comp));
+             let Ok(grid) = Grid2::from_vec(nx, ny, island) else {
+                 continue;
+             };
+@@ -1093,7 +1265,7 @@ pub fn extract_tier_islands(
+                     map.grid.origin_y,
+                     cell,
+                     params.overlap_mm,
+-                    Some(&covered),
++                    Some(self.covered),
+                 );
+                 machining.extend(grown);
+             } else {
+@@ -1112,9 +1284,9 @@ pub fn extract_tier_islands(
+         let machining_hole_count: usize = machining.iter().map(|p| p.holes.len()).sum();
+         let median_owned_hole_area_mm2 = median_hole_area_mm2(&owned);
+ 
+-        sets.push(TierIslandSet {
++        TierIslandSet {
+             tier,
+-            islands: kept.len(),
++            islands: comps.len(),
+             raw_island_count,
+             owned: RegionSet::new(owned),
+             machining: RegionSet::new(machining),
+@@ -1126,21 +1298,11 @@ pub fn extract_tier_islands(
+             overlap_mm: params.overlap_mm.max(0.0),
+             owned_cells,
+             owned_mask,
++            close_radius_mm: cap.final_close_radius_mm,
+             cap,
+-            close_radius_mm,
+             min_region_area_mm2,
+-        });
++        }
+     }
+-
+-    // Built finest-first for the ownership rule; published coarse-first
+-    // because that is the order the op chain is emitted in.
+-    sets.reverse();
+-
+-    Ok(TierIslands {
+-        per_tier: sets,
+-        cell_mm: map.grid.cell_mm,
+-        tier_count: map.tier_count,
+-    })
+ }
+ 
+ /// Median hole area (mm²) over a polygon list, or `None` when it holds no
+@@ -1570,6 +1732,7 @@ mod tests {
+             per_tier: Vec::new(),
+             cell_mm: map.grid.cell_mm,
+             tier_count: 2,
++            band_dropped_area_mm2: 0.0,
+         };
+         let svg = tier_islands_to_svg(&map, &none);
+         assert!(svg.starts_with("<svg xmlns="));
+@@ -1582,6 +1745,7 @@ mod tests {
+             per_tier: Vec::new(),
+             cell_mm: 0.5,
+             tier_count: 2,
++            band_dropped_area_mm2: 0.0,
+         };
+         let mut zero_cell = map_with(vec![0u8; 400], 20, 20, 2);
+         zero_cell.grid.cell_mm = 0.0;
+@@ -1645,4 +1809,137 @@ mod tests {
+         assert_eq!(report.dropped(), 56);
+         assert_eq!(report.absorbed_by_min_area(), 486);
+     }
++
++    // ── Sentry: an intermediate tool never shrinks the fine territory ──────
++    // Pre-registered in
++    // `planning/territory_finish_2026-12-20/tier3_starved_middle_2026-12-21.md`
++    // ("Red sentry design"). Cusps differ from that design: there the control
++    // used R0.5, whose close (0.625 cells) bridges no 1-cell line, so the
++    // control band would be speckle too and Assert 1 would be vacuous. Here
++    // the finest tool is R1 (close 1.25 cells), which bridges the lines.
++
++    /// 200 × 200 cells at 0.4 mm, all tier 0 outside `paint`.
++    fn band_map(tier_count: usize, paint: impl Fn(usize, usize) -> u8) -> TierMap {
++        let (nx, ny) = (200usize, 200usize);
++        let labels: Vec<u8> = (0..nx * ny).map(|i| paint(i / nx, i % nx)).collect();
++        let mut map = map_with(labels, nx, ny, tier_count);
++        map.grid.cell_mm = 0.4;
++        map
++    }
++
++    /// The fine band: rows 20..180, cols 70..130. Inside it, 4 × 4 blocks of
++    /// label 1 and label 2 in a checkerboard, with a 1-cell line of label 0
++    /// between all blocks. Outside it, label 0.
++    fn checkerboard_label(r: usize, c: usize) -> u8 {
++        if !(20..180).contains(&r) || !(70..130).contains(&c) {
++            return 0;
++        }
++        let (lr, lc) = (r - 20, c - 70);
++        if lr % 5 == 4 || lc % 5 == 4 {
++            0
++        } else if (lr / 5 + lc / 5) % 2 == 0 {
++            1
++        } else {
++            2
++        }
++    }
++
++    /// Tier 0 R2, tier 1 R1.5, tier 2 R1 (cusp radii, mm).
++    const THREE_TIER_CUSPS: [f64; 3] = [2.0, 1.5, 1.0];
++
++    fn owned_by_any(islands: &TierIslands, i: usize) -> bool {
++        islands.per_tier.iter().any(|s| s.owned_mask[i])
++    }
++
++    #[test]
++    fn tier_islands_intermediate_tool_does_not_shrink_fine_territory() {
++        let params = TierIslandParams::default();
++
++        // Preconditions: each label alone is speckle under its own dials.
++        // A 2-tier map that keeps only one label keeps no island.
++        for (label, cusp) in [(1u8, 1.5), (2u8, 1.0)] {
++            let alone = band_map(2, |r, c| u8::from(checkerboard_label(r, c) == label));
++            let out = extract_tier_islands(&alone, &params, &[2.0, cusp]).unwrap();
++            assert_eq!(
++                out.per_tier[0].cap.islands_after_min_area, 0,
++                "precondition: label {label} alone is speckle"
++            );
++        }
++
++        // Control: labels 1 and 2 merged to one fine label, finest tool R1.
++        let control_map = band_map(2, |r, c| checkerboard_label(r, c).min(1));
++        let control = extract_tier_islands(&control_map, &params, &[2.0, 1.0]).unwrap();
++        let control_owned = control.per_tier[0].owned_cells;
++        let fine_cells = control_map.labels.iter().filter(|&&l| l >= 1).count();
++        assert!(
++            control_owned >= fine_cells,
++            "precondition: the R1 close joins the band ({control_owned} owned, \
++             {fine_cells} fine cells)"
++        );
++
++        // The 3-tier ladder: the same band split into labels 1 and 2.
++        let map = band_map(3, checkerboard_label);
++        let out = extract_tier_islands(&map, &params, &THREE_TIER_CUSPS).unwrap();
++        let total = map.labels.len();
++        let union = (0..total).filter(|&i| owned_by_any(&out, i)).count();
++
++        // Assert 1: the fine tiers own at least what the control owns.
++        assert!(
++            union >= control_owned,
++            "the intermediate tool shrank the fine territory: {union} cells owned by the \
++             fine tiers, {control_owned} cells in the 2-tier control"
++        );
++        // Assert 2: no fine-label cell falls to tier 0.
++        let orphans = (0..total)
++            .filter(|&i| map.labels[i] >= 1 && !owned_by_any(&out, i))
++            .count();
++        assert_eq!(orphans, 0, "fine-label cells that no fine tier owns");
++        assert!(out.band_dropped_area_mm2.abs() < 1e-12);
++
++        // Reach: tier 1 (R1.5) never owns a cell that only R1 holds.
++        let t1 = out.set_for_tier(1).unwrap();
++        assert!(
++            (0..total).all(|i| !t1.owned_mask[i] || map.labels[i] <= 1),
++            "tier 1 owns a label-2 cell"
++        );
++
++        // Assert 3: 30 label-1 blobs (24 × 24 cells, pitch 27) in a label-2
++        // field. A 1-cell label-2 strip cuts each blob into two halves of
++        // 24 × 12 and 24 × 11 cells, each over the R1.5 min area of 225
++        // cells. So tier 1 holds 60 islands, and the cap of 24 drops 36 of
++        // them; they must go to tier 2, not to tier 0. The close of tier 1
++        // (1.875 cells) bridges the strip, but R1.5 cannot hold it.
++        let blobs = band_map(3, |r, c| {
++            if !(20..195).contains(&r) || !(20..195).contains(&c) {
++                return 0;
++            }
++            let local = |v: usize, n: usize| {
++                (30..30 + 27 * n)
++                    .contains(&v)
++                    .then(|| (v - 30) % 27)
++                    .filter(|&l| l < 24)
++            };
++            match (local(r, 6), local(c, 5)) {
++                (Some(_), Some(lc)) if lc != 12 => 1,
++                (Some(_) | None, Some(_) | None) => 2,
++            }
++        });
++        let out = extract_tier_islands(&blobs, &params, &THREE_TIER_CUSPS).unwrap();
++        let total = blobs.labels.len();
++        let t1 = out.set_for_tier(1).unwrap();
++        assert!(
++            (0..total).all(|i| !t1.owned_mask[i] || blobs.labels[i] <= 1),
++            "tier 1 owns a strip cell that only R1 holds"
++        );
++        assert_eq!(t1.cap.islands_after_min_area, 60, "precondition: 60 halves");
++        assert_eq!(
++            t1.cap.dropped(),
++            36,
++            "precondition: the cap drops 36 halves"
++        );
++        let orphans = (0..total)
++            .filter(|&i| blobs.labels[i] == 1 && !owned_by_any(&out, i))
++            .count();
++        assert_eq!(orphans, 0, "label-1 cells that the cap gave to tier 0");
++    }
+ }
+diff --git a/crates/rs_cam_viz/src/ui/multitool_planner.rs b/crates/rs_cam_viz/src/ui/multitool_planner.rs
+index 6bcce8c58..e9ac93ddd 100644
+--- a/crates/rs_cam_viz/src/ui/multitool_planner.rs
++++ b/crates/rs_cam_viz/src/ui/multitool_planner.rs
+@@ -1204,6 +1204,7 @@ mod tests {
+             per_tier: vec![set],
+             cell_mm: 0.4,
+             tier_count: 2,
++            band_dropped_area_mm2: 0.0,
+         }
+     }
+ 
