@@ -1,0 +1,80 @@
+{
+ "batch": "i",
+ "two": "i_r2_r1",
+ "three": "i_r2_r15_r1",
+ "flip": false,
+ "cell_mm": 0.2,
+ "uncut_0.2": {
+  "extra_mm2": 5930.1,
+  "extra_by_3tier_label": {
+   "0": 4775.2,
+   "1": 466.3,
+   "2": 688.5,
+   "255": 0.0
+  },
+  "extra_by_2tier_label": {
+   "0": 4775.2,
+   "1": 1154.8,
+   "255": 0.0
+  },
+  "extra_in_any_3tier_machining": 1354.0,
+  "extra_in_3tier_machining_by_tier": {
+   "1": 438.2,
+   "2": 1000.1
+  },
+  "extra_in_3tier_owned_by_tier": {
+   "1": 139.4,
+   "2": 402.1
+  },
+  "extra_outside_every_3tier_region": 4576.1,
+  "extra_in_2tier_machining": 2406.3,
+  "extra_in_2tier_machining_and_outside_3tier": 1074.7,
+  "extra_label1_outside_every_3tier_region": 239.0,
+  "extra_label2_outside_every_3tier_region": 269.5
+ },
+ "r1_reach_0.2": {
+  "extra_mm2": 3767.4,
+  "extra_by_3tier_label": {
+   "0": 3035.2,
+   "1": 281.7,
+   "2": 450.5,
+   "255": 0.0
+  },
+  "extra_by_2tier_label": {
+   "0": 3035.2,
+   "1": 732.2,
+   "255": 0.0
+  },
+  "extra_in_any_3tier_machining": 823.5,
+  "extra_in_3tier_machining_by_tier": {
+   "1": 264.6,
+   "2": 620.9
+  },
+  "extra_in_3tier_owned_by_tier": {
+   "1": 86.2,
+   "2": 285.0
+  },
+  "extra_outside_every_3tier_region": 2943.8,
+  "extra_in_2tier_machining": 1445.8,
+  "extra_in_2tier_machining_and_outside_3tier": 635.3,
+  "extra_label1_outside_every_3tier_region": 145.7,
+  "extra_label2_outside_every_3tier_region": 166.6
+ },
+ "label_coverage": {
+  "1": {
+   "label_mm2": 11691,
+   "in_any_fine_machining_mm2": 6461,
+   "only_tier0_mm2": 5230
+  },
+  "2": {
+   "label_mm2": 17407,
+   "in_any_fine_machining_mm2": 11449,
+   "only_tier0_mm2": 5959
+  },
+  "2tier_1": {
+   "label_mm2": 29098,
+   "in_any_fine_machining_mm2": 26372,
+   "only_tier0_mm2": 2726
+  }
+ }
+}

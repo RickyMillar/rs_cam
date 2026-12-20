@@ -1,0 +1,412 @@
+{
+ "cell_mm": 0.2,
+ "ops": {
+  "45": {
+   "flat_stepover_mm": 0.7681145747868608,
+   "regions": [
+    {
+     "region": 0,
+     "area_mm2": 2235.8,
+     "swept_mm2": 2235.8,
+     "unswept_mm2": 0.0,
+     "rings": 52,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 1,
+     "area_mm2": 1227.9,
+     "swept_mm2": 1227.9,
+     "unswept_mm2": 0.0,
+     "rings": 34,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 2,
+     "area_mm2": 874.0,
+     "swept_mm2": 874.0,
+     "unswept_mm2": 0.0,
+     "rings": 25,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 3,
+     "area_mm2": 839.8,
+     "swept_mm2": 839.8,
+     "unswept_mm2": 0.0,
+     "rings": 30,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 4,
+     "area_mm2": 569.8,
+     "swept_mm2": 569.8,
+     "unswept_mm2": 0.0,
+     "rings": 17,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 5,
+     "area_mm2": 540.8,
+     "swept_mm2": 540.8,
+     "unswept_mm2": 0.0,
+     "rings": 14,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 6,
+     "area_mm2": 410.0,
+     "swept_mm2": 410.0,
+     "unswept_mm2": 0.0,
+     "rings": 17,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 7,
+     "area_mm2": 412.3,
+     "swept_mm2": 412.3,
+     "unswept_mm2": 0.0,
+     "rings": 15,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 8,
+     "area_mm2": 471.2,
+     "swept_mm2": 471.2,
+     "unswept_mm2": 0.0,
+     "rings": 15,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 9,
+     "area_mm2": 430.3,
+     "swept_mm2": 430.3,
+     "unswept_mm2": 0.0,
+     "rings": 14,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 10,
+     "area_mm2": 391.0,
+     "swept_mm2": 391.0,
+     "unswept_mm2": 0.0,
+     "rings": 16,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 11,
+     "area_mm2": 394.5,
+     "swept_mm2": 394.5,
+     "unswept_mm2": 0.0,
+     "rings": 14,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 12,
+     "area_mm2": 383.5,
+     "swept_mm2": 383.5,
+     "unswept_mm2": 0.0,
+     "rings": 21,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 13,
+     "area_mm2": 413.9,
+     "swept_mm2": 413.9,
+     "unswept_mm2": 0.0,
+     "rings": 13,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 14,
+     "area_mm2": 372.5,
+     "swept_mm2": 372.5,
+     "unswept_mm2": 0.0,
+     "rings": 15,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 15,
+     "area_mm2": 379.1,
+     "swept_mm2": 379.1,
+     "unswept_mm2": 0.0,
+     "rings": 13,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 16,
+     "area_mm2": 304.6,
+     "swept_mm2": 304.6,
+     "unswept_mm2": 0.0,
+     "rings": 13,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 17,
+     "area_mm2": 308.9,
+     "swept_mm2": 308.9,
+     "unswept_mm2": 0.0,
+     "rings": 12,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 18,
+     "area_mm2": 306.4,
+     "swept_mm2": 306.4,
+     "unswept_mm2": 0.0,
+     "rings": 13,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 19,
+     "area_mm2": 254.8,
+     "swept_mm2": 254.8,
+     "unswept_mm2": 0.0,
+     "rings": 11,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 20,
+     "area_mm2": 342.9,
+     "swept_mm2": 342.9,
+     "unswept_mm2": 0.0,
+     "rings": 13,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 21,
+     "area_mm2": 723.0,
+     "swept_mm2": 723.0,
+     "unswept_mm2": 0.0,
+     "rings": 3,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 22,
+     "area_mm2": 262.0,
+     "swept_mm2": 262.0,
+     "unswept_mm2": 0.0,
+     "rings": 11,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 23,
+     "area_mm2": 284.5,
+     "swept_mm2": 284.5,
+     "unswept_mm2": 0.0,
+     "rings": 11,
+     "ringcap_warns": 0
+    }
+   ],
+   "area_mm2": 13133.5,
+   "unswept_mm2": 0.0,
+   "regions_with_ringcap_warn": [],
+   "extra_uncut_in_swept_mm2": 1077.3
+  },
+  "50": {
+   "flat_stepover_mm": 0.6244997998398398,
+   "regions": [
+    {
+     "region": 0,
+     "area_mm2": 16900.3,
+     "swept_mm2": 16900.3,
+     "unswept_mm2": 0.0,
+     "rings": 426,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 1,
+     "area_mm2": 2262.3,
+     "swept_mm2": 2262.3,
+     "unswept_mm2": 0.0,
+     "rings": 77,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 2,
+     "area_mm2": 1915.0,
+     "swept_mm2": 1915.0,
+     "unswept_mm2": 0.0,
+     "rings": 64,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 3,
+     "area_mm2": 1659.3,
+     "swept_mm2": 1659.3,
+     "unswept_mm2": 0.0,
+     "rings": 66,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 4,
+     "area_mm2": 1004.8,
+     "swept_mm2": 1004.8,
+     "unswept_mm2": 0.0,
+     "rings": 42,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 5,
+     "area_mm2": 765.9,
+     "swept_mm2": 765.9,
+     "unswept_mm2": 0.0,
+     "rings": 24,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 6,
+     "area_mm2": 548.6,
+     "swept_mm2": 548.6,
+     "unswept_mm2": 0.0,
+     "rings": 21,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 7,
+     "area_mm2": 502.6,
+     "swept_mm2": 502.6,
+     "unswept_mm2": 0.0,
+     "rings": 19,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 8,
+     "area_mm2": 575.6,
+     "swept_mm2": 575.6,
+     "unswept_mm2": 0.0,
+     "rings": 18,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 9,
+     "area_mm2": 577.6,
+     "swept_mm2": 577.6,
+     "unswept_mm2": 0.0,
+     "rings": 21,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 10,
+     "area_mm2": 456.5,
+     "swept_mm2": 456.5,
+     "unswept_mm2": 0.0,
+     "rings": 18,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 11,
+     "area_mm2": 510.7,
+     "swept_mm2": 510.7,
+     "unswept_mm2": 0.0,
+     "rings": 22,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 12,
+     "area_mm2": 402.5,
+     "swept_mm2": 402.5,
+     "unswept_mm2": 0.0,
+     "rings": 17,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 13,
+     "area_mm2": 506.5,
+     "swept_mm2": 506.5,
+     "unswept_mm2": 0.0,
+     "rings": 26,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 14,
+     "area_mm2": 413.1,
+     "swept_mm2": 413.1,
+     "unswept_mm2": 0.0,
+     "rings": 18,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 15,
+     "area_mm2": 441.7,
+     "swept_mm2": 441.7,
+     "unswept_mm2": 0.0,
+     "rings": 17,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 16,
+     "area_mm2": 460.6,
+     "swept_mm2": 460.6,
+     "unswept_mm2": 0.0,
+     "rings": 17,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 17,
+     "area_mm2": 379.7,
+     "swept_mm2": 379.7,
+     "unswept_mm2": 0.0,
+     "rings": 16,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 18,
+     "area_mm2": 604.0,
+     "swept_mm2": 604.0,
+     "unswept_mm2": 0.0,
+     "rings": 21,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 19,
+     "area_mm2": 425.1,
+     "swept_mm2": 425.1,
+     "unswept_mm2": 0.0,
+     "rings": 19,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 20,
+     "area_mm2": 369.0,
+     "swept_mm2": 369.0,
+     "unswept_mm2": 0.0,
+     "rings": 17,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 21,
+     "area_mm2": 385.7,
+     "swept_mm2": 385.7,
+     "unswept_mm2": 0.0,
+     "rings": 13,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 22,
+     "area_mm2": 413.7,
+     "swept_mm2": 413.7,
+     "unswept_mm2": 0.0,
+     "rings": 15,
+     "ringcap_warns": 0
+    },
+    {
+     "region": 23,
+     "area_mm2": 378.8,
+     "swept_mm2": 378.8,
+     "unswept_mm2": 0.0,
+     "rings": 18,
+     "ringcap_warns": 1
+    }
+   ],
+   "area_mm2": 32859.6,
+   "unswept_mm2": 0.0,
+   "regions_with_ringcap_warn": [
+    23
+   ],
+   "extra_uncut_in_swept_mm2": 1052.2
+  }
+ },
+ "extra_in_tier1_band_only_label2_mm2": 643.4,
+ "extra_in_tier1_machining_label1_mm2": 156.8,
+ "extra_in_tier2_machining_mm2": 826.6
+}
