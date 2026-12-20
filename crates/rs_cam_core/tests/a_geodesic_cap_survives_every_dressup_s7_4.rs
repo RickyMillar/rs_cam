@@ -170,6 +170,7 @@ fn dress(planned: &Toolpath, cutter: &FlatEndmill) -> Toolpath {
             nominal_feed_rate: FEED,
             plunge_rate_mm_min: PLUNGE,
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             tool_diameter: 2.0 * TOOL_RADIUS,
             safe_z: SAFE_Z,
             stock_top: TOP_Z,
@@ -228,7 +229,7 @@ fn modulate(mut tp: Toolpath) -> Toolpath {
         force_budget_inputs: None,
         sample_engagements: &[],
         nominal_axial_doc_mm: TOP_Z - FLOOR_Z,
-        plunge_rate_mm_min: PLUNGE,
+        entry_feed: entry_rule_of_plunge(PLUNGE),
     };
     adaptive_feed_modulate(&mut tp, &engagement, &ctx).expect("the modulator runs");
     tp
@@ -350,4 +351,20 @@ fn a_geodesic_cap_survives_every_dressup() {
         "the census read no capped cut of the plan in the output \
          ({lines_read} lines, {arcs_read} arcs); it proves nothing"
     );
+}
+
+/// The entry feed rule of a Pocket op with plunge rate `plunge` and no
+/// ramp feed (the ramp feed of the rule is then the plunge rate).
+fn entry_rule_of_plunge(plunge: f64) -> Option<rs_cam_core::feeds::entry_rule::EntryFeedRule> {
+    rs_cam_core::feeds::entry_rule::EntryFeedRule::of_op_for_tests(
+        &rs_cam_core::compute::catalog::OperationConfig::Pocket(
+            rs_cam_core::compute::operation_configs::PocketConfig {
+                feed_rate: None,
+                plunge_rate: Some(plunge),
+                ramp_feed_rate: None,
+                ..rs_cam_core::compute::operation_configs::PocketConfig::default()
+            },
+        ),
+    )
+    .ok()
 }

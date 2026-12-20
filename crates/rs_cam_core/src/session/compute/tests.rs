@@ -3259,6 +3259,7 @@ fn lifted_link_dressup_clip_retract_diagnostic() {
                 nominal_feed_rate: 1_000.0,
                 plunge_rate_mm_min: 300.0,
                 ramp_feed_rate_mm_min: None,
+                entry_feed: None,
                 tool_diameter: cutter.diameter(),
                 safe_z: SAFE_Z,
                 stock_top: 5.0,

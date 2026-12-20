@@ -427,6 +427,7 @@ fn project_curve_cutting_moves_follow_rivers_dxf() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &with_links,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -458,6 +459,7 @@ fn project_curve_cutting_moves_follow_rivers_dxf() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &DressupConfig::default(),
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -499,6 +501,7 @@ fn project_curve_cutting_moves_follow_rivers_dxf() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &finish_defaults,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -535,6 +538,7 @@ fn project_curve_cutting_moves_follow_rivers_dxf() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &ramp_only,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture

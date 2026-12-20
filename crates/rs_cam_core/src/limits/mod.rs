@@ -355,6 +355,9 @@ impl LimitId {
             BindingConstraint::KinematicReach => Self::KinematicReach,
             BindingConstraint::ChiploadMin => Self::ChipMin,
             BindingConstraint::PlungeRate => Self::PlungeRate,
+            // The ramp feed is the entry feed of a ramp or helix descent: the
+            // one vertical feed rate limit of an entry, as the plunge rate is.
+            BindingConstraint::RampFeed => Self::PlungeRate,
             BindingConstraint::FeedCap => Self::PlannerFeedCap,
             BindingConstraint::ForceBudget => Self::ForceBudget,
         }

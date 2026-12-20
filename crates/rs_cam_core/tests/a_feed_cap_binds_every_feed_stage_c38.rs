@@ -66,7 +66,7 @@ fn ctx(k: &MachineKinematics, strategy: ModulationStrategy, banded: bool) -> Mod
         nominal_axial_doc_mm: 2.0,
         // Every move here runs along +X with a 2 mm descent at most, which
         // classifies as a ramp, so the plunge guard touches nothing.
-        plunge_rate_mm_min: 300.0,
+        entry_feed: entry_rule_of_plunge(300.0),
     }
 }
 
@@ -194,7 +194,7 @@ fn feed_optimisation_keeps_a_capped_move_at_its_cap() {
             min_feed_rate: 200.0,
             ramp_rate: 500.0,
             air_cut_threshold: 0.05,
-            plunge_rate_mm_min: None,
+            entry_feed: None,
         };
         let tp = straight(COMMANDED, cap);
         feeds(&optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &mut stock, &params).toolpath)
@@ -220,4 +220,20 @@ fn feed_optimisation_keeps_a_capped_move_at_its_cap() {
             );
         }
     }
+}
+
+/// The entry feed rule of a Pocket op with plunge rate `plunge` and no
+/// ramp feed (the ramp feed of the rule is then the plunge rate).
+fn entry_rule_of_plunge(plunge: f64) -> Option<rs_cam_core::feeds::entry_rule::EntryFeedRule> {
+    rs_cam_core::feeds::entry_rule::EntryFeedRule::of_op_for_tests(
+        &rs_cam_core::compute::catalog::OperationConfig::Pocket(
+            rs_cam_core::compute::operation_configs::PocketConfig {
+                feed_rate: None,
+                plunge_rate: Some(plunge),
+                ramp_feed_rate: None,
+                ..rs_cam_core::compute::operation_configs::PocketConfig::default()
+            },
+        ),
+    )
+    .ok()
 }

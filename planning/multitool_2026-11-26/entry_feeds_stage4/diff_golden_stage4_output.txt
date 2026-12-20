@@ -1,0 +1,16 @@
+adaptive__each_face: rule (500.0, 500.0)
+  moves with a lower F: 72 (ClearingCut 60, Linking 12)
+  new F range: 574.2964 .. 1630.7604
+  program motion lines with a lower modal F: 72
+  comment line: - (feeds run 818 to 3000 mm/min, 520 of 598 cutting moves above the stated 1500 mm/min, set by feed optimisation)
+  comment line: + (feeds run 659 to 3000 mm/min, 471 of 598 cutting moves above the stated 1500 mm/min, set by feed optimisation)
+adaptive__fresh: rule (500.0, 500.0)
+  moves with a lower F: 18 (ClearingCut 18)
+  new F range: 625.0000 .. 1447.6527
+  program motion lines with a lower modal F: 18
+  comment line: - (feeds run 1500 to 2226 mm/min, 456 of 561 cutting moves above the stated 1500 mm/min, set by feed optimisation)
+  comment line: + (feeds run 625 to 2226 mm/min, 441 of 561 cutting moves above the stated 1500 mm/min, set by feed optimisation)
+golden: 2 arms moved, hash fields only:
+  adaptive/each_face: gcode_hash, moves_hash
+  adaptive/fresh: gcode_hash, moves_hash
+PASS: only F values changed; each changed F went down

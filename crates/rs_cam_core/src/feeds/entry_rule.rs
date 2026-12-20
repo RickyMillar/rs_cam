@@ -436,6 +436,164 @@ impl EntryPlungeFeed {
     }
 }
 
+/// The limit that binds a fed move under [`EntryFeedRule::limit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryFeedBinding {
+    /// A descent of the plunge class: the op plunge rate (O1).
+    PlungeRate,
+    /// A ramp or helix entry outside the plunge class: the ramp feed.
+    RampFeed,
+}
+
+/// The highest feed (mm/min) of a fed move with `delta` under the plunge
+/// rule: the op plunge rate when the move is of the plunge class
+/// (`machine::kinematic_utilization::classify_move`, the one plunge test),
+/// else `None`. `EntryFeedRule::limit` calls it; a link planner that
+/// costs a leg calls it too.
+#[must_use]
+pub(crate) fn plunge_limit(
+    plunge: EntryPlungeFeed,
+    move_type: crate::toolpath::MoveType,
+    delta: [f64; 3],
+) -> Option<f64> {
+    use crate::machine::kinematic_utilization::{MotionClass, classify_move};
+    match classify_move(move_type, delta) {
+        MotionClass::Plunge => Some(plunge.mm_min()),
+        MotionClass::Ramp | MotionClass::Lateral | MotionClass::Retract => None,
+    }
+}
+
+/// The ramp and helix feed (mm/min) that an op states: the entry feed
+/// (`OperationConfig::entry_feed_rate`) when it is usable. The one owner of
+/// the ramp feed for [`EntryFeedRule`] and
+/// [`ConfiguredEntry::planned_feed_mm_min`].
+fn stated_ramp_mm_min(op: &crate::compute::catalog::OperationConfig) -> Option<f64> {
+    op.entry_feed_rate().filter(usable)
+}
+
+/// THE entry feed rule: operator ruling O1 (a descent of the plunge class
+/// runs at or below the op plunge rate) and the ramp rule (a ramp or helix
+/// entry runs at or below the ramp feed) as one pure rule.
+///
+/// The fields are private. [`Self::of_op`] is the one builder (a test
+/// outside the crate takes [`Self::of_op_for_tests`]). The rule has no mode
+/// input and writes the F value only, never `Move::feed_cap`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EntryFeedRule {
+    /// The op plunge rate (O1).
+    plunge: EntryPlungeFeed,
+    /// The op entry feed when it is usable, else the plunge feed.
+    ramp_mm_min: f64,
+}
+
+impl EntryFeedRule {
+    /// The rule of `op`.
+    ///
+    /// # Errors
+    ///
+    /// [`EntryNoNumber::NoPlungeRate`] when the op states no usable plunge
+    /// rate (S11). An op with no rule has no entry feed stage.
+    pub(crate) fn of_op(
+        op: &crate::compute::catalog::OperationConfig,
+    ) -> Result<Self, EntryNoNumber> {
+        let plunge = EntryPlungeFeed::of_op_plunge_rate(op.plunge_rate())?;
+        Ok(Self {
+            plunge,
+            ramp_mm_min: stated_ramp_mm_min(op).unwrap_or(plunge.mm_min()),
+        })
+    }
+
+    /// [`Self::of_op`] for a test outside the crate (the `test-support`
+    /// door).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::of_op`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn of_op_for_tests(
+        op: &crate::compute::catalog::OperationConfig,
+    ) -> Result<Self, EntryNoNumber> {
+        Self::of_op(op)
+    }
+
+    /// The plunge feed of the rule.
+    #[must_use]
+    pub const fn plunge(&self) -> EntryPlungeFeed {
+        self.plunge
+    }
+
+    /// The ramp and helix feed (mm/min) of the rule.
+    #[must_use]
+    pub const fn ramp_mm_min(&self) -> f64 {
+        self.ramp_mm_min
+    }
+
+    /// The highest feed (mm/min) the rule allows for a move of `move_type`
+    /// and `intent` that travels `delta`, with the limit that binds, or
+    /// `None` (no limit):
+    ///
+    /// - a rapid: `None`;
+    /// - a drill move: `None` (the cycle owns its feed, `DescentIsCut`);
+    /// - a move of the plunge class, any other intent: the plunge rate;
+    /// - a ramp or helix entry outside the plunge class: the ramp feed;
+    /// - every other move: `None`.
+    #[must_use]
+    pub fn limit(
+        &self,
+        move_type: crate::toolpath::MoveType,
+        intent: crate::toolpath::MoveIntent,
+        delta: [f64; 3],
+    ) -> Option<(f64, EntryFeedBinding)> {
+        use crate::toolpath::{MoveIntent, MoveType};
+        match move_type {
+            MoveType::Rapid => return None,
+            MoveType::Linear { .. } | MoveType::ArcCW { .. } | MoveType::ArcCCW { .. } => {}
+        }
+        let plunge = || {
+            plunge_limit(self.plunge, move_type, delta).map(|f| (f, EntryFeedBinding::PlungeRate))
+        };
+        match intent {
+            MoveIntent::Drilling => None,
+            MoveIntent::EntryRamp | MoveIntent::EntryHelix => {
+                plunge().or(Some((self.ramp_mm_min, EntryFeedBinding::RampFeed)))
+            }
+            MoveIntent::EntryPlunge
+            | MoveIntent::EntryApproach
+            | MoveIntent::ClearingCut
+            | MoveIntent::FinishingCut
+            | MoveIntent::Linking
+            | MoveIntent::Retract
+            | MoveIntent::LeadIn
+            | MoveIntent::LeadOut
+            | MoveIntent::ObstacleClearance
+            | MoveIntent::Unknown => plunge(),
+        }
+    }
+
+    /// Lowers the feed of every fed move of `toolpath` (after the first
+    /// move) to its [`Self::limit`]. It never raises a feed, and it moves
+    /// no target and no index. Returns the count of moves it lowered.
+    pub fn apply(&self, toolpath: &mut crate::toolpath::Toolpath) -> usize {
+        let mut lowered = 0;
+        let mut from = None;
+        for m in &mut toolpath.moves {
+            let to = m.target;
+            if let Some(from) = from.replace(to)
+                && let Some(feed) = m.move_type.feed_rate()
+            {
+                let delta = [to.x - from.x, to.y - from.y, to.z - from.z];
+                if let Some((cap, _)) = self.limit(m.move_type, m.intent, delta)
+                    && feed > cap
+                {
+                    m.move_type = m.move_type.with_feed_rate(cap);
+                    lowered += 1;
+                }
+            }
+        }
+        lowered
+    }
+}
+
 /// P29-8e: the entry of a clip re-entry ([`ResolvedEntry::clip_reentry`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ClipReentryEntry {
@@ -857,7 +1015,9 @@ impl ConfiguredEntry {
             EntryContract::DescentIsCut => Err(EntryNoNumber::DescentIsCut),
         };
         match kind {
-            EntryKind::Ramp | EntryKind::Helix => match op.entry_feed_rate().filter(usable) {
+            // The ramp feed of `EntryFeedRule` (one owner); with none, the
+            // plunge feed of the door.
+            EntryKind::Ramp | EntryKind::Helix => match stated_ramp_mm_min(op) {
                 Some(feed) => Ok(feed),
                 None => door_plunge(),
             },
@@ -891,7 +1051,7 @@ impl ConfiguredEntry {
         let feed = self.planned_feed_mm_min(op, kind)?;
         let rpm = Self::stated_rpm(op)?;
         let second_write = match kind {
-            EntryKind::Ramp | EntryKind::Helix => op.entry_feed_rate().filter(usable).is_some(),
+            EntryKind::Ramp | EntryKind::Helix => stated_ramp_mm_min(op).is_some(),
             EntryKind::Plunge | EntryKind::PeckLadder => false,
         };
         Ok(if second_write {
@@ -1036,6 +1196,7 @@ impl StoredFeedChip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::toolpath::MoveIntent;
 
     /// P29-10 10i (lead ruling 1): a ramp feed written from a stored cut
     /// feed over the lift reaches `1 + 1/lift` steps above itself. The
@@ -1072,6 +1233,181 @@ mod tests {
         // The width is exactly 1 + 1/lift steps.
         let width = (chip.high_mm() - chip.stated_mm()) * per_rev;
         assert!((width - STEP * (1.0 + 1.0 / lift)).abs() < 1e-9);
+    }
+
+    /// The plunge rate and the ramp feed of the `limit` tests (mm/min).
+    /// Test inputs, not product constants.
+    const PLUNGE: f64 = 240.0;
+    const RAMP: f64 = 900.0;
+    /// A cut feed above both (mm/min).
+    const CUT: f64 = 3000.0;
+
+    fn rule() -> EntryFeedRule {
+        EntryFeedRule {
+            plunge: EntryPlungeFeed { mm_min: PLUNGE },
+            ramp_mm_min: RAMP,
+        }
+    }
+
+    fn fed() -> crate::toolpath::MoveType {
+        crate::toolpath::MoveType::Linear { feed_rate: CUT }
+    }
+
+    /// A descent of 1 mm at `deg` from the vertical, along X.
+    fn descent(deg: f64) -> [f64; 3] {
+        let a = deg.to_radians();
+        [a.sin(), 0.0, -a.cos()]
+    }
+
+    /// Every intent but `Drilling`, `EntryRamp` and `EntryHelix`.
+    const PLUNGE_ARM_INTENTS: [MoveIntent; 10] = [
+        MoveIntent::EntryPlunge,
+        MoveIntent::EntryApproach,
+        MoveIntent::ClearingCut,
+        MoveIntent::FinishingCut,
+        MoveIntent::Linking,
+        MoveIntent::Retract,
+        MoveIntent::LeadIn,
+        MoveIntent::LeadOut,
+        MoveIntent::ObstacleClearance,
+        MoveIntent::Unknown,
+    ];
+
+    /// Table row 1: a rapid has no limit, whatever its intent and slope.
+    #[test]
+    fn a_rapid_has_no_entry_feed_limit() {
+        let rapid = crate::toolpath::MoveType::Rapid;
+        for intent in [MoveIntent::EntryRamp, MoveIntent::Linking] {
+            assert_eq!(rule().limit(rapid, intent, descent(0.0)), None);
+        }
+    }
+
+    /// Table row 2: a drill move is exempt, also a vertical one.
+    #[test]
+    fn a_drill_move_is_exempt_from_the_entry_feed_rule() {
+        assert_eq!(
+            rule().limit(fed(), MoveIntent::Drilling, descent(0.0)),
+            None
+        );
+    }
+
+    /// Table row 3: a vertical descent of every other intent takes the
+    /// plunge rate, the ramp intents included.
+    #[test]
+    fn a_vertical_descent_of_any_intent_takes_the_plunge_rate() {
+        for intent in PLUNGE_ARM_INTENTS
+            .into_iter()
+            .chain([MoveIntent::EntryRamp, MoveIntent::EntryHelix])
+        {
+            assert_eq!(
+                rule().limit(fed(), intent, descent(0.0)),
+                Some((PLUNGE, EntryFeedBinding::PlungeRate)),
+                "{intent:?}"
+            );
+        }
+    }
+
+    /// Table row 3, the open point of the design: a fed vertical link leg
+    /// is a plunge, at the plunge rate.
+    #[test]
+    fn a_vertical_link_leg_takes_the_plunge_rate() {
+        assert_eq!(
+            rule().limit(fed(), MoveIntent::Linking, [0.0, 0.0, -0.5]),
+            Some((PLUNGE, EntryFeedBinding::PlungeRate))
+        );
+    }
+
+    /// Table row 4: a ramp or helix entry outside the plunge class takes
+    /// the ramp feed.
+    #[test]
+    fn a_ramp_or_helix_entry_takes_the_ramp_feed() {
+        for intent in [MoveIntent::EntryRamp, MoveIntent::EntryHelix] {
+            assert_eq!(
+                rule().limit(fed(), intent, descent(80.0)),
+                Some((RAMP, EntryFeedBinding::RampFeed)),
+                "{intent:?}"
+            );
+        }
+    }
+
+    /// Table row 5: every other move has no limit (a lateral cut, a
+    /// rising link).
+    #[test]
+    fn a_move_outside_the_plunge_class_and_not_a_ramp_has_no_limit() {
+        for intent in PLUNGE_ARM_INTENTS {
+            assert_eq!(rule().limit(fed(), intent, [1.0, 0.0, 0.0]), None);
+            assert_eq!(rule().limit(fed(), intent, [0.0, 0.0, 1.0]), None);
+            assert_eq!(rule().limit(fed(), intent, descent(80.0)), None);
+        }
+    }
+
+    /// The edge of the plunge class (`PLUNGE_CLASS_HALF_ANGLE_DEG`, 15
+    /// degrees from the vertical): 14 degrees is a plunge, 16 is not.
+    #[test]
+    fn the_plunge_class_ends_at_its_cone() {
+        use crate::machine::kinematic_utilization::PLUNGE_CLASS_HALF_ANGLE_DEG as CONE;
+        let inside = descent(CONE - 1.0);
+        let outside = descent(CONE + 1.0);
+        assert_eq!(
+            rule().limit(fed(), MoveIntent::FinishingCut, inside),
+            Some((PLUNGE, EntryFeedBinding::PlungeRate))
+        );
+        assert_eq!(rule().limit(fed(), MoveIntent::FinishingCut, outside), None);
+        assert_eq!(
+            rule().limit(fed(), MoveIntent::EntryRamp, outside),
+            Some((RAMP, EntryFeedBinding::RampFeed))
+        );
+    }
+
+    /// `apply` lowers a feed above the limit, keeps a feed below it, and
+    /// moves no target.
+    #[test]
+    fn apply_lowers_and_never_raises() {
+        use crate::geo::P3;
+        let mut tp = crate::toolpath::Toolpath::new();
+        tp.rapid_to(P3::new(0.0, 0.0, 5.0));
+        tp.feed_to_with_intent(P3::new(0.0, 0.0, 0.0), CUT, MoveIntent::Linking);
+        tp.feed_to_with_intent(P3::new(0.0, 0.0, -1.0), 100.0, MoveIntent::EntryPlunge);
+        tp.feed_to_with_intent(P3::new(10.0, 0.0, -2.0), CUT, MoveIntent::EntryRamp);
+        tp.feed_to_with_intent(P3::new(20.0, 0.0, -2.0), CUT, MoveIntent::ClearingCut);
+        let targets: Vec<P3> = tp.moves.iter().map(|m| m.target).collect();
+        assert_eq!(rule().apply(&mut tp), 2);
+        let feeds: Vec<Option<f64>> = tp.moves.iter().map(|m| m.move_type.feed_rate()).collect();
+        assert_eq!(
+            feeds,
+            [None, Some(PLUNGE), Some(100.0), Some(RAMP), Some(CUT)],
+            "a feed below the limit keeps its value"
+        );
+        let after: Vec<P3> = tp.moves.iter().map(|m| m.target).collect();
+        assert_eq!(after, targets);
+    }
+
+    /// `of_op`: the ramp feed is the usable entry feed (held at the cut
+    /// feed), else the plunge rate; no usable plunge rate gives no rule.
+    #[test]
+    fn the_rule_of_an_op_reads_its_plunge_and_ramp_feeds() {
+        use crate::compute::catalog::OperationConfig;
+        use crate::compute::operation_configs::PocketConfig;
+        let op = |plunge: Option<f64>, ramp: Option<f64>| {
+            OperationConfig::Pocket(PocketConfig {
+                feed_rate: Some(CUT),
+                plunge_rate: plunge,
+                ramp_feed_rate: ramp,
+                ..PocketConfig::default()
+            })
+        };
+        let with_ramp = EntryFeedRule::of_op(&op(Some(PLUNGE), Some(RAMP)));
+        assert_eq!(with_ramp.map(|r| r.ramp_mm_min()), Ok(RAMP));
+        let held = EntryFeedRule::of_op(&op(Some(PLUNGE), Some(2.0 * CUT)));
+        assert_eq!(held.map(|r| r.ramp_mm_min()), Ok(CUT));
+        let no_ramp = EntryFeedRule::of_op(&op(Some(PLUNGE), None));
+        assert_eq!(no_ramp.map(|r| r.ramp_mm_min()), Ok(PLUNGE));
+        let unusable = EntryFeedRule::of_op(&op(Some(PLUNGE), Some(0.0)));
+        assert_eq!(unusable.map(|r| r.ramp_mm_min()), Ok(PLUNGE));
+        assert_eq!(
+            EntryFeedRule::of_op(&op(None, Some(RAMP))),
+            Err(EntryNoNumber::NoPlungeRate)
+        );
     }
 
     #[test]

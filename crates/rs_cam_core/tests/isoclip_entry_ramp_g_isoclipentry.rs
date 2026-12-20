@@ -550,6 +550,7 @@ fn dressed_entry(stock: &TriDexelStock, carry_rest_stock: bool) -> Toolpath {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: CUT_FEED,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -688,6 +689,7 @@ fn dressed_entry_wide(stock: &TriDexelStock) -> Toolpath {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: CUT_FEED,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture

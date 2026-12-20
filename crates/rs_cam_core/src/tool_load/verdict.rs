@@ -75,6 +75,12 @@ pub enum BindingConstraint {
     /// sits at or below the plunge rate keeps the strategy's own binding, so
     /// this variant always means "the plunge rate LOWERED this feed".
     PlungeRate,
+    /// Entry feeds in the plan, Stage 3 (2026-12-20). A ramp or helix
+    /// entry outside the plunge class was capped at the op ramp feed by the
+    /// entry feed rule ([`crate::feeds::entry_rule::EntryFeedRule::limit`]).
+    /// As with [`Self::PlungeRate`], this variant always means "the ramp
+    /// feed LOWERED this feed".
+    RampFeed,
     /// C38 §15 (2026-10-26). The move's own `Move::feed_cap` lowered the
     /// feed: a planner set it where a load rule (a pass-load ceiling on a
     /// turn or a slot) reduced the feed. It binds after every other bound,
@@ -100,9 +106,9 @@ pub enum BindingConstraint {
 impl BindingConstraint {
     /// Every variant, in declaration order (P29-2: `limits::LimitId` maps
     /// each one).
-    pub const ALL: [Self; 9] = crate::all_variants!(BindingConstraint:
+    pub const ALL: [Self; 10] = crate::all_variants!(BindingConstraint:
         ChiploadMax, DeflectionMax, PowerMax, MachineMaxFeed, KinematicReach, ChiploadMin,
-        PlungeRate, FeedCap, ForceBudget,
+        PlungeRate, RampFeed, FeedCap, ForceBudget,
     );
 
     pub fn label(self) -> &'static str {
@@ -114,8 +120,20 @@ impl BindingConstraint {
             BindingConstraint::KinematicReach => "kinematic-reach",
             BindingConstraint::ChiploadMin => "chipload-min",
             BindingConstraint::PlungeRate => "plunge-rate",
+            BindingConstraint::RampFeed => "ramp-feed",
             BindingConstraint::FeedCap => "feed-cap",
             BindingConstraint::ForceBudget => "force-budget",
+        }
+    }
+}
+
+impl From<crate::feeds::entry_rule::EntryFeedBinding> for BindingConstraint {
+    /// The binding of the entry feed rule as a modulator binding.
+    fn from(binding: crate::feeds::entry_rule::EntryFeedBinding) -> Self {
+        use crate::feeds::entry_rule::EntryFeedBinding;
+        match binding {
+            EntryFeedBinding::PlungeRate => Self::PlungeRate,
+            EntryFeedBinding::RampFeed => Self::RampFeed,
         }
     }
 }

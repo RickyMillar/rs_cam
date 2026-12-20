@@ -64,6 +64,10 @@ impl JobPhases<'_, '_> {
                         nominal_feed_rate: self.context.feed_rate,
                         plunge_rate_mm_min: self.context.plunge_rate,
                         ramp_feed_rate_mm_min: self.context.ramp_feed_rate,
+                        entry_feed: crate::feeds::entry_rule::EntryFeedRule::of_op(
+                            &self.inputs.operation,
+                        )
+                        .ok(),
                         tool_diameter: self.inputs.tool_def.diameter(),
                         safe_z: self.inputs.heights.retract_z,
                         stock_top: self.inputs.emission_stock_bbox.max.z,

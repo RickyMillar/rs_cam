@@ -84,7 +84,7 @@ fn a_move_with_no_engagement_is_capped_at_its_reach_p18() {
         force_budget_inputs: None,
         sample_engagements: &[],
         nominal_axial_doc_mm: 2.0,
-        plunge_rate_mm_min: 300.0,
+        entry_feed: entry_rule_of_plunge(300.0),
     };
     let mut tp = zigzag();
     // Every move has no engagement (the simulation cell cannot see the cut).
@@ -149,7 +149,7 @@ fn a_bandless_move_is_capped_at_its_reach_p18() {
         force_budget_inputs: None,
         sample_engagements: &[],
         nominal_axial_doc_mm: 2.0,
-        plunge_rate_mm_min: 300.0,
+        entry_feed: entry_rule_of_plunge(300.0),
     };
     let mut tp = zigzag();
     // A V-bit trace engages its cone along the curve.
@@ -227,7 +227,7 @@ fn the_cap_moves_no_engaged_move_p18() {
         force_budget_inputs: None,
         sample_engagements: &[],
         nominal_axial_doc_mm: 2.0,
-        plunge_rate_mm_min: 300.0,
+        entry_feed: entry_rule_of_plunge(300.0),
     };
     let engaged = PerMoveEngagement {
         radial_woc_fraction: 0.5,
@@ -284,4 +284,20 @@ fn the_cap_moves_no_engaged_move_p18() {
     // did differ between the two runs.
     assert!(engaged_moves >= 8, "{engaged_moves} engaged moves");
     assert!(no_engagement_differs >= 2, "{no_engagement_differs} differ");
+}
+
+/// The entry feed rule of a Pocket op with plunge rate `plunge` and no
+/// ramp feed (the ramp feed of the rule is then the plunge rate).
+fn entry_rule_of_plunge(plunge: f64) -> Option<rs_cam_core::feeds::entry_rule::EntryFeedRule> {
+    rs_cam_core::feeds::entry_rule::EntryFeedRule::of_op_for_tests(
+        &rs_cam_core::compute::catalog::OperationConfig::Pocket(
+            rs_cam_core::compute::operation_configs::PocketConfig {
+                feed_rate: None,
+                plunge_rate: Some(plunge),
+                ramp_feed_rate: None,
+                ..rs_cam_core::compute::operation_configs::PocketConfig::default()
+            },
+        ),
+    )
+    .ok()
 }

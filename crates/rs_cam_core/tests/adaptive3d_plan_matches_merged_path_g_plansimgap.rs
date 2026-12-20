@@ -156,6 +156,7 @@ fn ship(planned: &Toolpath, cfg: &DressupConfig) -> Toolpath {
             nominal_feed_rate: 2400.0,
             plunge_rate_mm_min: 500.0,
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             tool_diameter: 6.0,
             safe_z: SAFE_Z,
             stock_top: STOCK_TOP_Z,

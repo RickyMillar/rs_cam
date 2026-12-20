@@ -69,6 +69,7 @@ fn dress(style: DressupEntryStyle) -> (Toolpath, f64) {
             // plunges at its cut feed.
             plunge_rate_mm_min: FEED,
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             tool_diameter: 6.0,
             safe_z: SAFE_Z,
             stock_top: STOCK_TOP,

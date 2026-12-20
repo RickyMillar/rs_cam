@@ -235,7 +235,7 @@ fn modulate_in_band(
         force_budget_inputs: arms.force_budget,
         sample_engagements: if with_table { &side } else { &[] },
         nominal_axial_doc_mm: AP_MM,
-        plunge_rate_mm_min: 500.0,
+        entry_feed: entry_rule_of_plunge(500.0),
     };
     adaptive_feed_modulate(&mut tp, &engagements, &ctx).expect("a valid context")
 }
@@ -505,4 +505,20 @@ fn a_load_cap_wins_over_the_chip_floor_p20g() {
         "P20g (e): the move below the chip floor carries the rub note; notes {:?}",
         outcome.notes
     );
+}
+
+/// The entry feed rule of a Pocket op with plunge rate `plunge` and no
+/// ramp feed (the ramp feed of the rule is then the plunge rate).
+fn entry_rule_of_plunge(plunge: f64) -> Option<rs_cam_core::feeds::entry_rule::EntryFeedRule> {
+    rs_cam_core::feeds::entry_rule::EntryFeedRule::of_op_for_tests(
+        &rs_cam_core::compute::catalog::OperationConfig::Pocket(
+            rs_cam_core::compute::operation_configs::PocketConfig {
+                feed_rate: None,
+                plunge_rate: Some(plunge),
+                ramp_feed_rate: None,
+                ..rs_cam_core::compute::operation_configs::PocketConfig::default()
+            },
+        ),
+    )
+    .ok()
 }

@@ -777,10 +777,22 @@ impl JobPhases<'_, '_> {
             cancel,
             &mut channels,
         )?;
-        // P20c: every machine limit on every move. The entry split above is
-        // the last stage that writes a feed, so the per-axis rate cap runs
-        // here, once, over every fed move (the generator's, the dressups'
-        // and the split's). It only lowers feeds; no index moves.
+        // Entry feeds in the plan (operator ruling O1 and the ramp rule):
+        // the ONE generation stage of `EntryFeedRule`, on every op. A
+        // descent of the plunge class runs at or below the op plunge rate,
+        // and a ramp or helix entry at or below the ramp feed, whatever
+        // draft feed the emitter wrote (the lap ladders, a feedopt lift).
+        // It only lowers feeds; no index moves, so no channel reconciles.
+        // An op with no usable plunge rate has no rule and skips the stage;
+        // the modulator reports S11.
+        if let Ok(rule) = crate::feeds::entry_rule::EntryFeedRule::of_op(&self.inputs.operation) {
+            let _ = rule.apply(&mut annotated.toolpath);
+        }
+        // P20c: every machine limit on every move. The entry feed rule
+        // above is the last stage that writes a feed, so the per-axis rate
+        // cap runs here, once, over every fed move (the generator's, the
+        // dressups', the split's and the rule's). It only lowers feeds; no
+        // index moves.
         if let Some(link) = self.context.link_kinematics.as_ref() {
             let _ = crate::machine::kinematics::cap_feeds_at_axis_rates(
                 &mut annotated.toolpath,
@@ -1098,6 +1110,8 @@ impl JobPhases<'_, '_> {
                 nominal_feed_rate: self.context.feed_rate,
                 plunge_rate_mm_min: self.context.plunge_rate,
                 ramp_feed_rate_mm_min: self.context.ramp_feed_rate,
+                entry_feed: crate::feeds::entry_rule::EntryFeedRule::of_op(&self.inputs.operation)
+                    .ok(),
                 tool_diameter: self.inputs.tool_def.diameter(),
                 safe_z: self.inputs.heights.retract_z,
                 stock_top: self.inputs.emission_stock_bbox.max.z,
@@ -1644,9 +1658,12 @@ fn regime_from_binding(
         // binding is never dominant (plunges are a small minority of moves),
         // so the arm is close to unreachable.
         // C38 §15: a dominant `FeedCap` is a load rule on the tool.
+        // `RampFeed` (entry feeds Stage 3): the ramp feed of the op, a tool
+        // limit as the plunge rate is.
         Some(
             BindingConstraint::DeflectionMax
             | BindingConstraint::PlungeRate
+            | BindingConstraint::RampFeed
             | BindingConstraint::FeedCap,
         ) => LoadRegime::ToolLimited,
         // P16 item 7: the force budget is a property of the machine's
@@ -2498,11 +2515,10 @@ fn modulate_annotated_against_trace(
         // P20g: the per-move sample engagements (the side table).
         sample_engagements: &sample_engagements,
         nominal_axial_doc_mm: nominal_axial,
-        // Phase 3 (2026-09-07) — the operation's OWN plunge rate, the
-        // ceiling the geometric guard applies to a vertical-dominant
-        // move whose generator emitted it without a plunge tag.
-        // S11: an op with no plunge has nothing to modulate.
-        plunge_rate_mm_min: operation.plunge_rate()?,
+        // The entry feed rule of the operation (O1 and the ramp rule), the
+        // rule the generation stage applies too. S11: an op with no usable
+        // plunge rate has no rule and nothing to modulate.
+        entry_feed: Some(crate::feeds::entry_rule::EntryFeedRule::of_op(operation).ok()?),
     };
 
     let mut modulated_toolpath = annotated.toolpath.clone();

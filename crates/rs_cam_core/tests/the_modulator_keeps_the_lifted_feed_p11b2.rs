@@ -179,7 +179,7 @@ fn the_modulator_keeps_the_lifted_feed_at_the_suggest_engagement_p11b2() {
             force_budget_inputs: None,
             sample_engagements: &[],
             nominal_axial_doc_mm: AP_MM,
-            plunge_rate_mm_min: 500.0,
+            entry_feed: entry_rule_of_plunge(500.0),
         };
         let outcome = adaptive_feed_modulate(&mut tp, &engagements, &ctx).expect("a valid context");
         let (feed, binding) = *outcome
@@ -203,4 +203,20 @@ fn the_modulator_keeps_the_lifted_feed_at_the_suggest_engagement_p11b2() {
             "P11b2: the chipload cap is band.max x lift x rpm x Z = {want}; emitted {feed}"
         );
     }
+}
+
+/// The entry feed rule of a Pocket op with plunge rate `plunge` and no
+/// ramp feed (the ramp feed of the rule is then the plunge rate).
+fn entry_rule_of_plunge(plunge: f64) -> Option<rs_cam_core::feeds::entry_rule::EntryFeedRule> {
+    rs_cam_core::feeds::entry_rule::EntryFeedRule::of_op_for_tests(
+        &rs_cam_core::compute::catalog::OperationConfig::Pocket(
+            rs_cam_core::compute::operation_configs::PocketConfig {
+                feed_rate: None,
+                plunge_rate: Some(plunge),
+                ramp_feed_rate: None,
+                ..rs_cam_core::compute::operation_configs::PocketConfig::default()
+            },
+        ),
+    )
+    .ok()
 }

@@ -513,13 +513,17 @@ pub struct DressupContext<'a> {
     /// The OPERATION's own plunge rate (mm/min). Required: P29-8 8c
     /// (operator ruling O1, `PlungeFeedRule::OpPlungeRate`) feeds the air
     /// lead, the stock-aware plunge and the fallback plunge of the entry
-    /// dressup at it, as the 3D Rough door does; WP22 (G-FEEDOPTPLUNGE):
-    /// the feed-optimisation pass caps a geometric plunge at it.
+    /// dressup at it, as the 3D Rough door does.
     pub plunge_rate_mm_min: f64,
     /// The operation's helix and ramp entry feed through material
     /// (mm/min). `None` keeps the entry dressup's own feed (the plunge
     /// feed it derives), which was the behaviour before the field.
     pub ramp_feed_rate_mm_min: Option<f64>,
+    /// The entry feed rule of the op (`EntryFeedRule::of_op`), the one
+    /// owner of the entry feed. The feed optimiser lowers each move to its
+    /// limit before the smoothing. `None`: no op with a usable plunge rate,
+    /// and the optimiser applies no entry limit.
+    pub entry_feed: Option<crate::feeds::entry_rule::EntryFeedRule>,
     pub tool_diameter: f64,
     pub safe_z: f64,
     pub stock_top: f64,
@@ -1364,10 +1368,7 @@ impl<'a> PipelineRun<'a> {
             min_feed_rate: (nominal * 0.5).min(max_rate),
             ramp_rate,
             air_cut_threshold: 0.05,
-            // WP22 (G-FEEDOPTPLUNGE): the operation's own plunge rate. The
-            // pass caps a geometric plunge at it, so a vertical descent no
-            // longer leaves this pass at the CUTTING feed.
-            plunge_rate_mm_min: Some(self.ctx.plunge_rate_mm_min),
+            entry_feed: self.ctx.entry_feed,
         };
         self.traced(
             current,

@@ -20,10 +20,11 @@
 //! `planning/review_2026-07-29/MEASUREMENT_DOMAINS.md`.
 
 use crate::dexel_stock::{StockCutDirection, TriDexelStock};
+use crate::feeds::entry_rule::EntryFeedRule;
 use crate::geo::P3;
 use crate::stock::dexel::ray_top;
 use crate::tool::MillingCutter;
-use crate::toolpath::{Move, MoveType, Toolpath};
+use crate::toolpath::{Move, MoveIntent, MoveType, Toolpath};
 use crate::trace::toolpath_spans::AnnotatedToolpath;
 
 /// Parameters for feed rate optimization.
@@ -51,20 +52,13 @@ pub struct FeedOptParams {
     pub ramp_rate: f64,
     /// Below this engagement fraction, use max feed (air cutting).
     pub air_cut_threshold: f64,
-    /// WP22 (G-FEEDOPTPLUNGE) — the OPERATION's own plunge rate (mm/min).
-    ///
-    /// The pass caps any move `kinematic_utilization::classify_move` calls
-    /// [`crate::machine::kinematic_utilization::MotionClass::Plunge`] at this rate,
-    /// whatever the move's intent tag says. It is the same geometric guard
-    /// [`crate::dressup::feed_modulation::adaptive_feed_modulate`] carries (P3,
-    /// 2026-09-07), and both read one classifier.
-    ///
-    /// `None` means the caller held no operation, and the cap does not
-    /// apply. A value that is not finite and positive disables the cap too,
-    /// for the reason `ModulationContext::plunge_rate_mm_min` states: an
-    /// operation legitimately carries no plunge rate, and a cap at zero
-    /// stops the machine.
-    pub plunge_rate_mm_min: Option<f64>,
+    /// The entry feed rule of the op ([`EntryFeedRule`], built by
+    /// `EntryFeedRule::of_op`), the one owner of the entry feed. The pass
+    /// lowers each move to [`EntryFeedRule::limit`] BEFORE the smoothing,
+    /// so the smoothing holds the neighbours of an entry near the entry
+    /// feed. `None`: the caller holds no op with a usable plunge rate, and
+    /// no entry limit applies.
+    pub entry_feed: Option<EntryFeedRule>,
 }
 
 /// Compute the Radial Chip Thinning Factor (RCTF) at an ae fraction (0..1).
@@ -124,11 +118,16 @@ fn estimate_engagement(
 /// (see [`crate::toolpath::MoveType::with_feed_rate`]). Spans pass through
 /// unchanged and `spans_valid` is preserved.
 ///
-/// WP22 (G-FEEDOPTPLUNGE): the pass caps a move the shared classifier
-/// [`crate::machine::kinematic_utilization::classify_move`] calls
-/// [`crate::machine::kinematic_utilization::MotionClass::Plunge`] at
-/// [`FeedOptParams::plunge_rate_mm_min`]. The cap reads GEOMETRY, never the
-/// move's intent tag. Set the field to `None` to disable it.
+/// Entry feeds: the pass reads the one owner,
+/// [`FeedOptParams::entry_feed`] ([`EntryFeedRule::limit`]), before its
+/// smoothing, as the modulator does. It holds no entry guard of its own.
+/// The generation stage `EntryFeedRule::apply` runs after every dressup and
+/// lowers each entry again (sentry `every_arm_obeys_the_entry_feed_rule`).
+///
+/// Drill moves: the pass never raises a fed `MoveIntent::Drilling` move
+/// above its commanded feed. The rule exempts `Drilling`, because the drill
+/// op owns that feed, so no later stage lowers a lifted drill move (sentry
+/// `feedopt_caps_plunges_g_feedoptplunge::the_pass_never_raises_a_fed_drill_move`).
 pub fn optimize_feed_rates(
     annotated: AnnotatedToolpath,
     cutter: &dyn MillingCutter,
@@ -177,19 +176,11 @@ fn optimize_feed_rates_inner(
     let ceiling = params.max_feed_rate;
     let floor = params.min_feed_rate;
 
-    // WP22 (G-FEEDOPTPLUNGE): the operation's own plunge rate, once. A
-    // rate that is not finite and positive disables the cap, the same
-    // condition `feed_modulation.rs` applies to `plunge_rate_mm_min`.
-    let plunge_cap = params
-        .plunge_rate_mm_min
-        .filter(|rate| rate.is_finite() && *rate > 1e-9);
-
     // First pass: compute optimal feed rate for each move
     let mut feed_rates: Vec<f64> = Vec::with_capacity(toolpath.moves.len());
 
-    // WP22: the previous move's target, tracked over EVERY move including
-    // rapids. `feed_modulation.rs` reads `moves[i - 1].target` whatever
-    // that move is, and the two guards must measure one delta.
+    // The previous move's target, over EVERY move including rapids: the
+    // delta that `EntryFeedRule::apply` reads.
     let mut prev_target: Option<P3> = None;
 
     for mv in &toolpath.moves {
@@ -213,27 +204,22 @@ fn optimize_feed_rates_inner(
                     (params.nominal_feed_rate * factor).max(floor).min(ceiling)
                 };
 
-                // WP22 (G-FEEDOPTPLUNGE) — the GEOMETRIC plunge cap.
-                //
-                // It runs AFTER both arms and after the floor and the
-                // ceiling, because the plunge rate is a safety limit and
-                // the floor is a preference. The air arm is capped too: a
-                // descent through air still ends in material, which is the
-                // reason the modulator caps a zero-engagement descent.
-                //
-                // It is a FLOOR UNDER THE LIFT, not a set. A plunge already
-                // at or below the rate keeps the value the arms wrote. The
-                // first move carries no previous target, so it is never
-                // capped — the same answer as the modulator's `i > 0`.
-                if let (Some(prev), Some(cap)) = (prev_target, plunge_cap)
-                    && adjusted > cap
-                {
+                // Entry feeds: the limit of the one owner, before the
+                // smoothing. The first move has no delta, as in `apply`.
+                if let (Some(prev), Some(rule)) = (prev_target, params.entry_feed.as_ref()) {
                     let delta = [cx - prev.x, cy - prev.y, cz - prev.z];
-                    if crate::machine::kinematic_utilization::classify_move(mv.move_type, delta)
-                        == crate::machine::kinematic_utilization::MotionClass::Plunge
-                    {
-                        adjusted = cap;
+                    if let Some((limit, _)) = rule.limit(mv.move_type, mv.intent, delta) {
+                        adjusted = adjusted.min(limit);
                     }
+                }
+
+                // A drill move keeps its commanded feed or a lower one. The
+                // rule exempts `Drilling` (the drill op owns the feed), so
+                // this pass must not lift it: no later stage lowers it.
+                if mv.intent == MoveIntent::Drilling
+                    && let Some(commanded) = mv.move_type.feed_rate()
+                {
+                    adjusted = adjusted.min(commanded);
                 }
 
                 feed_rates.push(adjusted);
@@ -323,10 +309,7 @@ mod tests {
             min_feed_rate: 200.0,
             ramp_rate: 500.0, // mm/min per mm
             air_cut_threshold: 0.05,
-            // WP22: these unit arms measure the engagement arms and the
-            // smoothing, not the plunge cap. `None` keeps every one of
-            // them byte-identical to its pre-WP22 answer.
-            plunge_rate_mm_min: None,
+            entry_feed: None,
         }
     }
 

@@ -181,7 +181,7 @@ fn the_modulator_floor_does_not_lift_a_move_above_its_axis_rate_p20c() {
         nominal_axial_doc_mm: 0.0,
         // The geometric plunge guard is off: the move is not vertical, and
         // the claim is the rate, not the op plunge rate.
-        plunge_rate_mm_min: f64::INFINITY,
+        entry_feed: None,
     };
     let floor = 0.05 * 18_000.0 * 2.0;
     assert!(

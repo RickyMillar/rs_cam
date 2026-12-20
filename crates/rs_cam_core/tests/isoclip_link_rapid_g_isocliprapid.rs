@@ -340,6 +340,7 @@ fn c_no_rapid_crosses_the_rest_stock() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: CUT_FEED,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture

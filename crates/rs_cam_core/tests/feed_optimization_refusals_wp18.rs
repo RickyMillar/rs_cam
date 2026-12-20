@@ -371,14 +371,14 @@ fn the_captured_inputs_carry_the_real_stock_bounds() {
 /// therefore leaves the pass away from the commanded feed, and it ENTERS
 /// this population.
 ///
-/// Since WP22 (G-FEEDOPTPLUNGE) the pass caps a move the shared classifier
-/// calls `Plunge` at the operation's own plunge rate. A capped descent sits
-/// at the plunge rate, which is not the commanded feed, so it also enters
-/// the population. Before WP22 the pass lifted that same descent TO the
-/// commanded feed and it left the population instead. The two populations
-/// therefore differ in composition as well as in size, which is why this
-/// arm grades the counts as unequal and names no direction. The pre-WP22
-/// pair of counts is retired; the current pair is not re-stated here.
+/// The pass reads the op entry feed rule (`EntryFeedRule::limit`, the one
+/// owner since 2026-12-20; it replaced the WP22 cap of the pass) before
+/// its smoothing, and the generation stage applies the rule again after
+/// every dressup. A descent of the plunge class therefore leaves at the
+/// plunge rate, which is not the commanded feed, so it enters the
+/// population in both runs. The two populations differ in composition as
+/// well as in size, which is why this arm grades the counts as unequal and
+/// names no direction. No pair of counts is stated here.
 #[test]
 fn the_feed_optimisation_dial_moves_the_off_commanded_feed_count() {
     let mut on = pocket_session(true);

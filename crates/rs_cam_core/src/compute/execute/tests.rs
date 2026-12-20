@@ -1588,6 +1588,7 @@ fn feed_optimization_uses_configured_nominal_feed_not_entry_plunge() {
         crate::compute::execute::DressupContext {
             material: &crate::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: configured_feed,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -1643,6 +1644,7 @@ fn apply_dressups_preserves_moves() {
         crate::compute::execute::DressupContext {
             material: &crate::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture

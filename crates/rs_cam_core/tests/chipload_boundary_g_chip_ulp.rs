@@ -673,6 +673,9 @@ fn rider3_no_binding_constraint_variant_denotes_the_rubbing_floor_clamp() {
         // vertical-motion bound, not a chip-formation floor, so it does
         // not answer rider 3 — the rubbing-floor clamp is still unnamed.
         BindingConstraint::PlungeRate,
+        // Entry feeds Stage 3 (2026-12-20). The ramp feed of an entry. It
+        // is an entry feed bound, not a chip-formation floor.
+        BindingConstraint::RampFeed,
         // C38 §15 (2026-10-26). A planner's per-move feed cap. It is a
         // load-rule bound, not a chip-formation floor.
         BindingConstraint::FeedCap,
@@ -690,6 +693,7 @@ fn rider3_no_binding_constraint_variant_denotes_the_rubbing_floor_clamp() {
             | BindingConstraint::MachineMaxFeed
             | BindingConstraint::KinematicReach
             | BindingConstraint::PlungeRate
+            | BindingConstraint::RampFeed
             | BindingConstraint::FeedCap
             | BindingConstraint::ForceBudget => {}
         }

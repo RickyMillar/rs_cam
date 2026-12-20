@@ -259,7 +259,7 @@ fn a_vbit_cut_has_one_section_in_the_modulator_and_the_gate() {
             available_kw: budget,
         }),
         nominal_axial_doc_mm: ap,
-        plunge_rate_mm_min: f64::INFINITY,
+        entry_feed: None,
     };
     let outcome = adaptive_feed_modulate(&mut tp, &engagements, &ctx).unwrap();
     let (feed, binding) = outcome

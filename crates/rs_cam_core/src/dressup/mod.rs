@@ -851,8 +851,10 @@ pub struct RestEntryRamp {
     /// The radius that actually nestles into the surface — the tip, never the
     /// envelope. Use [`crate::finish::pencil::tip_contact_radius`].
     pub contact_radius_mm: f64,
-    /// Feed for the lap moves. The laps are a peripheral cut, so this is the
-    /// operation's cutting feed, not its plunge rate.
+    /// The draft feed for the lap moves (the operation's cutting feed). The
+    /// laps are `EntryRamp` moves, so the generation stage of
+    /// [`crate::feeds::entry_rule::EntryFeedRule`] lowers them to the ramp
+    /// feed of the op: the laps run at the ramp feed, not at the cut feed.
     pub feed_rate: f64,
     /// Rate for the vertical air descent down to the lap ladder's ceiling.
     pub plunge_rate: f64,

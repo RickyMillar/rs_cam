@@ -400,9 +400,12 @@ fn a_ramp_that_rubs_is_red_in_the_drawer_and_writes_no_export_warning_k6() {
         exported.gcode
     );
     // Operator ruling 2026-11-15 (P31 C): the fixture keeps the feed
-    // optimisation dressup, which sets 4 of the 16 cutting moves and the
-    // ramp above their stated feeds. That is the one warning of this export
-    // (the clean job above takes the Suggest speeds and has none).
+    // optimisation dressup, which sets 3 of the 16 cutting moves above
+    // their stated feed. That is the one warning of this export (the clean
+    // job above takes the Suggest speeds and has none). The ramp runs at
+    // its stated ramp feed: feed optimisation holds it at the entry feed
+    // rule before it smooths the feeds, so the cut after the ramp climbs
+    // from the ramp feed (entry feeds in the plan, Stage 4).
     let details: Vec<(&str, &str)> = exported
         .warnings
         .iter()
@@ -412,9 +415,8 @@ fn a_ramp_that_rubs_is_red_in_the_drawer_and_writes_no_export_warning_k6() {
         details,
         vec![(
             ids::EXPORT_FEED_ABOVE_STATED,
-            "Toolpath 'Inverted': runs up to 1342 mm/min, the stated feed is 1000 mm/min (4 of \
-             16 cutting moves above); ramp entries run up to 1003 mm/min, the stated ramp feed \
-             is 500 mm/min; set by feed optimisation"
+            "Toolpath 'Inverted': runs up to 1342 mm/min, the stated feed is 1000 mm/min (3 of \
+             16 cutting moves above); set by feed optimisation"
         )]
     );
 }

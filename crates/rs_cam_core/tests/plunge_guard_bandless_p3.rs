@@ -32,10 +32,13 @@
     reason = "test code: a panic is how a test reports a failure"
 )]
 
+use rs_cam_core::compute::catalog::OperationConfig;
+use rs_cam_core::compute::operation_configs::PocketConfig;
 use rs_cam_core::dressup::feed_modulation::{
     BindingConstraint, ChiploadBand, ModulationContext, ModulationStrategy, PerMoveEngagement,
     adaptive_feed_modulate,
 };
+use rs_cam_core::feeds::entry_rule::EntryFeedRule;
 use rs_cam_core::geo::P3;
 use rs_cam_core::machine::kinematics::{MachineKinematics, predicted_feeds_for_toolpath};
 use rs_cam_core::toolpath::{MoveIntent, Toolpath};
@@ -51,8 +54,26 @@ fn machine() -> MachineKinematics {
     MachineKinematics::shapeoko_xxl_stock()
 }
 
-/// The wanaka200 incident's context, bandless by construction.
-fn bandless_ctx<'a>(k: &'a MachineKinematics, plunge_rate_mm_min: f64) -> ModulationContext<'a> {
+/// The entry feed rule of every fixture here: a Pocket op with the plunge
+/// rate and no stated ramp feed.
+fn guard() -> Option<EntryFeedRule> {
+    Some(
+        EntryFeedRule::of_op_for_tests(&OperationConfig::Pocket(PocketConfig {
+            feed_rate: None,
+            plunge_rate: Some(PLUNGE_RATE),
+            ramp_feed_rate: None,
+            ..PocketConfig::default()
+        }))
+        .expect("a usable plunge rate gives a rule"),
+    )
+}
+
+/// The wanaka200 incident's context, bandless by construction. `None`
+/// disables the entry feed rule (the control arms).
+fn bandless_ctx<'a>(
+    k: &'a MachineKinematics,
+    entry_feed: Option<EntryFeedRule>,
+) -> ModulationContext<'a> {
     ModulationContext {
         spindle_rpm: 18_000.0,
         flute_count: 2,
@@ -69,13 +90,16 @@ fn bandless_ctx<'a>(k: &'a MachineKinematics, plunge_rate_mm_min: f64) -> Modula
         force_budget_inputs: None,
         sample_engagements: &[],
         nominal_axial_doc_mm: 0.0,
-        plunge_rate_mm_min,
+        entry_feed,
     }
 }
 
 /// Same context, BANDED — the regression arm.
-fn banded_ctx<'a>(k: &'a MachineKinematics, plunge_rate_mm_min: f64) -> ModulationContext<'a> {
-    let mut ctx = bandless_ctx(k, plunge_rate_mm_min);
+fn banded_ctx<'a>(
+    k: &'a MachineKinematics,
+    entry_feed: Option<EntryFeedRule>,
+) -> ModulationContext<'a> {
+    let mut ctx = bandless_ctx(k, entry_feed);
     ctx.chipload_band = Some(ChiploadBand::new(0.02, 0.08).expect("valid band"));
     ctx
 }
@@ -134,7 +158,7 @@ fn modulate_with(
 fn bandless_untagged_vertical_descent_is_capped_at_plunge_rate() {
     let k = machine();
     let mut tp = one_move(vertical(2.0), MoveIntent::ClearingCut);
-    let (feed, binding) = modulate_with(&mut tp, &bandless_ctx(&k, PLUNGE_RATE));
+    let (feed, binding) = modulate_with(&mut tp, &bandless_ctx(&k, guard()));
     assert_eq!(
         feed, PLUNGE_RATE,
         "bandless descent must sit at the plunge rate"
@@ -156,7 +180,7 @@ fn bandless_guard_disabled_by_infinity_leaves_commanded_feed() {
     let mut tp = one_move(vertical(2.0), MoveIntent::ClearingCut);
     let reach = reach_of(&tp, &k);
     assert!(reach < COMMANDED, "non-vacuity: the reach binds ({reach})");
-    let (feed, binding) = modulate_with(&mut tp, &bandless_ctx(&k, f64::INFINITY));
+    let (feed, binding) = modulate_with(&mut tp, &bandless_ctx(&k, None));
     assert_eq!(feed, reach);
     assert_eq!(binding, Some(BindingConstraint::KinematicReach));
 }
@@ -198,7 +222,7 @@ fn bandless_lateral_move_above_machine_ceiling_is_clamped() {
         "non-vacuity: the reach does not bind"
     );
     let ctx = {
-        let mut c = bandless_ctx(&k, f64::INFINITY);
+        let mut c = bandless_ctx(&k, None);
         c.cutting_ceiling = cutting_ceiling(MAX_FEED);
         c
     };
@@ -223,7 +247,7 @@ fn banded_arm_on_the_same_fixture_is_unchanged() {
     let mut tp_lateral = Toolpath::new();
     tp_lateral.rapid_to(P3::new(0.0, 0.0, 0.0));
     tp_lateral.feed_to_with_intent(P3::new(50.0, 0.0, 0.0), COMMANDED, MoveIntent::ClearingCut);
-    let (feed, _) = modulate_with(&mut tp_lateral, &banded_ctx(&k, f64::INFINITY));
+    let (feed, _) = modulate_with(&mut tp_lateral, &banded_ctx(&k, None));
     assert!(
         (feed - 2880.0).abs() < 1e-6,
         "banded arm must still lift to the band ceiling 2880, got {feed}"
@@ -232,7 +256,7 @@ fn banded_arm_on_the_same_fixture_is_unchanged() {
     // Engaged vertical descent: the guard still caps at the plunge
     // rate THROUGH the banded lift.
     let mut tp_descent = one_move(vertical(2.0), MoveIntent::ClearingCut);
-    let (feed, binding) = modulate_with(&mut tp_descent, &banded_ctx(&k, PLUNGE_RATE));
+    let (feed, binding) = modulate_with(&mut tp_descent, &banded_ctx(&k, guard()));
     assert_eq!(feed, PLUNGE_RATE);
     assert_eq!(binding, Some(BindingConstraint::PlungeRate));
 }

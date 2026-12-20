@@ -73,7 +73,7 @@ fn ctx_basic<'a>(k: &'a MachineKinematics, b: ChiploadBand) -> ModulationContext
         // fixture here cuts along +X with a 2 mm descent, which classifies
         // as `Ramp`, so the geometric plunge guard touches nothing in this
         // file. `tests/plunge_guard_p3.rs` exercises the guard itself.
-        plunge_rate_mm_min: 300.0,
+        entry_feed: entry_rule_of_plunge(300.0),
     }
 }
 
@@ -411,4 +411,20 @@ fn cutting_ceiling(mm_min: f64) -> rs_cam_core::machine::CuttingCeilingMmMin {
         ..rs_cam_core::machine::MachineProfile::default()
     }
     .cutting_ceiling()
+}
+
+/// The entry feed rule of a Pocket op with plunge rate `plunge` and no
+/// ramp feed (the ramp feed of the rule is then the plunge rate).
+fn entry_rule_of_plunge(plunge: f64) -> Option<rs_cam_core::feeds::entry_rule::EntryFeedRule> {
+    rs_cam_core::feeds::entry_rule::EntryFeedRule::of_op_for_tests(
+        &rs_cam_core::compute::catalog::OperationConfig::Pocket(
+            rs_cam_core::compute::operation_configs::PocketConfig {
+                feed_rate: None,
+                plunge_rate: Some(plunge),
+                ramp_feed_rate: None,
+                ..rs_cam_core::compute::operation_configs::PocketConfig::default()
+            },
+        ),
+    )
+    .ok()
 }

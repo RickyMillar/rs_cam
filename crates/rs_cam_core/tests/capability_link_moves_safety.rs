@@ -311,6 +311,7 @@ fn dressup(tp: Toolpath, cfg: &DressupConfig, op: OperationType, tool_diameter: 
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -354,6 +355,7 @@ fn dressup_with_caps(
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -1837,6 +1839,7 @@ fn unified_finish_node_barriers_allow_intra_region_reorder_and_pin_depth() {
             rs_cam_core::compute::execute::DressupContext {
                 material: &rs_cam_core::material::Material::default(),
                 ramp_feed_rate_mm_min: None,
+                entry_feed: None,
                 cfg,
                 nominal_feed_rate: 1000.0,
                 // P29-8 8c: the dressup door needs the op plunge rate; this fixture

@@ -1917,6 +1917,7 @@ mod tests {
             nominal_feed_rate: 1000.0,
             plunge_rate_mm_min: 300.0,
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             tool_diameter: 6.0,
             safe_z,
             // 5 mm of stock over the cut at Z 0.
@@ -2061,6 +2062,7 @@ mod tests {
             nominal_feed_rate: 1000.0,
             plunge_rate_mm_min: 300.0,
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             tool_diameter: 6.0,
             safe_z,
             stock_top: 5.0,

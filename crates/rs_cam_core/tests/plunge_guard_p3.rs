@@ -23,7 +23,11 @@
 //! 3. the 15-degree class boundary, bracketed at 14 and 16 degrees
 //!    THROUGH THE MODULATOR, not through the classifier alone;
 //! 4. the guard is a no-op on every other class, and on a plunge that is
-//!    already slow enough.
+//!    already slow enough;
+//! 5. entry feeds in the plan, Stage 3 (2026-12-20): the guard is the one
+//!    entry feed rule (`EntryFeedRule::limit`), so in `full` mode a ramp
+//!    entry with headroom stays at or below the ramp feed and says
+//!    `RampFeed`.
 
 #![expect(
     clippy::unwrap_used,
@@ -32,10 +36,13 @@
     reason = "test code: a panic is how a test reports a failure"
 )]
 
+use rs_cam_core::compute::catalog::OperationConfig;
+use rs_cam_core::compute::operation_configs::PocketConfig;
 use rs_cam_core::dressup::feed_modulation::{
     BindingConstraint, ChiploadBand, ModulationContext, ModulationStrategy, PerMoveEngagement,
     adaptive_feed_modulate,
 };
+use rs_cam_core::feeds::entry_rule::EntryFeedRule;
 use rs_cam_core::geo::P3;
 use rs_cam_core::machine::kinematics::MachineKinematics;
 use rs_cam_core::toolpath::{MoveIntent, Toolpath};
@@ -52,11 +59,30 @@ fn machine() -> MachineKinematics {
     MachineKinematics::shapeoko_xxl_stock()
 }
 
-/// A context whose only interesting dial is `plunge_rate_mm_min`.
+/// The entry feed rule of a Pocket op with plunge rate `plunge` and ramp
+/// feed `ramp` (`None`: the ramp feed of the rule is the plunge rate).
+fn rule(plunge: f64, ramp: Option<f64>) -> Option<EntryFeedRule> {
+    Some(
+        EntryFeedRule::of_op_for_tests(&OperationConfig::Pocket(PocketConfig {
+            feed_rate: None,
+            plunge_rate: Some(plunge),
+            ramp_feed_rate: ramp,
+            ..PocketConfig::default()
+        }))
+        .expect("a usable plunge rate gives a rule"),
+    )
+}
+
+/// The rule of every fixture here: the plunge rate, no stated ramp feed.
+fn guard() -> Option<EntryFeedRule> {
+    rule(PLUNGE_RATE, None)
+}
+
+/// A context whose only interesting dial is `entry_feed`.
 ///
-/// `f64::INFINITY` disables the guard without touching the intent skip,
-/// which is how the "with and without" arms below stay honest.
-fn ctx<'a>(k: &'a MachineKinematics, plunge_rate_mm_min: f64) -> ModulationContext<'a> {
+/// `None` disables the guard without touching the intent skip, which is
+/// how the "with and without" arms below stay honest.
+fn ctx<'a>(k: &'a MachineKinematics, entry_feed: Option<EntryFeedRule>) -> ModulationContext<'a> {
     ModulationContext {
         spindle_rpm: 18_000.0,
         flute_count: 2,
@@ -73,7 +99,7 @@ fn ctx<'a>(k: &'a MachineKinematics, plunge_rate_mm_min: f64) -> ModulationConte
         force_budget_inputs: None,
         sample_engagements: &[],
         nominal_axial_doc_mm: 0.0,
-        plunge_rate_mm_min,
+        entry_feed,
     }
 }
 
@@ -107,19 +133,22 @@ fn descent(deg: f64, length: f64) -> P3 {
     P3::new(length * a.sin(), 0.0, -length * a.cos())
 }
 
-fn modulate(tp: &mut Toolpath, plunge_rate: f64) -> (f64, Option<BindingConstraint>) {
-    modulate_at(tp, plunge_rate, engaged())
+fn modulate(
+    tp: &mut Toolpath,
+    entry_feed: Option<EntryFeedRule>,
+) -> (f64, Option<BindingConstraint>) {
+    modulate_at(tp, entry_feed, engaged())
 }
 
 /// [`modulate`] with the engagement summary chosen by the caller, so a
 /// fixture can drive the solver's no-engagement branch on purpose.
 fn modulate_at(
     tp: &mut Toolpath,
-    plunge_rate: f64,
+    entry_feed: Option<EntryFeedRule>,
     engagement: PerMoveEngagement,
 ) -> (f64, Option<BindingConstraint>) {
     let k = machine();
-    let c = ctx(&k, plunge_rate);
+    let c = ctx(&k, entry_feed);
     let engagements: Vec<PerMoveEngagement> = tp
         .moves
         .iter()
@@ -149,7 +178,7 @@ fn modulate_at(
 #[test]
 fn untagged_vertical_descent_is_capped_at_the_plunge_rate() {
     let mut tp = one_move(P3::new(0.0, 0.0, -20.0), MoveIntent::ClearingCut);
-    let (feed, binding) = modulate(&mut tp, PLUNGE_RATE);
+    let (feed, binding) = modulate(&mut tp, guard());
     assert!(
         (feed - PLUNGE_RATE).abs() < 1e-9,
         "a vertical descent must land on the plunge rate {PLUNGE_RATE}, got {feed}"
@@ -164,7 +193,7 @@ fn untagged_vertical_descent_is_capped_at_the_plunge_rate() {
     // lateral band maximum. Without this arm the assertion above could
     // pass on a move nothing wanted to lift.
     let mut tp = one_move(P3::new(0.0, 0.0, -20.0), MoveIntent::ClearingCut);
-    let (lifted, lifted_binding) = modulate(&mut tp, f64::INFINITY);
+    let (lifted, lifted_binding) = modulate(&mut tp, None);
     assert!(
         (lifted - BAND_MAX_FEED).abs() < 1.0,
         "pre-guard this move is lifted to the band maximum {BAND_MAX_FEED}, got {lifted}"
@@ -195,7 +224,7 @@ fn untagged_vertical_descent_is_capped_at_the_plunge_rate() {
 #[test]
 fn zero_engagement_vertical_descent_is_capped_too() {
     let mut tp = one_move(P3::new(0.0, 0.0, -20.0), MoveIntent::ClearingCut);
-    let (feed, binding) = modulate_at(&mut tp, PLUNGE_RATE, PerMoveEngagement::default());
+    let (feed, binding) = modulate_at(&mut tp, guard(), PerMoveEngagement::default());
     assert!(
         (feed - PLUNGE_RATE).abs() < 1e-9,
         "an unengaged vertical descent must still land on the plunge rate \
@@ -211,8 +240,7 @@ fn zero_engagement_vertical_descent_is_capped_too() {
     // commanded feed and reports the no-engagement default. That is the
     // behaviour this sentry records as deliberately changed.
     let mut tp = one_move(P3::new(0.0, 0.0, -20.0), MoveIntent::ClearingCut);
-    let (untouched, untouched_binding) =
-        modulate_at(&mut tp, f64::INFINITY, PerMoveEngagement::default());
+    let (untouched, untouched_binding) = modulate_at(&mut tp, None, PerMoveEngagement::default());
     assert!(
         (untouched - COMMANDED).abs() < 1e-9,
         "pre-guard an unengaged move keeps its commanded feed {COMMANDED}, got {untouched}"
@@ -232,7 +260,7 @@ fn zero_engagement_vertical_descent_is_capped_too() {
 #[test]
 fn tagged_entry_plunge_keeps_its_commanded_feed() {
     let mut tp = one_move(P3::new(0.0, 0.0, -20.0), MoveIntent::EntryPlunge);
-    let (feed, binding) = modulate(&mut tp, PLUNGE_RATE);
+    let (feed, binding) = modulate(&mut tp, guard());
     assert!(
         (feed - COMMANDED).abs() < 1e-9,
         "a tagged EntryPlunge keeps its commanded feed {COMMANDED}, got {feed}"
@@ -257,7 +285,7 @@ fn tagged_entry_plunge_keeps_its_commanded_feed() {
 #[test]
 fn plunge_cone_brackets_at_fourteen_and_sixteen_degrees_through_the_modulator() {
     let mut inside = one_move(descent(14.0, 20.0), MoveIntent::ClearingCut);
-    let (feed_14, binding_14) = modulate(&mut inside, PLUNGE_RATE);
+    let (feed_14, binding_14) = modulate(&mut inside, guard());
     assert!(
         (feed_14 - PLUNGE_RATE).abs() < 1e-9,
         "14 degrees from vertical is plunge-class and must be capped; got {feed_14}"
@@ -265,7 +293,7 @@ fn plunge_cone_brackets_at_fourteen_and_sixteen_degrees_through_the_modulator() 
     assert_eq!(binding_14, Some(BindingConstraint::PlungeRate));
 
     let mut outside = one_move(descent(16.0, 20.0), MoveIntent::ClearingCut);
-    let (feed_16, binding_16) = modulate(&mut outside, PLUNGE_RATE);
+    let (feed_16, binding_16) = modulate(&mut outside, guard());
     assert!(
         feed_16 > PLUNGE_RATE,
         "16 degrees from vertical is a ramp and must NOT be capped; got {feed_16}"
@@ -311,8 +339,8 @@ fn ramp_and_lateral_feeds_are_byte_identical_with_and_without_the_guard() {
     };
     let mut armed = build();
     let mut disarmed = build();
-    let _ = modulate(&mut armed, PLUNGE_RATE);
-    let _ = modulate(&mut disarmed, f64::INFINITY);
+    let _ = modulate(&mut armed, guard());
+    let _ = modulate(&mut disarmed, None);
     for i in 1..=2 {
         let a = armed.moves[i].move_type.feed_rate().unwrap();
         let d = disarmed.moves[i].move_type.feed_rate().unwrap();
@@ -337,9 +365,9 @@ fn plunge_already_slow_enough_keeps_the_strategy_binding() {
     // is the smaller number.
     let generous = BAND_MAX_FEED * 2.0;
     let mut guarded = one_move(P3::new(0.0, 0.0, -20.0), MoveIntent::ClearingCut);
-    let (feed, binding) = modulate(&mut guarded, generous);
+    let (feed, binding) = modulate(&mut guarded, rule(generous, None));
     let mut control = one_move(P3::new(0.0, 0.0, -20.0), MoveIntent::ClearingCut);
-    let (control_feed, control_binding) = modulate(&mut control, f64::INFINITY);
+    let (control_feed, control_binding) = modulate(&mut control, None);
     assert_eq!(
         feed.to_bits(),
         control_feed.to_bits(),
@@ -362,7 +390,7 @@ fn seed_move_has_no_predecessor_and_is_not_capped() {
     let mut tp = Toolpath::new();
     tp.feed_to_with_intent(P3::new(0.0, 0.0, -20.0), COMMANDED, MoveIntent::ClearingCut);
     let k = machine();
-    let c = ctx(&k, PLUNGE_RATE);
+    let c = ctx(&k, guard());
     let outcome = adaptive_feed_modulate(&mut tp, &[engaged()], &c).unwrap();
     let feed = tp.moves[0].move_type.feed_rate().unwrap();
     assert!(
@@ -372,6 +400,61 @@ fn seed_move_has_no_predecessor_and_is_not_capped() {
     assert_ne!(
         outcome.per_move.get(&0).map(|(_, b)| *b),
         Some(BindingConstraint::PlungeRate)
+    );
+}
+
+// ---------------------------------------------------------------
+// 5 — the ramp arm of the one entry feed rule (Stage 3, 2026-12-20).
+// ---------------------------------------------------------------
+
+/// The ramp feed of the op for the ramp arm: above the plunge rate, below
+/// the band maximum, so the band leaves headroom above it.
+const RAMP_FEED: f64 = 800.0;
+
+/// `full` mode, an `EntryRamp` 20 degrees from vertical (outside the
+/// plunge cone) at three times the plunge rate, fully engaged: the
+/// constrained-max solver lifts it to the band maximum. The entry feed
+/// rule must hold it at the ramp feed, and the binding must say
+/// `RampFeed`.
+///
+/// Before Stage 3 the modulator's own guard read only the plunge rate and
+/// the plunge class, so this ramp ran at the band maximum (2880 mm/min
+/// against a ramp feed of 800 mm/min).
+#[test]
+fn full_mode_entry_ramp_with_headroom_stays_at_the_ramp_feed() {
+    let mut tp = one_move(descent(20.0, 25.0), MoveIntent::EntryRamp);
+    let (feed, binding) = modulate(&mut tp, rule(PLUNGE_RATE, Some(RAMP_FEED)));
+    assert!(
+        feed <= RAMP_FEED + 1e-9,
+        "an EntryRamp with headroom must stay at or below the ramp feed {RAMP_FEED}, got {feed}"
+    );
+    assert!(
+        (feed - RAMP_FEED).abs() < 1e-9,
+        "the band leaves headroom, so the ramp feed itself binds; got {feed}"
+    );
+    assert_eq!(
+        binding,
+        Some(BindingConstraint::RampFeed),
+        "the binding must name the ramp feed"
+    );
+
+    // The control: with no rule the SAME move is lifted to the band
+    // maximum, so the arm above measures a cap and not a fixture accident.
+    let mut tp = one_move(descent(20.0, 25.0), MoveIntent::EntryRamp);
+    let (lifted, lifted_binding) = modulate(&mut tp, None);
+    assert!(
+        (lifted - BAND_MAX_FEED).abs() < 1.0,
+        "with no rule this ramp is lifted to the band maximum {BAND_MAX_FEED}, got {lifted}"
+    );
+    assert_eq!(lifted_binding, Some(BindingConstraint::ChiploadMax));
+
+    // The same ramp with no entry intent is not an entry: the rule leaves
+    // it to the band (section 4 above).
+    let mut tp = one_move(descent(20.0, 25.0), MoveIntent::ClearingCut);
+    let (plain, _) = modulate(&mut tp, rule(PLUNGE_RATE, Some(RAMP_FEED)));
+    assert!(
+        (plain - BAND_MAX_FEED).abs() < 1.0,
+        "a ClearingCut ramp is not an entry and keeps the band maximum, got {plain}"
     );
 }
 

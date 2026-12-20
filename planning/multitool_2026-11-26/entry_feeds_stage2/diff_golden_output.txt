@@ -1,0 +1,174 @@
+arms: 89; arms with a rule: 89
+arms whose moves moved (lowered F count, by intent):
+  adaptive3d__by_area_helix_cp: 8 (Linking 8); rule (500.0, 500.0)
+  adaptive3d__fresh: 8 (Linking 8); rule (500.0, 500.0)
+  adaptive3d__ramp_geodesic: 4 (Linking 4); rule (500.0, 500.0)
+  adaptive__each_face: 333 (EntryHelix 333); rule (500.0, 500.0)
+  adaptive__fresh: 123 (EntryHelix 123); rule (500.0, 500.0)
+  drop_cutter__regions_hookup_rest: 16 (EntryRamp 16); rule (500.0, 500.0)
+  pencil__rest: 887 (EntryRamp 887); rule (400.0, 400.0)
+  pencil__rest_depth_rest: 1434 (EntryRamp 1433, Linking 1); rule (400.0, 400.0)
+  pocket__each_face: 30 (EntryRamp 30); rule (500.0, 500.0)
+  pocket__each_face_flipped: 22 (EntryRamp 22); rule (500.0, 500.0)
+  pocket__extend_open: 16 (EntryRamp 16); rule (500.0, 500.0)
+  pocket__fresh: 16 (EntryRamp 16); rule (500.0, 500.0)
+  pocket__zigzag: 36 (EntryRamp 36); rule (500.0, 500.0)
+  profile__each_face: 12 (EntryRamp 12); rule (500.0, 500.0)
+  profile__fresh: 6 (EntryRamp 6); rule (500.0, 500.0)
+  profile__inside: 6 (EntryRamp 6); rule (500.0, 500.0)
+  profile__on_closed: 6 (EntryRamp 6); rule (500.0, 500.0)
+  profile__on_open: 18 (EntryRamp 18); rule (500.0, 500.0)
+  scallop__iso_field_rest: 68 (EntryRamp 68); rule (500.0, 500.0)
+  scallop__regions_rest: 36 (EntryRamp 36); rule (500.0, 500.0)
+  scallop__rest: 64 (EntryRamp 64); rule (500.0, 500.0)
+  steep_shallow__rest: 138 (EntryRamp 138); rule (500.0, 500.0)
+  steep_shallow__rest_hookup: 40 (EntryRamp 40); rule (500.0, 500.0)
+  steep_shallow__rest_regions: 494 (EntryRamp 494); rule (500.0, 500.0)
+  unified_finish__claims: 1 (Linking 1); rule (500.0, 500.0)
+  unified_finish__claims_rest_clip: 5192 (EntryRamp 5192); rule (500.0, 500.0)
+  unified_finish__fresh: 1 (Linking 1); rule (500.0, 500.0)
+  unified_finish__no_c2_no_hookup: 1 (Linking 1); rule (500.0, 500.0)
+  unified_finish__rest: 176 (EntryRamp 176); rule (500.0, 500.0)
+  zigzag__each_face: 72 (EntryRamp 72); rule (500.0, 500.0)
+  zigzag__fresh: 36 (EntryRamp 36); rule (500.0, 500.0)
+arms whose program F changed (motion lines):
+  adaptive3d__by_area_helix_cp: 8
+  adaptive3d__fresh: 8
+  adaptive3d__ramp_geodesic: 4
+  adaptive3d__rest: 8
+  adaptive__each_face: 333
+  adaptive__fresh: 123
+  adaptive__rest: 12
+  bore__rest: 12
+  chamfer__rest: 12
+  drill__rest: 12
+  drop_cutter__regions_hookup_rest: 24
+  drop_cutter__rest: 8
+  face__rest: 12
+  pencil__rest: 895
+  pencil__rest_depth_rest: 1442
+  pocket__each_face: 30
+  pocket__each_face_flipped: 22
+  pocket__extend_open: 16
+  pocket__fresh: 16
+  pocket__rest: 12
+  pocket__zigzag: 36
+  profile__each_face: 12
+  profile__fresh: 6
+  profile__inside: 6
+  profile__on_closed: 6
+  profile__on_open: 18
+  profile__rest: 12
+  project_curve__rest: 8
+  scallop__iso_field_rest: 76
+  scallop__regions_rest: 44
+  scallop__rest: 72
+  steep_shallow__rest: 146
+  steep_shallow__rest_hookup: 48
+  steep_shallow__rest_regions: 502
+  trace__rest: 12
+  unified_finish__claims: 1
+  unified_finish__claims_rest_clip: 5200
+  unified_finish__fresh: 1
+  unified_finish__no_c2_no_hookup: 1
+  unified_finish__rest: 184
+  waterline__rest: 8
+  zigzag__each_face: 72
+  zigzag__fresh: 36
+  zigzag__rest: 12
+comment lines that changed (- before only, + after only):
+  adaptive__each_face: - (ramp entries run up to 2983 mm/min, the stated ramp feed is 500 mm/min)
+  adaptive__fresh: - (ramp entries run up to 3000 mm/min, the stated ramp feed is 500 mm/min)
+  adaptive__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  bore__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  chamfer__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  drill__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  drop_cutter__regions_hookup_rest: - (WARNING Tool export.feed_above_stated drop_cutter/regions_hookup_rest: Runs above the stated feed)
+  drop_cutter__regions_hookup_rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  face__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  pencil__rest: - (WARNING Tool export.feed_above_stated pencil/rest: Runs above the stated feed)
+  pencil__rest: - (ramp entries run up to 800 mm/min, the stated ramp feed is 400 mm/min)
+  pencil__rest_depth_rest: - (WARNING Tool export.feed_above_stated pencil/rest_depth_rest: Runs above the stated feed)
+  pencil__rest_depth_rest: - (ramp entries run up to 800 mm/min, the stated ramp feed is 400 mm/min)
+  pocket__each_face: - (ramp entries run up to 1100 mm/min, the stated ramp feed is 500 mm/min)
+  pocket__each_face_flipped: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  pocket__extend_open: - (ramp entries run up to 1100 mm/min, the stated ramp feed is 500 mm/min)
+  pocket__fresh: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  pocket__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  pocket__zigzag: - (WARNING Tool export.feed_above_stated pocket/zigzag: Runs above the stated feed)
+  pocket__zigzag: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  profile__each_face: - (WARNING Tool export.feed_above_stated profile/each_face: Runs above the stated feed)
+  profile__each_face: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  profile__fresh: - (WARNING Tool export.feed_above_stated profile/fresh: Runs above the stated feed)
+  profile__fresh: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  profile__inside: - (WARNING Tool export.feed_above_stated profile/inside: Runs above the stated feed)
+  profile__inside: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  profile__on_closed: - (WARNING Tool export.feed_above_stated profile/on_closed: Runs above the stated feed)
+  profile__on_closed: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  profile__on_open: - (WARNING Tool export.feed_above_stated profile/on_open: Runs above the stated feed)
+  profile__on_open: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  profile__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  scallop__iso_field_rest: - (WARNING Tool export.feed_above_stated scallop/iso_field_rest: Runs above the stated feed)
+  scallop__iso_field_rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  scallop__regions_rest: - (WARNING Tool export.feed_above_stated scallop/regions_rest: Runs above the stated feed)
+  scallop__regions_rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  scallop__rest: - (WARNING Tool export.feed_above_stated scallop/rest: Runs above the stated feed)
+  scallop__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  steep_shallow__rest: - (WARNING Tool export.feed_above_stated steep_shallow/rest: Runs above the stated feed)
+  steep_shallow__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  steep_shallow__rest_hookup: - (WARNING Tool export.feed_above_stated steep_shallow/rest_hookup: Runs above the stated feed)
+  steep_shallow__rest_hookup: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  steep_shallow__rest_regions: - (WARNING Tool export.feed_above_stated steep_shallow/rest_regions: Runs above the stated feed)
+  steep_shallow__rest_regions: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  trace__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  unified_finish__claims_rest_clip: - (WARNING Tool export.feed_above_stated unified_finish/claims_rest_clip: Runs above the stated feed)
+  unified_finish__claims_rest_clip: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  unified_finish__rest: - (WARNING Tool export.feed_above_stated unified_finish/rest: Runs above the stated feed)
+  unified_finish__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  zigzag__each_face: - (ramp entries run up to 1014 mm/min, the stated ramp feed is 500 mm/min)
+  zigzag__fresh: - (WARNING Tool export.feed_above_stated zigzag/fresh: Runs above the stated feed)
+  zigzag__fresh: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+  zigzag__rest: - (ramp entries run up to 1000 mm/min, the stated ramp feed is 500 mm/min)
+golden: 41 arms moved, hash fields only:
+  adaptive/each_face: gcode_hash, moves_hash
+  adaptive/fresh: gcode_hash, moves_hash
+  adaptive/rest: gcode_hash
+  adaptive3d/by_area_helix_cp: gcode_hash, moves_hash
+  adaptive3d/fresh: gcode_hash, moves_hash
+  adaptive3d/ramp_geodesic: gcode_hash, moves_hash
+  adaptive3d/rest: gcode_hash
+  bore/rest: gcode_hash
+  chamfer/rest: gcode_hash
+  drill/rest: gcode_hash
+  drop_cutter/regions_hookup_rest: gcode_hash, moves_hash
+  drop_cutter/rest: gcode_hash
+  face/rest: gcode_hash
+  pencil/rest: gcode_hash
+  pencil/rest_depth_rest: gcode_hash, moves_hash
+  pocket/each_face: gcode_hash, moves_hash
+  pocket/each_face_flipped: gcode_hash, moves_hash
+  pocket/extend_open: gcode_hash, moves_hash
+  pocket/fresh: gcode_hash, moves_hash
+  pocket/rest: gcode_hash
+  pocket/zigzag: gcode_hash, moves_hash
+  profile/each_face: gcode_hash, moves_hash
+  profile/fresh: gcode_hash, moves_hash
+  profile/inside: gcode_hash, moves_hash
+  profile/on_closed: gcode_hash, moves_hash
+  profile/on_open: gcode_hash, moves_hash
+  profile/rest: gcode_hash
+  project_curve/rest: gcode_hash
+  scallop/iso_field_rest: gcode_hash, moves_hash
+  scallop/regions_rest: gcode_hash, moves_hash
+  scallop/rest: gcode_hash, moves_hash
+  steep_shallow/rest: gcode_hash, moves_hash
+  steep_shallow/rest_hookup: gcode_hash, moves_hash
+  steep_shallow/rest_regions: gcode_hash, moves_hash
+  trace/rest: gcode_hash
+  unified_finish/claims_rest_clip: gcode_hash, moves_hash
+  unified_finish/rest: gcode_hash, moves_hash
+  waterline/rest: gcode_hash
+  zigzag/each_face: gcode_hash, moves_hash
+  zigzag/fresh: gcode_hash, moves_hash
+  zigzag/rest: gcode_hash
+PASS: only F values changed; each changed F went down to a rule feed

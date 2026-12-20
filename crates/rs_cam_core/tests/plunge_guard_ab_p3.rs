@@ -17,12 +17,17 @@
 //! ships disarmed. The arms are therefore produced by ONE temporary edit
 //! at the modulator's single build site, `session/compute.rs`:
 //!
-//! * **Arm A (pre-guard)** — `plunge_rate_mm_min: f64::INFINITY`. The
-//!   documented disable: the guard's own finiteness test declines, and
+//! * **Arm A (pre-guard)** — `entry_feed: None`. The documented
+//!   disable: the modulator applies no entry feed rule, and
 //!   `should_skip_modulation` is not touched, so the intent skip behaves
 //!   exactly as it does in production.
-//! * **Arm B (post-guard)** — `plunge_rate_mm_min:
-//!   operation.plunge_rate()`, i.e. the shipped code.
+//! * **Arm B (post-guard)** — `entry_feed:
+//!   Some(EntryFeedRule::of_op(operation).ok()?)`, i.e. the shipped code.
+//!
+//! Since entry feeds Stage 2 (2026-12-20) the generation stage applies the
+//! same rule (`EntryFeedRule::apply`) before the modulator. Arm A then
+//! shows the modulator lift on top of a toolpath that already obeys the
+//! rule, not the pre-guard motion of 2026-09-07.
 //!
 //! Deliberately NOT done by raising the operation's own `plunge_rate`
 //! parameter: the generator reads that value for its TAGGED entry moves,

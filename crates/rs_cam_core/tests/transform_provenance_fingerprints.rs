@@ -293,6 +293,7 @@ fn three_pass_full_dressups_fingerprint() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &full_dressups(),
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door feeds its entry at the op plunge
@@ -381,6 +382,7 @@ fn arc_raster_full_dressups_fingerprint() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &full_dressups(),
             nominal_feed_rate: 1200.0,
             // P29-8 8c: the dressup door feeds its entry at the op plunge
@@ -528,6 +530,7 @@ fn face_full_chain_fingerprint() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             cfg: &full_dressups(),
             nominal_feed_rate: 1500.0,
             // P29-8 8c: the dressup door feeds its entry at the op plunge

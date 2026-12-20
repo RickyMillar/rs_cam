@@ -44,6 +44,7 @@ use serde::Serialize;
 
 use super::{FeedStage, ProjectSession};
 use crate::dressup::feed_modulation::{HeldMoves, ModulationMode};
+use crate::feeds::entry_rule::EntryFeedRule;
 use crate::toolpath::{MoveIntent, Toolpath};
 use crate::trace::toolpath_spans::AnnotatedToolpath;
 
@@ -54,8 +55,9 @@ pub struct StatedFeeds {
     pub cut: Option<f64>,
     /// The plunge feed (`OperationConfig::plunge_rate`).
     pub plunge: Option<f64>,
-    /// The ramp and helix feed (`OperationConfig::entry_feed_rate`, else
-    /// the plunge feed: the rule of the entry emitters).
+    /// The ramp and helix feed of the entry feed rule
+    /// ([`EntryFeedRule::ramp_mm_min`]); `None` when the op has no rule
+    /// (no usable plunge rate).
     pub ramp: Option<f64>,
 }
 
@@ -63,11 +65,12 @@ impl StatedFeeds {
     /// The stated feeds of `operation`.
     #[must_use]
     pub fn of(operation: &crate::compute::catalog::OperationConfig) -> Self {
-        let plunge = operation.plunge_rate();
         Self {
             cut: operation.feed_rate(),
-            plunge,
-            ramp: operation.entry_feed_rate().or(plunge),
+            plunge: operation.plunge_rate(),
+            ramp: EntryFeedRule::of_op(operation)
+                .ok()
+                .map(|rule| rule.ramp_mm_min()),
         }
     }
 }
@@ -836,5 +839,36 @@ mod tests {
             }
         }
         assert_eq!(FeedClass::of(MoveIntent::LeadOut), FeedClass::Lead);
+    }
+
+    /// The stated ramp feed of the record is the ramp feed of
+    /// `EntryFeedRule` (one owner of the fallback): an unusable entry feed
+    /// falls back to the plunge rate, and an op with no plunge rate has no
+    /// stated ramp feed.
+    #[test]
+    fn the_stated_ramp_feed_is_the_ramp_feed_of_the_entry_rule() {
+        use super::StatedFeeds;
+        use crate::compute::catalog::OperationConfig;
+        use crate::compute::operation_configs::PocketConfig;
+        // Test inputs (mm/min), not product constants.
+        let (cut, plunge, ramp) = (3000.0, 240.0, 900.0);
+        let op = |plunge: Option<f64>, ramp: Option<f64>| {
+            OperationConfig::Pocket(PocketConfig {
+                feed_rate: Some(cut),
+                plunge_rate: plunge,
+                ramp_feed_rate: ramp,
+                ..PocketConfig::default()
+            })
+        };
+        assert_eq!(
+            StatedFeeds::of(&op(Some(plunge), Some(ramp))).ramp,
+            Some(ramp)
+        );
+        assert_eq!(StatedFeeds::of(&op(Some(plunge), None)).ramp, Some(plunge));
+        assert_eq!(
+            StatedFeeds::of(&op(Some(plunge), Some(0.0))).ramp,
+            Some(plunge)
+        );
+        assert_eq!(StatedFeeds::of(&op(None, Some(ramp))).ramp, None);
     }
 }

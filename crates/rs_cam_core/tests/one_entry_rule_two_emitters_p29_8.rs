@@ -266,6 +266,7 @@ fn dress(cfg: &DressupConfig, containment: Option<&[Polygon2]>) -> Toolpath {
             nominal_feed_rate: FEED,
             plunge_rate_mm_min: PLUNGE,
             ramp_feed_rate_mm_min: None,
+            entry_feed: None,
             tool_diameter: TOOL_D,
             safe_z: SAFE_Z,
             stock_top: 0.0,
