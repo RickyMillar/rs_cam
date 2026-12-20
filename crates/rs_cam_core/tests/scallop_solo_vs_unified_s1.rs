@@ -47,10 +47,9 @@ use rs_cam_core::finish::finish_setup::{
     FinishResolutionPolicy, build_classification_surface_with_sampler_and_cancel,
 };
 use rs_cam_core::finish::scallop::{
-    RingSource, ScallopDirection, ScallopParams, ScallopRingBudget, ScallopStepoverPolicy,
-    StepoverGeometry, scallop_generation_resolution, scallop_toolpath_research,
+    RingSource, ScallopDirection, ScallopParams, ScallopStepoverPolicy, StepoverGeometry,
+    scallop_generation_resolution, scallop_toolpath_research,
     scallop_toolpath_structured_annotated_with_cancel,
-    scallop_toolpath_structured_annotated_with_resolution_and_ring_budget,
 };
 use rs_cam_core::finish::unified_finish::{
     UnifiedFinishParams, unified_finish_classification_resolution,
@@ -438,48 +437,16 @@ fn wanaka_scallop_solo_vs_unified_s1() {
     )
     .expect("scallop whole board");
     eprintln!(
-        "arm C  (shipped budget) generated: {} moves, {:.0} s — cascade left uncut: \
+        "arm C  (shipped, derived ring bound) generated: {} moves, {:.0} s — cascade left uncut: \
          core {:.0} mm², net {:.0} mm² (G-SCALLOPBASIN attribution)",
         tp_c.moves.len(),
         t1.elapsed().as_secs_f64(),
         rep_c.uncut_core_mm2,
         rep_c.untouched_mm2,
     );
-    // The HONEST full-coverage arms: cascade run to completion under the
-    // PR-8c research budgets. C2 = reach-policy budget, C3 = the naive
-    // clamp-floor raise (v3's +92 % control) — completion guaranteed.
-    let budget_arm = |label: &str, budget: ScallopRingBudget| {
-        let t = std::time::Instant::now();
-        let (tp, _, rep) = scallop_toolpath_structured_annotated_with_resolution_and_ring_budget(
-            &mesh,
-            &index,
-            &r15,
-            &sparams,
-            None,
-            None,
-            scallop_generation_resolution(&r15, TOLERANCE),
-            budget,
-            &never_cancel,
-        )
-        .expect("scallop budget arm");
-        eprintln!(
-            "arm {label} generated: {} moves, {:.0} s — cascade left uncut: core {:.0} mm², \
-             net {:.0} mm²",
-            tp.moves.len(),
-            t.elapsed().as_secs_f64(),
-            rep.uncut_core_mm2,
-            rep.untouched_mm2,
-        );
-        tp
-    };
-    let tp_c2 = budget_arm(
-        "C2 (reach-policy budget)",
-        ScallopRingBudget::ReachPolicyStepover,
-    );
-    let tp_c3 = budget_arm(
-        "C3 (clamp-floor budget) ",
-        ScallopRingBudget::LoopClampFloor,
-    );
+    // Arm C completes since G-RINGBUDGET (2026-12-21): the ring limit is a
+    // bound derived from the clamp floor. The PR-8c budget arms C2 (reach
+    // policy) and C3 (clamp floor, now the shipped limit) are retired.
 
     // ── arm ISO: M8 — the iso-field ring source (per-point spacing) ──────
     let t_iso = std::time::Instant::now();
@@ -495,7 +462,6 @@ fn wanaka_scallop_solo_vs_unified_s1() {
         None,
         None,
         scallop_generation_resolution(&r15, TOLERANCE),
-        ScallopRingBudget::LoopClampFloor,
         iso_policy,
         &never_cancel,
     )
@@ -512,7 +478,7 @@ fn wanaka_scallop_solo_vs_unified_s1() {
     // ── arm ISO-F: the field-resolution probe (M8b) — same policy, the
     //    field cell forced from the 0.75 mm envelope-quarter default down to
     //    an explicit 0.35 mm. Probes whether the grid-contour error floor is
-    //    what costs ISO its 1.6 pp against C3, and what the sawtooth is. ──
+    //    what cost ISO its 1.6 pp against the old clamp-floor arm C3, and what the sawtooth is. ──
     let t_isof = std::time::Instant::now();
     let (tp_isof, _, rep_isof, _) = scallop_toolpath_research(
         &mesh,
@@ -522,7 +488,6 @@ fn wanaka_scallop_solo_vs_unified_s1() {
         None,
         None,
         FinishResolutionPolicy::explicit(0.35),
-        ScallopRingBudget::LoopClampFloor,
         iso_policy,
         &never_cancel,
     )
@@ -555,7 +520,6 @@ fn wanaka_scallop_solo_vs_unified_s1() {
         None,
         None,
         FinishResolutionPolicy::explicit(0.35),
-        ScallopRingBudget::LoopClampFloor,
         isoc_policy,
         &never_cancel,
     )
@@ -660,11 +624,9 @@ fn wanaka_scallop_solo_vs_unified_s1() {
         "     {:>38}  {:>9}  {:>9}  {:>9}  {:>8}  {:>8}  {:>9}",
         "arm", "time s", "cut mm", "rapid mm", "plunges", "moves", "unmach %"
     );
-    let arms: [(&str, &Toolpath); 8] = [
+    let arms: [(&str, &Toolpath); 6] = [
         ("U   unified band mix (production)", &tp_u),
-        ("C   scallop, shipped budget (truncates)", &tp_c),
-        ("C2  scallop, reach-policy budget", &tp_c2),
-        ("C3  scallop, clamp-floor budget", &tp_c3),
+        ("C   scallop, shipped (derived ring bound)", &tp_c),
         ("ISO iso-field rings (per-point spacing)", &tp_iso),
         ("ISOF iso-field, 0.35 mm field cell", &tp_isof),
         ("ISOC iso-field + COSINE LAW, 0.35 mm", &tp_isoc),
@@ -748,7 +710,6 @@ fn wanaka_scallop_solo_vs_unified_s1() {
     for (name, tp) in [
         ("armU", &tp_u),
         ("armC", &tp_c),
-        ("armC3", &tp_c3),
         ("armISO", &tp_iso),
         ("armISOC", &tp_isoc),
         ("armR", &tp_r),
@@ -784,7 +745,7 @@ fn wanaka_scallop_solo_vs_unified_s1() {
         let grid = OracleGrid::for_mesh(&mesh, &r15, ORACLE_CELL_MM);
         let truth = EnvelopeOracle::true_surface_from_mesh(grid, &mesh, &index);
         for (label, tp) in [
-            ("C3", &tp_c3),
+            ("C", &tp_c),
             ("ISO", &tp_iso),
             ("ISO-F", &tp_isof),
             ("ISO-C", &tp_isoc),

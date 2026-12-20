@@ -67,8 +67,8 @@ use common::scallop_oracle::{EnvelopeOracle, OracleGrid, OracleParams, StampKern
 use common::{meshes, tools};
 use rs_cam_core::finish::finish_setup::FinishResolutionPolicy;
 use rs_cam_core::finish::scallop::{
-    RingCleanup, ScallopDirection, ScallopParams, ScallopRingBudget, ScallopStepoverPolicy,
-    scallop_toolpath_research, scallop_toolpath_structured_annotated_with_resolution,
+    RingCleanup, ScallopDirection, ScallopParams, ScallopStepoverPolicy, scallop_toolpath_research,
+    scallop_toolpath_structured_annotated_with_resolution,
 };
 use rs_cam_core::geo::P2;
 use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
@@ -287,7 +287,6 @@ fn shipped_ring_cleanup_reproduces_the_shipped_scallop_path() {
             None,
             None,
             resolution,
-            ScallopRingBudget::FlatGroundStepover,
             ScallopStepoverPolicy::SHIPPED,
             &cancel,
         )
@@ -669,16 +668,7 @@ fn scallop_oracle_across_ring_cleanups() {
             };
             let t0 = Instant::now();
             let Ok((tp, _anns, report, _trace)) = scallop_toolpath_research(
-                &mesh,
-                &index,
-                &tool,
-                &p,
-                None,
-                None,
-                resolution,
-                ScallopRingBudget::FlatGroundStepover,
-                policy,
-                &cancel,
+                &mesh, &index, &tool, &p, None, None, resolution, policy, &cancel,
             ) else {
                 println!("| {:<17} | cancelled |", cleanup.label());
                 continue;

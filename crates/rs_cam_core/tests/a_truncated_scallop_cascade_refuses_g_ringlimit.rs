@@ -2,19 +2,26 @@
 //! conservative and also should fail hard. we shouldnt just leave uncut like
 //! that."
 //!
-//! The scallop ring cascade (`iso_field = false`) budgets its ring limit from
-//! the flat-ground stepover. On steep ground the per-ring stepover shrinks,
-//! so the cascade can reach the limit with region interior left. Before this
-//! ruling the op reported Done with a partial path, and on wanaka the next op
-//! slotted through about 4 900 mm² of uncut stock.
+//! A scallop ring cascade (`iso_field = false`) that reaches its ring limit
+//! with region interior left refuses. It never ships a partial path.
 //!
-//! The claims, pinned through the session door that the GUI, MCP and CLI
-//! use (`ProjectSession::generate_toolpath`):
+//! Since G-RINGBUDGET (2026-12-21) the production limit is a bound
+//! (`scallop_cascade_ring_bound`): a correct cascade on any relief ends
+//! inside it (`a_relief_scallop_cascade_ends_inside_its_ring_bound_g_ringbudget`).
+//! So no correct op reaches the refusal through the session, and this file
+//! makes a cascade truncate BY CONSTRUCTION: it runs the kernel with a limit
+//! below the bound, on a region wider than that limit can erode even at the
+//! largest ring step.
 //!
-//! 1. A truncated cascade refuses with the typed
-//!    `OperationError::RingLimit`. The test matches the variant, not the text.
-//! 2. The message says what happened and what to do (`iso_field`).
-//! 3. The way out works: the same op with `iso_field = true` generates.
+//! The claims:
+//!
+//! 1. The truncated cascade refuses with the typed `RingLimitReached`, and
+//!    the session error is `OperationError::RingLimit` (the test matches the
+//!    variant, not the text).
+//! 2. The message says what happened, the area, and what to do
+//!    (`iso_field`).
+//! 3. The way out works through the session door: the iso-field op
+//!    generates on the ridged board.
 
 #![expect(
     clippy::expect_used,
@@ -33,24 +40,30 @@ use common::session::{mesh_model, pinned_heights, toolpath_config};
 use rs_cam_core::compute::catalog::{OperationConfig, OperationType};
 use rs_cam_core::compute::operation_configs::ScallopConfig;
 use rs_cam_core::compute::{OperationError, StockConfig};
-use rs_cam_core::session::{ProjectSession, ProjectSessionBuilder, SessionError};
+use rs_cam_core::finish::finish_setup::build_finish_surface_with_cell_size_and_cancel;
+use rs_cam_core::finish::scallop::{
+    ScallopStop, generate_scallop_rings, scallop_cascade_ring_bound,
+};
+use rs_cam_core::geo::P2;
+use rs_cam_core::mesh::{SpatialIndex, make_test_flat};
+use rs_cam_core::polygon::Polygon2;
+use rs_cam_core::session::{ProjectSession, ProjectSessionBuilder};
+use rs_cam_core::tool::{BallEndmill, MillingCutter};
 
 /// Half side (mm) of the ridged board.
 const HALF: f64 = 100.0;
 /// Stock top (mm): 1 mm over the crests.
 const STOCK_Z: f64 = 8.0;
 
+/// Side (mm) of the flat square of the truncation case.
+const SQUARE: f64 = 50.0;
+/// The ring limit (offsets) of the truncation case.
+const CAP: usize = 3;
+/// The cascade's largest ring step, as a fraction of the cusp radius: the
+/// ceiling of the stepover clamp (`ring_generation.rs`, `cusp_r * 3.0`).
+const MAX_STEP_FRACTION: f64 = 3.0;
+
 /// Sharp crests over a 200 mm board, 3 mm apart and 3 mm high.
-///
-/// The ring limit is `ceil(extent / (2 · flat stepover)) + 10`: a flat board
-/// collapses ten rings inside it. The shipped stepover law narrows the
-/// stepover on convex ground; over a crest the ball-centre surface is an arc
-/// of the ball radius, so the effective radius halves and the stepover falls
-/// to about 0.8 of the flat value (measured on this fixture, 2026-12-07:
-/// 1.28 mm against 1.58 mm at cusp 0.1 mm). The per-ring stepover is the
-/// minimum over the ring, and every ring crosses a crest. A flat board of
-/// `N` rings needs about `N / 0.8` here, so the cascade truncates once
-/// `N / 4 > 10`. At cusp 0.05 mm on this board `N` is about 90.
 fn ridged_board(iso_field: bool) -> ProjectSession {
     let mesh = height_field(HALF, 0.5, |x, _y| {
         STOCK_Z - 1.0 - 3.0 * (std::f64::consts::PI * x / 3.0).sin().abs()
@@ -94,29 +107,82 @@ fn ridged_board(iso_field: bool) -> ProjectSession {
 }
 
 #[test]
-fn a_truncated_cascade_refuses_and_the_iso_field_generates() {
+fn a_truncated_cascade_refuses_with_a_typed_error() {
+    let mesh = make_test_flat(SQUARE);
+    let index = SpatialIndex::build(&mesh, 10.0);
+    let cutter = BallEndmill::new(3.0, 25.0);
+    let cusp_r = cutter.cusp_radius_mm();
+    let never_cancel = || false;
+    let surface =
+        build_finish_surface_with_cell_size_and_cancel(&mesh, &index, &cutter, 1.0, &never_cancel)
+            .expect("no cancel");
+    let b = &mesh.bbox;
+    let square = Polygon2::new(vec![
+        P2::new(b.min.x, b.min.y),
+        P2::new(b.max.x, b.min.y),
+        P2::new(b.max.x, b.max.y),
+        P2::new(b.min.x, b.max.y),
+    ]);
+
+    // Vacuity guard: the construction. `CAP` offsets plus the probe offset,
+    // each at the largest step, erode less than the inradius of the square,
+    // so interior is left whatever step the cascade takes. And `CAP` is
+    // below the production bound, so only the explicit limit truncates.
+    #[expect(clippy::cast_precision_loss, reason = "a ring count of a few units")]
+    let deepest = (CAP + 1) as f64 * MAX_STEP_FRACTION * cusp_r;
+    assert!(
+        deepest < 0.5 * SQUARE,
+        "the construction must leave interior: {deepest} mm of erosion on a \
+         {SQUARE} mm square"
+    );
+    let bound = scallop_cascade_ring_bound(&square, cusp_r);
+    assert!(
+        CAP < bound,
+        "the explicit limit ({CAP}) must be below the production bound ({bound})"
+    );
+
+    let refusal = generate_scallop_rings(
+        &square,
+        &mesh,
+        &index,
+        &cutter,
+        &surface.slope_map,
+        &surface.heightmap,
+        cusp_r,
+        0.1,
+        0.0,
+        b.min.z,
+        CAP,
+        0.5,
+    )
+    .expect_err("a cascade capped below its need must refuse");
+    assert_eq!(refusal.max_rings, CAP);
+    assert!(
+        refusal.untouched_mm2 > 0.0,
+        "the refusal names the interior it would leave: {refusal:?}"
+    );
+
+    // Claim 1: the session error is the typed variant.
+    let error = OperationError::from(ScallopStop::RingLimit(refusal));
+    let OperationError::RingLimit(typed) = &error else {
+        panic!("expected OperationError::RingLimit, got: {error}");
+    };
+    assert_eq!(**typed, refusal);
+
+    // Claim 2: the text that the GUI status, MCP and the CLI print.
+    let text = error.to_string();
+    assert!(
+        text.contains("ring limit")
+            && text.contains(&format!("{:.0} mm²", refusal.untouched_mm2))
+            && text.contains("iso_field"),
+        "the message says what happened, the area and what to do: {text}"
+    );
+}
+
+/// Claim 3: the way out works through the session door.
+#[test]
+fn the_iso_field_generates_on_the_ridged_board() {
     let cancel = AtomicBool::new(false);
-
-    let mut cascade = ridged_board(false);
-    match cascade.generate_toolpath(0, &cancel).map(|_| ()) {
-        Err(SessionError::Operation(OperationError::RingLimit(refusal))) => {
-            assert!(
-                refusal.untouched_mm2 > 0.0,
-                "the refusal names the interior it would leave: {refusal:?}"
-            );
-            let text = refusal.to_string();
-            assert!(
-                text.contains("ring limit") && text.contains("iso_field"),
-                "the message says what happened and what to do: {text}"
-            );
-        }
-        Ok(()) => panic!(
-            "the cascade on the ridged board must reach its ring limit and refuse; \
-             it generated (the fixture no longer truncates)"
-        ),
-        Err(other) => panic!("expected OperationError::RingLimit, got: {other}"),
-    }
-
     let mut iso = ridged_board(true);
     let _ = iso
         .generate_toolpath(0, &cancel)

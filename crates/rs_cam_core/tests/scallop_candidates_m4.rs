@@ -55,9 +55,8 @@ use common::{meshes, tools};
 use rs_cam_core::finish::finish_setup::FinishResolutionPolicy;
 use rs_cam_core::finish::scallop::{
     CurvaturePolicy, PolygonReduce, RingReducer, RingSampling, RingSource, ScallopDirection,
-    ScallopParams, ScallopRingBudget, ScallopStepoverPolicy, ScallopStepoverTrace,
-    StepoverGeometry, scallop_toolpath_research,
-    scallop_toolpath_structured_annotated_with_resolution,
+    ScallopParams, ScallopStepoverPolicy, ScallopStepoverTrace, StepoverGeometry,
+    scallop_toolpath_research, scallop_toolpath_structured_annotated_with_resolution,
 };
 use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
 use rs_cam_core::tool::MillingCutter;
@@ -312,7 +311,6 @@ fn run_arm(
         None,
         None,
         resolution,
-        ScallopRingBudget::FlatGroundStepover,
         policy,
         &cancel,
     )
@@ -379,7 +377,6 @@ fn shipped_policy_reproduces_the_shipped_path_byte_for_byte() {
             None,
             None,
             resolution,
-            ScallopRingBudget::FlatGroundStepover,
             ScallopStepoverPolicy::SHIPPED,
             &cancel,
         )
@@ -434,7 +431,6 @@ fn the_arms_are_actually_different() {
             None,
             None,
             resolution,
-            ScallopRingBudget::FlatGroundStepover,
             arm.policy,
             &cancel,
         )

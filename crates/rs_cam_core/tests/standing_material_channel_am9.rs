@@ -22,30 +22,31 @@
 //! REFUSES (`OperationError::RingLimit`); it no longer gives a result. On a
 //! result the cascade's figure is always a measured zero, and the "not
 //! measured" half (X-19) stays as it was.
+//!
+//! G-RINGBUDGET (2026-12-21): the ring limit is a bound, so the corrugation
+//! that this file truncated no longer truncates. Its relief case moved to
+//! `a_relief_scallop_cascade_ends_inside_its_ring_bound_g_ringbudget`; the
+//! refusal and its text to `a_truncated_scallop_cascade_refuses_g_ringlimit`.
 
 #![expect(
     clippy::expect_used,
-    clippy::panic,
-    clippy::print_stdout,
-    reason = "test code: a panic is how a test reports a failure; the test prints its measurements for the reader"
+    reason = "test code: a panic is how a test reports a failure"
 )]
 
 mod common;
 
-use common::meshes::sawtooth_plate;
 use common::session::{
     generate, mesh_model, polygon_model, single_op_session, square_polygon, stock_over,
 };
 use common::tools::{ball_tool_config, endmill_tool_config, tapered_ball_tool_config};
 
-use rs_cam_core::compute::OperationError;
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::{PocketConfig, PocketPattern, ScallopConfig};
 use rs_cam_core::compute::tool_config::ToolConfig;
 use rs_cam_core::diagnostics::{Diagnostic, ids};
 use rs_cam_core::ids::ToolpathId;
 use rs_cam_core::mesh::make_test_flat;
-use rs_cam_core::session::{ProjectSession, SessionError};
+use rs_cam_core::session::ProjectSession;
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 //
@@ -73,46 +74,6 @@ fn scallop_op(scallop_height: f64) -> OperationConfig {
         tolerance: 0.1,
         ..ScallopConfig::default()
     })
-}
-
-/// The deliberately-truncated cascade of the A/M9 acceptance gate.
-///
-/// The corrugation is what does the truncating. `max_rings` is budgeted from
-/// the FLAT-ground stepover, but `ring_stepover` takes the MIN across each
-/// ring's samples, and a sharp convex apex on the tool-CENTRE surface shrinks
-/// the cusp-limited advance by ~25%. Every ring therefore advances slower than
-/// the budget assumed, and the cascade runs out of rings with the region
-/// interior still standing — the mechanism `scallop.rs` documents and wanaka
-/// hit for real. The 2 mm period is ~1.3× the tool diameter on purpose: a ball
-/// bridges any feature below its own radius and the offset surface would read
-/// flat (`finish_setup.rs`'s documented blind spot).
-///
-/// Measured at A/M9: `max_rings = 119`, 120 rings emitted, 13.3 mm² left
-/// standing. **Re-measured at wave 14 (arc-carrying cascade): 0.70 mm².**
-///
-/// The cascade did not change its ring budget; it changed where its rings
-/// put their vertices. `ring_stepover` takes the MIN over the ring's
-/// samples, and the chord-flattened cascade's arc-join debris CLUSTERED at
-/// reflex corners — the highest-curvature, lowest-stepover places on the
-/// ring — so the minimum was being drawn from a sample set biased towards
-/// the tightest ground. The arc cascade's vertices are spread by the flatten
-/// policy instead, so the same minimum reads ~25% less conservative and the
-/// cascade reaches 19× further into the interior on this fixture.
-///
-/// That is an improvement in reach and a WEAKENING of an already-known
-/// defect's accidental safety margin (`CHECKPOINT_B_EVIDENCE.md`: "the fix is
-/// in `ring_stepover`, not in the budget"). It is the M4 envelope oracle's
-/// job to say whether the wider stepover holds the cusp — not this test's.
-/// Since G-RINGLIMIT this fixture proves the truncation REFUSES.
-fn truncated_cascade_session() -> ProjectSession {
-    let half = 25.0;
-    single_op_session(
-        stock_over(half, 1.5),
-        ball_tool(),
-        mesh_model(sawtooth_plate(half, 2.0, 1.0), "corrugation"),
-        "Scallop",
-        scallop_op(0.005),
-    )
 }
 
 /// Control: the same operation on flat ground, where the cascade collapses
@@ -171,43 +132,6 @@ fn standing_diagnostic(diags: &[Diagnostic]) -> Option<&Diagnostic> {
 }
 
 // ── Acceptance ──────────────────────────────────────────────────────────
-
-/// G-RINGLIMIT (operator ruling 2026-12-07) replaces the A/M9 acceptance
-/// gate on this fixture. A/M9 made the truncated cascade VISIBLE (stats,
-/// narration, diagnostic, MCP summary) while the op still reported Done; the
-/// next op then slotted through the uncut stock. Now the truncated cascade
-/// REFUSES: the generation error is the channel, and it carries the area.
-///
-/// The test matches the variant, not the text (F054). The text checks are
-/// for the operator: the error that the GUI status, MCP and the CLI print
-/// names the area and the way out.
-#[test]
-fn a_truncated_cascade_refuses_with_its_area() {
-    let mut session = truncated_cascade_session();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let Err(error) = session.generate_toolpath(0, &cancel).map(|_| ()) else {
-        panic!("a truncated cascade must refuse, not ship a partial path");
-    };
-    let SessionError::Operation(OperationError::RingLimit(refusal)) = &error else {
-        panic!("expected OperationError::RingLimit, got: {error}");
-    };
-    println!("truncated cascade refused: {refusal}");
-    assert!(
-        refusal.untouched_mm2 > 0.1,
-        "the corrugation forces every ring below the flat-ground budget, so the \
-         cascade cannot reach the interior; got {} mm²",
-        refusal.untouched_mm2
-    );
-    let text = error.to_string();
-    assert!(
-        text.contains(&format!("{:.0} mm²", refusal.untouched_mm2)) && text.contains("iso_field"),
-        "the surface text names the area and the way out:\n{text}"
-    );
-    assert!(
-        session.result_at(0).is_none(),
-        "a refused generation stores no result"
-    );
-}
 
 /// X-19, half one: `Some(0.0)` means "measured, nothing standing". A
 /// cascade that collapses inside its cap raises no diagnostic and narrates

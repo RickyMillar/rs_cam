@@ -26,8 +26,8 @@ use common::scallop_oracle::{EnvelopeOracle, OracleGrid, OracleParams, StampKern
 use common::{meshes, tools};
 use rs_cam_core::finish::finish_setup::FinishResolutionPolicy;
 use rs_cam_core::finish::scallop::{
-    CurvaturePolicy, RingSource, ScallopDirection, ScallopParams, ScallopRingBudget,
-    ScallopStepoverPolicy, StepoverGeometry, scallop_toolpath_research,
+    CurvaturePolicy, RingSource, ScallopDirection, ScallopParams, ScallopStepoverPolicy,
+    StepoverGeometry, scallop_toolpath_research,
 };
 use rs_cam_core::geo::P3;
 use rs_cam_core::mesh::{SpatialIndex, TriangleMesh};
@@ -102,7 +102,6 @@ fn run(fixture: &Fx, policy: ScallopStepoverPolicy) -> Toolpath {
         None,
         None,
         resolution,
-        ScallopRingBudget::FlatGroundStepover,
         policy,
         &cancel,
     )

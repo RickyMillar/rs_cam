@@ -47,7 +47,7 @@ use std::time::Instant;
 use common::scallop_oracle::{EnvelopeOracle, OracleGrid, OracleParams, OracleReport, StampKernel};
 use common::{meshes, tools};
 use rs_cam_core::finish::scallop::{
-    RingSampleBound, ScallopDirection, ScallopParams, ScallopRingBudget, ScallopStepoverPolicy,
+    RingSampleBound, ScallopDirection, ScallopParams, ScallopStepoverPolicy,
     scallop_generation_resolution, scallop_toolpath_research,
 };
 use rs_cam_core::geo::P3;
@@ -153,16 +153,7 @@ fn run(case: &Case, bound: RingSampleBound) -> Run {
 
     let t0 = Instant::now();
     let (tp, _anns, report, _trace) = scallop_toolpath_research(
-        &case.mesh,
-        &index,
-        &tool,
-        &params,
-        None,
-        None,
-        resolution,
-        ScallopRingBudget::FlatGroundStepover,
-        policy,
-        &cancel,
+        &case.mesh, &index, &tool, &params, None, None, resolution, policy, &cancel,
     )
     .expect("never-cancel");
     let seconds = t0.elapsed().as_secs_f64();

@@ -29,6 +29,74 @@ use super::{
     ring_stepover_with_policy,
 };
 
+/// The floor of the cascade's ring step, as a fraction of the cusp-forming
+/// radius. The stepover clamp of the offset loop
+/// ([`generate_scallop_rings_with_cancel`]) and the ring bound
+/// ([`scallop_cascade_ring_bound`]) both read it, so the two cannot disagree.
+const RING_STEP_FLOOR_FRACTION: f64 = 0.05;
+
+/// The distance tolerance (mm) of a cavalier offset: a slice of the raw
+/// offset stays when it is no nearer than `distance - eps` to the source.
+/// It is the default `offset_dist_eps` of `cavalier_contours-0.7.0`
+/// (`src/polyline/pline_types.rs` line 79, `src/shape_algorithms/mod.rs`
+/// line 130). `RingGroup::offset` passes the default options, so one offset
+/// can erode up to this much less than its distance.
+const OFFSET_DIST_EPS_MM: f64 = 1e-4;
+
+/// The smallest step (mm) that one ring of the offset cascade takes: the
+/// floor of the stepover clamp.
+#[must_use]
+pub fn ring_step_floor_mm(cusp_r: f64) -> f64 {
+    cusp_r * RING_STEP_FLOOR_FRACTION
+}
+
+/// The ring limit of the offset cascade on `boundary` (G-RINGBUDGET,
+/// 2026-12-21). It is a BOUND on the offsets that a correct cascade takes,
+/// not an estimate.
+///
+/// The derivation:
+///
+/// 1. Every offset of the shipped cascade (`RingCleanup::ArcCascade`) moves
+///    each ring inward by the clamped stepover, and the clamp floor is
+///    [`ring_step_floor_mm`] = `F`. `PolygonReduce::PerPolygon` clamps each
+///    distance too. The cavalier offset keeps a slice no nearer than
+///    `d - eps` ([`OFFSET_DIST_EPS_MM`]), so each offset erodes the region by
+///    at least `F - eps`. `RingGroup::offset` drops an inverted or grown loop
+///    (G-RINGCAP), so no ring grows. Iterated erosion by disks adds the
+///    radii, so after `k` offsets every point left is at least `k (F - eps)`
+///    from the region boundary.
+/// 2. No point of the region is farther than half its bounding-box extent
+///    `E` from the boundary (the inradius is at most `E / 2`). So
+///    `ceil(E / (2 (F - eps)))` offsets erode every point of positive
+///    depth.
+/// 3. `+ 1`: at depth exactly equal to the inradius the erosion can leave a
+///    set of zero area (a point or a medial segment). The next offset of
+///    such a set is empty.
+///
+/// The research arms that decimate a flattened ring (`RingCleanup` other
+/// than `ArcCascade`) drop vertices after the offset, and a dropped vertex
+/// can move a ring edge outward by a chord sagitta. The bound does not cover
+/// them; they are research seams with no production caller.
+///
+/// A cascade that reaches this bound made no progress somewhere: a defect,
+/// not relief. It refuses (G-RINGLIMIT, operator ruling 2026-12-07).
+#[must_use]
+pub fn scallop_cascade_ring_bound(boundary: &Polygon2, cusp_r: f64) -> usize {
+    let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
+    let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in &boundary.exterior {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    let extent = (x1 - x0).max(y1 - y0).max(0.0);
+    let step = (ring_step_floor_mm(cusp_r) - OFFSET_DIST_EPS_MM).max(f64::MIN_POSITIVE);
+    // `as usize` saturates: a degenerate step gives `usize::MAX`, and the
+    // cascade then ends on its collapse alone.
+    (extent / (2.0 * step)).ceil() as usize + 1
+}
+
 /// Whether `(x, y)` sits over real mesh surface, EXACTLY.
 ///
 /// Delegates to [`crate::surface::dropcutter::point_is_over_mesh_xy`] — a zero-radius
@@ -652,9 +720,11 @@ pub(super) fn generate_scallop_rings_with_cancel(
     let mut current_polys = vec![boundary.clone()];
 
     // The loop's REAL terminator is the cascade collapsing to nothing
-    // (`next_polys.is_empty()`); `max_rings` is only a runaway guard. If it
-    // binds with interior left, the cascade refuses (`ScallopStop::RingLimit`,
-    // operator ruling 2026-12-07): a partial path never ships.
+    // (`next_polys.is_empty()`); `max_rings` is only a runaway guard. The
+    // production limit is `scallop_cascade_ring_bound`, which a correct
+    // cascade cannot reach. If the limit binds with interior left, the
+    // cascade refuses (`ScallopStop::RingLimit`, operator ruling 2026-12-07):
+    // a partial path never ships.
     //
     // The loop runs one PROBE iteration after the cap (`iteration ==
     // max_rings`). The probe offsets the last ring but lifts no ring. When
@@ -692,9 +762,9 @@ pub(super) fn generate_scallop_rings_with_cancel(
             } else {
                 crate::finish::scallop_math::stepover_from_scallop_flat(cusp_r, scallop_height)
             };
-            // Clamp stepover to reasonable bounds
-            so.max(cusp_r * 0.05) // At least 5% of the cusp radius
-                .min(cusp_r * 3.0) // At most 3× the cusp radius
+            // Clamp stepover to reasonable bounds. The floor is the step
+            // that `scallop_cascade_ring_bound` derives the ring limit from.
+            so.max(ring_step_floor_mm(cusp_r)).min(cusp_r * 3.0) // At most 3× the cusp radius
         };
         let ring_so = decisions
             .iter()
@@ -822,11 +892,11 @@ pub(super) fn generate_scallop_rings_with_cancel(
         uncut_core_mm2 = remaining;
         untouched_mm2 = current_polys.iter().map(|p| p.area().max(0.0)).sum();
         if untouched_mm2 > 0.0 {
-            // The cap is budgeted from the flat-ground (widest) stepover, and
-            // raising it is worse until `ring_stepover`'s min-across-ring
-            // collapse and chord refinement are fixed (see the cap's
-            // derivation comment in `research.rs`). So the cascade refuses.
-            // `scallop_toolpath_research_with_link` sets the region fields.
+            // The production limit is a bound (`scallop_cascade_ring_bound`),
+            // so interior left at the limit means that an offset made no
+            // progress, or that the caller passed a smaller limit. The
+            // cascade refuses. `scallop_toolpath_research_with_link` sets the
+            // region fields.
             return Err(ScallopStop::RingLimit(RingLimitReached {
                 source: RingLimitSource::ScallopOp,
                 region_index: 0,
