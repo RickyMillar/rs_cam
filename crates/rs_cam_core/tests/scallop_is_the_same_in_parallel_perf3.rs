@@ -64,10 +64,17 @@ const MIN_RINGS: usize = 24;
 /// The pool sizes each arm runs in.
 const POOLS: [usize; 3] = [1, 2, 5];
 
-/// `(moves, hash)` of the cascade arm at HEAD `40cf411a7`.
-const PIN_CASCADE: (usize, u64) = (5703, 0x8977_a998_c5af_5090);
-/// `(moves, hash)` of the iso-field arm at HEAD `40cf411a7`.
-const PIN_ISO_FIELD: (usize, u64) = (6124, 0xf2ec_aec5_50b9_bf91);
+/// `(moves, hash)` of the cascade arm.
+///
+/// RE-PINNED 2026-12-20 (G-SEEDRING and G-SEEDEDGE, lead ruling): the seed
+/// ring now carries the ring sample bound and skips the half-open region
+/// test, so it cuts every edge of the region where the mesh is. Was
+/// `(5703, 0x8977_a998_c5af_5090)` at HEAD `40cf411a7`. Pools 1, 2 and 5
+/// gave the same value before and after the move.
+const PIN_CASCADE: (usize, u64) = (5933, 0xcddc_e179_b80f_53a4);
+/// `(moves, hash)` of the iso-field arm. RE-PINNED with [`PIN_CASCADE`]:
+/// was `(6124, 0xf2ec_aec5_50b9_bf91)`.
+const PIN_ISO_FIELD: (usize, u64) = (6354, 0xe9b8_77c0_5443_4f05);
 
 fn bumps() -> TriangleMesh {
     height_field(HALF, STEP, |x, y| {

@@ -265,6 +265,8 @@ pub(crate) fn scallop_toolpath_research_with_link(
     // accumulated in lockstep with it in the region loop below.
     let mut untouched_mm2 = 0.0_f64;
     let mut standing_mm2 = 0.0_f64;
+    // G-SEEDRING: see `ScallopReport::capped_chords`.
+    let mut capped_chords = 0_usize;
     // Physical extent (heightmap padding / grid coverage) keeps the FULL
     // tool radius; all cusp/stepover math uses the cusp-forming radius
     // (tip sphere for tapered tools — see `cusp_radius`).
@@ -424,6 +426,9 @@ pub(crate) fn scallop_toolpath_research_with_link(
     // is recorded rather than re-derived, because the direction flip below
     // reverses the list and a re-derivation would have to know that.
     let mut ring_region: Vec<usize> = Vec::new();
+    // G-SEEDEDGE: whether each ring is a seed ring (a region exterior or
+    // hole, see `RingCascadeMetrics::seed_rings`), parallel to `rings`.
+    let mut ring_is_seed: Vec<bool> = Vec::new();
     let region_total = region_boundaries.len().max(1);
     for (region_index, region_boundary) in region_boundaries.iter().enumerate() {
         check_cancel(cancel)?;
@@ -453,10 +458,12 @@ pub(crate) fn scallop_toolpath_research_with_link(
             ScallopStop::Cancelled => ScallopStop::Cancelled,
         })?;
         ring_region.extend(std::iter::repeat_n(region_index, region_rings.len()));
+        ring_is_seed.extend((0..region_rings.len()).map(|k| k < region_metrics.seed_rings));
         rings.extend(region_rings);
         uncut_core_mm2 += region_metrics.uncut_core_mm2;
         untouched_mm2 += region_metrics.untouched_mm2;
         standing_mm2 += region_metrics.standing_mm2;
+        capped_chords += region_metrics.capped_chords;
     }
 
     info!(rings = rings.len(), "Scallop rings generated");
@@ -474,6 +481,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 // The link stage sits below this early return, so it never
                 // ran. `None` = not measured, per the field's contract.
                 relink: None,
+                capped_chords,
             },
             trace,
             crate::trace::produced::AirborneLinks::default(),
@@ -485,6 +493,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
     if matches!(params.direction, ScallopDirection::InsideOut) {
         rings.reverse();
         ring_region.reverse();
+        ring_is_seed.reverse();
     }
 
     // Slope confinement
@@ -503,14 +512,21 @@ pub(crate) fn scallop_toolpath_research_with_link(
     let region_ok = |p: &P3| -> bool {
         boundary_regions.is_none_or(|regions| regions.contains(&P2::new(p.x, p.y)))
     };
-    let keep_point = |pt: &(P3, bool)| -> bool {
+    //
+    // G-SEEDEDGE: `seed` is true for a seed ring. A seed ring IS the region
+    // boundary, so its points lie exactly on a region edge, and
+    // `RegionSet::contains` is half-open there: it kept the bottom and left
+    // edges and dropped the top and right edges, which then stayed uncut.
+    // A seed point skips `region_ok`; coverage and the slope band still
+    // apply.
+    let keep_point = |pt: &(P3, bool), seed: bool| -> bool {
         let (p, covered) = pt;
         *covered
             && (!use_slope_filter
                 || slope_map
                     .angle_at_world(p.x, p.y)
                     .is_some_and(|a| a >= slope_from_rad && a <= slope_to_rad))
-            && region_ok(p)
+            && (seed || region_ok(p))
     };
 
     // Convert rings to toolpath
@@ -588,7 +604,9 @@ pub(crate) fn scallop_toolpath_research_with_link(
             // pre-P2.3 this still plunged to the ring's rotation start,
             // which for an off-footprint boundary corner meant diving on a
             // rim-contact Z (see `ring_to_3d`).
-            let Some(start_idx) = closest_kept_point_idx(ring, &anchor, |pt| keep_point(pt)) else {
+            let seed = ring_is_seed.get(i).copied().unwrap_or(false);
+            let Some(start_idx) = closest_kept_point_idx(ring, &anchor, |pt| keep_point(pt, seed))
+            else {
                 continue;
             };
             let rotated = rotate_ring(ring, start_idx);
@@ -607,7 +625,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
             // is kept by construction, so the first run starts at 0).
             let idx_runs = crate::geometry::point_runs::split_run_ranges(
                 &rotated,
-                |_, pt: &(P3, bool)| keep_point(pt),
+                |_, pt: &(P3, bool)| keep_point(pt, seed),
                 1,
             );
             for (run_idx, (s, e)) in idx_runs.into_iter().enumerate() {
@@ -630,7 +648,8 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 // surface, or that leaves the keep predicate, retracts.
                 let connector = if helical_link {
                     refine_connector(anchor, run_first, &connector_ctx)
-                        .filter(|pts| pts.iter().all(|&p| keep_point(&(p, true))))
+                        // A connector is never a seed ring: it must stay inside the region.
+                        .filter(|pts| pts.iter().all(|&p| keep_point(&(p, true), false)))
                 } else {
                     None
                 };
@@ -691,10 +710,11 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 continue;
             }
             let region_index = ring_region.get(ring_idx).copied().unwrap_or(0);
+            let seed = ring_is_seed.get(ring_idx).copied().unwrap_or(false);
 
             let runs = crate::geometry::point_runs::split_runs(
                 ring,
-                |_, pt: &(P3, bool)| keep_point(pt),
+                |_, pt: &(P3, bool)| keep_point(pt, seed),
                 crate::geometry::point_runs::RunTopology::Closed,
                 3,
             );
@@ -915,6 +935,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
         // proxy for it.
         ring_count: annotations.len(),
         relink: relink_totals,
+        capped_chords,
     };
     Ok((tp, annotations, report, trace, airborne_links))
 }

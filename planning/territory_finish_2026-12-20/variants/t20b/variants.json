@@ -1,0 +1,18 @@
+[
+ {
+  "name": "T_sea_R2__R1split_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20b/T_sea_R2__R1split_ov1.toml"
+ },
+ {
+  "name": "T_sea_R2__R1split_ovr",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20b/T_sea_R2__R1split_ovr.toml"
+ },
+ {
+  "name": "T_sea_R3__R1split_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20b/T_sea_R3__R1split_ov1.toml"
+ },
+ {
+  "name": "T_sea_R3__R1split_ovr",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20b/T_sea_R3__R1split_ovr.toml"
+ }
+]

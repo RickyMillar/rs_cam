@@ -1,0 +1,1955 @@
+{
+ "c_r1only": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "45": {
+    "feed_min_in_sea": 28.45,
+    "feed_min_out_sea": 147.91,
+    "feed_len_in_sea_mm": 79198.0,
+    "feed_len_out_sea_mm": 329984.0,
+    "rapid_len_mm": 6388.0,
+    "runtime_min": 202.51,
+    "runtime_min_in_sea_scaled": 32.67
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 828.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 1217.3,
+    "over_0.5_mm2": 533.4,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.029,
+    "p95_mm": 0.578
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 339.7,
+    "over_0.5_mm2": 188.3,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.01,
+    "p95_mm": 0.255
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 3.4,
+    "over_0.5_mm2": 1.3,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.009,
+    "p95_mm": 0.034
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 4388.8,
+    "over_0.5_mm2": 804.9,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.024,
+    "p95_mm": 0.195
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.042
+    ],
+    [
+     -8.5,
+     0.042
+    ],
+    [
+     -7.5,
+     0.043
+    ],
+    [
+     -6.5,
+     0.043
+    ],
+    [
+     -5.5,
+     0.033
+    ],
+    [
+     -4.5,
+     0.043
+    ],
+    [
+     -3.5,
+     0.223
+    ],
+    [
+     -2.5,
+     0.229
+    ],
+    [
+     -1.5,
+     0.19
+    ],
+    [
+     -0.5,
+     0.074
+    ],
+    [
+     0.5,
+     0.262
+    ],
+    [
+     1.5,
+     0.012
+    ],
+    [
+     2.5,
+     0.012
+    ],
+    [
+     3.5,
+     0.012
+    ],
+    [
+     4.5,
+     0.012
+    ],
+    [
+     5.5,
+     0.013
+    ],
+    [
+     6.5,
+     0.015
+    ],
+    [
+     7.5,
+     0.011
+    ],
+    [
+     8.5,
+     0.014
+    ],
+    [
+     9.5,
+     0.012
+    ]
+   ]
+  }
+ },
+ "c_r1only_off": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "45": {
+    "feed_min_in_sea": 21.33,
+    "feed_min_out_sea": 82.72,
+    "feed_len_in_sea_mm": 69928.0,
+    "feed_len_out_sea_mm": 211841.0,
+    "rapid_len_mm": 477.0,
+    "runtime_min": 113.58,
+    "runtime_min_in_sea_scaled": 23.28
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 828.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 1217.3,
+    "over_0.5_mm2": 533.4,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.029,
+    "p95_mm": 0.578
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 339.7,
+    "over_0.5_mm2": 188.3,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.01,
+    "p95_mm": 0.255
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 3.4,
+    "over_0.5_mm2": 1.3,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.009,
+    "p95_mm": 0.034
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 4388.8,
+    "over_0.5_mm2": 804.9,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.024,
+    "p95_mm": 0.195
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.042
+    ],
+    [
+     -8.5,
+     0.042
+    ],
+    [
+     -7.5,
+     0.043
+    ],
+    [
+     -6.5,
+     0.043
+    ],
+    [
+     -5.5,
+     0.033
+    ],
+    [
+     -4.5,
+     0.043
+    ],
+    [
+     -3.5,
+     0.223
+    ],
+    [
+     -2.5,
+     0.229
+    ],
+    [
+     -1.5,
+     0.19
+    ],
+    [
+     -0.5,
+     0.074
+    ],
+    [
+     0.5,
+     0.262
+    ],
+    [
+     1.5,
+     0.012
+    ],
+    [
+     2.5,
+     0.012
+    ],
+    [
+     3.5,
+     0.012
+    ],
+    [
+     4.5,
+     0.012
+    ],
+    [
+     5.5,
+     0.013
+    ],
+    [
+     6.5,
+     0.015
+    ],
+    [
+     7.5,
+     0.011
+    ],
+    [
+     8.5,
+     0.014
+    ],
+    [
+     9.5,
+     0.012
+    ]
+   ]
+  }
+ },
+ "c_r1only_iso": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "45": {
+    "feed_min_in_sea": 32.41,
+    "feed_min_out_sea": 199.98,
+    "feed_len_in_sea_mm": 72094.0,
+    "feed_len_out_sea_mm": 357843.0,
+    "rapid_len_mm": 10069.0,
+    "runtime_min": 295.57,
+    "runtime_min_in_sea_scaled": 41.22
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 995.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 398.0,
+    "over_0.5_mm2": 48.8,
+    "gouge_0.05_mm2": 2.3,
+    "p50_mm": 0.024,
+    "p95_mm": 0.24
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 305.2,
+    "over_0.5_mm2": 157.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.017,
+    "p95_mm": 0.206
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 2.9,
+    "over_0.5_mm2": 1.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.016,
+    "p95_mm": 0.053
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 3518.9,
+    "over_0.5_mm2": 214.4,
+    "gouge_0.05_mm2": 1.5,
+    "p50_mm": 0.03,
+    "p95_mm": 0.179
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.042
+    ],
+    [
+     -8.5,
+     0.042
+    ],
+    [
+     -7.5,
+     0.042
+    ],
+    [
+     -6.5,
+     0.043
+    ],
+    [
+     -5.5,
+     0.034
+    ],
+    [
+     -4.5,
+     0.026
+    ],
+    [
+     -3.5,
+     0.04
+    ],
+    [
+     -2.5,
+     0.037
+    ],
+    [
+     -1.5,
+     0.115
+    ],
+    [
+     -0.5,
+     0.072
+    ],
+    [
+     0.5,
+     0.219
+    ],
+    [
+     1.5,
+     0.016
+    ],
+    [
+     2.5,
+     0.019
+    ],
+    [
+     3.5,
+     0.019
+    ],
+    [
+     4.5,
+     0.019
+    ],
+    [
+     5.5,
+     0.019
+    ],
+    [
+     6.5,
+     0.019
+    ],
+    [
+     7.5,
+     0.019
+    ],
+    [
+     8.5,
+     0.02
+    ],
+    [
+     9.5,
+     0.02
+    ]
+   ]
+  }
+ },
+ "T_sea_R2__R1all": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 14.85,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 40610.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 6744.0,
+    "runtime_min": 22.33,
+    "runtime_min_in_sea_scaled": 22.33
+   },
+   "45": {
+    "feed_min_in_sea": 23.58,
+    "feed_min_out_sea": 147.93,
+    "feed_len_in_sea_mm": 73011.0,
+    "feed_len_out_sea_mm": 329888.0,
+    "rapid_len_mm": 5903.0,
+    "runtime_min": 196.5,
+    "runtime_min_in_sea_scaled": 27.02
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 840.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 1217.2,
+    "over_0.5_mm2": 533.4,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.029,
+    "p95_mm": 0.578
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 339.7,
+    "over_0.5_mm2": 188.3,
+    "gouge_0.05_mm2": 103.8,
+    "p50_mm": 0.007,
+    "p95_mm": 0.255
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 3.4,
+    "over_0.5_mm2": 1.3,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.005,
+    "p95_mm": 0.028
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 4388.8,
+    "over_0.5_mm2": 804.9,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.024,
+    "p95_mm": 0.195
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.042
+    ],
+    [
+     -8.5,
+     0.042
+    ],
+    [
+     -7.5,
+     0.043
+    ],
+    [
+     -6.5,
+     0.043
+    ],
+    [
+     -5.5,
+     0.033
+    ],
+    [
+     -4.5,
+     0.043
+    ],
+    [
+     -3.5,
+     0.223
+    ],
+    [
+     -2.5,
+     0.229
+    ],
+    [
+     -1.5,
+     0.19
+    ],
+    [
+     -0.5,
+     0.074
+    ],
+    [
+     0.5,
+     0.258
+    ],
+    [
+     1.5,
+     0.001
+    ],
+    [
+     2.5,
+     0.001
+    ],
+    [
+     3.5,
+     0.007
+    ],
+    [
+     4.5,
+     0.007
+    ],
+    [
+     5.5,
+     0.008
+    ],
+    [
+     6.5,
+     0.009
+    ],
+    [
+     7.5,
+     0.007
+    ],
+    [
+     8.5,
+     0.009
+    ],
+    [
+     9.5,
+     0.009
+    ]
+   ]
+  }
+ },
+ "T_sea_R2__R1rest_ov1": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 14.85,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 40610.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 6744.0,
+    "runtime_min": 22.33,
+    "runtime_min_in_sea_scaled": 22.33
+   },
+   "45": {
+    "feed_min_in_sea": 9.43,
+    "feed_min_out_sea": 201.83,
+    "feed_len_in_sea_mm": 12981.0,
+    "feed_len_out_sea_mm": 359760.0,
+    "rapid_len_mm": 11213.0,
+    "runtime_min": 269.87,
+    "runtime_min_in_sea_scaled": 12.05
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 835.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 332.8,
+    "over_0.5_mm2": 19.6,
+    "gouge_0.05_mm2": 2.0,
+    "p50_mm": 0.024,
+    "p95_mm": 0.208
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 305.1,
+    "over_0.5_mm2": 155.9,
+    "gouge_0.05_mm2": 192.2,
+    "p50_mm": 0.015,
+    "p95_mm": 0.206
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 13.1,
+    "over_0.5_mm2": 5.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.018,
+    "p95_mm": 0.061
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 3454.2,
+    "over_0.5_mm2": 209.3,
+    "gouge_0.05_mm2": 1.6,
+    "p50_mm": 0.03,
+    "p95_mm": 0.178
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.041
+    ],
+    [
+     -8.5,
+     0.043
+    ],
+    [
+     -7.5,
+     0.042
+    ],
+    [
+     -6.5,
+     0.042
+    ],
+    [
+     -5.5,
+     0.034
+    ],
+    [
+     -4.5,
+     0.026
+    ],
+    [
+     -3.5,
+     0.037
+    ],
+    [
+     -2.5,
+     0.056
+    ],
+    [
+     -1.5,
+     0.094
+    ],
+    [
+     -0.5,
+     0.058
+    ],
+    [
+     0.5,
+     0.218
+    ],
+    [
+     1.5,
+     0.003
+    ],
+    [
+     2.5,
+     -0.025
+    ],
+    [
+     3.5,
+     -0.007
+    ],
+    [
+     4.5,
+     0.022
+    ],
+    [
+     5.5,
+     0.021
+    ],
+    [
+     6.5,
+     0.021
+    ],
+    [
+     7.5,
+     0.023
+    ],
+    [
+     8.5,
+     0.026
+    ],
+    [
+     9.5,
+     0.025
+    ]
+   ]
+  }
+ },
+ "T_sea_R2__R1rest_ovr": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 14.85,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 40610.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 6744.0,
+    "runtime_min": 22.33,
+    "runtime_min_in_sea_scaled": 22.33
+   },
+   "45": {
+    "feed_min_in_sea": 10.22,
+    "feed_min_out_sea": 203.74,
+    "feed_len_in_sea_mm": 15063.0,
+    "feed_len_out_sea_mm": 360686.0,
+    "rapid_len_mm": 12100.0,
+    "runtime_min": 273.01,
+    "runtime_min_in_sea_scaled": 13.04
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 1007.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 333.8,
+    "over_0.5_mm2": 24.3,
+    "gouge_0.05_mm2": 1.4,
+    "p50_mm": 0.024,
+    "p95_mm": 0.209
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 306.7,
+    "over_0.5_mm2": 158.7,
+    "gouge_0.05_mm2": 294.4,
+    "p50_mm": 0.013,
+    "p95_mm": 0.207
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 13.1,
+    "over_0.5_mm2": 5.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.018,
+    "p95_mm": 0.061
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 3463.6,
+    "over_0.5_mm2": 207.7,
+    "gouge_0.05_mm2": 1.6,
+    "p50_mm": 0.03,
+    "p95_mm": 0.178
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.041
+    ],
+    [
+     -8.5,
+     0.042
+    ],
+    [
+     -7.5,
+     0.043
+    ],
+    [
+     -6.5,
+     0.042
+    ],
+    [
+     -5.5,
+     0.034
+    ],
+    [
+     -4.5,
+     0.026
+    ],
+    [
+     -3.5,
+     0.041
+    ],
+    [
+     -2.5,
+     0.056
+    ],
+    [
+     -1.5,
+     0.093
+    ],
+    [
+     -0.5,
+     0.061
+    ],
+    [
+     0.5,
+     0.218
+    ],
+    [
+     1.5,
+     0.004
+    ],
+    [
+     2.5,
+     0.005
+    ],
+    [
+     3.5,
+     -0.037
+    ],
+    [
+     4.5,
+     -0.021
+    ],
+    [
+     5.5,
+     0.021
+    ],
+    [
+     6.5,
+     0.021
+    ],
+    [
+     7.5,
+     0.023
+    ],
+    [
+     8.5,
+     0.026
+    ],
+    [
+     9.5,
+     0.025
+    ]
+   ]
+  }
+ },
+ "T_plan_R2_R1": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 19.85,
+    "feed_min_out_sea": 171.87,
+    "feed_len_in_sea_mm": 46638.0,
+    "feed_len_out_sea_mm": 223874.0,
+    "rapid_len_mm": 204314.0,
+    "runtime_min": 416.52,
+    "runtime_min_in_sea_scaled": 43.13
+   },
+   "45": {
+    "feed_min_in_sea": 4.88,
+    "feed_min_out_sea": 124.85,
+    "feed_len_in_sea_mm": 8211.0,
+    "feed_len_out_sea_mm": 233560.0,
+    "rapid_len_mm": 7003.0,
+    "runtime_min": 159.65,
+    "runtime_min_in_sea_scaled": 6.01
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 575.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 873.0,
+    "over_0.5_mm2": 102.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.035,
+    "p95_mm": 0.381
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 377.9,
+    "over_0.5_mm2": 221.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.014,
+    "p95_mm": 0.317
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 14.1,
+    "over_0.5_mm2": 4.6,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.018,
+    "p95_mm": 0.061
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 4723.0,
+    "over_0.5_mm2": 331.5,
+    "gouge_0.05_mm2": 0.1,
+    "p50_mm": 0.03,
+    "p95_mm": 0.203
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.055
+    ],
+    [
+     -8.5,
+     0.055
+    ],
+    [
+     -7.5,
+     0.056
+    ],
+    [
+     -6.5,
+     0.054
+    ],
+    [
+     -5.5,
+     0.04
+    ],
+    [
+     -4.5,
+     0.047
+    ],
+    [
+     -3.5,
+     0.112
+    ],
+    [
+     -2.5,
+     0.102
+    ],
+    [
+     -1.5,
+     0.119
+    ],
+    [
+     -0.5,
+     0.071
+    ],
+    [
+     0.5,
+     0.29
+    ],
+    [
+     1.5,
+     0.015
+    ],
+    [
+     2.5,
+     0.014
+    ],
+    [
+     3.5,
+     0.019
+    ],
+    [
+     4.5,
+     0.021
+    ],
+    [
+     5.5,
+     0.021
+    ],
+    [
+     6.5,
+     0.021
+    ],
+    [
+     7.5,
+     0.023
+    ],
+    [
+     8.5,
+     0.025
+    ],
+    [
+     9.5,
+     0.025
+    ]
+   ]
+  }
+ },
+ "T_sea_R3__R1all": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 21.48,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 31457.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 4358.0,
+    "runtime_min": 25.54,
+    "runtime_min_in_sea_scaled": 25.54
+   },
+   "45": {
+    "feed_min_in_sea": 23.94,
+    "feed_min_out_sea": 147.93,
+    "feed_len_in_sea_mm": 73440.0,
+    "feed_len_out_sea_mm": 329986.0,
+    "rapid_len_mm": 5145.0,
+    "runtime_min": 196.83,
+    "runtime_min_in_sea_scaled": 27.42
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 828.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 1217.3,
+    "over_0.5_mm2": 533.4,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.029,
+    "p95_mm": 0.578
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 339.7,
+    "over_0.5_mm2": 188.3,
+    "gouge_0.05_mm2": 264.8,
+    "p50_mm": 0.007,
+    "p95_mm": 0.255
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 3.4,
+    "over_0.5_mm2": 1.3,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.006,
+    "p95_mm": 0.028
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 4388.8,
+    "over_0.5_mm2": 804.9,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.024,
+    "p95_mm": 0.195
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.042
+    ],
+    [
+     -8.5,
+     0.042
+    ],
+    [
+     -7.5,
+     0.043
+    ],
+    [
+     -6.5,
+     0.043
+    ],
+    [
+     -5.5,
+     0.033
+    ],
+    [
+     -4.5,
+     0.043
+    ],
+    [
+     -3.5,
+     0.223
+    ],
+    [
+     -2.5,
+     0.229
+    ],
+    [
+     -1.5,
+     0.19
+    ],
+    [
+     -0.5,
+     0.074
+    ],
+    [
+     0.5,
+     0.259
+    ],
+    [
+     1.5,
+     -0.008
+    ],
+    [
+     2.5,
+     -0.029
+    ],
+    [
+     3.5,
+     -0.033
+    ],
+    [
+     4.5,
+     -0.01
+    ],
+    [
+     5.5,
+     0.007
+    ],
+    [
+     6.5,
+     0.009
+    ],
+    [
+     7.5,
+     0.008
+    ],
+    [
+     8.5,
+     0.01
+    ],
+    [
+     9.5,
+     0.009
+    ]
+   ]
+  }
+ },
+ "T_sea_R3__R1rest_ov1": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 21.48,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 31457.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 4358.0,
+    "runtime_min": 25.54,
+    "runtime_min_in_sea_scaled": 25.54
+   },
+   "45": {
+    "feed_min_in_sea": 10.93,
+    "feed_min_out_sea": 203.78,
+    "feed_len_in_sea_mm": 15813.0,
+    "feed_len_out_sea_mm": 360707.0,
+    "rapid_len_mm": 11820.0,
+    "runtime_min": 273.9,
+    "runtime_min_in_sea_scaled": 13.94
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 995.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 333.8,
+    "over_0.5_mm2": 24.3,
+    "gouge_0.05_mm2": 1.4,
+    "p50_mm": 0.024,
+    "p95_mm": 0.209
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 306.7,
+    "over_0.5_mm2": 158.7,
+    "gouge_0.05_mm2": 455.4,
+    "p50_mm": 0.015,
+    "p95_mm": 0.207
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 27.3,
+    "over_0.5_mm2": 9.5,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.019,
+    "p95_mm": 0.069
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 3463.6,
+    "over_0.5_mm2": 207.7,
+    "gouge_0.05_mm2": 1.6,
+    "p50_mm": 0.03,
+    "p95_mm": 0.178
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.041
+    ],
+    [
+     -8.5,
+     0.042
+    ],
+    [
+     -7.5,
+     0.043
+    ],
+    [
+     -6.5,
+     0.042
+    ],
+    [
+     -5.5,
+     0.034
+    ],
+    [
+     -4.5,
+     0.026
+    ],
+    [
+     -3.5,
+     0.041
+    ],
+    [
+     -2.5,
+     0.056
+    ],
+    [
+     -1.5,
+     0.093
+    ],
+    [
+     -0.5,
+     0.061
+    ],
+    [
+     0.5,
+     0.216
+    ],
+    [
+     1.5,
+     -0.003
+    ],
+    [
+     2.5,
+     -0.024
+    ],
+    [
+     3.5,
+     -0.076
+    ],
+    [
+     4.5,
+     -0.039
+    ],
+    [
+     5.5,
+     0.023
+    ],
+    [
+     6.5,
+     0.024
+    ],
+    [
+     7.5,
+     0.027
+    ],
+    [
+     8.5,
+     0.03
+    ],
+    [
+     9.5,
+     0.028
+    ]
+   ]
+  }
+ },
+ "T_sea_R3__R1rest_ovr": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 21.48,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 31457.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 4358.0,
+    "runtime_min": 25.54,
+    "runtime_min_in_sea_scaled": 25.54
+   },
+   "45": {
+    "feed_min_in_sea": 11.6,
+    "feed_min_out_sea": 205.4,
+    "feed_len_in_sea_mm": 18661.0,
+    "feed_len_out_sea_mm": 361742.0,
+    "rapid_len_mm": 11653.0,
+    "runtime_min": 276.33,
+    "runtime_min_in_sea_scaled": 14.77
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 787.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 357.8,
+    "over_0.5_mm2": 20.6,
+    "gouge_0.05_mm2": 1.8,
+    "p50_mm": 0.024,
+    "p95_mm": 0.218
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 306.3,
+    "over_0.5_mm2": 158.3,
+    "gouge_0.05_mm2": 296.0,
+    "p50_mm": 0.012,
+    "p95_mm": 0.208
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 27.2,
+    "over_0.5_mm2": 9.5,
+    "gouge_0.05_mm2": 26.1,
+    "p50_mm": 0.019,
+    "p95_mm": 0.069
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 3458.3,
+    "over_0.5_mm2": 209.4,
+    "gouge_0.05_mm2": 1.6,
+    "p50_mm": 0.03,
+    "p95_mm": 0.178
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.042
+    ],
+    [
+     -8.5,
+     0.043
+    ],
+    [
+     -7.5,
+     0.042
+    ],
+    [
+     -6.5,
+     0.042
+    ],
+    [
+     -5.5,
+     0.034
+    ],
+    [
+     -4.5,
+     0.026
+    ],
+    [
+     -3.5,
+     0.04
+    ],
+    [
+     -2.5,
+     0.056
+    ],
+    [
+     -1.5,
+     0.094
+    ],
+    [
+     -0.5,
+     0.059
+    ],
+    [
+     0.5,
+     0.217
+    ],
+    [
+     1.5,
+     -0.004
+    ],
+    [
+     2.5,
+     -0.024
+    ],
+    [
+     3.5,
+     -0.03
+    ],
+    [
+     4.5,
+     -0.007
+    ],
+    [
+     5.5,
+     0.002
+    ],
+    [
+     6.5,
+     0.013
+    ],
+    [
+     7.5,
+     0.027
+    ],
+    [
+     8.5,
+     0.03
+    ],
+    [
+     9.5,
+     0.028
+    ]
+   ]
+  }
+ },
+ "T_plan_R3_R1": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 25.3,
+    "feed_min_out_sea": 49.49,
+    "feed_len_in_sea_mm": 37561.0,
+    "feed_len_out_sea_mm": 77313.0,
+    "rapid_len_mm": 83728.0,
+    "runtime_min": 163.9,
+    "runtime_min_in_sea_scaled": 55.45
+   },
+   "45": {
+    "feed_min_in_sea": 5.16,
+    "feed_min_out_sea": 144.03,
+    "feed_len_in_sea_mm": 9716.0,
+    "feed_len_out_sea_mm": 299817.0,
+    "rapid_len_mm": 7368.0,
+    "runtime_min": 181.51,
+    "runtime_min_in_sea_scaled": 6.28
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 930.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 1174.1,
+    "over_0.5_mm2": 397.5,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.027,
+    "p95_mm": 0.574
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 376.1,
+    "over_0.5_mm2": 222.9,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.015,
+    "p95_mm": 0.318
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 15.6,
+    "over_0.5_mm2": 1.5,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.02,
+    "p95_mm": 0.07
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 4241.9,
+    "over_0.5_mm2": 589.2,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.026,
+    "p95_mm": 0.192
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.039
+    ],
+    [
+     -8.5,
+     0.04
+    ],
+    [
+     -7.5,
+     0.04
+    ],
+    [
+     -6.5,
+     0.04
+    ],
+    [
+     -5.5,
+     0.031
+    ],
+    [
+     -4.5,
+     0.041
+    ],
+    [
+     -3.5,
+     0.145
+    ],
+    [
+     -2.5,
+     0.16
+    ],
+    [
+     -1.5,
+     0.189
+    ],
+    [
+     -0.5,
+     0.082
+    ],
+    [
+     0.5,
+     0.304
+    ],
+    [
+     1.5,
+     0.014
+    ],
+    [
+     2.5,
+     0.014
+    ],
+    [
+     3.5,
+     0.018
+    ],
+    [
+     4.5,
+     0.022
+    ],
+    [
+     5.5,
+     0.024
+    ],
+    [
+     6.5,
+     0.023
+    ],
+    [
+     7.5,
+     0.026
+    ],
+    [
+     8.5,
+     0.027
+    ],
+    [
+     9.5,
+     0.025
+    ]
+   ]
+  }
+ },
+ "T_sea_R2__R1rest_ov1_r1off": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 14.85,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 40610.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 6744.0,
+    "runtime_min": 22.33,
+    "runtime_min_in_sea_scaled": 22.33
+   },
+   "45": {
+    "feed_min_in_sea": 5.93,
+    "feed_min_out_sea": 117.57,
+    "feed_len_in_sea_mm": 9217.0,
+    "feed_len_out_sea_mm": 225092.0,
+    "rapid_len_mm": 6530.0,
+    "runtime_min": 156.56,
+    "runtime_min_in_sea_scaled": 7.52
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 835.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 332.8,
+    "over_0.5_mm2": 19.6,
+    "gouge_0.05_mm2": 2.0,
+    "p50_mm": 0.024,
+    "p95_mm": 0.208
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 305.1,
+    "over_0.5_mm2": 155.9,
+    "gouge_0.05_mm2": 192.2,
+    "p50_mm": 0.015,
+    "p95_mm": 0.206
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 13.1,
+    "over_0.5_mm2": 5.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.018,
+    "p95_mm": 0.061
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 3454.2,
+    "over_0.5_mm2": 209.3,
+    "gouge_0.05_mm2": 1.6,
+    "p50_mm": 0.03,
+    "p95_mm": 0.178
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.041
+    ],
+    [
+     -8.5,
+     0.043
+    ],
+    [
+     -7.5,
+     0.042
+    ],
+    [
+     -6.5,
+     0.042
+    ],
+    [
+     -5.5,
+     0.034
+    ],
+    [
+     -4.5,
+     0.026
+    ],
+    [
+     -3.5,
+     0.037
+    ],
+    [
+     -2.5,
+     0.056
+    ],
+    [
+     -1.5,
+     0.094
+    ],
+    [
+     -0.5,
+     0.058
+    ],
+    [
+     0.5,
+     0.218
+    ],
+    [
+     1.5,
+     0.003
+    ],
+    [
+     2.5,
+     -0.025
+    ],
+    [
+     3.5,
+     -0.007
+    ],
+    [
+     4.5,
+     0.022
+    ],
+    [
+     5.5,
+     0.021
+    ],
+    [
+     6.5,
+     0.021
+    ],
+    [
+     7.5,
+     0.023
+    ],
+    [
+     8.5,
+     0.026
+    ],
+    [
+     9.5,
+     0.025
+    ]
+   ]
+  }
+ }
+}

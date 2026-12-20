@@ -58,18 +58,36 @@ const BALL_D: f64 = 2.0;
 const SCALLOP_H: f64 = 0.03;
 const TOL: f64 = 0.05;
 const SAMPLE_MM: f64 = 0.05;
+/// The fewest connectors the spiral must make. The first lobe pair splits at
+/// an inset of at most `NECK_H / 2` plus one ring pitch, and the pitch is at
+/// most the flat-ground stepover. So its lobe-to-lobe hop is at most
+/// `NECK_L + 2 x (NECK_H / 2 + flat stepover)`, under the connector limit
+/// `3 x cusp_r` (the test asserts this). That gives two connectors: from
+/// the ring before the pair (at most one pitch away) into the pair, and
+/// across the neck inside the pair.
+const MIN_CONNECTORS: usize = 2;
 
 fn ridge() -> TriangleMesh {
     height_field(HALF, STEP, |x, _y| RIDGE_H * (-(x / RIDGE_W).powi(2)).exp())
 }
 
+/// The dumbbell, with its closing edge (last vertex to first vertex) on the
+/// bottom of the neck.
+///
+/// G-SEEDEDGE fixture change (2026-12-20): the seed ring is cut whole, and
+/// the continuous spiral starts at the seed's own last point
+/// (`rings[0].last()` in `finish/scallop/research.rs`). So the seed emission
+/// ends on its closing edge, here the neck, and each lobe ring then starts
+/// at its point nearest the neck. Consecutive rings thus start close
+/// together across the neck, and the lobe-to-lobe connectors cross the
+/// ridge by construction. Before, the polygon closed at a lobe corner, and
+/// the old connectors came from the half-open region test by chance (it
+/// left the seed's top and right edges uncut, so the seed emission ended
+/// at the neck corner).
 fn dumbbell() -> Polygon2 {
     let (n, h, l) = (NECK_L / 2.0, NECK_H / 2.0, LOBE / 2.0);
     let x1 = n + LOBE;
     Polygon2::new(vec![
-        P2::new(-x1, -l),
-        P2::new(-n, -l),
-        P2::new(-n, -h),
         P2::new(n, -h),
         P2::new(n, -l),
         P2::new(x1, -l),
@@ -79,6 +97,9 @@ fn dumbbell() -> Polygon2 {
         P2::new(-n, h),
         P2::new(-n, l),
         P2::new(-x1, l),
+        P2::new(-x1, -l),
+        P2::new(-n, -l),
+        P2::new(-n, -h),
     ])
 }
 
@@ -188,7 +209,21 @@ fn a_continuous_scallop_connector_does_not_pass_under_the_surface() {
         worst_straight.0,
         worst_straight.1
     );
-    assert!(connectors > 0, "non-vacuity: the spiral joins rings");
+    let cusp_r = BALL_D / 2.0;
+    let flat_stepover =
+        rs_cam_core::finish::scallop_math::stepover_from_scallop_flat(cusp_r, SCALLOP_H);
+    let first_pair_hop = NECK_L + 2.0 * (NECK_H / 2.0 + flat_stepover);
+    assert!(
+        first_pair_hop < 3.0 * cusp_r,
+        "fixture: the first lobe pair hop {first_pair_hop:.3} mm must be under the \
+         connector limit {:.3} mm",
+        3.0 * cusp_r
+    );
+    assert!(
+        connectors >= MIN_CONNECTORS,
+        "non-vacuity: the spiral joins rings: {connectors} connectors, at least \
+         {MIN_CONNECTORS} expected (first lobe pair hop {first_pair_hop:.3} mm)"
+    );
     assert!(
         worst_straight.0 > TOL,
         "non-vacuity: a straight connector would pass {:.4} mm under the surface, \

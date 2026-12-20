@@ -160,9 +160,9 @@ fn scallop_fingerprint() {
     let tp = scallop_toolpath(&mesh, &index, &t, &params);
     assert_eq!(
         fingerprint(&tp),
-        (2583, 7115819038317497865),
-        "scallop output moved; re-pinned at G-TIERBURIAL (2026-09-30) when the \
-         drop-cutter edge contact became exact — see the history table below"
+        (2693, 2116207718171006879),
+        "scallop output moved; re-pinned at G-SEEDRING (2026-12-20) when the \
+         seed ring took the ring sample bound — see the history table below"
     );
 }
 
@@ -176,6 +176,22 @@ fn scallop_fingerprint() {
 // | `(2674, 7524232187494395883)` | wave 14, arc-carrying cascade | **+1251 moves (+87.9%)** |
 // | `(2820, 9136261611286019458)` | F2 (D-16.1), 2026-08-06 | +146 moves (+5.5%) — the ring-lift coverage guard became EXACT |
 // | `(2583, 7115819038317497865)` | G-TIERBURIAL, 2026-09-30 | -237 moves (-8.4%) — the drop-cutter edge contact became exact |
+// | `(2693, 2116207718171006879)` | G-SEEDRING, 2026-12-20 | +110 moves (+4.3%) — seed ring through the one sample bound + full boundary (see below) |
+//
+// ## The G-SEEDRING move
+//
+// The seed ring (the mesh-bbox rectangle, 0..20 in X and Y) now goes
+// through `FlattenPolicy::apply_sample_bound`, the bound of every offset
+// ring. A probe with the bound removed gives the old pin exactly. Against
+// that probe: 114 new targets and 4 removed targets, all `FinishingCut`, all
+// on the rectangle (fed targets per edge 50/49/48/47 -> 78/76/75/75). Every
+// move off the rectangle is the same, in the same order (2392 moves). No
+// new fed target is under the drop-cutter tip, and the worst burial of a
+// fed move at 0.05 mm samples is 0.0047 mm (was 0.0069 mm; op tolerance
+// 0.01 mm). This fixture has no machining region, so the "full boundary"
+// half (a seed ring takes no region test) does not move it.
+// `planning/territory_finish_2026-12-20/seedring_fix_report_2026-12-20.md`,
+// section 12.
 //
 // ## The G-TIERBURIAL move
 //

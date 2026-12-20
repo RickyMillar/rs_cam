@@ -1,0 +1,34 @@
+[
+ {
+  "name": "c_r1only_k18",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/c_r1only_k18.toml"
+ },
+ {
+  "name": "T_sea_R2__R1rest_ov1_k18",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/T_sea_R2__R1rest_ov1_k18.toml"
+ },
+ {
+  "name": "T_sea_R3__R1rest_ov1_k18",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/T_sea_R3__R1rest_ov1_k18.toml"
+ },
+ {
+  "name": "R_seaoff_R2__R1rest_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/R_seaoff_R2__R1rest_ov1.toml"
+ },
+ {
+  "name": "R_seaoff_R3__R1rest_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/R_seaoff_R3__R1rest_ov1.toml"
+ },
+ {
+  "name": "R_seaoff_R2_off__R1rest_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/R_seaoff_R2_off__R1rest_ov1.toml"
+ },
+ {
+  "name": "R_seaoff_R3_off__R1rest_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/R_seaoff_R3_off__R1rest_ov1.toml"
+ },
+ {
+  "name": "T_sea_R3__R1all_md44off_k18",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t18/T_sea_R3__R1all_md44off_k18.toml"
+ }
+]

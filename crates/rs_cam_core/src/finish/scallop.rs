@@ -796,6 +796,14 @@ pub struct RingCascadeMetrics {
     pub untouched_mm2: f64,
     /// See [`ScallopReport::standing_mm2`].
     pub standing_mm2: f64,
+    /// See [`ScallopReport::capped_chords`].
+    pub capped_chords: usize,
+    /// G-SEEDEDGE: how many rings at the front of the ring list are seed
+    /// rings (the region exterior and its holes, lifted as they are). They
+    /// lie ON the region boundary, so the emission does not send them
+    /// through the region containment test. Not summed into
+    /// [`ScallopReport`]: it is an index into this region's ring list.
+    pub seed_rings: usize,
 }
 
 /// One boundary region's lifted rings, paired with what the cascade found
@@ -995,6 +1003,19 @@ pub struct ScallopReport {
     ///
     /// Report-only: no gate consumes it.
     pub relink: Option<crate::finish::unified_finish::RelinkTotals>,
+    /// G-SEEDRING: ring chords that the depth cap of the chord refinement
+    /// (`surface::chord_refine::CHORD_REFINE_MAX_DEPTH`) stopped while a
+    /// piece still failed the chord tolerance, summed over every ring of
+    /// every boundary region. Such a piece ships as a straight feed that can
+    /// pass under the drop-cutter surface. A coverage gap is not counted
+    /// (the run-splitter retracts around it); see `refine_ring_chords` in
+    /// `finish/scallop/ring_generation.rs` for the exact rule.
+    ///
+    /// `0` is the normal value: every ring (the seed ring included) carries
+    /// the ring sample bound, so a chord is short and the cap binds only on
+    /// a cliff. A finding, never a refusal (operator rule: never refuse a
+    /// job; findings warn).
+    pub capped_chords: usize,
 }
 
 impl ScallopReport {

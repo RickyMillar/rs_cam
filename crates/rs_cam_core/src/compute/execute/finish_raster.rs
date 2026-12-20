@@ -149,6 +149,17 @@ impl HeightFieldOp for ScallopPass {
                 pctx.cancel,
             )?
         };
+        // G-SEEDRING: a chord that the refinement depth cap stops is never
+        // silent. The count is a finding, not a refusal.
+        if report.capped_chords > 0 {
+            tracing::warn!(
+                op = self.op_type().label(),
+                capped_chords = report.capped_chords,
+                "Scallop: {} ring chords reached the refinement depth cap and \
+                 may not follow the surface",
+                report.capped_chords
+            );
+        }
         let mut planned = Planned::new(tp, report).with_annotations(annotations);
         // G-LIVELINK: the boundary clip keeps these link moves whole.
         planned.produced.airborne_links = airborne_links;

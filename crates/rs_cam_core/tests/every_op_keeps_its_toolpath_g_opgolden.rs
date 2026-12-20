@@ -146,10 +146,65 @@
 //!   an A/B run: no fresh arm moved; HEAD itself showed the 46 known rows.
 //!   The bless also takes 13 known fields that lie in these arms and fields
 //!   (this change moved them again); 33 known rows remain, none owned here.
+//! - Entry feeds in the plan, Stage 2 (2026-12-20, lead brief): field-only
+//!   bless of `moves_hash` (27 arms) and `gcode_hash` (41 arms). The
+//!   generation stage of `EntryFeedRule` lowers the lap ladders, the
+//!   feedopt ramps and helices and the vertical fed links to the plunge or
+//!   ramp feed. Only F values move: `planning/multitool_2026-11-26/
+//!   entry_feeds_stage2/diff_golden.py` compares the programs and the moves
+//!   before and after. The fields of the 36 known rows (`pencil/rest` and
+//!   four `unified_finish` arms) are not blessed.
+//! - Entry feeds in the plan, Stage 4 (2026-12-20, lead ruling): field-only
+//!   bless of `moves_hash` and `gcode_hash` of `adaptive/each_face` and
+//!   `adaptive/fresh`. Reason: ramp feed held before smoothing. Feed
+//!   optimisation reads `EntryFeedRule` before `smooth_feed_rates`, so the
+//!   cuts after a helix climb from the ramp feed. Only F values move, each
+//!   down: `planning/multitool_2026-11-26/entry_feeds_stage4/
+//!   diff_golden_stage4.py`. The 36 known rows are not blessed.
+//! - G-SEEDRING (2026-12-20, lead ruling): field-only bless of the 7 arms
+//!   `scallop/{fresh,rest,continuous_flipped,iso_field,iso_field_rest}`
+//!   (`gcode_hash`, `linear_count`, `move_count`, `moves_hash`,
+//!   `spans_hash`) and `scallop/{regions,regions_rest}` (those fields plus
+//!   `bbox_max`, `bbox_min`, `cutting_length_mm`, `rapid_count`,
+//!   `rapid_length_mm`). Reason: seed ring through the one sample bound,
+//!   gouge fix 2026-12-20 (`FlattenPolicy::apply_sample_bound`). Each new
+//!   fed target is at most 1e-3 mm under the drop-cutter tip of the cap:
+//!   `planning/territory_finish_2026-12-20/seedring_fix/diff_golden.py`.
+//!   The 36 known rows are not blessed.
+//! - G-SEEDEDGE (2026-12-20, lead ruling option A): field-only bless of
+//!   `scallop/{regions,regions_rest}` (`arc_count`, `bbox_max`,
+//!   `cutting_length_mm`, `gcode_hash`, `linear_count`, `move_count`,
+//!   `moves_hash`, `rapid_count`, `rapid_length_mm`, `span_count`,
+//!   `spans_hash`). Reason: a seed ring skips the half-open region test,
+//!   so the top and right edges of the region are cut. Each new target is
+//!   on the region rectangle and each new fed target is at most 1e-3 mm
+//!   under the drop-cutter tip (same `diff_golden.py`). Option A also
+//!   moves 5 `unified_finish` arms: none is blessed. The known rows of
+//!   `claims`, `fresh`, `no_c2_no_hookup` and `rest` now also hold the
+//!   option A change (and new rows: `rapid_count` of each, plus
+//!   `cutting_length_mm`, `gcode_hash`, `moves_hash` of `rest`).
+//!   These 7 join the 36 known rows: 43 known rows.
+//! - G-SEEDEDGE (2026-12-20, lead ruling): field-only bless of
+//!   `unified_finish/claims_rest_clip` (`cutting_length_mm`, `gcode_hash`,
+//!   `linear_count`, `move_count`, `moves_hash`, `rapid_count`,
+//!   `rapid_length_mm`, `span_count`, `spans_hash`). Reason: option A cuts
+//!   the seed edges of its scallop band regions. No new fed target is under
+//!   the drop-cutter tip (`seedring_fix/diff_golden.py`, `ARM=surface`), and
+//!   `seedring_fix/classify_lower.py` finds no move target lower than
+//!   before and no lower sample on a changed segment away from a skipped
+//!   seed edge.
 //!
 //! `RS_CAM_OPGOLDEN_DUMP_GCODE=<dir>` writes the program of each arm into
 //! `<dir>/<op>__<arm>.nc`. Use it to show that a change of `gcode_hash`
 //! changes only header lines: dump before and after the change, then diff.
+//! With the same switch, `every_arm_obeys_the_entry_feed_rule` writes the
+//! rule and the moves of each arm into `<dir>/<op>__<arm>.moves.tsv`.
+//!
+//! # The entry feed rule
+//!
+//! `every_arm_obeys_the_entry_feed_rule` generates every arm again and
+//! checks each fed move against `EntryFeedRule::limit` (O1 and the ramp
+//! rule). Its arm table and session path are the ones above.
 //!
 //! ```text
 //! cargo test -p rs_cam_core -q --test every_op_keeps_its_toolpath_g_opgolden
@@ -198,6 +253,7 @@ use rs_cam_core::session::{
     AddModelArgs, Command, EditSelectionArgs, ProjectSession, SelectionTarget,
     SetBoundaryConfigArgs, SetToolpathModelArgs,
 };
+use rs_cam_core::toolpath::MoveIntent;
 
 /// The environment switch that rewrites the golden file.
 const BLESS_ENV: &str = "RS_CAM_BLESS_OPGOLDEN";
@@ -1070,6 +1126,27 @@ struct Generated {
 /// Generate one case and fingerprint it. A refusal is a result too: a
 /// refactor must not change it.
 fn run(case: &Case) -> Generated {
+    let (mut session, index) = case_ready(case);
+    let cancel = AtomicBool::new(false);
+    let generated = match session.generate_toolpath(index, &cancel) {
+        Ok(result) => Generated {
+            golden: Golden::of(result.annotated()),
+            unknown_intents: unknown_intents(result.toolpath()),
+        },
+        Err(e) => {
+            return Generated {
+                golden: Golden::refused(&e.to_string()),
+                unknown_intents: 0,
+            };
+        }
+    };
+    with_gcode_hash(generated, &session, &case.key())
+}
+
+/// The session of one case, ready to generate: the op with its tweak, the
+/// boundary, the curve model and (a rest arm) the simulated prior op.
+/// Returns the session and the index of the case op.
+fn case_ready(case: &Case) -> (ProjectSession, usize) {
     let mut op = OperationConfig::new_default(case.op);
     (case.tweak)(&mut op);
     let rest = case.source == Source::Rest;
@@ -1100,20 +1177,7 @@ fn run(case: &Case) -> Generated {
     if rest {
         run_prior(&mut session);
     }
-    let cancel = AtomicBool::new(false);
-    let generated = match session.generate_toolpath(index, &cancel) {
-        Ok(result) => Generated {
-            golden: Golden::of(result.annotated()),
-            unknown_intents: unknown_intents(result.toolpath()),
-        },
-        Err(e) => {
-            return Generated {
-                golden: Golden::refused(&e.to_string()),
-                unknown_intents: 0,
-            };
-        }
-    };
-    with_gcode_hash(generated, &session, &case.key())
+    (session, index)
 }
 
 /// Feeds contract P3 (D4): add the hash of the program that the session
@@ -1541,6 +1605,170 @@ fn every_op_keeps_its_toolpath() {
          intended change:\n{}",
         lines.len(),
         lines.join("\n")
+    );
+}
+
+// ── The entry feed rule ─────────────────────────────────────────────────
+
+/// One arm under the entry feed rule: the moves above their limit (one
+/// line each), the count of fed moves with a limit, the count of those
+/// that the ramp feed binds, and the count of fed vertical descents.
+struct RuleArm {
+    over: Vec<String>,
+    limited: usize,
+    ramp_bound: usize,
+    vertical: usize,
+}
+
+/// With [`DUMP_ENV`] set: write the rule and the moves of one arm into
+/// `<dir>/<op>__<arm>.moves.tsv`. The first line is `#rule <plunge>
+/// <ramp>`; each other line is `<index> <move type> <feed> <intent>`
+/// (tab separated). An instrument for the golden diff of the entry feed
+/// stage (`planning/multitool_2026-11-26/entry_feeds_stage2/`).
+fn dump_moves(
+    key: &str,
+    rule: &rs_cam_core::feeds::entry_rule::EntryFeedRule,
+    moves: &[rs_cam_core::toolpath::Move],
+) {
+    let Some(dir) = std::env::var_os(DUMP_ENV) else {
+        return;
+    };
+    let mut text = format!(
+        "#rule\t{:?}\t{:?}\n",
+        rule.plunge().mm_min(),
+        rule.ramp_mm_min()
+    );
+    for (i, m) in moves.iter().enumerate() {
+        let feed = m
+            .move_type
+            .feed_rate()
+            .map_or_else(|| "-".to_owned(), |f| format!("{f:?}"));
+        text.push_str(&format!(
+            "{i}\t{:?}\t{:?}\t{feed}\t{:?}\n",
+            m.target, m.move_type, m.intent
+        ));
+    }
+    let path = PathBuf::from(dir).join(format!("{}.moves.tsv", key.replace('/', "__")));
+    std::fs::write(&path, text).expect("write the dumped moves");
+}
+
+/// The entry feed rule of one case: every fed move after the first runs at
+/// or below `EntryFeedRule::limit`. An op with no usable plunge rate has no
+/// rule, and a refused arm has no moves: both give an empty row.
+fn rule_arm(case: &Case) -> RuleArm {
+    let mut row = RuleArm {
+        over: Vec::new(),
+        limited: 0,
+        ramp_bound: 0,
+        vertical: 0,
+    };
+    let (mut session, index) = case_ready(case);
+    let op = session.toolpath_configs()[index].operation.clone();
+    let Ok(rule) = rs_cam_core::feeds::entry_rule::EntryFeedRule::of_op_for_tests(&op) else {
+        return row;
+    };
+    let cancel = AtomicBool::new(false);
+    let Ok(result) = session.generate_toolpath(index, &cancel) else {
+        return row;
+    };
+    let moves = &result.toolpath().moves;
+    dump_moves(&case.key(), &rule, moves);
+    for (i, pair) in moves.windows(2).enumerate() {
+        let (from, m) = (pair[0].target, &pair[1]);
+        let Some(feed) = m.move_type.feed_rate() else {
+            continue;
+        };
+        let delta = [
+            m.target.x - from.x,
+            m.target.y - from.y,
+            m.target.z - from.z,
+        ];
+        // A check that does not read `limit`, so a fault in `limit` itself
+        // turns it red: a straight vertical descent (no XY travel) runs at
+        // or below the plunge rate, whatever its intent; a ramp or helix
+        // entry runs at or below the higher of the two rule feeds.
+        let plunge = rule.plunge().mm_min();
+        let vertical = delta[0].hypot(delta[1]) <= 1e-9 && delta[2] < 0.0;
+        if vertical && m.intent != MoveIntent::Drilling {
+            row.vertical += 1;
+        }
+        if vertical && m.intent != MoveIntent::Drilling && feed > plunge + 1e-9 {
+            row.over.push(format!(
+                "move {}: vertical {:?} F {feed} above the plunge rate {plunge}",
+                i + 1,
+                m.intent
+            ));
+        }
+        let ramp_or_helix = matches!(m.intent, MoveIntent::EntryRamp | MoveIntent::EntryHelix);
+        if ramp_or_helix && feed > rule.ramp_mm_min().max(plunge) + 1e-9 {
+            row.over.push(format!(
+                "move {}: {:?} F {feed} above the ramp feed {}",
+                i + 1,
+                m.intent,
+                rule.ramp_mm_min()
+            ));
+        }
+        let Some((cap, binding)) = rule.limit(m.move_type, m.intent, delta) else {
+            continue;
+        };
+        row.limited += 1;
+        if binding == rs_cam_core::feeds::entry_rule::EntryFeedBinding::RampFeed {
+            row.ramp_bound += 1;
+        }
+        if feed > cap + 1e-9 {
+            row.over.push(format!(
+                "move {}: {:?} F {feed} above {cap} ({binding:?})",
+                i + 1,
+                m.intent
+            ));
+        }
+    }
+    row
+}
+
+/// Entry feeds in the plan, Stage 2
+/// (`planning/multitool_2026-11-26/entry_feeds_in_plan_design_2026-12-20.md`
+/// section 4): the generation stage applies `EntryFeedRule` to every op.
+/// Feed modulation does not run on this door, so the rule holds on the
+/// dressed and split toolpath itself: a descent of the plunge class runs at
+/// or below the op plunge rate (O1), and a ramp or helix entry at or below
+/// the ramp feed. The lap ladders (`RestEntryRamp`, the pencil entry
+/// descent) and the feedopt ramps ran above it before the stage.
+#[test]
+fn every_arm_obeys_the_entry_feed_rule() {
+    let rows: BTreeMap<String, RuleArm> = cases()
+        .par_iter()
+        .map(|case| (case.key(), rule_arm(case)))
+        .collect();
+
+    // Non-vacuity: the rule limits moves, and the ramp arm of the rule
+    // binds somewhere.
+    let limited: usize = rows.values().map(|r| r.limited).sum();
+    let ramp_bound: usize = rows.values().map(|r| r.ramp_bound).sum();
+    assert!(
+        limited > 0,
+        "no fed move of any arm has an entry feed limit"
+    );
+    assert!(ramp_bound > 0, "no arm has a ramp or helix entry");
+    let vertical: usize = rows.values().map(|r| r.vertical).sum();
+    assert!(vertical > 0, "no arm has a fed vertical descent");
+
+    let over: Vec<String> = rows
+        .iter()
+        .filter(|(_, r)| !r.over.is_empty())
+        .map(|(key, r)| {
+            format!(
+                "{key}: {} moves above the limit, first: {}",
+                r.over.len(),
+                r.over[..r.over.len().min(3)].join("; ")
+            )
+        })
+        .collect();
+    assert!(
+        over.is_empty(),
+        "{} arms run a fed move above the entry feed rule:\n{}",
+        over.len(),
+        over.join("\n")
     );
 }
 

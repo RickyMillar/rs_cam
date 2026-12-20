@@ -1348,6 +1348,23 @@ impl FlattenPolicy {
     pub const fn max_segment_mm(self) -> Option<f64> {
         self.max_segment_mm
     }
+
+    /// Apply the SAMPLING half of this policy to a plain ring: split each
+    /// edge longer than [`Self::max_segment_mm`] into equal pieces
+    /// ([`subdivide_ring`]). With no sampling bound the ring stays as it is.
+    ///
+    /// This is the one owner of the ring sample bound. [`flatten_ring`]
+    /// applies it to each offset ring, and the scallop cascade applies it
+    /// to its seed ring (the region exterior and holes), which never goes
+    /// through an offset (G-SEEDRING,
+    /// `planning/territory_finish_2026-12-20/gouge_diagnosis_2026-12-20.md`).
+    #[must_use]
+    pub(crate) fn apply_sample_bound(self, ring: &[P2]) -> Vec<P2> {
+        match self.max_segment_mm {
+            Some(max) => subdivide_ring(ring, max),
+            None => ring.to_vec(),
+        }
+    }
 }
 
 impl Default for FlattenPolicy {
@@ -1526,10 +1543,7 @@ const ARC_FLATTEN_FAILURE: &str =
 fn flatten_ring(pline: &Polyline<f64>, policy: FlattenPolicy) -> Vec<P2> {
     let flat = flatten_arcs(pline, policy).unwrap_or_else(|| pline.clone());
     let ring = cleaned_flat_ring(&flat);
-    match policy.max_segment_mm() {
-        Some(max) => subdivide_ring(&ring, max),
-        None => ring,
-    }
+    policy.apply_sample_bound(&ring)
 }
 
 /// Split every closed-ring edge longer than `max_segment_mm` into equal

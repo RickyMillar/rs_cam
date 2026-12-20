@@ -14,6 +14,7 @@ use crate::surface::dropcutter::point_drop_cutter;
 use crate::tool::MillingCutter;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The scallop's name for the shared chord-refinement context: the rings,
 /// the ring connectors and their probe step (`ChordRefineCtx::from_cell`).
@@ -128,11 +129,12 @@ fn decimate_closed_ring(ring: &[P2], min_spacing: f64) -> Option<Vec<P2>> {
 }
 
 /// Lift a 2D ring to 3D, then refine its chords ([`refine_ring_chords`]).
+/// The `usize` is the count of capped chords (see [`refine_ring_chords`]).
 ///
 /// P3 (perf sweep 2026-11-03): each point is a separate exact probe, so the
 /// `parallel` build lifts the points on rayon. The collect keeps the ring
 /// order, and the result is the same as the serial map, bit for bit.
-pub(super) fn ring_to_3d(ring: &[P2], ctx: &RingLiftCtx<'_>) -> Vec<(P3, bool)> {
+pub(super) fn ring_to_3d(ring: &[P2], ctx: &RingLiftCtx<'_>) -> (Vec<(P3, bool)>, usize) {
     let lift = |p: &P2| {
         let cl = point_drop_cutter(p.x, p.y, ctx.mesh, ctx.index, ctx.cutter);
         let finite = cl.z.is_finite();
@@ -158,34 +160,45 @@ pub(super) fn ring_to_3d(ring: &[P2], ctx: &RingLiftCtx<'_>) -> Vec<(P3, bool)> 
 #[cfg(feature = "parallel")]
 const RINGS_PER_THREAD_PER_CHUNK: usize = 4;
 
+/// The lifted rings of [`lift_rings`] and the sum of their capped chords.
+type LiftedRings = (Vec<Vec<(P3, bool)>>, usize);
+
 /// Lift independent 2D rings to 3D with [`ring_to_3d`], in the input order.
 ///
 /// `&dyn CancelCheck` is not `Sync`, so it stays on the calling thread: the
 /// `parallel` build lifts the rings in chunks of
 /// [`RINGS_PER_THREAD_PER_CHUNK`] `x` the pool size and checks cancel
 /// before each chunk. The serial build checks cancel before each ring.
+///
+/// The `usize` is the sum of the capped chords of all rings.
 fn lift_rings(
     rings: &[Vec<P2>],
     ctx: &RingLiftCtx<'_>,
     cancel: &dyn CancelCheck,
-) -> Result<Vec<Vec<(P3, bool)>>, Cancelled> {
+) -> Result<LiftedRings, Cancelled> {
     let mut out: Vec<Vec<(P3, bool)>> = Vec::with_capacity(rings.len());
+    let mut capped_chords = 0_usize;
     #[cfg(feature = "parallel")]
     {
         let chunk = RINGS_PER_THREAD_PER_CHUNK * rayon::current_num_threads().max(1);
         for group in rings.chunks(chunk) {
             check_cancel(cancel)?;
-            let lifted: Vec<Vec<(P3, bool)>> =
+            let lifted: Vec<(Vec<(P3, bool)>, usize)> =
                 group.par_iter().map(|ring| ring_to_3d(ring, ctx)).collect();
-            out.extend(lifted);
+            for (ring_3d, capped) in lifted {
+                out.push(ring_3d);
+                capped_chords += capped;
+            }
         }
     }
     #[cfg(not(feature = "parallel"))]
     for ring in rings {
         check_cancel(cancel)?;
-        out.push(ring_to_3d(ring, ctx));
+        let (ring_3d, capped) = ring_to_3d(ring, ctx);
+        out.push(ring_3d);
+        capped_chords += capped;
     }
-    Ok(out)
+    Ok((out, capped_chords))
 }
 
 /// P2.f band-fidelity fix (2026-07-08): ring vertices are EXACT drop-cutter
@@ -204,15 +217,25 @@ fn lift_rings(
 /// P3 (perf sweep 2026-11-03): the chords are independent, so the
 /// `parallel` build refines them on rayon. `refine_chord` reads only its
 /// two endpoints (from the input ring, never from the output) and the
-/// shared `ctx`, which it does not change. It only appends to its `out`, and
-/// this function ignores its return value. So chord `i` gives the same
-/// points alone as in the serial loop, and the ordered collect joins
-/// `[a_i, interior_i]` in the serial order.
-fn refine_ring_chords(ring: Vec<(P3, bool)>, ctx: &RingLiftCtx<'_>) -> Vec<(P3, bool)> {
+/// shared `ctx`, which it does not change. It only appends to its `out`. So
+/// chord `i` gives the same points alone as in the serial loop, and the
+/// ordered collect joins `[a_i, interior_i]` in the serial order.
+///
+/// G-SEEDRING: the `usize` is the count of CAPPED chords. A chord is capped
+/// when `refine_chord` returns `false` and adds no excluded point: the depth
+/// cap (`CHORD_REFINE_MAX_DEPTH`) stopped a piece that still failed the
+/// tolerance, so that piece ships as a straight feed that can pass under
+/// the surface. A `false` with an excluded point is a coverage gap; the
+/// run-splitter retracts around it, so it is not counted. A chord that has
+/// a gap in one piece and a cap in another piece is not counted either.
+/// The count goes to `ScallopReport::capped_chords`; it is a finding, not
+/// a refusal. The atomic sum does not depend on the order of the chords.
+fn refine_ring_chords(ring: Vec<(P3, bool)>, ctx: &RingLiftCtx<'_>) -> (Vec<(P3, bool)>, usize) {
     let n = ring.len();
     if n < 2 {
-        return ring;
+        return (ring, 0);
     }
+    let capped = AtomicUsize::new(0);
     let chord = |i: usize, out: &mut Vec<(P3, bool)>| {
         #[expect(
             clippy::indexing_slicing,
@@ -225,28 +248,34 @@ fn refine_ring_chords(ring: Vec<(P3, bool)>, ctx: &RingLiftCtx<'_>) -> Vec<(P3, 
         // wrap chord (last → first) is included: discrete mode closes
         // fully-kept loops with a straight feed back to the start.
         if a.1 && b.1 {
-            refine_chord(a.0, b.0, ctx, CHORD_REFINE_MAX_DEPTH, out);
+            let start = out.len();
+            let tracks = refine_chord(a.0, b.0, ctx, CHORD_REFINE_MAX_DEPTH, out);
+            let gap = out
+                .get(start..)
+                .is_some_and(|added| added.iter().any(|p| !p.1));
+            if !tracks && !gap {
+                capped.fetch_add(1, Ordering::Relaxed);
+            }
         }
     };
     #[cfg(feature = "parallel")]
-    {
-        (0..n)
-            .into_par_iter()
-            .flat_map_iter(|i| {
-                let mut piece = Vec::new();
-                chord(i, &mut piece);
-                piece
-            })
-            .collect()
-    }
+    let out: Vec<(P3, bool)> = (0..n)
+        .into_par_iter()
+        .flat_map_iter(|i| {
+            let mut piece = Vec::new();
+            chord(i, &mut piece);
+            piece
+        })
+        .collect();
     #[cfg(not(feature = "parallel"))]
-    {
+    let out = {
         let mut out: Vec<(P3, bool)> = Vec::with_capacity(n * 2);
         for i in 0..n {
             chord(i, &mut out);
         }
         out
-    }
+    };
+    (out, capped.into_inner())
 }
 
 /// Sum, over one lifted ring, of the XY perimeter length "owned" by points
@@ -394,13 +423,97 @@ pub(super) fn generate_scallop_rings_with_cancel(
         heightmap.cell_size,
     );
     let mut rings_3d: Vec<Vec<(P3, bool)>> = Vec::new();
+    // G-SEEDRING: chords that the depth cap of `refine_chord` stopped, over
+    // every ring of this region (see `refine_ring_chords`).
+    let mut capped_chords = 0_usize;
 
-    // First ring: the boundary itself, lifted to 3D
-    let first_ring = ring_to_3d(&boundary.exterior, &lift_ctx);
+    // The flatten policy carries BOTH halves of what a ring flattening
+    // decides: how far a chord may sit from the arc it replaces (a tenth of
+    // the op's chord tolerance) and how long a chord may be before the ring
+    // stops being a usable sample of the surface.
+    //
+    // The sampling bound is the flat-ground stepover — the SAME spacing
+    // `scallop_toolpath_research` seeds the outer boundary rectangle at, and
+    // therefore the density every straight run in the shipped cascade has
+    // always carried. Straight runs are the case that matters: an arc-join
+    // gets its points from the deviation budget above, but a 50 mm straight
+    // edge gets none, and scallop reads every ring vertex as a drop-cutter
+    // sample plus a coverage-mask lookup.
+    //
+    // **This bound costs +88% emitted moves on the PR-3 ridge, so it was put
+    // on the envelope oracle rather than argued about**
+    // (`tests/ring_sample_bound_w14.rs`, three fixtures × three bounds). What
+    // came back is not what the +88% suggests:
+    //
+    // * On **achieved cusp it is parity, everywhere** — 68.1 µm bounded vs
+    //   68.1 µm unbounded on the ridge, 51.0 vs 51.0 on the tight grooved
+    //   block. The extra samples do not tighten the finish.
+    // * On **gouge it is decisive**: unbounded ships **1.570 mm² at -115.5 µm**
+    //   on the tight grooved block and **9.200 mm² at -116.5 µm** on the loose
+    //   one, against **0.000** and **0.176 mm²** bounded. A straight run whose
+    //   endpoints bracket a groove wall has no interior sample, so the chord
+    //   is lifted over the feature and cuts through it.
+    //
+    // So the bound is load-bearing for GOUGE CONTAINMENT, not for cusp — and
+    // a smooth fixture cannot show that (the ridge reads 0.000 mm² gouge on
+    // all three arms). Sampling density is a safety property of the surface,
+    // which is why it is not derived from the tolerance dial; see below.
+    //
+    // Three other candidates were measured and rejected:
+    //
+    // * **No bound** — the honest reading of "flatten to a tolerance". Wrong
+    //   twice over: the gouge above, and on a mesh of four disjoint islands
+    //   the four surviving corners all sit off the part and the operation
+    //   emits nothing at all.
+    // * **Tolerance-scaled** (`2·√(2·r·tol)`, the sampling analogue of the
+    //   scallop law) — the intuitive fix, and it gets the sign backwards. On
+    //   tight dials it costs ~2× the moves of the flat-ground bound
+    //   (5076 vs 2674 on the ridge; 12787 vs 6639 on the grooved block) for
+    //   ±0.2pp on-dial and 0.0 µm of cusp; on loose dials it saves moves and
+    //   pays for them in gouge (0.576 vs 0.176 mm²). The chord tolerance
+    //   governs how well a curve is approximated, and has nothing to say
+    //   about how far apart a surface may be sampled — it is retained as a
+    //   research arm precisely because that distinction is easy to lose.
+    // * **`0.75 × heightmap cell`**, the number drop-only decimation used as
+    //   its FLOOR, re-used as a ceiling — over-densifies by ~8× on this
+    //   fixture scale (+55% moves) for no fidelity the chord refinement was
+    //   not already going to add where the surface asks for it. Decimation
+    //   never added a point; reading its floor as a ceiling misreads what it
+    //   was doing.
+    let flatten = {
+        let base = crate::polygon::FlattenPolicy::from_chord_tolerance(chord_tolerance);
+        match policy
+            .sample_bound
+            .max_segment_mm(cusp_r, scallop_height, chord_tolerance)
+        {
+            Some(mm) => base.with_max_segment(mm),
+            None => base,
+        }
+    };
+
+    // First ring: the boundary itself, lifted to 3D.
+    //
+    // G-SEEDRING (`planning/territory_finish_2026-12-20/gouge_diagnosis_2026-12-20.md`):
+    // the seed ring gets the SAME sample bound as every offset ring
+    // (`FlattenPolicy::apply_sample_bound`). Before, a straight region edge
+    // kept only its two corners, and only `refine_chord` added points, up to
+    // its depth cap. On a long edge over relief the capped pieces fed under
+    // the surface (op 44 of `T_sea_R3__R1all`: 1.525 mm deep on the sea
+    // edge). The iso-field branch below starts after this lift, so it gets
+    // the bound too.
+    let (first_ring, capped) =
+        ring_to_3d(&flatten.apply_sample_bound(&boundary.exterior), &lift_ctx);
+    capped_chords += capped;
     if first_ring.len() < 3 {
         // Degenerate boundary — nothing was cut, but nothing was LEFT
         // uncut either: there is no region interior to report.
-        return Ok((rings_3d, RingCascadeMetrics::default()));
+        return Ok((
+            rings_3d,
+            RingCascadeMetrics {
+                capped_chords,
+                ..RingCascadeMetrics::default()
+            },
+        ));
     }
     // M4 §5b: the seed boundary ring is excluded from `standing_mm2` — it
     // was pushed before the offset loop starts, so no offset stepover
@@ -419,11 +532,15 @@ pub(super) fn generate_scallop_rings_with_cancel(
     // Shallow / VerySteep islands as holes, so that ground is a band around
     // every island (tier trial T5, `tests/unified_tier_coverage_probe.rs`).
     for hole in &boundary.holes {
-        let hole_ring = ring_to_3d(hole, &lift_ctx);
+        let (hole_ring, capped) = ring_to_3d(&flatten.apply_sample_bound(hole), &lift_ctx);
+        capped_chords += capped;
         if hole_ring.len() >= 3 {
             rings_3d.push(hole_ring);
         }
     }
+    // G-SEEDEDGE: the rings so far are the seed rings. The emission keeps
+    // them out of the region containment test (`RingCascadeMetrics::seed_rings`).
+    let seed_rings = rings_3d.len();
 
     // M4 research candidate 3: take the rings from an iso-scallop field
     // instead of an offset cascade. Everything downstream — the 3D lift, the
@@ -491,7 +608,9 @@ pub(super) fn generate_scallop_rings_with_cancel(
             .filter(|ring| ring.len() >= 3)
             .filter_map(|ring| decimate_closed_ring(&ring, ring_min_spacing))
             .collect();
-        for ring_3d in lift_rings(&rings_2d, &lift_ctx, cancel)? {
+        let (lifted, capped) = lift_rings(&rings_2d, &lift_ctx, cancel)?;
+        capped_chords += capped;
+        for ring_3d in lifted {
             if ring_3d.len() >= 3 {
                 rings_3d.push(ring_3d);
             }
@@ -503,8 +622,16 @@ pub(super) fn generate_scallop_rings_with_cancel(
         // at its default `0.0` too: this branch is a research seam no
         // production entry point selects (`ScallopStepoverPolicy::SHIPPED`
         // is `RingSource::OffsetCascade`), so the estimator was never
-        // extended to the iso-field's per-cell stepover.
-        return Ok((rings_3d, RingCascadeMetrics::default()));
+        // extended to the iso-field's per-cell stepover. `capped_chords`
+        // is a count of the lift, so the field rings carry it.
+        return Ok((
+            rings_3d,
+            RingCascadeMetrics {
+                capped_chords,
+                seed_rings,
+                ..RingCascadeMetrics::default()
+            },
+        ));
     }
 
     // Iteratively offset inward.
@@ -512,74 +639,12 @@ pub(super) fn generate_scallop_rings_with_cancel(
     // Checkpoint D (2026-08-03): under the shipped `RingCleanup::ArcCascade`
     // the cascade STATE is `arc_rings` — cavalier's own arc-carrying
     // polylines — and `current_polys` is the flattened VIEW of it, produced
-    // once per ring by the single `FlattenPolicy` below and used for exactly
-    // two things: sampling the next stepover, and lifting to 3D. Nothing ever
+    // once per ring by the single `FlattenPolicy` (`flatten`, built before
+    // the seed lift) and used for exactly two things: sampling the next
+    // stepover, and lifting to 3D. Nothing ever
     // feeds a flattened ring back into an offset, which is what the whole
     // vertex-doubling defect was. The research arms keep `arc_rings` at
     // `None` and run the flattened cascade they were measured on.
-    // The flatten policy carries BOTH halves of what a ring flattening
-    // decides: how far a chord may sit from the arc it replaces (a tenth of
-    // the op's chord tolerance) and how long a chord may be before the ring
-    // stops being a usable sample of the surface.
-    //
-    // The sampling bound is the flat-ground stepover — the SAME spacing
-    // `scallop_toolpath_research` seeds the outer boundary rectangle at, and
-    // therefore the density every straight run in the shipped cascade has
-    // always carried. Straight runs are the case that matters: an arc-join
-    // gets its points from the deviation budget above, but a 50 mm straight
-    // edge gets none, and scallop reads every ring vertex as a drop-cutter
-    // sample plus a coverage-mask lookup.
-    //
-    // **This bound costs +88% emitted moves on the PR-3 ridge, so it was put
-    // on the envelope oracle rather than argued about**
-    // (`tests/ring_sample_bound_w14.rs`, three fixtures × three bounds). What
-    // came back is not what the +88% suggests:
-    //
-    // * On **achieved cusp it is parity, everywhere** — 68.1 µm bounded vs
-    //   68.1 µm unbounded on the ridge, 51.0 vs 51.0 on the tight grooved
-    //   block. The extra samples do not tighten the finish.
-    // * On **gouge it is decisive**: unbounded ships **1.570 mm² at -115.5 µm**
-    //   on the tight grooved block and **9.200 mm² at -116.5 µm** on the loose
-    //   one, against **0.000** and **0.176 mm²** bounded. A straight run whose
-    //   endpoints bracket a groove wall has no interior sample, so the chord
-    //   is lifted over the feature and cuts through it.
-    //
-    // So the bound is load-bearing for GOUGE CONTAINMENT, not for cusp — and
-    // a smooth fixture cannot show that (the ridge reads 0.000 mm² gouge on
-    // all three arms). Sampling density is a safety property of the surface,
-    // which is why it is not derived from the tolerance dial; see below.
-    //
-    // Three other candidates were measured and rejected:
-    //
-    // * **No bound** — the honest reading of "flatten to a tolerance". Wrong
-    //   twice over: the gouge above, and on a mesh of four disjoint islands
-    //   the four surviving corners all sit off the part and the operation
-    //   emits nothing at all.
-    // * **Tolerance-scaled** (`2·√(2·r·tol)`, the sampling analogue of the
-    //   scallop law) — the intuitive fix, and it gets the sign backwards. On
-    //   tight dials it costs ~2× the moves of the flat-ground bound
-    //   (5076 vs 2674 on the ridge; 12787 vs 6639 on the grooved block) for
-    //   ±0.2pp on-dial and 0.0 µm of cusp; on loose dials it saves moves and
-    //   pays for them in gouge (0.576 vs 0.176 mm²). The chord tolerance
-    //   governs how well a curve is approximated, and has nothing to say
-    //   about how far apart a surface may be sampled — it is retained as a
-    //   research arm precisely because that distinction is easy to lose.
-    // * **`0.75 × heightmap cell`**, the number drop-only decimation used as
-    //   its FLOOR, re-used as a ceiling — over-densifies by ~8× on this
-    //   fixture scale (+55% moves) for no fidelity the chord refinement was
-    //   not already going to add where the surface asks for it. Decimation
-    //   never added a point; reading its floor as a ceiling misreads what it
-    //   was doing.
-    let flatten = {
-        let base = crate::polygon::FlattenPolicy::from_chord_tolerance(chord_tolerance);
-        match policy
-            .sample_bound
-            .max_segment_mm(cusp_r, scallop_height, chord_tolerance)
-        {
-            Some(mm) => base.with_max_segment(mm),
-            None => base,
-        }
-    };
     let mut arc_rings = policy
         .cleanup
         .carries_arcs()
@@ -727,7 +792,8 @@ pub(super) fn generate_scallop_rings_with_cancel(
                 if ring.len() < 3 {
                     continue;
                 }
-                let ring_3d = ring_to_3d(ring, &lift_ctx);
+                let (ring_3d, capped) = ring_to_3d(ring, &lift_ctx);
+                capped_chords += capped;
                 if ring_3d.len() >= 3 {
                     // M4 §5b: this ring's dropped points, valued at the
                     // stepover that just produced it — see
@@ -780,6 +846,8 @@ pub(super) fn generate_scallop_rings_with_cancel(
             uncut_core_mm2,
             untouched_mm2,
             standing_mm2,
+            capped_chords,
+            seed_rings,
         },
     ))
 }

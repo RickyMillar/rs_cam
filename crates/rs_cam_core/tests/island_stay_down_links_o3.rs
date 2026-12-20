@@ -14,22 +14,36 @@
 //!
 //! # The fixture, and why it isolates the intra-region seam
 //!
-//! A **55° cone** over an 18 mm plate. Every covered cell has the same slope,
-//! and the planner's band thresholds are pinned either side of it (30° / 80°),
-//! so the decomposition produces exactly **one mid-steep region**. That
-//! matters: with one region the router has nothing to link *between*, so every
-//! non-rapid `Linking` move in the output came from the intra-region relink —
-//! the seam under test — and nothing else can mask or manufacture a pass.
+//! A **55° cone** over a **dumbbell** cut from an 18 mm plate: two lobes
+//! (`|x| >= NECK_LEN_MM / 2`) joined by a neck (`|y| <= NECK_W_MM / 2`).
+//! Every covered cell has the same slope, and the planner's band thresholds
+//! are pinned either side of it (30° / 80°), so the decomposition produces
+//! exactly **one mid-steep region**. That matters: with one region the router
+//! has nothing to link *between*, so every non-rapid `Linking` move in the
+//! output came from the intra-region relink — the seam under test — and
+//! nothing else can mask or manufacture a pass.
 //!
-//! The scallop cascade fills that region with concentric rings, but it links
-//! its rings natively: the emitted path reaches the relink as TWO fragments
-//! with one junction, and that junction's XY hop is wider than the shipped
-//! 6 mm hookup (measured: the first run of this sentry declined it
-//! `too_far: 1` and the population guard fired). The hookup here is therefore
-//! set above the plate diagonal, so `too_far` is impossible by construction
-//! and the ceiling is the only thing deciding the junction — the seam under
-//! test, with a non-vacuous population (asserted, not assumed — a gate
-//! handed an empty population passes and looks healthy).
+//! The scallop cascade fills that region with rings and links its rings
+//! natively when the hop is at most `3 * cusp_r`
+//! (`finish/scallop/research.rs`, `link_threshold`). The dumbbell makes the
+//! junctions BY CONSTRUCTION: an offset deeper than `NECK_W_MM / 2` cannot
+//! pass the neck, so each lobe gets its own rings, and a hop from one lobe
+//! to the other is at least `NECK_LEN_MM`, which is over the scallop's
+//! threshold (a compile-time assert). Each such hop retracts, so the path reaches
+//! the relink as several fragments in one region.
+//!
+//! History (G-SEEDEDGE, 2026-12-20): the first fixture was the full square
+//! plate. Its one junction was a gap in the seed ring: the half-open
+//! `RegionSet::contains` dropped the top and right edges of the seed ring.
+//! When the seed ring stopped taking the region test, those edges were cut
+//! and the path became one fragment with no junction, so the population
+//! guard fired. `planning/territory_finish_2026-12-20/seedring_fix_report_2026-12-20.md`,
+//! section 12.
+//!
+//! The hookup is set above the plate diagonal, so `too_far` is impossible
+//! by construction and the ceiling is the only thing deciding a junction —
+//! the seam under test, with a non-vacuous population (asserted, not
+//! assumed — a gate handed an empty population passes and looks healthy).
 //!
 //! Over it stands a **solid dexel block whose top is +3 mm**, above every
 //! point of the cone. So a correct link cannot ride the surface anywhere: it
@@ -76,15 +90,45 @@ const STEP_MM: f64 = 0.25;
 const CONE_SLOPE_DEG: f64 = 55.0;
 /// Top of the standing dexel block (mm) — above every point of the cone.
 const STOCK_TOP_Z: f64 = 3.0;
+/// Length (mm) of the neck between the two lobes of the dumbbell.
+const NECK_LEN_MM: f64 = 4.0;
+/// Width (mm) of the neck. Under `NECK_LEN_MM`, so the cascade splits into
+/// one ring set per lobe before the rings leave the neck.
+const NECK_W_MM: f64 = 3.0;
+/// Ball radius (mm) of the fixture cutter (`ball_cutter(2.0)` is D2).
+const TOOL_RADIUS_MM: f64 = 1.0;
+// The construction of the junctions, held by the compiler: a hop between
+// the lobes is at least `NECK_LEN_MM`, over the scallop's native ring link
+// threshold `3 * cusp_r` (the ball radius here).
+const _: () = assert!(
+    NECK_LEN_MM > 3.0 * TOOL_RADIUS_MM && NECK_W_MM < NECK_LEN_MM,
+    "the dumbbell no longer forces a junction between its lobes"
+);
 /// Retract plane (mm). Deliberately far above `STOCK_TOP_Z +
 /// PLUNGE_CLEARANCE_MM` so a lifted link is never refused for reaching it.
 const SAFE_Z: f64 = 30.0;
 
 /// A cone of constant [`CONE_SLOPE_DEG`] slope, apex at the origin, falling
-/// outward.
+/// outward, kept only on the dumbbell: a triangle stays when its centroid is
+/// in a lobe (`|x| >= NECK_LEN_MM / 2`) or in the neck
+/// (`|y| <= NECK_W_MM / 2`). The apex lies in the neck.
 fn cone() -> TriangleMesh {
     let grade = CONE_SLOPE_DEG.to_radians().tan();
-    common::meshes::height_field(HALF_MM, STEP_MM, |x, y| -grade * (x * x + y * y).sqrt())
+    let plate =
+        common::meshes::height_field(HALF_MM, STEP_MM, |x, y| -grade * (x * x + y * y).sqrt());
+    let triangles: Vec<[u32; 3]> = plate
+        .triangles
+        .iter()
+        .filter(|tri| {
+            let (cx, cy) = tri.iter().fold((0.0, 0.0), |(sx, sy), &v| {
+                let p = plate.vertices[v as usize];
+                (sx + p.x / 3.0, sy + p.y / 3.0)
+            });
+            cx.abs() >= NECK_LEN_MM / 2.0 || cy.abs() <= NECK_W_MM / 2.0
+        })
+        .copied()
+        .collect();
+    TriangleMesh::from_raw(plate.vertices, triangles)
 }
 
 /// A solid block covering the plate, its top at [`STOCK_TOP_Z`] — the
@@ -146,7 +190,7 @@ fn horizontal_link_legs(tp: &Toolpath) -> Vec<(Move, Move)> {
 fn intra_region_links_clear_standing_stock_g_linkload() {
     let mesh = cone();
     let index = SpatialIndex::build(&mesh, 5.0);
-    let cutter = ball_cutter(2.0);
+    let cutter = ball_cutter(2.0 * TOOL_RADIUS_MM);
     let stock = standing_block();
     let cancel = AtomicBool::new(false);
 
@@ -165,7 +209,7 @@ fn intra_region_links_clear_standing_stock_g_linkload() {
         Some(LinkCeiling {
             obstacles: None,
             stock: Some(&stock),
-            tool_radius: 1.0,
+            tool_radius: TOOL_RADIUS_MM,
             fallback_top_z: STOCK_TOP_Z,
         }),
         &(|| cancel.load(Ordering::SeqCst)),

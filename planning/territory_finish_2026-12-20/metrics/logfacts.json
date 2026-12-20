@@ -1,0 +1,22 @@
+{
+ "t20b": {
+  "T_sea_R2__R1split_ov1": {
+   "first_s": 24.951935302,
+   "last_s": 75.749495562,
+   "cavalier_panics": 2,
+   "failures": [
+    "Operation failed: The scallop ring cascade reached its ring limit (352 rings) before it covered region 2 of 2; 69276 mm\u00b2 of the interior would stay uncut. Turn on iso_field (the iso-scallop rings cover the region by construction), or split the region."
+   ],
+   "op45_start_s": 38.541928248,
+   "op45_run_s_until_last_line": 37.2
+  },
+  "T_sea_R2__R1split_ovr": {
+   "first_s": 76.303936539,
+   "last_s": 118.794295517,
+   "cavalier_panics": 29497,
+   "failures": [],
+   "op45_start_s": 88.938984,
+   "op45_run_s_until_last_line": 29.9
+  }
+ }
+}

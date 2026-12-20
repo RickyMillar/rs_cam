@@ -1,0 +1,50 @@
+[
+ {
+  "name": "c_r1only",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/c_r1only.toml"
+ },
+ {
+  "name": "c_r1only_off",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/c_r1only_off.toml"
+ },
+ {
+  "name": "c_r1only_iso",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/c_r1only_iso.toml"
+ },
+ {
+  "name": "T_sea_R2__R1all",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_sea_R2__R1all.toml"
+ },
+ {
+  "name": "T_sea_R2__R1rest_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_sea_R2__R1rest_ov1.toml"
+ },
+ {
+  "name": "T_sea_R2__R1rest_ovr",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_sea_R2__R1rest_ovr.toml"
+ },
+ {
+  "name": "T_plan_R2_R1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_plan_R2_R1.toml"
+ },
+ {
+  "name": "T_sea_R3__R1all",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_sea_R3__R1all.toml"
+ },
+ {
+  "name": "T_sea_R3__R1rest_ov1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_sea_R3__R1rest_ov1.toml"
+ },
+ {
+  "name": "T_sea_R3__R1rest_ovr",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_sea_R3__R1rest_ovr.toml"
+ },
+ {
+  "name": "T_plan_R3_R1",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_plan_R3_R1.toml"
+ },
+ {
+  "name": "T_sea_R2__R1rest_ov1_r1off",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/territory_finish_2026-12-20/variants/t20/T_sea_R2__R1rest_ov1_r1off.toml"
+ }
+]

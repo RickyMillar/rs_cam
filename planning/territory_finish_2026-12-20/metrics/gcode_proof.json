@@ -1,0 +1,167 @@
+{
+ "T_sea_R2__R1rest_ov1": {
+  "ops": {
+   "18": {
+    "feed_min_in_sea": 1.14,
+    "feed_min_out_sea": 5.58,
+    "feed_len_in_sea_mm": 4560.0,
+    "feed_len_out_sea_mm": 22319.0,
+    "rapid_len_mm": 983.0,
+    "runtime_min": 7.59,
+    "runtime_min_in_sea_scaled": 1.29
+   },
+   "20": {
+    "feed_min_in_sea": 9.93,
+    "feed_min_out_sea": 12.81,
+    "feed_len_in_sea_mm": 34798.0,
+    "feed_len_out_sea_mm": 47165.0,
+    "rapid_len_mm": 4152.0,
+    "runtime_min": 24.59,
+    "runtime_min_in_sea_scaled": 10.74
+   },
+   "44": {
+    "feed_min_in_sea": 14.85,
+    "feed_min_out_sea": 0.0,
+    "feed_len_in_sea_mm": 40610.0,
+    "feed_len_out_sea_mm": 0.0,
+    "rapid_len_mm": 6744.0,
+    "runtime_min": 22.33,
+    "runtime_min_in_sea_scaled": 22.33
+   },
+   "45": {
+    "feed_min_in_sea": 9.43,
+    "feed_min_out_sea": 201.83,
+    "feed_len_in_sea_mm": 12981.0,
+    "feed_len_out_sea_mm": 359760.0,
+    "rapid_len_mm": 11213.0,
+    "runtime_min": 269.87,
+    "runtime_min_in_sea_scaled": 12.05
+   },
+   "24": {
+    "feed_min_in_sea": 0.0,
+    "feed_min_out_sea": 8.96,
+    "feed_len_in_sea_mm": 0.0,
+    "feed_len_out_sea_mm": 35404.0,
+    "rapid_len_mm": 835.0,
+    "runtime_min": 9.54,
+    "runtime_min_in_sea_scaled": 0.0
+   }
+  },
+  "border": {
+   "land_band_0_6": {
+    "area_mm2": 6094.0,
+    "over_0.2_mm2": 332.8,
+    "over_0.5_mm2": 19.6,
+    "gouge_0.05_mm2": 2.0,
+    "p50_mm": 0.024,
+    "p95_mm": 0.208
+   },
+   "sea_band_0_6": {
+    "area_mm2": 6017.0,
+    "over_0.2_mm2": 305.1,
+    "over_0.5_mm2": 155.9,
+    "gouge_0.05_mm2": 192.2,
+    "p50_mm": 0.015,
+    "p95_mm": 0.206
+   },
+   "sea_inner": {
+    "area_mm2": 28258.0,
+    "over_0.2_mm2": 13.1,
+    "over_0.5_mm2": 5.0,
+    "gouge_0.05_mm2": 0.0,
+    "p50_mm": 0.018,
+    "p95_mm": 0.061
+   },
+   "land_far": {
+    "area_mm2": 91931.0,
+    "over_0.2_mm2": 3454.2,
+    "over_0.5_mm2": 209.3,
+    "gouge_0.05_mm2": 1.6,
+    "p50_mm": 0.03,
+    "p95_mm": 0.178
+   },
+   "profile_mean_uncut_by_distance": [
+    [
+     -9.5,
+     0.041
+    ],
+    [
+     -8.5,
+     0.043
+    ],
+    [
+     -7.5,
+     0.042
+    ],
+    [
+     -6.5,
+     0.042
+    ],
+    [
+     -5.5,
+     0.034
+    ],
+    [
+     -4.5,
+     0.026
+    ],
+    [
+     -3.5,
+     0.037
+    ],
+    [
+     -2.5,
+     0.056
+    ],
+    [
+     -1.5,
+     0.094
+    ],
+    [
+     -0.5,
+     0.058
+    ],
+    [
+     0.5,
+     0.218
+    ],
+    [
+     1.5,
+     0.003
+    ],
+    [
+     2.5,
+     -0.025
+    ],
+    [
+     3.5,
+     -0.007
+    ],
+    [
+     4.5,
+     0.022
+    ],
+    [
+     5.5,
+     0.021
+    ],
+    [
+     6.5,
+     0.021
+    ],
+    [
+     7.5,
+     0.023
+    ],
+    [
+     8.5,
+     0.026
+    ],
+    [
+     9.5,
+     0.025
+    ]
+   ]
+  }
+ }
+}

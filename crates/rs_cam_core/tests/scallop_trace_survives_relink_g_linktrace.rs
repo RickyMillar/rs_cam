@@ -132,7 +132,13 @@ fn report(session: &ProjectSession, arm: &str) {
 /// worktree; the value at ab2e5e9e equals the value at 5cf7a1ea. The
 /// G-LINKTRACE claim is unchanged: the reconcile fix moves no motion, so
 /// the digest moves only with a named generator change.
-const STAGE_ON_MOVE_DIGEST: u64 = 0xb590_6eb1_87c2_07c6;
+///
+/// RE-PINNED 2026-12-20 (G-SEEDRING, lead ruling): the seed ring carries
+/// the ring sample bound, so the seed gets more points:
+/// `0xb590_6eb1_87c2_07c6` -> `0x4dc9_bcb0_eb80_a528`. The trace counts did
+/// not move (items 25, all move-linked, regions 1, rings 23, fragments 23,
+/// at-depth links 22). G-SEEDEDGE moves no byte here.
+const STAGE_ON_MOVE_DIGEST: u64 = 0x4dc9_bcb0_eb80_a528;
 
 #[test]
 fn the_link_stage_keeps_the_scallop_trace_and_moves_no_motion() {

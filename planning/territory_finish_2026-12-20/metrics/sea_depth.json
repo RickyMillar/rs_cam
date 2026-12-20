@@ -1,0 +1,24 @@
+{
+ "stock_z": 24.75,
+ "face_depth": 0.25,
+ "faced_top_z3": 24.5,
+ "sea_area_mm2": 34313.2,
+ "sea_depth_p5_p50_p95_max": [
+  10.0,
+  10.83,
+  11.52,
+  11.98
+ ],
+ "land_depth_p5_p50_p95_max": [
+  3.19,
+  6.46,
+  8.65,
+  11.75
+ ],
+ "sea_volume_cm3": 383.0,
+ "land_volume_cm3": 783.9,
+ "sea_z3_p5_p95": [
+  12.98,
+  14.5
+ ]
+}
