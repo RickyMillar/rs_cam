@@ -111,6 +111,10 @@ Uncut areas come from deviations.bin (cell 0.2 mm, the relief 3 mm in from the s
 | k3_r3_r2_r1 | 24.6 | - | 124.1 / 32.7 / 107.4 | 305.9 | 5.35 / 2.00 / 0.96 | 6.91 (0.8) / 2.74 (4.0) / 3.81 (2.0) | 0/0 | 4808 / 486 / 1142 | 2.88 | 0.0 | no | 6 mm ball / R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
 | k3_r3_r15_r1 | 24.6 | - | 124.1 / 93.1 / 60.6 | 319.5 | 5.35 / 1.52 / 2.00 | 6.91 (0.8) / 2.99 (3.0) / 3.93 (2.0) | 0/0 | 6678 / 514 / 1625 | 2.99 | 0.1 | no | 6 mm ball / R1.5mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
 | k3_r3_r1_iso | 24.6 | - | 113.9 / 104.9 | 260.6 | 5.38 / 1.99 | 6.69 (0.8) / 3.56 (2.0) | 0/0 | 4095 / 513 / 883 | 2.92 | 0.1 | no | 6 mm ball / R1 x 6 x 20 mm 2F tapered ball |
+| m_r1only_c050 | 24.6 | - | 201.0 | 242.7 | 2.00 | 5.47 (2.0) | 0/0 | 4288 / 527 / 867 | 3.04 | 0.1 | yes | R1 x 6 x 20 mm 2F tapered ball |
+| m_r2_r1_c050 | 24.6 | - | 80.8 / 106.1 | 228.6 | 4.00 / 2.00 | 7.06 (4.0) / 3.21 (2.0) | 0/0 | 4411 / 428 / 905 | 3.01 | 0.1 | yes | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
+| m_r1only_c025 | 24.6 | - | 277.0 | 318.7 | 2.00 | 5.80 (2.0) | 0/0 | 3346 / 402 / 608 | 3.03 | 0.1 | yes | R1 x 6 x 20 mm 2F tapered ball |
+| m_r2_r1_c025 | 24.6 | - | 115.3 / 142.7 | 299.7 | 4.00 / 2.00 | 6.64 (4.0) / 3.57 (2.0) | 0/0 | 3016 / 318 / 401 | 3.01 | 0.1 | yes | R2.0mm x 6mm x 20mm 2F Tapered Ball / R1 x 6 x 20 mm 2F tapered ball |
 
 How to run again (each step writes `variants/<batch>/`, then `run_batch.sh` runs it, then
 `extract.py <batch> [output dir]` writes `metrics/<batch>.json`):
@@ -322,3 +326,24 @@ k3_r3_r1_iso keeps the planner's iso field on the R3 tier as a control. Numbers 
 - On the R3 the iso field wins: 10.2 min faster and 95 mm2 less over 0.5 mm. On the R2 and R1.5 (batch k)
   the offset cascade wins by 39 and 68 min. The strategy is a per-tool choice, not one rule.
 - No R3 ladder beats the R1 alone (244.2) or R2→R1 (229.6).
+
+## Batch m (2026-12-21): half the cusp (the flats of the last wanaka cut showed cusps)
+
+R1 alone and R2→R1 (tier 0 at the R1-alone strategy) at cusp 0.05 and 0.025 mm: the op scallop height
+and the tier map tolerance. 0.1 mm cell (base `variants/j/j_base_ladder_01.toml`) so the measure resolves
+the finer cusp. Release CLI from ef294a1eb (the derived ring bound). Numbers from `metrics/m.json`.
+
+| variant | front min | tier min | over 0.05 mm2 | over 0.1 mm2 | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.1 mm2 |
+|---|---|---|---|---|---|---|---|
+| m_r1only_c050 | 242.7 | 201.0 | 28289 | 13894 | 4288 | 527 | 3734 |
+| m_r2_r1_c050 | 228.6 | 80.8 / 106.1 | 29249 | 14635 | 4411 | 428 | 4352 |
+| m_r1only_c025 | 318.7 | 277.0 | 22736 | 10862 | 3346 | 402 | 1598 |
+| m_r2_r1_c025 | 299.7 | 115.3 / 142.7 | 22313 | 10472 | 3016 | 318 | 1254 |
+
+- Flat-ground stepover at cusp h: 2 sqrt(2 R h - h^2). R1: 0.624 mm at 0.05, 0.444 at 0.025; R2: 0.889 and
+  0.630. The R2 at the half cusp steps as the R1 does now.
+- Half the cusp costs the R1 alone 76.0 min (+31 %) and R2→R1 71.1 min. At the half cusp R2→R1 is 19.0 min
+  faster than the R1 alone AND cleaner at every height (over 0.05 mm 22313 against 22736 mm2).
+- Gouge over 0.05 mm: 0.1 mm2 in all four (one spot); worst -0.149 mm in m_r2_r1_c025 (-0.071 R1 alone).
+- About 17 % of the relief stays over 0.05 mm in every plan. Over 0.1 mm most of it is out of R1 reach
+  (m_r2_r1_c025: 1254 of 10472 mm2 is R1-reachable).

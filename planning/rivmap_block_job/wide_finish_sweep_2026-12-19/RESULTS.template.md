@@ -275,3 +275,24 @@ k3_r3_r1_iso keeps the planner's iso field on the R3 tier as a control. Numbers 
 - On the R3 the iso field wins: 10.2 min faster and 95 mm2 less over 0.5 mm. On the R2 and R1.5 (batch k)
   the offset cascade wins by 39 and 68 min. The strategy is a per-tool choice, not one rule.
 - No R3 ladder beats the R1 alone (244.2) or R2→R1 (229.6).
+
+## Batch m (2026-12-21): half the cusp (the flats of the last wanaka cut showed cusps)
+
+R1 alone and R2→R1 (tier 0 at the R1-alone strategy) at cusp 0.05 and 0.025 mm: the op scallop height
+and the tier map tolerance. 0.1 mm cell (base `variants/j/j_base_ladder_01.toml`) so the measure resolves
+the finer cusp. Release CLI from ef294a1eb (the derived ring bound). Numbers from `metrics/m.json`.
+
+| variant | front min | tier min | over 0.05 mm2 | over 0.1 mm2 | over 0.2 mm2 | over 0.5 mm2 | R1-reachable over 0.1 mm2 |
+|---|---|---|---|---|---|---|---|
+| m_r1only_c050 | 242.7 | 201.0 | 28289 | 13894 | 4288 | 527 | 3734 |
+| m_r2_r1_c050 | 228.6 | 80.8 / 106.1 | 29249 | 14635 | 4411 | 428 | 4352 |
+| m_r1only_c025 | 318.7 | 277.0 | 22736 | 10862 | 3346 | 402 | 1598 |
+| m_r2_r1_c025 | 299.7 | 115.3 / 142.7 | 22313 | 10472 | 3016 | 318 | 1254 |
+
+- Flat-ground stepover at cusp h: 2 sqrt(2 R h - h^2). R1: 0.624 mm at 0.05, 0.444 at 0.025; R2: 0.889 and
+  0.630. The R2 at the half cusp steps as the R1 does now.
+- Half the cusp costs the R1 alone 76.0 min (+31 %) and R2→R1 71.1 min. At the half cusp R2→R1 is 19.0 min
+  faster than the R1 alone AND cleaner at every height (over 0.05 mm 22313 against 22736 mm2).
+- Gouge over 0.05 mm: 0.1 mm2 in all four (one spot); worst -0.149 mm in m_r2_r1_c025 (-0.071 R1 alone).
+- About 17 % of the relief stays over 0.05 mm in every plan. Over 0.1 mm most of it is out of R1 reach
+  (m_r2_r1_c025: 1254 of 10472 mm2 is R1-reachable).

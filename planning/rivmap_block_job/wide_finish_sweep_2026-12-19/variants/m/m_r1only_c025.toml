@@ -1,0 +1,1821 @@
+format_version = 3
+
+[job]
+name = "rivmap nz-wanaka-wide block (two-sided, first hand-off)"
+
+[job.stock]
+x = 610.0
+y = 400.0
+z = 24.75
+origin_x = -63.0
+origin_y = -21.0
+origin_z = 0.0
+padding = 0.0
+auto_from_model = false
+alignment_pins = [
+    { x = 34.0, y = 200.0, diameter = 6.0 },
+    { x = 34.0, y = 160.0, diameter = 6.0 },
+    { x = 34.0, y = 240.0, diameter = 6.0 },
+    { x = 576.0, y = 80.0, diameter = 6.0 },
+    { x = 576.0, y = 320.0, diameter = 6.0 },
+]
+pin_part_models = [
+    2,
+]
+
+[job.stock.material.SolidWood]
+species = "WhiteOak"
+
+[job.post]
+format = "grblhal"
+spindle_speed = 10610
+safe_z = 31.0
+high_feedrate_mode = false
+high_feedrate = 5000.0
+spindle_strategy = "constant_chip"
+spindle_rpm_ceiling = 24000
+controller_waits_for_spindle = true
+
+[job.machine]
+name = "Shapeoko Pro XXL (Scylla grblHAL, H100 1.5 kW VFD, $$ 2026-12-19, accel 700/0.035)"
+max_feed_mm_min = 10000.0
+max_cutting_feed_mm_min = 4000.0
+max_shank_mm = 7.0
+class = "hobby"
+
+[job.machine.spindle.Variable]
+min_rpm = 6000.0
+max_rpm = 24000.0
+
+[job.machine.power.VfdConstantTorque]
+rated_power_kw = 1.5
+rated_rpm = 24000.0
+
+[job.machine.chip_load]
+k0 = 0.024
+p = 0.61
+q = 1.26
+
+[job.machine.rigidity]
+adaptive_woc_factor = 0.2
+force_budget_n = 35.32243336966621
+
+[job.machine.kinematics]
+acceleration_mm_s2 = 573.3333333333334
+acceleration_xyz_mm_s2 = [
+    700.0,
+    700.0,
+    320.0,
+]
+max_rate_xyz_mm_min = [
+    10000.0,
+    10000.0,
+    1500.0,
+]
+junction_deviation_mm = 0.035
+
+[job.machine.controller]
+firmware = "grbl_hal"
+rpm_max = 24000.0
+rpm_min = 0.0
+mode = 0
+spindle_at_speed_tolerance_pct = 5.0
+tool_change_mode = 3
+tool_change_probing_distance_mm = 40.0
+spindle_on_delay_s = 0.0
+
+[job.machine.controller.spindle_drive]
+plugin = "H-100 VFD"
+
+[job.simulation]
+resolution_mm = 0.1
+
+[[tools]]
+id = 0
+name = "6 mm flat end mill (the cavity, the mech pockets), 30 mm stick-out"
+type = "end_mill"
+diameter = 6.0
+helix_deg = 30.0
+corner_radius_mm = 0.0
+corner_radius = 0.0
+included_angle = 0.0
+shaft_diameter = 6.0
+tool_number = 1
+tool_material = "carbide"
+cut_direction = "down_cut"
+vendor = ""
+product_id = ""
+
+[tools.cutting_length]
+estimated = 25.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.taper_half_angle]
+estimated = 0.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.shank_diameter]
+estimated = 6.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.stickout]
+estimated = 30.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.flute_count]
+estimated = 2
+basis = "bare number before K3 (2026-11)"
+
+[tools.centre_cutting]
+stated = "yes"
+
+[[tools]]
+id = 1
+name = "3.175-20deg-0.3 V-bit (0.3 mm flat tip; rs_cam models a sharp tip), 25 mm stick-out (measure)"
+type = "v_bit"
+diameter = 3.175
+helix_deg = 30.0
+corner_radius_mm = 0.0
+corner_radius = 0.0
+included_angle = 20.0
+shaft_diameter = 3.175
+tool_number = 2
+tool_material = "carbide"
+cut_direction = "up_cut"
+vendor = ""
+product_id = ""
+
+[tools.cutting_length]
+estimated = 8.152467616
+basis = "bare number before K3 (2026-11)"
+
+[tools.v_tip_diameter]
+stated = 0.3
+
+[tools.taper_half_angle]
+estimated = 10.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.shank_diameter]
+estimated = 3.175
+basis = "bare number before K3 (2026-11)"
+
+[tools.stickout]
+estimated = 25.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.flute_count]
+estimated = 1
+basis = "bare number before K3 (2026-11)"
+
+[tools.centre_cutting]
+stated = "yes"
+
+[[tools]]
+id = 4
+name = "R1 x 6 x 20 mm 2F tapered ball (taper from the size: measure)"
+type = "tapered_ball_nose"
+diameter = 2.0
+helix_deg = 30.0
+corner_radius_mm = 0.0
+corner_radius = 0.0
+included_angle = 0.0
+shaft_diameter = 6.0
+tool_number = 5
+tool_material = "carbide"
+cut_direction = "up_cut"
+vendor = ""
+product_id = ""
+
+[tools.cutting_length]
+estimated = 20.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.taper_half_angle]
+estimated = 5.7106
+basis = "bare number before K3 (2026-11)"
+
+[tools.shank_diameter]
+estimated = 6.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.stickout]
+estimated = 30.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.flute_count]
+estimated = 2
+basis = "bare number before K3 (2026-11)"
+
+[tools.centre_cutting]
+stated = "yes"
+
+[[tools]]
+id = 5
+name = "DMM DSP1f-D2.0-L08, 2 mm 1F, 8 mm flute (shank 3.175 assumed: measure)"
+type = "end_mill"
+diameter = 2.0
+helix_deg = 30.0
+corner_radius_mm = 0.0
+corner_radius = 0.0
+included_angle = 0.0
+shaft_diameter = 3.175
+tool_number = 6
+tool_material = "carbide"
+cut_direction = "up_cut"
+vendor = ""
+product_id = ""
+
+[tools.cutting_length]
+estimated = 8.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.taper_half_angle]
+estimated = 0.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.shank_diameter]
+estimated = 3.175
+basis = "bare number before K3 (2026-11)"
+
+[tools.stickout]
+stated = 20.0
+
+[tools.flute_count]
+estimated = 1
+basis = "bare number before K3 (2026-11)"
+
+[tools.centre_cutting]
+stated = "yes"
+
+[[tools]]
+id = 6
+name = "18 mm 2F, 20 mm flute, 6 mm shank (measure stick-out)"
+type = "end_mill"
+diameter = 18.0
+helix_deg = 30.0
+corner_radius_mm = 0.0
+corner_radius = 0.0
+included_angle = 0.0
+shaft_diameter = 6.0
+tool_number = 42
+tool_material = "carbide"
+cut_direction = "up_cut"
+vendor = ""
+product_id = ""
+
+[tools.cutting_length]
+estimated = 20.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.taper_half_angle]
+estimated = 0.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.shank_diameter]
+estimated = 6.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.stickout]
+estimated = 25.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.flute_count]
+estimated = 2
+basis = "bare number before K3 (2026-11)"
+
+[tools.centre_cutting]
+stated = "no"
+centre_core_diameter_mm = 8.0
+blade_protrusion_mm = 1.0
+
+[[tools]]
+id = 7
+name = "6 mm ball (R3), 6 mm shank (measure flute and stick-out)"
+tool_number = 43
+diameter = 6.0
+helix_deg = 30.0
+corner_radius_mm = 0.0
+corner_radius = 0.0
+included_angle = 0.0
+shaft_diameter = 6.0
+tool_material = "carbide"
+cut_direction = "up_cut"
+vendor = ""
+product_id = ""
+type = "ball_nose"
+
+[tools.cutting_length]
+estimated = 15.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.taper_half_angle]
+estimated = 0.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.shank_diameter]
+estimated = 6.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.stickout]
+estimated = 30.0
+basis = "bare number before K3 (2026-11)"
+
+[tools.flute_count]
+estimated = 2
+basis = "bare number before K3 (2026-11)"
+
+[tools.centre_cutting]
+stated = "yes"
+
+[[models]]
+id = 0
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/back_target_s1.stl"
+name = "back_target_s1.stl"
+kind = "stl"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 1
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/relief_sheet_s1.stl"
+name = "relief_sheet_s1.stl"
+kind = "stl"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 2
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/block_outline.dxf"
+name = "block_outline.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 3
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/edge_outer.dxf"
+name = "edge_outer.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 4
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/cavity_d9.00.dxf"
+name = "cavity_d9.00.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 5
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/vgroove_v20.dxf"
+name = "vgroove_v20.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 6
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/sea_pocket.dxf"
+name = "sea_pocket.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 7
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/sea_bays.dxf"
+name = "sea_bays.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 8
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/face_inside_clamp_ring.dxf"
+name = "face_inside_clamp_ring.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 9
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/clamp_ring_strips.dxf"
+name = "clamp_ring_strips.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 10
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/lake_pocket_0.dxf"
+name = "lake_pocket_0.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 11
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/lake_pocket_1.dxf"
+name = "lake_pocket_1.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[models]]
+id = 12
+path = "/home/ricky/cnc_jobs/rivmap_block/nz_wanaka_wide/lake_pocket_2.dxf"
+name = "lake_pocket_2.dxf"
+kind = "dxf"
+
+[models.units]
+kind = "millimeters"
+
+[[setups]]
+id = 0
+name = "1 Back"
+face_up = "top"
+z_rotation = "0"
+xy_datum = "pins"
+z_datum = "table"
+datum_notes = "Back up. Z0 = spoilboard. XY0 = stock corner (pin 1 is at (34.00, 200.00)). Clamps anywhere round the edge, at most 10 mm onto the stock, tops below Z 30; the face pass stays 11 mm inside the edge."
+
+[[setups.toolpaths]]
+id = 0
+name = "Face back to T1 (inside the clamp ring)"
+enabled = true
+tool_id = 6
+model_id = 8
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "face"
+
+[setups.toolpaths.operation.params]
+stepover = 8.0
+depth = 1.25
+depth_per_pass = 1.25
+feed_rate = 3999.0
+plunge_rate = 2162.0
+ramp_feed_rate = 3975.0
+stock_offset = 18.0
+direction = "zigzag"
+spindle_rpm = 18000
+
+[setups.toolpaths.operation.params.selection]
+rules = [
+    { source = "toolpath_model", filter = { kinds = "served" } },
+]
+
+[setups.toolpaths.dressups]
+entry_style = "ramp"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 26.0
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 1
+name = "Back bulk rough 18 mm"
+enabled = true
+tool_id = 6
+model_id = 0
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "adaptive3d"
+
+[setups.toolpaths.operation.params]
+stepover = 5.5
+depth_per_pass = 4.125
+stock_to_leave_axial = 0.0
+feed_rate = 3999.0
+plunge_rate = 2162.0
+ramp_feed_rate = 3769.0
+tolerance = 0.1
+min_cutting_radius = 0.0
+entry_style = "helix"
+ramp_angle_deg = 3.0
+helix_radius_factor = 0.3
+helix_pitch = 2.0
+entry_clearance_mm = 0.5
+detect_flat_areas = false
+region_ordering = "global"
+clearing_strategy = "geodesic_adaptive"
+trochoid_cap_mult = 1.6
+engagement_measure = "DiskArea"
+spindle_rpm = 18000
+min_region_cut_length_mm = 15.0
+stay_down_clearance_mm = 0.5
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "manual"
+value = 8.25
+
+[setups.toolpaths.boundary]
+enabled = true
+containment = "inside"
+offset = 0.0
+
+[setups.toolpaths.boundary.source.selection]
+holes = false
+
+[[setups.toolpaths.boundary.source.selection.selection.rules]]
+
+[setups.toolpaths.boundary.source.selection.selection.rules.source]
+model = 2
+
+[setups.toolpaths.boundary.source.selection.selection.rules.filter.kinds]
+only = [
+    "loop",
+    "circle",
+]
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 2
+name = "Back rest 6 mm (cavity, hollow, lakes, pockets)"
+enabled = true
+tool_id = 0
+model_id = 0
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "adaptive3d"
+
+[setups.toolpaths.operation.params]
+stepover = 1.5
+depth_per_pass = 6.0
+stock_to_leave_axial = 0.0
+feed_rate = 3999.0
+plunge_rate = 1781.0
+ramp_feed_rate = 3563.0
+tolerance = 0.1
+min_cutting_radius = 0.0
+entry_style = "ramp"
+ramp_angle_deg = 3.0
+helix_radius_factor = 0.3
+helix_pitch = 2.0
+entry_clearance_mm = 0.5
+detect_flat_areas = true
+region_ordering = "by_area"
+clearing_strategy = "geodesic_adaptive"
+trochoid_cap_mult = 1.6
+engagement_measure = "DiskArea"
+spindle_rpm = 14031
+min_region_cut_length_mm = 15.0
+stay_down_clearance_mm = 0.5
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = true
+containment = "inside"
+offset = 0.0
+
+[setups.toolpaths.boundary.source.selection]
+holes = false
+
+[[setups.toolpaths.boundary.source.selection.selection.rules]]
+
+[setups.toolpaths.boundary.source.selection.selection.rules.source]
+model = 2
+
+[setups.toolpaths.boundary.source.selection.selection.rules.filter.kinds]
+only = [
+    "loop",
+    "circle",
+]
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 40
+name = "Cavity rest pocket 6 mm"
+enabled = true
+tool_id = 0
+model_id = 4
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "pocket"
+
+[setups.toolpaths.operation.params]
+stepover = 1.5
+depth_per_pass = 2.25
+feed_rate = 3999.0
+plunge_rate = 1732.0
+ramp_feed_rate = 3464.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 0
+spindle_rpm = 13638
+region_ordering = "global"
+open_paths = "skip"
+
+[setups.toolpaths.operation.params.floor]
+from = "z"
+z = 15.75
+
+[setups.toolpaths.dressups]
+entry_style = "ramp"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = true
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 3
+name = "Pin drill, flip pins"
+enabled = true
+tool_id = 0
+model_id = 2
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+feeds_lock = "spindle"
+
+[setups.toolpaths.operation]
+kind = "alignment_pin_drill"
+
+[setups.toolpaths.operation.params]
+diameter = 6.0
+spoilboard_penetration = 4.5
+cycle = "peck"
+peck_depth = 6.0
+feed_rate = 1000.0
+retract_z = 2.0
+spindle_rpm = 7874
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = false
+segment_merge_tolerance = 0.3
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 11
+name = "River channel 6 mm"
+enabled = true
+tool_id = 0
+model_id = 5
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "project_curve"
+
+[setups.toolpaths.operation.params]
+depth = -4.0
+depth_per_pass = 2.1
+point_spacing = 0.25
+feed_rate = 3999.0
+plunge_rate = 1702.0
+surface_model_id = 1
+direction = "from_above"
+side = "center"
+projection = "cutter"
+spindle_rpm = 13405
+chain_distance_mm = 0.0
+
+[[setups.toolpaths.operation.params.selection.rules]]
+source = "toolpath_model"
+
+[setups.toolpaths.operation.params.selection.rules.filter]
+layers = [
+    "VGROOVE_V20_RIVER",
+]
+kinds = "served"
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = false
+segment_merge_tolerance = 0.3
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 15.75
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 28
+name = "Lake outline channel 6 mm"
+enabled = true
+tool_id = 0
+model_id = 5
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "project_curve"
+
+[setups.toolpaths.operation.params]
+depth = -4.0
+depth_per_pass = 2.1
+point_spacing = 0.25
+feed_rate = 3999.0
+plunge_rate = 1702.0
+surface_model_id = 1
+direction = "from_above"
+side = "center"
+projection = "cutter"
+spindle_rpm = 13405
+chain_distance_mm = 0.0
+
+[[setups.toolpaths.operation.params.selection.rules]]
+source = "toolpath_model"
+
+[setups.toolpaths.operation.params.selection.rules.filter]
+layers = [
+    "VGROOVE_V20_LAKE",
+]
+kinds = "served"
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = false
+segment_merge_tolerance = 0.3
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 15.75
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 46
+name = "Lake pocket 2 mm, 1 lake to Z 7.23"
+enabled = true
+tool_id = 5
+model_id = 10
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "pocket"
+
+[setups.toolpaths.operation.params]
+stepover = 0.8
+depth_per_pass = 0.7
+feed_rate = 1347.0
+plunge_rate = 240.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 1
+spindle_rpm = 24000
+region_ordering = "global"
+open_paths = "skip"
+
+[setups.toolpaths.operation.params.floor]
+from = "z"
+z = 7.23
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 14.73
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 47
+name = "Lake pocket 2 mm, 11 lakes to Z 5.04"
+enabled = true
+tool_id = 5
+model_id = 11
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "pocket"
+
+[setups.toolpaths.operation.params]
+stepover = 0.8
+depth_per_pass = 0.7
+feed_rate = 1347.0
+plunge_rate = 240.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 1
+spindle_rpm = 24000
+region_ordering = "global"
+open_paths = "skip"
+
+[setups.toolpaths.operation.params.floor]
+from = "z"
+z = 5.0419
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 12.5419
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 48
+name = "Lake pocket 2 mm, 1 lake to Z 4.35"
+enabled = true
+tool_id = 5
+model_id = 12
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "pocket"
+
+[setups.toolpaths.operation.params]
+stepover = 0.8
+depth_per_pass = 0.7
+feed_rate = 1347.0
+plunge_rate = 240.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 1
+spindle_rpm = 24000
+region_ordering = "global"
+open_paths = "skip"
+
+[setups.toolpaths.operation.params.floor]
+from = "z"
+z = 4.3505
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 11.8505
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 49
+name = "Sea bay pocket 2 mm, 9 bays to Z 8.25"
+enabled = true
+tool_id = 5
+model_id = 7
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "pocket"
+
+[setups.toolpaths.operation.params]
+stepover = 0.8
+depth_per_pass = 0.7
+feed_rate = 1347.0
+plunge_rate = 240.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 1
+spindle_rpm = 24000
+region_ordering = "global"
+open_paths = "skip"
+
+[setups.toolpaths.operation.params.floor]
+from = "z"
+z = 8.25
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 15.75
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 15
+name = "V rivers and lakes"
+enabled = true
+tool_id = 1
+model_id = 5
+boundary_inherit = true
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "project_curve"
+
+[setups.toolpaths.operation.params]
+depth = -2.417820455
+point_spacing = 0.25
+feed_rate = 3048.0
+plunge_rate = 381.0
+surface_model_id = 1
+direction = "from_below"
+side = "center"
+projection = "point"
+spindle_rpm = 17124
+chain_distance_mm = 0.0
+keep_within_flute_length = true
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = false
+segment_merge_tolerance = 0.3
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 15.75
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups]]
+id = 3
+name = "1b Clamp ring"
+face_up = "top"
+z_rotation = "0"
+xy_datum = "pins"
+z_datum = "table"
+datum_notes = "Pins in. Move the clamps onto the faced strip between 15 mm from the stock edge and the block (21 mm on the long sides, 63 mm at the ends), never onto the block. Face the ring, so the flipped back sits flat. Same zero."
+
+[[setups.toolpaths]]
+id = 17
+name = "Face the clamp ring 18 mm"
+enabled = true
+tool_id = 6
+model_id = 9
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "pocket"
+
+[setups.toolpaths.operation.params]
+stepover = 8.0
+depth_per_pass = 1.25
+feed_rate = 3999.0
+plunge_rate = 2162.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 0
+spindle_rpm = 18000
+region_ordering = "by_area"
+open_paths = "skip"
+
+[setups.toolpaths.operation.params.floor]
+from = "z"
+z = 24.75
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = false
+segment_merge_tolerance = 0.3
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "manual"
+value = 31.0
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 26.0
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups]]
+id = 1
+name = "2 Epoxy pour"
+face_up = "top"
+z_rotation = "0"
+xy_datum = "pins"
+z_datum = "table"
+datum_notes = "The pour and the cure: the channels, the lakes and the sea pocket in one pour (no cut; the operator removed the back skim on nz-wanaka-21, 2026-11-01)."
+toolpaths = []
+
+[[setups.stock_changes]]
+id = 0
+name = "epoxy"
+enabled = true
+op = "add"
+cut_as = "stock_material"
+
+[setups.stock_changes.geometry]
+kind = "outline_fill"
+model_ids = [
+    4,
+]
+level_z = 16.75
+
+[setups.stock_changes.material.Custom]
+name = "Epoxy"
+feed_scale_factor = 1.0
+
+[[setups]]
+id = 2
+name = "3 Front"
+face_up = "bottom"
+z_rotation = "0"
+xy_datum = "pins"
+z_datum = "table"
+datum_notes = "Front up, flipped on the pins. Z0 = spoilboard = the back face. CAUTION: the pins must stay below 24.5 (the face pass crosses them). Clamps anywhere round the edge, at most 10 mm onto the stock, tops below Z 30; the face pass stays 11 mm inside the edge."
+
+[[setups.toolpaths]]
+id = 18
+name = "Face front to T (inside the clamp ring)"
+enabled = true
+tool_id = 6
+model_id = 8
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "face"
+
+[setups.toolpaths.operation.params]
+stepover = 8.0
+depth = 0.25
+depth_per_pass = 0.25
+feed_rate = 3999.0
+plunge_rate = 2162.0
+ramp_feed_rate = 3975.0
+stock_offset = 18.0
+direction = "zigzag"
+spindle_rpm = 18000
+
+[setups.toolpaths.operation.params.selection]
+rules = [
+    { source = "toolpath_model", filter = { kinds = "served" } },
+]
+
+[setups.toolpaths.dressups]
+entry_style = "ramp"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 20
+name = "Front bulk rough 18 mm"
+enabled = true
+tool_id = 6
+model_id = 1
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "adaptive3d"
+
+[setups.toolpaths.operation.params]
+stepover = 3.6
+depth_per_pass = 4.0
+stock_to_leave_axial = 0.5
+feed_rate = 3999.0
+plunge_rate = 2162.0
+ramp_feed_rate = 3307.0
+tolerance = 0.1
+min_cutting_radius = 0.0
+entry_style = "ramp"
+ramp_angle_deg = 3.0
+helix_radius_factor = 0.3
+helix_pitch = 2.0
+entry_clearance_mm = 0.5
+detect_flat_areas = false
+region_ordering = "global"
+clearing_strategy = "geodesic_adaptive"
+trochoid_cap_mult = 1.6
+engagement_measure = "DiskArea"
+spindle_rpm = 18000
+min_region_cut_length_mm = 15.0
+stay_down_clearance_mm = 0.5
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = true
+containment = "inside"
+offset = 0.0
+
+[setups.toolpaths.boundary.source.selection]
+holes = false
+
+[[setups.toolpaths.boundary.source.selection.selection.rules]]
+
+[setups.toolpaths.boundary.source.selection.selection.rules.source]
+model = 3
+
+[setups.toolpaths.boundary.source.selection.selection.rules.filter.kinds]
+only = [
+    "loop",
+    "circle",
+]
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[[setups.toolpaths]]
+id = 45
+name = "Finish one tier scallop (R1.0)"
+enabled = true
+tool_id = 4
+model_id = 1
+boundary_inherit = false
+stock_source = "from_remaining_stock"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "scallop"
+
+[setups.toolpaths.operation.params]
+scallop_height = 0.025
+tolerance = 0.05
+direction = "outside_in"
+continuous = false
+slope_from = 0.0
+slope_to = 90.0
+feed_rate = 3657.0
+plunge_rate = 240.0
+stock_to_leave = 0.0
+spindle_rpm = 24000
+intra_pass_hookup_mm = 40.0
+iso_field = false
+
+[setups.toolpaths.dressups]
+entry_style = "none"
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = true
+link_feed_rate = 500.0
+arc_fitting = true
+arc_tolerance = 0.025
+segment_merge = false
+segment_merge_tolerance = 0.3
+feed_optimization = true
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+max_depth_of_cut = "auto"
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+
+[setups.toolpaths.heights.bottom_z]
+mode = "manual"
+value = 12.3
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false
+
+[setups.toolpaths.planner_origin]
+plan_id = 0
+tier = 0
+tier_count = 1
+
+[[setups.toolpaths]]
+id = 24
+name = "Outline profile with tabs"
+enabled = true
+tool_id = 0
+model_id = 2
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+
+[setups.toolpaths.operation]
+kind = "profile"
+
+[setups.toolpaths.operation.params]
+side = "outside"
+depth_per_pass = 1.25
+feed_rate = 3999.0
+plunge_rate = 1702.0
+ramp_feed_rate = 3999.0
+climb = true
+tab_count = 8
+tab_width = 6.0
+tab_height = 2.0
+finishing_passes = 0
+compensation = "in_computer"
+spindle_rpm = 13405
+region_ordering = "by_area"
+
+[setups.toolpaths.operation.params.floor]
+from = "top"
+depth = 24.5
+
+[setups.toolpaths.dressups]
+entry_style = "ramp"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = true
+segment_merge_tolerance = 0.05
+feed_optimization = false
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+
+[setups.toolpaths.heights.top_z]
+mode = "manual"
+value = 24.5
+
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0
+
+[setups.toolpaths.debug_options]
+enabled = false

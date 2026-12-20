@@ -148,10 +148,10 @@ def asserts() -> None:
     # every variant has one safety line, on op 20.
     # Batches a-h ran a binary from before 29f1ddeff (the 18 mm core entry): TP20 pushes its centre into
     # wood 9 times. Batches i, j and k run da4ed5efd: no safety line at all (the fix, on the real job).
-    old_bin = {n: v for n, v in M.items() if n[0] not in "ijk"}
+    old_bin = {n: v for n, v in M.items() if n[0] not in "ijkm"}
     assert all(v["safety_lines"] == a["safety_lines"] for n, v in old_bin.items() if not n.startswith(("b_d2", "b_d3")))
     assert all(len(v["safety_lines"]) == 1 and v["safety_lines"][0].startswith("TP20 ") for v in old_bin.values())
-    assert all(v["safety_lines"] == [] for n, v in M.items() if n[0] in "ijk")
+    assert all(v["safety_lines"] == [] for n, v in M.items() if n[0] in "ijkm")
     # 7. Most of the extra time of tier 0 "auto" is links: the rapid distance grows by more than 10 times.
     assert a["ops"]["44"]["rapid_distance_mm"] > 10 * M["a_t0off"]["ops"]["44"]["rapid_distance_mm"]
 

@@ -347,8 +347,32 @@ def batch_k3() -> dict:
             "k3_r3_r1_iso": ladder([7, 4])}
 
 
+def set_cusp(p: dict, h: float) -> dict:
+    """Every planner tier at cusp h: the op scallop height and the tier map tolerance (the cusp the
+    reach labels use)."""
+    for t in front(p)["toolpaths"]:
+        if t.get("planner_origin"):
+            t["operation"]["params"]["scallop_height"] = h
+            src = t["boundary"].get("source")
+            if isinstance(src, dict) and "planned_tier_regions" in src:
+                src["planned_tier_regions"]["tolerance_mm"] = h
+    return p
+
+
+def batch_m() -> dict:
+    """Half cusp (operator 2026-12-21: the flats of the last wanaka cut had visible cusps). The R1 alone
+    and R2->R1 (tier 0 at the R1-alone strategy) at cusp 0.05 and 0.025, 0.1 mm cell (base
+    variants/j/j_base_ladder_01.toml) so the measure resolves the finer cusp."""
+    v = {}
+    for h, tag in ((0.05, "c050"), (0.025, "c025")):
+        p = load(LADDER_BASE); r1_only(p); p["job"]["simulation"]["resolution_mm"] = 0.1
+        v[f"m_r1only_{tag}"] = set_cusp(p, h)
+        v[f"m_r2_r1_{tag}"] = set_cusp(same_strategy(ladder([10, 4], 0.1)), h)
+    return v
+
+
 BATCHES = {"a": batch_a, "b": batch_b, "b2": batch_b2, "c": batch_c, "d": batch_d, "d2": lambda: {k: v for k, v in batch_d().items() if k in ("d_r2_r1", "d_r15_r1", "d_r3_r15_r1")},
-            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j, "k": batch_k, "k3": batch_k3}
+            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j, "k": batch_k, "k3": batch_k3, "m": batch_m}
 
 if __name__ == "__main__":
     write(sys.argv[1], BATCHES[sys.argv[1]]())
