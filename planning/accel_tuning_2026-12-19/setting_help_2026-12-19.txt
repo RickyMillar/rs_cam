@@ -1,0 +1,104 @@
+## $$=11
+
+$11: Junction deviation in mm
+
+Sets how fast grblHAL travels through consecutive motions. Lower value slows it down.
+ok
+
+## $$=25
+
+$25: Homing search seek rate in mm/min
+
+Seek rate to quickly find the limit switch before the slower locating phase.
+ok
+
+## $$=110
+
+$110: X-axis maximum rate in mm/min
+
+Maximum rate. Used as G0 rapid rate.
+ok
+
+## $$=112
+
+$112: Z-axis maximum rate in mm/min
+
+Maximum rate. Used as G0 rapid rate.
+ok
+
+## $$=120
+
+$120: X-axis acceleration in mm/sec^2
+
+Acceleration. Used for motion planning to not exceed motor torque and lose steps.
+ok
+
+## $$=122
+
+$122: Z-axis acceleration in mm/sec^2
+
+Acceleration. Used for motion planning to not exceed motor torque and lose steps.
+ok
+
+## $$=140
+
+$140: X-axis motor current in mA, range: 0 - 4568
+
+Motor current in mA (RMS).
+ok
+
+## $$=142
+
+$142: Z-axis motor current in mA, range: 0 - 4568
+
+Motor current in mA (RMS).
+ok
+
+## $$=150
+
+$150: X-axis microsteps in steps, range: 1 - 256
+
+Microsteps per fullstep.
+ok
+
+## $$=200
+
+$200: X-axis StallGuard2 fast threshold, range: -64 - 63
+
+StallGuard threshold for fast (seek) homing phase.
+ok
+
+## $$=210
+
+$210: X-axis hold current in %, range: 5 - 100
+
+Motor current at standstill as a percentage of full current.
+ok
+
+## $$=220
+
+$220: X-axis stallGuard2 slow threshold, range: -64 - 63
+
+StallGuard threshold for slow (feed) homing phase.
+ok
+
+## $$=342
+
+$342: Tool change probing distance in mm
+
+Maximum probing distance for automatic or $TPW touch off.
+ok
+
+## $$=392
+
+$392: Spindle on delay in s, range: 0.5 - 20
+
+Delay to allow spindle to spin up after safety door is closed or on resume from park.
+ok
+
+## $$=393
+
+$393: Coolant on delay in s, range: 0.5 - 20
+
+Delay to allow coolant to restart after safety door is closed or on resume from park.
+ok

@@ -1,0 +1,192 @@
+{
+ "batch": "d3",
+ "keep_through": 20,
+ "prefix": [
+  18,
+  20
+ ],
+ "variants": {
+  "d_r3_r1_r05": {
+   "status": "ok",
+   "wall_s": 241.915615391,
+   "ops": {
+    "18": {
+     "name": "Face front to T (inside the clamp ring)",
+     "runtime_s": 455.5151846833129,
+     "move_count": 276,
+     "collision_count": 0,
+     "findings": [],
+     "peak_power_sample_ap_mm": 0.25,
+     "chip_max": 0.11108333333333334,
+     "chip_bound": 0.17912843029568412,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 26879.202630020744,
+     "rapid_distance_mm": 923.5,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "18 mm 2F, 20 mm flute, 6 mm shank (measure stick-out)"
+    },
+    "20": {
+     "name": "Front bulk rough 18 mm",
+     "runtime_s": 1474.194840342953,
+     "move_count": 28033,
+     "collision_count": 0,
+     "findings": [
+      "geom.rough_left_stock",
+      "safety.non_centre_cutting_plunge"
+     ],
+     "peak_power_sample_ap_mm": 4.0,
+     "chip_max": 0.11108333333333334,
+     "chip_bound": 0.17912843029568412,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 81902.052065242,
+     "rapid_distance_mm": 3850.168806706394,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "18 mm 2F, 20 mm flute, 6 mm shank (measure stick-out)"
+    },
+    "44": {
+     "name": "Finish tier 0 scallop (tool 7)",
+     "runtime_s": 7269.998548083265,
+     "move_count": 185563,
+     "collision_count": 0,
+     "findings": [],
+     "peak_power_sample_ap_mm": 7.379396438598633,
+     "chip_max": 0.0325,
+     "chip_bound": 0.04,
+     "contact_height_mm": 7.379396438598633,
+     "vendor_row_mm": 0.8,
+     "vendor_row_id": "amana-ball-hardwood-scallop-6000-2f",
+     "cutting_distance_mm": 155366.57288814758,
+     "rapid_distance_mm": 3787.1719283803473,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "6 mm ball (R3), 6 mm shank (measure flute and stick-out)"
+    },
+    "45": {
+     "name": "Finish tier 1 scallop (tool 4)",
+     "runtime_s": 6975.838253480971,
+     "move_count": 376787,
+     "collision_count": 0,
+     "findings": [
+      "load.max_depth.steps"
+     ],
+     "peak_power_sample_ap_mm": 4.233242034912109,
+     "chip_max": 0.0761875,
+     "chip_bound": 0.0762,
+     "contact_height_mm": 4.233242034912109,
+     "vendor_row_mm": 2.0,
+     "vendor_row_id": "spetool-tapered-hardwood-parallel-2000-2f",
+     "cutting_distance_mm": 205614.78060834942,
+     "rapid_distance_mm": 2660.542814390647,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "R1 x 6 x 20 mm 2F tapered ball (taper from the size: measure)"
+    },
+    "50": {
+     "name": "Finish tier 2 scallop (tool 8)",
+     "runtime_s": 2536.808304093723,
+     "move_count": 91506,
+     "collision_count": 0,
+     "findings": [
+      "load.max_depth.steps"
+     ],
+     "peak_power_sample_ap_mm": 2.589893341064453,
+     "chip_max": 0.025395833333333333,
+     "chip_bound": 0.0254,
+     "contact_height_mm": 2.959054946899414,
+     "vendor_row_mm": 1.0,
+     "vendor_row_id": "spetool-tapered-hardwood-parallel-1000-2f",
+     "cutting_distance_mm": 41296.55343687382,
+     "rapid_distance_mm": 2052.838738077254,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "R0.5mm x 6mm x 20mm 2F Tapered Ball (catalogue: you may not own it)"
+    },
+    "24": {
+     "name": "Outline profile with tabs",
+     "runtime_s": 572.5185761377855,
+     "move_count": 1099,
+     "collision_count": 0,
+     "findings": [],
+     "peak_power_sample_ap_mm": 1.2250003814697266,
+     "chip_max": 0.14916076091010816,
+     "chip_bound": 0.17405803818836554,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 35404.465675617066,
+     "rapid_distance_mm": 502.25,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "6 mm flat end mill (the cavity, the mech pockets), 30 mm stick-out"
+    }
+   },
+   "collision_count": 0,
+   "rapid_collision_count": 0,
+   "generation_errors": [],
+   "verdict_line": "To act on \u00b7 Front bulk rough 18 mm: 5 to act on: Stock found and no cut planned: check the stock",
+   "crosses_standing": [
+    {
+     "pct": 17.1,
+     "bar_mm": 0.09,
+     "median_mm": 0.03,
+     "peak_mm": 1.99
+    },
+    {
+     "pct": 19.6,
+     "bar_mm": 0.25,
+     "median_mm": 0.08,
+     "peak_mm": 6.29
+    },
+    {
+     "pct": 24.4,
+     "bar_mm": 0.06,
+     "median_mm": 0.02,
+     "peak_mm": 1.0
+    }
+   ],
+   "crosses_commanded": [],
+   "safety_lines": [
+    "TP20 'Front bulk rough 18 mm': the tool does not cut at its centre, and 9 move(s) push the centre into wood, measured by the simulation (worst: move 13526 at X309.275 Y260.090 Z18.394 (G-code frame), 2.36 mm of wood over the tip, descent 90.0 deg; the limits are a 1.00 mm plunge, and at most 1.00 mm"
+   ],
+   "surface": {
+    "written": true,
+    "cell_mm": 0.1,
+    "relief_mm2": 127998.31000000001,
+    "over_model_0.05_mm2": 32809.8,
+    "over_model_0.1_mm2": 13464.6,
+    "over_model_0.2_mm2": 3450.7,
+    "over_model_0.5_mm2": 228.2,
+    "over_model_1.0_mm2": 78.7,
+    "gouge_0.05_mm2": 0.2,
+    "max_over_model_mm": 2.932,
+    "min_over_model_mm": -0.087,
+    "over_r1_0.1_mm2": 3928.0,
+    "over_r1_0.2_mm2": 623.4,
+    "over_r1_0.5_mm2": 79.2,
+    "r1_unreachable_0.2_mm2": 1824.3,
+    "over_r05_0.1_mm2": 10282.7,
+    "over_r05_0.2_mm2": 2126.5,
+    "over_r05_0.5_mm2": 166.0,
+    "r05_unreachable_0.2_mm2": 113.9
+   }
+  }
+ }
+}

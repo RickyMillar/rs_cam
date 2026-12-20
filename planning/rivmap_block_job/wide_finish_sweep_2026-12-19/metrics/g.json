@@ -1,0 +1,419 @@
+{
+ "batch": "g",
+ "keep_through": 20,
+ "prefix": [
+  18,
+  20
+ ],
+ "variants": {
+  "g_r1_r05": {
+   "status": "ok",
+   "wall_s": 404.291366496,
+   "ops": {
+    "18": {
+     "name": "Face front to T (inside the clamp ring)",
+     "runtime_s": 455.5151846833129,
+     "move_count": 276,
+     "collision_count": 0,
+     "findings": [],
+     "peak_power_sample_ap_mm": 0.25,
+     "chip_max": 0.11108333333333334,
+     "chip_bound": 0.17912843029568412,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 26879.202630020744,
+     "rapid_distance_mm": 923.5,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "18 mm 2F, 20 mm flute, 6 mm shank (measure stick-out)"
+    },
+    "20": {
+     "name": "Front bulk rough 18 mm",
+     "runtime_s": 1474.194840342953,
+     "move_count": 28033,
+     "collision_count": 0,
+     "findings": [
+      "geom.rough_left_stock",
+      "safety.non_centre_cutting_plunge"
+     ],
+     "peak_power_sample_ap_mm": 4.0,
+     "chip_max": 0.11108333333333334,
+     "chip_bound": 0.17912843029568412,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 81902.052065242,
+     "rapid_distance_mm": 3850.168806706394,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "18 mm 2F, 20 mm flute, 6 mm shank (measure stick-out)"
+    },
+    "44": {
+     "name": "Finish tier 0 scallop (tool 4)",
+     "runtime_s": 22794.347933072015,
+     "move_count": 844762,
+     "collision_count": 0,
+     "findings": [
+      "load.max_depth.steps"
+     ],
+     "peak_power_sample_ap_mm": 4.520952224731445,
+     "chip_max": 0.0325,
+     "chip_bound": 0.0762,
+     "contact_height_mm": 4.74812126159668,
+     "vendor_row_mm": 2.0,
+     "vendor_row_id": "spetool-tapered-hardwood-parallel-2000-2f",
+     "cutting_distance_mm": 429103.94721885544,
+     "rapid_distance_mm": 32023.079901707482,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "R1 x 6 x 20 mm 2F tapered ball (taper from the size: measure)"
+    },
+    "45": {
+     "name": "Finish tier 1 scallop (tool 8)",
+     "runtime_s": 2495.439587132028,
+     "move_count": 93290,
+     "collision_count": 0,
+     "findings": [
+      "load.max_depth.steps"
+     ],
+     "peak_power_sample_ap_mm": 2.7371368408203125,
+     "chip_max": 0.025395833333333333,
+     "chip_bound": 0.0254,
+     "contact_height_mm": 2.7371368408203125,
+     "vendor_row_mm": 1.0,
+     "vendor_row_id": "spetool-tapered-hardwood-parallel-1000-2f",
+     "cutting_distance_mm": 41429.19917535479,
+     "rapid_distance_mm": 2099.8197859189327,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "R0.5mm x 6mm x 20mm 2F Tapered Ball (catalogue: you may not own it)"
+    },
+    "24": {
+     "name": "Outline profile with tabs",
+     "runtime_s": 572.5185761377855,
+     "move_count": 1099,
+     "collision_count": 0,
+     "findings": [],
+     "peak_power_sample_ap_mm": 1.2250003814697266,
+     "chip_max": 0.14916076091010816,
+     "chip_bound": 0.17405803818836554,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 35404.465675617066,
+     "rapid_distance_mm": 502.25,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "6 mm flat end mill (the cavity, the mech pockets), 30 mm stick-out"
+    }
+   },
+   "collision_count": 0,
+   "rapid_collision_count": 0,
+   "generation_errors": [],
+   "verdict_line": "To act on \u00b7 Front bulk rough 18 mm: 5 to act on: Stock found and no cut planned: check the stock",
+   "crosses_standing": [
+    {
+     "pct": 23.5,
+     "bar_mm": 0.53,
+     "median_mm": 0.18,
+     "peak_mm": 2.0
+    },
+    {
+     "pct": 17.3,
+     "bar_mm": 0.07,
+     "median_mm": 0.02,
+     "peak_mm": 1.0
+    }
+   ],
+   "crosses_commanded": [],
+   "safety_lines": [
+    "TP20 'Front bulk rough 18 mm': the tool does not cut at its centre, and 9 move(s) push the centre into wood, measured by the simulation (worst: move 13526 at X309.275 Y260.090 Z18.394 (G-code frame), 2.36 mm of wood over the tip, descent 90.0 deg; the limits are a 1.00 mm plunge, and at most 1.00 mm"
+   ],
+   "surface": {
+    "written": true,
+    "cell_mm": 0.1,
+    "relief_mm2": 127998.31000000001,
+    "over_model_0.05_mm2": 32321.9,
+    "over_model_0.1_mm2": 13307.7,
+    "over_model_0.2_mm2": 3116.3,
+    "over_model_0.5_mm2": 186.2,
+    "over_model_1.0_mm2": 54.6,
+    "gouge_0.05_mm2": 0.2,
+    "max_over_model_mm": 2.854,
+    "min_over_model_mm": -0.102,
+    "over_r1_0.1_mm2": 3148.5,
+    "over_r1_0.2_mm2": 237.8,
+    "over_r1_0.5_mm2": 39.0,
+    "r1_unreachable_0.2_mm2": 1824.3,
+    "over_r05_0.1_mm2": 10018.7,
+    "over_r05_0.2_mm2": 1773.9,
+    "over_r05_0.5_mm2": 115.4,
+    "r05_unreachable_0.2_mm2": 113.9
+   }
+  },
+  "g_r15_r1_r05": {
+   "status": "incomplete",
+   "wall_s": 205.137225446,
+   "error": {
+    "status": "incomplete",
+    "seconds": {
+     "apply": 2.111496882,
+     "generate": 72.97685916200001,
+     "simulate": 51.454785741,
+     "carve": 38.150836420000005,
+     "report": 40.05556477,
+     "total": 205.137225446
+    },
+    "generated": 4,
+    "already_current": 2,
+    "simulations": 1,
+    "carves": 3,
+    "sim_memo_lookups": 1,
+    "sim_memo_hits": 0,
+    "tail": [
+     {
+      "id": 44,
+      "name": "Finish tier 0 scallop (tool 8)",
+      "operation": "Scallop",
+      "tool": "R1.5mm x 6mm x 20mm 2F Tapered Ball (catalogue: you may not own it)",
+      "move_count": 449911,
+      "cutting_distance_mm": 273009.5475164892,
+      "rapid_distance_mm": 18645.83215786466,
+      "runtime_s": 10564.035536247904,
+      "retract_moves": 678,
+      "rapid_lifts": 546
+     },
+     {
+      "id": 45,
+      "name": "Finish tier 1 scallop (tool 4)",
+      "operation": "Scallop",
+      "tool": "R1 x 6 x 20 mm 2F tapered ball (taper from the size: measure)",
+      "move_count": 33425,
+      "cutting_distance_mm": 15839.138462591945,
+      "rapid_distance_mm": 1110.738336533123,
+      "runtime_s": 702.0122072263407,
+      "retract_moves": 18,
+      "rapid_lifts": 10
+     },
+     {
+      "id": 24,
+      "name": "Outline profile with tabs",
+      "operation": "Profile",
+      "tool": "6 mm flat end mill (the cavity, the mech pockets), 30 mm stick-out",
+      "move_count": 1099,
+      "cutting_distance_mm": 35404.465675617066,
+      "rapid_distance_mm": 502.25,
+      "runtime_s": 572.5185761377855,
+      "retract_moves": 20,
+      "rapid_lifts": 20
+     }
+    ],
+    "generation_errors": [
+     {
+      "toolpath_id": 50,
+      "toolpath_index": 17,
+      "name": "Finish tier 2 scallop (tool 9)",
+      "error": "Operation failed: The scallop ring cascade reached its ring limit (499 rings) before it covered region 20 of 24; 27788 mm\u00b2 of the interior would stay uncut. Turn on iso_field (the iso-scallop rings cover the region by construction), or split the region."
+     }
+    ],
+    "awaiting_prior_stock": [],
+    "output_dir": "/home/ricky/.cache/rs_cam_wide/sweep/g/g_r15_r1_r05"
+   }
+  },
+  "g_r2_r1_r05": {
+   "status": "ok",
+   "wall_s": 208.378658442,
+   "ops": {
+    "18": {
+     "name": "Face front to T (inside the clamp ring)",
+     "runtime_s": 455.5151846833129,
+     "move_count": 276,
+     "collision_count": 0,
+     "findings": [],
+     "peak_power_sample_ap_mm": 0.25,
+     "chip_max": 0.11108333333333334,
+     "chip_bound": 0.17912843029568412,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 26879.202630020744,
+     "rapid_distance_mm": 923.5,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "18 mm 2F, 20 mm flute, 6 mm shank (measure stick-out)"
+    },
+    "20": {
+     "name": "Front bulk rough 18 mm",
+     "runtime_s": 1474.194840342953,
+     "move_count": 28033,
+     "collision_count": 0,
+     "findings": [
+      "geom.rough_left_stock",
+      "safety.non_centre_cutting_plunge"
+     ],
+     "peak_power_sample_ap_mm": 4.0,
+     "chip_max": 0.11108333333333334,
+     "chip_bound": 0.17912843029568412,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 81902.052065242,
+     "rapid_distance_mm": 3850.168806706394,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "18 mm 2F, 20 mm flute, 6 mm shank (measure stick-out)"
+    },
+    "44": {
+     "name": "Finish tier 0 scallop (tool 8)",
+     "runtime_s": 6964.477130882387,
+     "move_count": 295389,
+     "collision_count": 0,
+     "findings": [
+      "load.max_depth.steps"
+     ],
+     "peak_power_sample_ap_mm": 5.601171493530273,
+     "chip_max": 0.12696850393700787,
+     "chip_bound": 0.127,
+     "contact_height_mm": 6.673686981201172,
+     "vendor_row_mm": 4.0,
+     "vendor_row_id": "spetool-tapered-hardwood-parallel-4000-2f",
+     "cutting_distance_mm": 204296.04557798553,
+     "rapid_distance_mm": 10188.869849612933,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "R2.0mm x 6mm x 20mm 2F Tapered Ball (catalogue: you may not own it)"
+    },
+    "45": {
+     "name": "Finish tier 1 scallop (tool 4)",
+     "runtime_s": 3416.413630833534,
+     "move_count": 169157,
+     "collision_count": 0,
+     "findings": [
+      "load.max_depth.steps"
+     ],
+     "peak_power_sample_ap_mm": 3.1500511169433594,
+     "chip_max": 0.0761875,
+     "chip_bound": 0.0762,
+     "contact_height_mm": 3.3257522583007812,
+     "vendor_row_mm": 2.0,
+     "vendor_row_id": "spetool-tapered-hardwood-parallel-2000-2f",
+     "cutting_distance_mm": 86474.28738045883,
+     "rapid_distance_mm": 1365.2601957328357,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "R1 x 6 x 20 mm 2F tapered ball (taper from the size: measure)"
+    },
+    "50": {
+     "name": "Finish tier 2 scallop (tool 9)",
+     "runtime_s": 2622.0214710403325,
+     "move_count": 93343,
+     "collision_count": 0,
+     "findings": [
+      "load.max_depth.steps"
+     ],
+     "peak_power_sample_ap_mm": 2.719313621520996,
+     "chip_max": 0.025395833333333333,
+     "chip_bound": 0.0254,
+     "contact_height_mm": 2.872701644897461,
+     "vendor_row_mm": 1.0,
+     "vendor_row_id": "spetool-tapered-hardwood-parallel-1000-2f",
+     "cutting_distance_mm": 42626.15774058071,
+     "rapid_distance_mm": 2779.186188913658,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": 0.0,
+     "reached_uncut_estimate_mm2": 0.0,
+     "truncated_core_mm2": 0.0,
+     "tool": "R0.5mm x 6mm x 20mm 2F Tapered Ball (catalogue: you may not own it)"
+    },
+    "24": {
+     "name": "Outline profile with tabs",
+     "runtime_s": 572.5185761377855,
+     "move_count": 1099,
+     "collision_count": 0,
+     "findings": [],
+     "peak_power_sample_ap_mm": 1.2250003814697266,
+     "chip_max": 0.14916076091010816,
+     "chip_bound": 0.17405803818836554,
+     "contact_height_mm": null,
+     "vendor_row_mm": null,
+     "vendor_row_id": null,
+     "cutting_distance_mm": 35404.465675617066,
+     "rapid_distance_mm": 502.25,
+     "rapid_collision_count": 0,
+     "untouched_material_mm2": null,
+     "reached_uncut_estimate_mm2": null,
+     "truncated_core_mm2": null,
+     "tool": "6 mm flat end mill (the cavity, the mech pockets), 30 mm stick-out"
+    }
+   },
+   "collision_count": 0,
+   "rapid_collision_count": 0,
+   "generation_errors": [],
+   "verdict_line": "To act on \u00b7 Front bulk rough 18 mm: 5 to act on: Stock found and no cut planned: check the stock",
+   "crosses_standing": [
+    {
+     "pct": 21.2,
+     "bar_mm": 0.32,
+     "median_mm": 0.11,
+     "peak_mm": 4.0
+    },
+    {
+     "pct": 17.8,
+     "bar_mm": 0.07,
+     "median_mm": 0.02,
+     "peak_mm": 1.76
+    },
+    {
+     "pct": 26.2,
+     "bar_mm": 0.09,
+     "median_mm": 0.03,
+     "peak_mm": 1.0
+    }
+   ],
+   "crosses_commanded": [],
+   "safety_lines": [
+    "TP20 'Front bulk rough 18 mm': the tool does not cut at its centre, and 9 move(s) push the centre into wood, measured by the simulation (worst: move 13526 at X309.275 Y260.090 Z18.394 (G-code frame), 2.36 mm of wood over the tip, descent 90.0 deg; the limits are a 1.00 mm plunge, and at most 1.00 mm"
+   ],
+   "surface": {
+    "written": true,
+    "cell_mm": 0.1,
+    "relief_mm2": 127998.31000000001,
+    "over_model_0.05_mm2": 42457.6,
+    "over_model_0.1_mm2": 22641.6,
+    "over_model_0.2_mm2": 8756.5,
+    "over_model_0.5_mm2": 841.6,
+    "over_model_1.0_mm2": 85.5,
+    "gouge_0.05_mm2": 0.2,
+    "max_over_model_mm": 2.888,
+    "min_over_model_mm": -0.18,
+    "over_r1_0.1_mm2": 14246.5,
+    "over_r1_0.2_mm2": 4287.2,
+    "over_r1_0.5_mm2": 237.6,
+    "r1_unreachable_0.2_mm2": 1824.3,
+    "over_r05_0.1_mm2": 20156.0,
+    "over_r05_0.2_mm2": 7191.1,
+    "over_r05_0.5_mm2": 642.7,
+    "r05_unreachable_0.2_mm2": 113.9
+   }
+  }
+ }
+}

@@ -1,0 +1,171 @@
+{
+ "project": "/home/ricky/personal_repos/rs_cam/planning/rivmap_block_job/nz_wanaka_wide.toml",
+ "stock": [
+  610.0,
+  400.0,
+  26.0
+ ],
+ "margins": {
+  "ends": 63.0,
+  "long_sides": 21.0
+ },
+ "pins_stock_local": [
+  [
+   34.0,
+   200.0
+  ],
+  [
+   34.0,
+   160.0
+  ],
+  [
+   34.0,
+   240.0
+  ],
+  [
+   576.0,
+   80.0
+  ],
+  [
+   576.0,
+   320.0
+  ]
+ ],
+ "pin_hole_depth_from_T1": 29.25,
+ "T1": 24.75,
+ "cavity_floor_z": 15.75,
+ "sea_floor_z": 8.25,
+ "v_offset": 2.41782,
+ "sea_area_mm2": 34313.2,
+ "sea_parts": 1,
+ "sea_pocket_ml": 257.3,
+ "bays": 9,
+ "bay_area_mm2": 241.8,
+ "sea_slivers_left_oak_mm2": 23.91,
+ "holes_dropped": 92,
+ "lakes_closed": 26,
+ "lake_floors_raised_to_flute": 1,
+ "lakes_open": 0,
+ "lake_pocket_groups": [
+  [
+   1,
+   7.23
+  ],
+  [
+   11,
+   5.042
+  ],
+  [
+   1,
+   4.35
+  ]
+ ],
+ "target_triangles": 666038,
+ "bulk_levels": 4,
+ "ops": [
+  [
+   "1 Back",
+   [
+    [
+     0,
+     "Face back to T1 (inside the clamp ring)",
+     6
+    ],
+    [
+     1,
+     "Back bulk rough 18 mm",
+     6
+    ],
+    [
+     2,
+     "Back rest 6 mm (cavity, hollow, lakes, pockets)",
+     0
+    ],
+    [
+     40,
+     "Cavity rest pocket 6 mm",
+     0
+    ],
+    [
+     3,
+     "Pin drill, flip pins",
+     0
+    ],
+    [
+     11,
+     "River channel 6 mm",
+     0
+    ],
+    [
+     28,
+     "Lake outline channel 6 mm",
+     0
+    ],
+    [
+     46,
+     "Lake pocket 2 mm, 1 lake to Z 7.23",
+     5
+    ],
+    [
+     47,
+     "Lake pocket 2 mm, 11 lakes to Z 5.04",
+     5
+    ],
+    [
+     48,
+     "Lake pocket 2 mm, 1 lake to Z 4.35",
+     5
+    ],
+    [
+     49,
+     "Sea bay pocket 2 mm, 9 bays to Z 8.25",
+     5
+    ],
+    [
+     15,
+     "V rivers and lakes",
+     1
+    ]
+   ]
+  ],
+  [
+   "1b Clamp ring",
+   [
+    [
+     17,
+     "Face the clamp ring 18 mm",
+     6
+    ]
+   ]
+  ],
+  [
+   "2 Epoxy pour",
+   []
+  ],
+  [
+   "3 Front",
+   [
+    [
+     18,
+     "Face front to T (inside the clamp ring)",
+     6
+    ],
+    [
+     20,
+     "Front bulk rough 18 mm",
+     6
+    ],
+    [
+     45,
+     "Finish one tier scallop (R1.0)",
+     4
+    ],
+    [
+     24,
+     "Outline profile with tabs",
+     0
+    ]
+   ]
+  ]
+ ]
+}

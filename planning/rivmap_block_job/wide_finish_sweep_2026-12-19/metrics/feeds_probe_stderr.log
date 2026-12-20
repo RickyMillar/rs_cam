@@ -1,0 +1,21 @@
+
+=== Applying LUT-suggested feeds/speeds ===
+id  name                                   feed     plunge   stepover        dpp      rpm
+70 probe tool 8                      3657→1219    240→150        -→-        -→- 24000→24000
+71 probe tool 9                      3657→3999    240→360        -→-        -→- 24000→20755
+72 probe tool 10                     3657→3999    240→480        -→-        -→- 24000→15748
+
+Counts: 0 samples | 0 flagged-air + 0 flagged-low (per SAMPLE) | 0 issue runs (COALESCED, the legacy "issue_count") | 0 hotspots
+
+
+=== Project Diagnostics: rivmap nz-wanaka-wide block (two-sided, first hand-off) ===
+Toolpaths: 0  |  Cutting: -0mm  |  Rapid: -0mm  |  Time: 0s
+Air cutting: 0.0% of total runtime  |  Avg engagement: 0.00  |  Peak commanded advance/tooth: 0.000 mm/tooth
+  [!] #70 probe tool 8 — generation FAILED: Operation failed: 'probe tool 8' cannot keep to its Selection machining boundary: with Inside containment, a 6.000 mm tool and a +0.000 mm boundary offset, no area of the boundary is left. Refusing generation: with a collapsed boundary the toolpath would have no boundary at all, and it could cut outside it (a frame or a clamp zone). Use a smaller tool, less boundary offset, or another containment.
+  [!] #71 probe tool 9 — generation FAILED: Operation failed: 'probe tool 9' cannot keep to its Selection machining boundary: with Inside containment, a 6.008 mm tool and a +0.000 mm boundary offset, no area of the boundary is left. Refusing generation: with a collapsed boundary the toolpath would have no boundary at all, and it could cut outside it (a frame or a clamp zone). Use a smaller tool, less boundary offset, or another containment.
+  [!] #72 probe tool 10 — generation FAILED: Operation failed: 'probe tool 10' cannot keep to its Selection machining boundary: with Inside containment, a 6.026 mm tool and a +0.000 mm boundary offset, no area of the boundary is left. Refusing generation: with a collapsed boundary the toolpath would have no boundary at all, and it could cut outside it (a frame or a clamp zone). Use a smaller tool, less boundary offset, or another containment.
+Adaptive feed modulation: cap only (the project file; ConstrainedMax, feed scale 1.00; no feed raised)
+Verdict: Blocked · probe tool 8: Failed: Operation failed: 'probe tool 8' cannot keep to its Selection machining boundary: with Inside containment, a 6.000 mm tool and a +0.000 mm boundary offset, no area of the boundary is left. Refusing generation: with a collapsed boundary the toolpath would have no boundary at all, and it could cut outside it (a frame or a clamp zone). Use a smaller tool, less boundary offset, or another containment.
+Ops 0/3 current
+0 to act on · 0 notes
+Output: /home/ricky/.cache/rs_cam_wide/sweep/probe
