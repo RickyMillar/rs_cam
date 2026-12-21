@@ -296,3 +296,22 @@ the finer cusp. Release CLI from ef294a1eb (the derived ring bound). Numbers fro
 - Gouge over 0.05 mm: 0.1 mm2 in all four (one spot); worst -0.149 mm in m_r2_r1_c025 (-0.071 R1 alone).
 - About 17 % of the relief stays over 0.05 mm in every plan. Over 0.1 mm most of it is out of R1 reach
   (m_r2_r1_c025: 1254 of 10472 mm2 is R1-reachable).
+
+## Batch n (2026-12-21): the R3 ladders at the half cusp, and the planned regions
+
+0.1 mm cell, cusp 0.025 (op scallop height and tier map tolerance), CLI from ef294a1eb. Numbers from
+`metrics/n.json`; the regions from `planning/territory_finish_2026-12-20/tier3/tier_regions_map_only.rs`
+and `plot_regions.py` (figures `figs/regions_r2_r1_cusp.png`, `figs/regions_r3_c025.png`).
+
+| variant | front min | tier min | over 0.05 mm2 | over 0.1 mm2 | over 0.5 mm2 | worst gouge mm |
+|---|---|---|---|---|---|---|
+| m_r2_r1_c025 (batch m) | 299.7 | 115.3 / 142.7 | 22313 | 10472 | 318 | -0.149 |
+| m_r1only_c025 (batch m) | 318.7 | 277.0 | 22736 | 10862 | 402 | -0.071 |
+| n_r3_r1_iso_c025 | 341.0 | 160.2 / 139.1 | 23229 | 10520 | 374 | -0.063 |
+| n_r3_r1_off_c025 | 356.5 | 175.6 / 139.1 | 22495 | 10555 | 380 | -0.063 |
+| n_r3_r2_r1_iso_c025 | 362.4 | 160.2 / 16.1 / 144.4 | 23708 | 10659 | 303 | -0.097 |
+
+- The R3 reaches the half cusp first on 782 cm2 (the sea and the open flats); the R1 gets 544 cm2 and
+  its planned regions cover 941 cm2 of the land. The R2 reaches first on 913 cm2 and leaves the R1
+  412 cm2 (planned 901 cm2). The R3 tier takes 160 min to buy what the R2 gets in 115.
+- In R3->R2->R1 the R2 tier owns 100 cm2 in 24 regions (the starved middle tier, still open at HEAD).

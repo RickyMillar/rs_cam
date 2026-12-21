@@ -1,0 +1,14 @@
+[
+ {
+  "name": "n_r3_r1_iso_c025",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/rivmap_block_job/wide_finish_sweep_2026-12-19/variants/n/n_r3_r1_iso_c025.toml"
+ },
+ {
+  "name": "n_r3_r1_off_c025",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/rivmap_block_job/wide_finish_sweep_2026-12-19/variants/n/n_r3_r1_off_c025.toml"
+ },
+ {
+  "name": "n_r3_r2_r1_iso_c025",
+  "project": "/home/ricky/personal_repos/rs_cam/planning/rivmap_block_job/wide_finish_sweep_2026-12-19/variants/n/n_r3_r2_r1_iso_c025.toml"
+ }
+]

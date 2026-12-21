@@ -371,8 +371,16 @@ def batch_m() -> dict:
     return v
 
 
+def batch_n() -> dict:
+    """The R3 ladders at the half cusp (0.025), 0.1 mm cell: R3->R1 with the R3 tier on the planner's iso
+    field (the better R3 strategy, batch k3) and on the R1-alone strategy, and R3->R2->R1 (iso on the R3)."""
+    return {"n_r3_r1_iso_c025": set_cusp(ladder([7, 4], 0.1), 0.025),
+            "n_r3_r1_off_c025": set_cusp(same_strategy(ladder([7, 4], 0.1), r3=True), 0.025),
+            "n_r3_r2_r1_iso_c025": set_cusp(same_strategy(ladder([7, 10, 4], 0.1)), 0.025)}
+
+
 BATCHES = {"a": batch_a, "b": batch_b, "b2": batch_b2, "c": batch_c, "d": batch_d, "d2": lambda: {k: v for k, v in batch_d().items() if k in ("d_r2_r1", "d_r15_r1", "d_r3_r15_r1")},
-            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j, "k": batch_k, "k3": batch_k3, "m": batch_m}
+            "d3": lambda: {k: v for k, v in batch_d().items() if k == "d_r3_r1_r05"}, "probe": feeds_probe, "f": batch_f, "g": batch_g, "h": batch_h, "i": batch_i, "j": batch_j, "k": batch_k, "k3": batch_k3, "m": batch_m, "n": batch_n}
 
 if __name__ == "__main__":
     write(sys.argv[1], BATCHES[sys.argv[1]]())
