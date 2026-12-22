@@ -342,3 +342,34 @@ fn invalidate_model_drops_every_dependent_and_leaves_others_alone() {
     );
     assert!(session.simulation_result().is_none());
 }
+
+/// Both rules hold when the project opens through a RELATIVE path, as a
+/// command line gives it. The save to an absolute path wrote a model path
+/// from the working directory, and the next load searched for it below the
+/// project directory: no model came back.
+#[test]
+fn a_project_that_opens_through_a_relative_path_keeps_its_models() {
+    // The working directory of a test is the crate directory.
+    let name = format!("rs_cam_modelrelink_rel_{}", std::process::id());
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&name);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    std::fs::copy(fixture("rivers_aligned.dxf"), dir.join("m.dxf")).expect("stage the model");
+    write_job(&dir, "m.dxf");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ups: PathBuf = root.components().skip(1).map(|_| "..").collect();
+    let relative = ups.join(dir.strip_prefix("/").expect("an absolute directory"));
+    assert!(relative.is_relative());
+
+    let session = ProjectSession::load(&relative.join("job.toml")).expect("load");
+    assert!(session.models()[0].path.is_absolute());
+    session.save(&dir.join("again.toml")).expect("save");
+    session.save(&relative.join("again.toml")).expect("save");
+
+    let again = ProjectSession::load(&dir.join("again.toml")).expect("load again");
+    assert!(
+        again.models()[0].items.has_drawing(),
+        "the model loads from the saved project, path {:?}",
+        again.models()[0].path
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

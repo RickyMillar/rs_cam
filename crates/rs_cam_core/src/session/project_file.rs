@@ -1488,15 +1488,21 @@ fn parse_cut_direction(
 ///
 /// Hoisted so `LoadedModel::path` can hold the RESOLVED path, which is what
 /// the interactive import door has always stored. One rule, one meaning:
-/// **in memory a model path is absolute** (or as absolute as the stored
-/// string and the project's location allow).
+/// **in memory a model path is absolute**. A project that opens through a
+/// relative path has a relative `base_dir`, so [`absolute_path`] completes it.
 pub(crate) fn resolve_model_path(raw: &str, base_dir: &Path) -> PathBuf {
-    let raw_path = Path::new(raw);
-    if raw_path.is_absolute() {
-        raw_path.to_path_buf()
+    absolute_path(&base_dir.join(raw))
+}
+
+/// `path` from the root, against the working directory of this process. It
+/// reads no file and follows no link. An empty path is the working directory.
+pub(crate) fn absolute_path(path: &Path) -> PathBuf {
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
     } else {
-        base_dir.join(raw_path)
-    }
+        path
+    };
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 pub(crate) fn load_model_geometry(
@@ -2037,6 +2043,7 @@ pub(super) fn build_session_from_project(
         simulation_resolution: project.job.simulation.resolution(),
         feed_modulation: project.job.simulation.feed_modulation(),
         load_report_memo: super::load_report::LoadReportMemo::default(),
+        placement_memo: super::load_report::PlacementMemo::default(),
         selection_status_memo: crate::session::selection_status::SelectionStatusMemo::default(),
         emitted_feeds_memo: super::emitted_feeds::EmittedFeedsMemo::default(),
         unmodulated_row_memo: super::limit_rows::UnmodulatedRowMemo::default(),

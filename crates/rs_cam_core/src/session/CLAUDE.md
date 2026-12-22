@@ -5,7 +5,7 @@ The one door for project state and compute is `ProjectSession::apply(Command)`.
 ## Files
 - `mod.rs` (`ProjectSession`), `command.rs` (registry), `dependencies.rs`, `generation_plan.rs`, `mutation.rs` + `mutation/{config,entities,stock_change,toolpath}.rs`, `builder.rs`, `project_file.rs` (loader, `RETIRED_KEYS`), `save.rs`, `diagnostics_types.rs` (keep the `mod.rs` re-export).
 - `compute.rs` + `compute/`: `generation.rs`, `simulation.rs`, `simulation_preflight.rs`, `export.rs`, `toolpath_diagnostics.rs`, `measured.rs`, `diagnostics.rs`, `params.rs`, `clip_entry.rs` (THE entry step after the clips), `max_depth.rs` (depth: `max_depth_state.rs`).
-- `run_state.rs` (THE run state), `heights.rs` (THE heights rule), `selection_status.rs`, `rule_offers.rs`, `tab_layout.rs`, `op_draft.rs` (`draft_toolpath`), `pick_index.rs`, `run_book.rs`.
+- `run_state.rs`, `heights.rs` (THE rules), `selection_status.rs`, `rule_offers.rs`, `tab_layout.rs`, `op_draft.rs` (`draft_toolpath`), `pick_index.rs`, `run_book.rs`, `undo_snapshot.rs`, `verdict.rs`.
 - `eval_context.rs`, `cycle_time.rs`, `reach.rs`, `multitool.rs`, `pins.rs`, `pin_report.rs`, `shoe.rs`, `rest_fresh.rs`, `rest_stock.rs`, `auto_stock.rs`, `load_report.rs`, `limit_rows.rs`, `result_provenance.rs` (`run_modulation_of`), `emitted_feeds.rs` (`EmittedFeeds`), `stock_change_report.rs`.
 
 ## Invariants

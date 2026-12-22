@@ -7,7 +7,7 @@ use tracing::instrument;
 
 use super::project_file::{
     ProjectFile, ProjectJobSection, ProjectModelSection, ProjectSetupSection, ProjectStockConfig,
-    ProjectToolSection, ProjectToolpathSection,
+    ProjectToolSection, ProjectToolpathSection, absolute_path,
 };
 use super::{ProjectSession, SessionError};
 use crate::compute::tool_config::{BitCutDirection, ToolMaterial};
@@ -50,12 +50,14 @@ fn persist_model_path(project_dir: Option<&Path>, model_path: &Path) -> String {
     let Some(project_dir) = project_dir else {
         return model_path.to_string_lossy().into_owned();
     };
-    if model_path.is_absolute()
-        && let Ok(relative) = model_path.strip_prefix(project_dir)
-    {
-        return relative.to_string_lossy().into_owned();
+    // Both sides from the root: a save to `job/a.toml`, or a model that an
+    // agent imported through a relative path, must not write a path that the
+    // loader then reads against the project directory.
+    let model_path = absolute_path(model_path);
+    match model_path.strip_prefix(absolute_path(project_dir)) {
+        Ok(relative) => relative.to_string_lossy().into_owned(),
+        Err(_) => model_path.to_string_lossy().into_owned(),
     }
-    model_path.to_string_lossy().into_owned()
 }
 
 /// A process-wide counter that gives every save its own temp file name.

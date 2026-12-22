@@ -282,6 +282,39 @@ pub const PART_FREE_TEXT: &str =
 pub const NO_OPEN_SIDE_TEXT: &str =
     "No side of the face is open; the pocket stays inside the face.";
 
+impl SelectionNote {
+    /// The one line a list row shows; `Display` gives the full text.
+    ///
+    /// Some notes state a fact of a cut that the op DOES make, so "is not
+    /// cut" is false for them (SAFETY: a part that comes free read as "not
+    /// cut"). The match has no wildcard: a new cause states its own line.
+    pub fn headline(&self) -> String {
+        match self.cause {
+            NoteCause::FreesThePart => "This cut frees the part".to_owned(),
+            NoteCause::NoOpenSide => "No side of the face is open".to_owned(),
+            NoteCause::StopsShort { ends: 1, .. } => "1 edge end stops short of a wall".to_owned(),
+            NoteCause::StopsShort { ends, .. } => {
+                format!("{ends} edge ends stop short of a wall")
+            }
+            NoteCause::KindNotServed
+            | NoteCause::AtTheTop { .. }
+            | NoteCause::HoleFit { .. }
+            | NoteCause::AtAWall => {
+                let layer = self
+                    .layer
+                    .as_deref()
+                    .map_or_else(String::new, |l| format!(" on layer {l}"));
+                let verb = if self.count == 1 { "is" } else { "are" };
+                format!(
+                    "{} {}{layer} {verb} not cut",
+                    self.count,
+                    kind_noun(self.kind, self.count)
+                )
+            }
+        }
+    }
+}
+
 impl fmt::Display for SelectionNote {
     /// "2 open paths on layer 'TEXT' are not cut: the op cuts closed areas
     /// only (...). The first: open path (...)." An open path also gets the

@@ -3,7 +3,10 @@
 //! builder. Split out of `session/compute/export.rs` (feeds contract P14,
 //! review L6); a pure move.
 
+use std::sync::Arc;
+
 use crate::session::ProjectSession;
+use crate::session::load_report::PlacementInputs;
 use crate::stock::simulation_cut::SimulationCutTrace;
 
 impl ProjectSession {
@@ -187,11 +190,27 @@ impl ProjectSession {
         // modulation does not change it.
         let envelope = self.safe_envelope_unmodulated(tc)?.ok()?;
         let parts = self.load_context_parts(index)?;
-        Some(crate::compute::simulate::envelope_placement(
-            trace,
-            &parts.ctx(),
-            &envelope,
-        ))
+        let place = || crate::compute::simulate::envelope_placement(trace, &parts.ctx(), &envelope);
+        // The memo names the trace by its `Arc`, and the stored run holds
+        // it. A trace from another place is placed each time.
+        let Some(stored) = self
+            .simulation
+            .as_ref()
+            .and_then(|simulation| simulation.cut_trace.as_ref())
+            .filter(|stored| std::ptr::eq(Arc::as_ptr(stored), trace))
+        else {
+            return Some(place());
+        };
+        let inputs = PlacementInputs {
+            trace: stored,
+            result: self.result_at(index),
+            operation: &tc.operation,
+            tool: self.toolpath_tool(tc)?,
+            material: &self.stock.material,
+            steady_feed: parts.steady_feed,
+            envelope: &envelope,
+        };
+        Some(self.placement_memo.get(tc.id, &inputs, place))
     }
 
     /// K8 + K7 (feeds contract P9): the lineage of the toolpath at `index`
@@ -259,7 +278,7 @@ impl ProjectSession {
         let Some(expected) = provenance.toolpath_hashes.get(&tc.id) else {
             return false;
         };
-        if *expected != crate::compute::simulate::hash_toolpath(&result.annotated().toolpath) {
+        if *expected != self.placement_memo.hash_of(tc.id, result.annotated()) {
             return false;
         }
         provenance
@@ -294,16 +313,16 @@ impl ProjectSession {
         // its own provenance holds.
         let offered_trace = sim_trace;
 
-        let mut per_toolpath = Vec::new();
-        for (idx, tc) in self.toolpath_configs().iter().enumerate() {
+        // One row reads one toolpath and writes nothing, so the rows build in
+        // parallel; the collect keeps the plan order. A row of a long finish
+        // grades several hundred thousand samples.
+        let row = |(idx, tc): (usize, &crate::session::ToolpathConfig)| {
             if !tc.enabled {
-                continue;
+                return None;
             }
             // F070: the one context door. `None` for a removed tool or a tool
             // outside its domain (F029): skip rather than fabricate a verdict.
-            let Some(parts) = self.load_context_parts(idx) else {
-                continue;
-            };
+            let parts = self.load_context_parts(idx)?;
             let machine = self.machine();
             // The export uses the strict bands, `ToleranceBands::default()`.
             let strict_tolerance = crate::tool_load::ToleranceBands::default();
@@ -338,8 +357,24 @@ impl ProjectSession {
             if offered_trace.is_some() && !row_is_fresh {
                 verdict.mark_simulation_stale();
             }
-            per_toolpath.push(verdict);
-        }
+            Some(verdict)
+        };
+        #[cfg(feature = "parallel")]
+        let per_toolpath = {
+            use rayon::prelude::*;
+            self.toolpath_configs()
+                .par_iter()
+                .enumerate()
+                .filter_map(row)
+                .collect()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let per_toolpath = self
+            .toolpath_configs()
+            .iter()
+            .enumerate()
+            .filter_map(row)
+            .collect();
 
         crate::tool_load::ToolLoadReport { per_toolpath }
     }

@@ -59,7 +59,9 @@ mod shoe;
 pub use shoe::ShoePlanRow;
 mod stock_change_report;
 mod tab_layout;
+mod undo_snapshot;
 pub use tab_layout::{TabEdit, TabLayoutAnswer, TabMark, apply_tab_edit};
+pub use undo_snapshot::ProjectSnapshot;
 mod verdict;
 pub use verdict::{
     OpReport, OpVerdict, VerdictCounts, VerdictFinding, VerdictFindings, VerdictReport, VerdictTone,
@@ -2051,6 +2053,8 @@ pub struct ProjectSession {
     /// The memo behind [`Self::tool_load_report_for`]. Derived data: a clone
     /// starts empty, and the key reads the inputs, not a counter.
     pub(crate) load_report_memo: load_report::LoadReportMemo,
+    /// The placements of the stored run against the envelopes, memoised.
+    pub(crate) placement_memo: load_report::PlacementMemo,
     /// The memo behind [`Self::selection_status`] (geometry selection
     /// P2.4). Derived data: a clone starts empty, and the key reads the
     /// inputs, not a counter.
@@ -2108,6 +2112,7 @@ impl ProjectSession {
             simulation_resolution: SimulationResolution::Auto,
             feed_modulation: FeedModulationSwitch::default(),
             load_report_memo: load_report::LoadReportMemo::default(),
+            placement_memo: load_report::PlacementMemo::default(),
             selection_status_memo: selection_status::SelectionStatusMemo::default(),
             emitted_feeds_memo: emitted_feeds::EmittedFeedsMemo::default(),
             unmodulated_row_memo: limit_rows::UnmodulatedRowMemo::default(),

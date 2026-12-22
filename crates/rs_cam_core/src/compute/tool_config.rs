@@ -1404,6 +1404,26 @@ impl ToolConfig {
         cleared
     }
 
+    /// Make this tool another type. The geometry that only the old type owns
+    /// goes away, and what the new type requires comes from the defaults of
+    /// that type, so the cutter constructors accept the record.
+    pub fn change_type(&mut self, tool_type: ToolType) {
+        self.tool_type = tool_type;
+        self.normalize_geometry();
+        let defaults = Self::new_default(self.id, tool_type);
+        for field in self.missing_defining_geometry() {
+            field.set_on(self, field.value_of(&defaults));
+        }
+        // The defaults are for the diameter of a default tool. This tool
+        // keeps its own diameter, which bounds the shaft and the corner.
+        if tool_type == ToolType::TaperedBallNose {
+            self.shaft_diameter = self.shaft_diameter.max(self.diameter);
+        }
+        if tool_type == ToolType::BullNose {
+            self.corner_radius = self.corner_radius.min(self.diameter / 2.0);
+        }
+    }
+
     /// Geometry the tool's own type requires but does not have.
     ///
     /// Not a heuristic — a V-bit with no included angle is not an
@@ -1411,10 +1431,8 @@ impl ToolConfig {
     /// constructors refuse it: `VBitEndmill::new` and
     /// `TaperedBallEndmill::new` check the [`ToolDimension`] domain, and
     /// [`Self::validate`] refuses the record at every tool door (F029; until
-    /// then a zero here was a panic inside `build_cutter`). Callers that
-    /// mutate `tool_type` in place (the
-    /// GUI's tool-type combo is the only one) must check this after the
-    /// switch and refill from `ToolConfig::new_default(id, new_type)`.
+    /// then a zero here was a panic inside `build_cutter`). A caller that
+    /// changes the type uses [`Self::change_type`], which refills these.
     pub fn missing_defining_geometry(&self) -> Vec<ToolGeometryField> {
         ToolGeometryField::ALL
             .iter()
@@ -2794,6 +2812,20 @@ product_id = ""
         let taper = ToolConfig::new_default(ToolId::from_raw(0), ToolType::TaperedBallNose);
         assert_eq!(taper.taper_half_angle_planning_deg(), 15.0);
         assert_eq!(taper.shaft_diameter, 6.35);
+    }
+
+    /// Each type change gives a tool that the cutter constructors accept.
+    #[test]
+    fn each_type_change_gives_a_valid_tool() {
+        for &from in ToolType::ALL {
+            for &to in ToolType::ALL {
+                let mut tool = ToolConfig::new_default(ToolId::from_raw(1), from);
+                tool.change_type(to);
+                assert_eq!(tool.tool_type, to);
+                assert!(tool.cross_type_geometry().is_empty(), "{from:?} to {to:?}");
+                assert!(tool.validate().is_ok(), "{from:?} to {to:?}");
+            }
+        }
     }
 
     /// `VBitEndmill::new` refuses an included angle outside its domain, so a

@@ -153,7 +153,7 @@ impl ProjectSession {
     /// record is `Critical` or lower, and none is the tool-kind refusal),
     /// so the refusing subset of this list equals the subset of the full
     /// list. The sentry `one_run_state_for_every_surface_w1` holds that.
-    pub(crate) fn diagnose_toolpath_gate(
+    pub fn diagnose_toolpath_gate(
         &self,
         index: usize,
     ) -> Result<Vec<crate::diagnostics::Diagnostic>, SessionError> {

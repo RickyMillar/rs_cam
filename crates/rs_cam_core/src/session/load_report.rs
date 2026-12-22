@@ -28,14 +28,18 @@
 //! simulation triage and viewport chipload colouring key on the stamp, so
 //! no view keeps a second copy of this key, and no view keys on a counter.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::compute::simulate::EnvelopePlacement;
 use crate::compute::tool_config::ToolConfig;
+use crate::ids::ToolpathId;
 use crate::material::Material;
 use crate::ops::drill_op::DrillOp;
 use crate::stock::simulation_cut::SimulationCutTrace;
 use crate::tool_load::ToolLoadReport;
+use crate::trace::semantic_trace::ToolpathSemanticTrace;
 use crate::trace::toolpath_spans::AnnotatedToolpath;
 
 use super::ProjectSession;
@@ -320,7 +324,154 @@ impl Clone for LoadReportMemo {
     }
 }
 
+/// Every input of one placement of a run against its envelope
+/// (`ProjectSession::envelope_placement_measured`).
+///
+/// The envelope is compared as its `Debug` text, which holds each field, so
+/// an input of the envelope cannot be missed here.
+struct PlacementKey {
+    trace: Weak<SimulationCutTrace>,
+    annotated: Option<Weak<AnnotatedToolpath>>,
+    semantic: Option<Weak<ToolpathSemanticTrace>>,
+    drill_op: Option<Weak<DrillOp>>,
+    operation: Vec<u8>,
+    tool: ToolConfig,
+    material: Material,
+    steady_feed: crate::machine::SteadyFeedMmMin,
+    envelope: String,
+}
+
+/// The inputs of one placement, borrowed.
+pub(super) struct PlacementInputs<'a> {
+    pub(super) trace: &'a Arc<SimulationCutTrace>,
+    pub(super) result: Option<&'a super::ToolpathComputeResult>,
+    pub(super) operation: &'a crate::compute::catalog::OperationConfig,
+    pub(super) tool: &'a ToolConfig,
+    pub(super) material: &'a Material,
+    pub(super) steady_feed: crate::machine::SteadyFeedMmMin,
+    pub(super) envelope: &'a crate::feeds::envelope::SafeEnvelope,
+}
+
+impl PlacementKey {
+    fn capture(inputs: &PlacementInputs<'_>, envelope: String) -> Option<Self> {
+        let PlacementInputs {
+            trace,
+            result,
+            operation,
+            tool,
+            material,
+            steady_feed,
+            envelope: _,
+        } = inputs;
+        Some(Self {
+            trace: Arc::downgrade(trace),
+            annotated: result.map(|r| Arc::downgrade(r.annotated())),
+            semantic: result
+                .and_then(|r| r.semantic_trace.as_ref())
+                .map(Arc::downgrade),
+            drill_op: result.and_then(|r| r.drill_op()).map(Arc::downgrade),
+            operation: serialized(*operation)?,
+            tool: (*tool).clone(),
+            material: (*material).clone(),
+            steady_feed: *steady_feed,
+            envelope,
+        })
+    }
+
+    fn answers(&self, inputs: &PlacementInputs<'_>, envelope: &str) -> bool {
+        let PlacementInputs {
+            trace,
+            result,
+            operation,
+            tool,
+            material,
+            steady_feed,
+            envelope: _,
+        } = inputs;
+        same_allocation(Some(&self.trace), Some(trace))
+            && same_allocation(self.annotated.as_ref(), result.map(|r| r.annotated()))
+            && same_allocation(
+                self.semantic.as_ref(),
+                result.and_then(|r| r.semantic_trace.as_ref()),
+            )
+            && same_allocation(self.drill_op.as_ref(), result.and_then(|r| r.drill_op()))
+            && self.steady_feed == *steady_feed
+            && self.tool == **tool
+            && self.material == **material
+            && self.envelope == envelope
+            && serialized(*operation).as_deref() == Some(self.operation.as_slice())
+    }
+}
+
+/// The placements of the stored run and the hash of each result, one for
+/// each toolpath. A placement reads each sample of the trace, and each verdict report asks for all of
+/// them (`ProjectSession::export_warnings`).
+#[derive(Default)]
+pub(crate) struct PlacementMemo {
+    entries: Mutex<HashMap<ToolpathId, (PlacementKey, EnvelopePlacement)>>,
+    builds: AtomicU64,
+    hashes: Mutex<HashMap<ToolpathId, (Weak<AnnotatedToolpath>, u64)>>,
+}
+
+impl Clone for PlacementMemo {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PlacementMemo {
+    /// [`crate::compute::simulate::hash_toolpath`] of the result of `id`,
+    /// read once for each result. Each freshness question asks for it.
+    pub(super) fn hash_of(&self, id: ToolpathId, path: &Arc<AnnotatedToolpath>) -> u64 {
+        let mut hashes = match self.hashes.lock() {
+            Ok(hashes) => hashes,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some((of, hash)) = hashes.get(&id)
+            && same_allocation(Some(of), Some(path))
+        {
+            return *hash;
+        }
+        let hash = crate::compute::simulate::hash_toolpath(&path.toolpath);
+        hashes.insert(id, (Arc::downgrade(path), hash));
+        hash
+    }
+
+    /// The stored placement of `id` when no input moved, else the answer
+    /// of `build`.
+    pub(super) fn get(
+        &self,
+        id: ToolpathId,
+        inputs: &PlacementInputs<'_>,
+        build: impl FnOnce() -> EnvelopePlacement,
+    ) -> EnvelopePlacement {
+        let envelope = format!("{:?}", inputs.envelope);
+        let mut entries = match self.entries.lock() {
+            Ok(entries) => entries,
+            // An entry is written whole, after its build.
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some((key, placement)) = entries.get(&id)
+            && key.answers(inputs, &envelope)
+        {
+            return placement.clone();
+        }
+        self.builds.fetch_add(1, Ordering::Relaxed);
+        let placement = build();
+        match PlacementKey::capture(inputs, envelope) {
+            Some(key) => entries.insert(id, (key, placement.clone())),
+            None => entries.remove(&id),
+        };
+        placement
+    }
+}
+
 impl ProjectSession {
+    /// How many times a placement was built. A test reads it.
+    pub fn envelope_placement_builds(&self) -> u64 {
+        self.placement_memo.builds.load(Ordering::Relaxed)
+    }
+
     /// **The project tool-load report, built once per change.**
     ///
     /// The answer equals [`ProjectSession::build_tool_load_report`] for the same

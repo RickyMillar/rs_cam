@@ -371,6 +371,13 @@ fn the_default_mesh_profile_cuts_the_outline_to_the_bottom_ra() {
         "the report note: {:?}",
         report.notes
     );
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.headline() == "This cut frees the part"),
+        "the one-line text states the same fact, not \"is not cut\""
+    );
 
     let tp = generate(&mut s, 0);
     let stats = &s.result_at(0).unwrap().stats;

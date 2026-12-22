@@ -39,7 +39,8 @@ use rs_cam_core::compute::tool_config::{CentreCutting, ToolConfig, ToolFact, Too
 use rs_cam_core::diagnostics::ids;
 use rs_cam_core::feeds::envelope::Placement;
 use rs_cam_core::session::{
-    ProjectSession, ProjectSessionBuilder, SimulationOptions, SimulationResolution,
+    Command, ProjectSession, ProjectSessionBuilder, SetMachineArgs, SimulationOptions,
+    SimulationResolution,
 };
 
 /// A test-built tool (ruling D12: it states its facts): 6 mm, flute 8 mm,
@@ -112,6 +113,41 @@ fn suggest_text(session: &ProjectSession) -> String {
         "{feeds:?}\n{}",
         serde_json::to_string(&envelope).expect("the envelope serialises")
     )
+}
+
+/// A placement reads each sample of the trace, so it is built once for each
+/// change of an input, and the kept answer is the one of a new build.
+#[test]
+fn a_placement_is_built_once_for_each_change() {
+    let mut session = deep_pocket_session();
+    simulate(&mut session);
+    let trace = session
+        .simulation_result()
+        .and_then(|sim| sim.cut_trace.clone())
+        .expect("a trace");
+    let placed = |session: &ProjectSession| session.envelope_placement_measured(0, Some(&trace));
+    let before = session.envelope_placement_builds();
+    let first = placed(&session).expect("a placement");
+    assert_eq!(placed(&session).as_ref(), Some(&first));
+    assert_eq!(session.envelope_placement_builds(), before + 1);
+    // A trace in another place has no identity in the session: no memo.
+    let copy = (*trace).clone();
+    assert_eq!(
+        session.envelope_placement_measured(0, Some(&copy)).as_ref(),
+        Some(&first)
+    );
+    assert_eq!(session.envelope_placement_builds(), before + 1);
+    // The machine is an input of the envelope. An edit of it must not give
+    // the kept answer.
+    let mut machine = session.machine().clone();
+    machine.max_feed_mm_min *= 0.5;
+    let _ = session
+        .apply(Command::SetMachine(SetMachineArgs {
+            machine: Box::new(machine),
+        }))
+        .expect("the machine");
+    let fresh = session.clone();
+    assert_eq!(placed(&session), placed(&fresh));
 }
 
 #[test]
