@@ -1547,6 +1547,7 @@ fn analysis_requests_replace_stale_work() {
     backend.submit_simulation(long_simulation_request());
     thread::sleep(Duration::from_millis(20));
     backend.submit_collision(CollisionRequest {
+        toolpath_id: rs_cam_core::ToolpathId::from_raw(0),
         annotated: Arc::new(rs_cam_core::trace::toolpath_spans::AnnotatedToolpath::new(
             {
                 let mut toolpath = Toolpath::new();
@@ -1617,6 +1618,7 @@ fn a_later_analysis_submit_waits_behind_a_plan_carve_p2() {
     });
     wait_until_running(&backend, ComputeLane::Analysis);
     backend.submit_collision(CollisionRequest {
+        toolpath_id: rs_cam_core::ToolpathId::from_raw(0),
         annotated: Arc::new(rs_cam_core::trace::toolpath_spans::AnnotatedToolpath::new(
             {
                 let mut toolpath = Toolpath::new();

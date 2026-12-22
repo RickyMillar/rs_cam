@@ -494,6 +494,19 @@ pub struct McpRequest {
     pub response_tx: tokio::sync::oneshot::Sender<McpResponse>,
     /// Optional channel for streaming progress updates back to the MCP client.
     pub progress_tx: Option<tokio::sync::mpsc::Sender<ProgressUpdate>>,
+    /// Who asks: the undo step of the web host names its author.
+    pub author: RequestAuthor,
+}
+
+/// Who sent a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestAuthor {
+    /// An agent, through the MCP server.
+    #[default]
+    Ai,
+    /// The person at the browser interface.
+    User,
 }
 
 /// What the MCP server is asking the GUI to do.
@@ -1571,7 +1584,7 @@ pub struct PendingMcpCompute {
     /// resolution (ruling Q3), so its reply must say so.
     pub simulation_set_resolution: bool,
     /// Oneshot sender for when collision check finishes.
-    pub collision: Option<tokio::sync::oneshot::Sender<McpResponse>>,
+    pub collision: Option<PendingCollisionCheck>,
     /// For screenshot_gui: the in-flight full-window capture. The GUI
     /// pumps this every frame (`pump_mcp_gui_screenshot`) until the
     /// `egui::Event::Screenshot` result lands and the response is sent.
@@ -1580,6 +1593,13 @@ pub struct PendingMcpCompute {
     /// input hook takes its steps; the end of each pass spends them and
     /// sends the reply after the last settle frame.
     pub ui_input: Option<PendingUiInput>,
+}
+
+/// The MCP caller of one `collision_check`, and the toolpath it asked about.
+/// Only a result for that toolpath answers it.
+pub struct PendingCollisionCheck {
+    pub toolpath_id: ToolpathId,
+    pub sender: tokio::sync::oneshot::Sender<McpResponse>,
 }
 
 impl PendingMcpCompute {
@@ -2111,7 +2131,10 @@ mod tests {
         assert_eq!(pending.awaiting_gui(), 1);
 
         let (tx, _rx) = tokio::sync::oneshot::channel();
-        pending.collision = Some(tx);
+        pending.collision = Some(PendingCollisionCheck {
+            toolpath_id: ToolpathId::from_raw(0),
+            sender: tx,
+        });
         assert_eq!(pending.awaiting_gui(), 2);
     }
 

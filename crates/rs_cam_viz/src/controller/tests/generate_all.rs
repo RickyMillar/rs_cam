@@ -833,6 +833,36 @@ fn a_genuine_cancel_is_still_reported_by_generate_all() {
     );
 }
 
+/// An undo in the middle of a plan restores another project state. The
+/// cancelled run has no replacement, so its answer must close the plan. The
+/// plan stayed open for ever before.
+#[cfg(feature = "web")]
+#[test]
+fn a_restored_project_closes_the_plan_in_flight() {
+    let (mut controller, tp_id) = freshly_loaded_controller();
+    controller
+        .state
+        .gui
+        .toolpath_rt_or_default(tp_id)
+        .stale_since = None;
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    controller.mcp_start_generate_all(false, None, tx, None);
+    let events = controller.drain_events();
+    for event in events {
+        controller.handle_internal_event(event);
+    }
+    assert_eq!(controller.compute.active, Some(tp_id));
+
+    controller.stop_work_for_a_restored_project();
+    controller.state.gui.toolpath_rt_or_default(tp_id).run =
+        crate::state::runtime::ToolpathRun::Pending;
+
+    let reply = pump_lane_model(&mut controller, &mut rx);
+    assert_eq!(reply["ok"], false, "reply: {reply}");
+    assert!(controller.plan.is_none(), "the plan is closed");
+    assert!(controller.superseded_toolpaths.is_empty());
+}
+
 /// Interactive auto-regen keeps working, and the supersede path improves
 /// it: a param edit while the previous generate is still running no longer
 /// bounces the toolpath's status through `Pending` (which the operations
@@ -1017,4 +1047,49 @@ fn a_manual_generate_with_no_edit_is_accepted_g_lateresult() {
         "an unedited generation must land in the core cache"
     );
     assert_eq!(state_of(&controller, 0), FreshnessState::Current);
+}
+
+/// The undo of the web host puts a result back while the run that an edit
+/// started is still on the lane. The answer of that run must not take the
+/// place of the restored path: the state word would read "done" over the
+/// path of other settings.
+#[cfg(feature = "mcp")]
+#[test]
+fn an_answer_after_an_undo_does_not_replace_the_restored_path() {
+    let (mut controller, tp_id) = freshly_loaded_controller();
+    let manual = |controller: &mut AppController<_>| {
+        let rt = controller.state.gui.toolpath_rt_or_default(tp_id);
+        rt.auto_regen = false;
+        rt.stale_since = None;
+    };
+    manual(&mut controller);
+    controller.submit_toolpath_compute(tp_id);
+    controller.compute.finish_active();
+    controller.drain_compute_results();
+    let snapshot = rs_cam_core::session::ProjectSnapshot::of(controller.state.session());
+    let kept = controller.state.gui.toolpath_rt[&tp_id]
+        .run
+        .result()
+        .expect("the run landed")
+        .clone();
+
+    panel_edit(&mut controller, tp_id, |entry| {
+        entry.operation.set_feed_rate(1234.0);
+    });
+    controller.submit_toolpath_compute(tp_id);
+    assert_eq!(controller.compute.active, Some(tp_id));
+
+    let restored = snapshot.restore(controller.state.session());
+    controller.state.replace_session(restored);
+    controller.state.gui.toolpath_rt_or_default(tp_id).run =
+        crate::state::runtime::ToolpathRun::Done(kept.clone());
+
+    controller.compute.finish_active();
+    controller.drain_compute_results();
+    let shown = controller.state.gui.toolpath_rt[&tp_id]
+        .run
+        .result()
+        .expect("the restored path stays");
+    assert!(std::sync::Arc::ptr_eq(&shown.annotated, &kept.annotated));
+    assert!(controller.state.session().result_at(0).is_some());
 }

@@ -5,6 +5,7 @@
 - `../controller.rs`: the type, the apply path, the plan progress accessor, `PlanResolutionConfirm`.
 - `events/`: handlers by area (compute = the plan driver, model, toolpath, simulation, planner, preferences, undo, pins = the one pin-edit door, `model_faces.rs`, `model_pick_index.rs`, `run_book.rs`).
 - `generate_all.rs`: the plan's state (steps, outcomes, progress, sink). The ORDER is core's (`session::generation_plan::plan`).
+- `web_host.rs` (feature `web`): the controller half of the undo of `web/undo.rs`.
 - `io.rs`: project open, save, import (`open_import_dialog`, `edit_import_dialog`, `confirm_import_dialog`; `set_model_import_options` is the fourth refresh door). No door here fits the stock. Only `open_job_from_path` builds `VizError::ProjectLoad`; every other core refusal is `VizError::Session`.
 - `tests/` (`tests/mod.rs` = shared fixtures); beside it the `*_g_*.rs` sentries, `results_parity_tests.rs`, `workflow_tests.rs`.
 

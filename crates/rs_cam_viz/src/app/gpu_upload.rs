@@ -79,7 +79,7 @@ impl RsCamApp {
     /// `mesh_is_final` says whether `mesh` is the run's final composite mesh.
     /// The deviation colours go only on that mesh; any other mesh draws in
     /// its plain colours (render review 2026-10-09, F4).
-    pub(super) fn compute_sim_colors(
+    pub(crate) fn compute_sim_colors(
         &self,
         mesh: &rs_cam_core::stock::stock_mesh::StockMesh,
         mesh_is_final: bool,
@@ -127,10 +127,6 @@ impl RsCamApp {
     /// through. Both halves are fixed at the source now
     /// (G-SIM-IDENTITY-FRAME, 2026-08-19); keeping the shift here would
     /// double-count it.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "step_by(3) loop with i+1, i+2 bounded by vertices.len() (always multiple of 3)"
-    )]
     pub(super) fn transform_mesh_to_local_frame(
         &self,
         mesh: &mut rs_cam_core::stock::stock_mesh::StockMesh,
@@ -139,22 +135,11 @@ impl RsCamApp {
         let Some((face_up, z_rot, true)) = self.active_setup_orientation(move_idx) else {
             return;
         };
-        let stock_cfg = self.controller.state().session().stock_config();
-        let (eff_w, eff_d, _) =
-            face_up.effective_stock(stock_cfg.x, stock_cfg.y, stock_cfg.box_height());
-        for i in (0..mesh.vertices.len()).step_by(3) {
-            let p = rs_cam_core::geo::P3::new(
-                mesh.vertices[i] as f64,
-                mesh.vertices[i + 1] as f64,
-                mesh.vertices[i + 2] as f64,
-            );
-            let flipped =
-                face_up.transform_point(p, stock_cfg.x, stock_cfg.y, stock_cfg.box_height());
-            let local = z_rot.transform_point(flipped, eff_w, eff_d);
-            mesh.vertices[i] = local.x as f32;
-            mesh.vertices[i + 1] = local.y as f32;
-            mesh.vertices[i + 2] = local.z as f32;
-        }
+        rotate_mesh_to_setup(
+            mesh,
+            SetupFrame::new(face_up, z_rot),
+            self.controller.state().session().stock_config(),
+        );
     }
 
     /// Upload the hover buffer: the ring of the item under the pointer in
@@ -347,6 +332,36 @@ impl RsCamApp {
     }
 }
 
+/// Turn a mesh of the zero-rooted global stock frame into the local frame of
+/// a setup: the face, then the rotation. The origin shift is already done.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "step_by(3) loop with i+1, i+2 bounded by vertices.len() (always multiple of 3)"
+)]
+pub(crate) fn rotate_mesh_to_setup(
+    mesh: &mut rs_cam_core::stock::stock_mesh::StockMesh,
+    frame: SetupFrame,
+    stock: &rs_cam_core::compute::StockConfig,
+) {
+    let SetupFrame {
+        face_up,
+        z_rotation,
+    } = frame;
+    let (eff_w, eff_d, _) = face_up.effective_stock(stock.x, stock.y, stock.box_height());
+    for i in (0..mesh.vertices.len()).step_by(3) {
+        let p = rs_cam_core::geo::P3::new(
+            mesh.vertices[i] as f64,
+            mesh.vertices[i + 1] as f64,
+            mesh.vertices[i + 2] as f64,
+        );
+        let flipped = face_up.transform_point(p, stock.x, stock.y, stock.box_height());
+        let local = z_rotation.transform_point(flipped, eff_w, eff_d);
+        mesh.vertices[i] = local.x as f32;
+        mesh.vertices[i + 1] = local.y as f32;
+        mesh.vertices[i + 2] = local.z as f32;
+    }
+}
+
 /// The GPU handles a slot build needs.
 struct Gpu<'a> {
     device: &'a egui_wgpu::wgpu::Device,
@@ -444,7 +459,7 @@ fn has_shift(shift: rs_cam_core::geo::P3) -> bool {
 /// The plain stock colours: the baked wood shade, and the material colour
 /// on each vertex of an added material (S5,
 /// `rs_cam_core::export::material_colour`).
-fn solid_sim_colors(
+pub(crate) fn solid_sim_colors(
     mesh: &rs_cam_core::stock::stock_mesh::StockMesh,
     palette: &rs_cam_core::export::material_colour::MaterialPalette,
 ) -> Vec<[f32; 3]> {

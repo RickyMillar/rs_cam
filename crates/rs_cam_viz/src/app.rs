@@ -1,8 +1,10 @@
 #![deny(clippy::indexing_slicing)]
 
 mod export;
+#[cfg(feature = "web")]
+pub(crate) use export::render_filename;
 pub mod file_dialog;
-mod gpu_upload;
+pub(crate) mod gpu_upload;
 mod input;
 #[cfg(feature = "mcp")]
 pub(crate) mod mcp;
@@ -134,7 +136,7 @@ impl UnsavedGuard {
 }
 
 pub struct RsCamApp {
-    controller: AppController,
+    pub(crate) controller: AppController,
     /// The egui context, held so [`RsCamApp::off_frame_pump`] can dispatch
     /// without an `eframe::Frame` or an `egui::Ui` — neither of which exists
     /// outside a paint. Cheap `Arc` handle; `Clone + Send + Sync`.
@@ -196,10 +198,83 @@ pub struct RsCamApp {
     /// a generation. Shared with the server thread.
     #[cfg(feature = "mcp")]
     mcp_reads: crate::mcp_bridge::McpReadCache,
-    /// Last time [`Self::mcp_reads`] was refreshed — the publish is rate
-    /// limited so it stays off the per-frame hot path.
+    /// When [`Self::mcp_reads`] is made again. The publish is rate limited,
+    /// so it stays off the per-frame hot path.
     #[cfg(feature = "mcp")]
-    mcp_reads_published_at: Option<std::time::Instant>,
+    mcp_reads_next_publish: Option<std::time::Instant>,
+    /// The undo steps of the web host: one for each command that changed
+    /// the project, from each author. `None` in the desktop application.
+    #[cfg(feature = "web")]
+    pub(crate) host_undo: Option<crate::web::undo::HostUndo>,
+    /// The cycle times that the web host shows.
+    #[cfg(feature = "web")]
+    pub(crate) host_times: crate::web::times::CycleTimes,
+    /// How fine the live mesh of the web host is. `None` in the desktop
+    /// application.
+    #[cfg(feature = "web")]
+    pub(crate) host_live_mesh: Option<crate::web::bulk::Fineness>,
+    /// The load charts of the web host.
+    #[cfg(feature = "web")]
+    pub(crate) host_loads: crate::web::load::LoadCharts,
+    /// The program that the page of the web host shows.
+    #[cfg(feature = "web")]
+    pub(crate) host_export: Option<crate::web::export::PreparedExport>,
+}
+
+/// What an MCP server needs to reach this application: the request channel
+/// and the reads that need no frame. The stdio server and the web host
+/// build their servers from it.
+#[cfg(feature = "mcp")]
+#[derive(Clone)]
+pub(crate) struct McpDoor {
+    tx: std::sync::mpsc::Sender<crate::mcp_bridge::McpRequest>,
+    egui_ctx: egui::Context,
+    generation: crate::compute::GenerationControl,
+    memory: crate::compute::MemoryControl,
+    reads: crate::mcp_bridge::McpReadCache,
+}
+
+#[cfg(feature = "mcp")]
+impl McpDoor {
+    /// A server on this door. The caller attaches its own waker.
+    pub(crate) fn server(&self) -> crate::mcp_server::EmbeddedCamServer {
+        crate::mcp_server::EmbeddedCamServer::new(
+            self.tx.clone(),
+            self.egui_ctx.clone(),
+            self.generation.clone(),
+            self.reads.clone(),
+        )
+        .with_memory(self.memory.clone())
+    }
+}
+
+/// Open the MCP request channel of `controller`.
+#[cfg(feature = "mcp")]
+fn open_mcp_door(
+    controller: &mut AppController,
+    egui_ctx: &egui::Context,
+    reads: &crate::mcp_bridge::McpReadCache,
+) -> (
+    McpDoor,
+    std::sync::mpsc::Receiver<crate::mcp_bridge::McpRequest>,
+) {
+    controller.pending_mcp = Some(crate::mcp_bridge::PendingMcpCompute::new());
+    // W1/W5: the cell the MCP server thread reads plan progress from.
+    // `generation_status` is answered off the frame loop, so a controller
+    // field is unreachable there.
+    controller.set_plan_beat(reads.plan_handle());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let door = McpDoor {
+        tx,
+        egui_ctx: egui_ctx.clone(),
+        // A/M12: the server's second door onto the compute lane. Taken
+        // here, on the application thread, because the backend lives on the
+        // controller. It is usable from any thread after that.
+        generation: controller.generation_control(),
+        memory: controller.memory_control(),
+        reads: reads.clone(),
+    };
+    (door, rx)
 }
 
 /// Ceiling for a workspace's left / right panel, in points (P6, 2026-09-08).
@@ -328,6 +403,25 @@ impl RsCamApp {
                 .insert(resources);
         }
 
+        Self::build(
+            &cc.egui_ctx,
+            mcp_mode,
+            settings,
+            #[cfg(feature = "mcp")]
+            mcp_exit,
+        )
+    }
+
+    /// Build the application on an egui context, with no window and no GPU.
+    ///
+    /// [`Self::new`] calls it after it sets the theme and the GPU resources.
+    /// The web host calls it with a bare context (`web::host`).
+    pub(crate) fn build(
+        egui_ctx: &egui::Context,
+        mcp_mode: bool,
+        settings: crate::io::app_settings::LoadedSettings,
+        #[cfg(feature = "mcp")] mcp_exit: Option<&crate::mcp_lifecycle::McpExitSignal>,
+    ) -> Self {
         // Auto-screenshot mode: set RS_CAM_SCREENSHOT=1 (or workspace name) to capture and exit.
         let auto_screenshot_frame = std::env::var("RS_CAM_SCREENSHOT").ok().map(|_| 0u32);
 
@@ -372,20 +466,7 @@ impl RsCamApp {
         let mcp_reads = crate::mcp_bridge::McpReadCache::new();
         #[cfg(feature = "mcp")]
         let mcp_receiver = if mcp_mode {
-            controller.pending_mcp = Some(crate::mcp_bridge::PendingMcpCompute::new());
-            // W1/W5: the cell the MCP server thread reads plan progress
-            // from. `generation_status` is answered off the frame loop, so a
-            // controller field is unreachable there.
-            controller.set_plan_beat(mcp_reads.plan_handle());
-
-            let (tx, rx) = std::sync::mpsc::channel();
-            let egui_ctx = cc.egui_ctx.clone();
-            // A/M12: the server's second door onto the compute lane. Taken
-            // here, on the GUI thread, because the backend lives on the
-            // controller — but usable from any thread thereafter.
-            let generation = controller.generation_control();
-            let memory = controller.memory_control();
-            let reads = mcp_reads.clone();
+            let (door, rx) = open_mcp_door(&mut controller, egui_ctx, &mcp_reads);
 
             if let Some(exit_signal) = mcp_exit {
                 let thread_exit = exit_signal.clone();
@@ -409,11 +490,7 @@ impl RsCamApp {
                             };
                             let clean_eof = rt.block_on(async move {
                                 let waker = thread_exit.waker();
-                                let server = crate::mcp_server::EmbeddedCamServer::new(
-                                    tx, egui_ctx, generation, reads,
-                                )
-                                .with_waker(waker)
-                                .with_memory(memory);
+                                let server = door.server().with_waker(waker);
                                 let tool_router =
                                     crate::mcp_server::EmbeddedCamServer::into_tool_router();
 
@@ -510,14 +587,14 @@ impl RsCamApp {
         let mut app = Self {
             controller,
             #[cfg(feature = "mcp")]
-            egui_ctx: cc.egui_ctx.clone(),
+            egui_ctx: egui_ctx.clone(),
             viewport_rect: egui::Rect::NOTHING,
             pending_checkpoint_load: false,
             screenshot_after_motion: None,
             auto_screenshot_frame,
             minimize_after_frames,
             unsaved_guard: None,
-            file_dialogs: file_dialog::FileDialogSlot::new(cc.egui_ctx.clone()),
+            file_dialogs: file_dialog::FileDialogSlot::new(egui_ctx.clone()),
             settings_path,
             recent_seen: None,
             last_overlay_upload_key,
@@ -531,7 +608,17 @@ impl RsCamApp {
             #[cfg(feature = "mcp")]
             mcp_reads,
             #[cfg(feature = "mcp")]
-            mcp_reads_published_at: None,
+            mcp_reads_next_publish: None,
+            #[cfg(feature = "web")]
+            host_undo: None,
+            #[cfg(feature = "web")]
+            host_times: Default::default(),
+            #[cfg(feature = "web")]
+            host_loads: Default::default(),
+            #[cfg(feature = "web")]
+            host_live_mesh: None,
+            #[cfg(feature = "web")]
+            host_export: None,
         };
 
         // G-WSMENU (2026-09-10): the third `open_job_from_path` route. The
@@ -545,6 +632,21 @@ impl RsCamApp {
             );
         }
         app
+    }
+
+    /// The application with no window, for the web host. The MCP door is
+    /// open and no stdio server runs: the caller owns the transport.
+    #[cfg(feature = "web")]
+    pub(crate) fn headless(
+        egui_ctx: &egui::Context,
+        settings: crate::io::app_settings::LoadedSettings,
+    ) -> (Self, McpDoor) {
+        let undo_depth = settings.settings.general.undo_depth;
+        let mut app = Self::build(egui_ctx, false, settings, None);
+        let (door, requests) = open_mcp_door(&mut app.controller, egui_ctx, &app.mcp_reads);
+        app.mcp_receiver = Some(requests);
+        app.host_undo = Some(crate::web::undo::HostUndo::new(undo_depth));
+        (app, door)
     }
 
     /// "Show me" (geometry selection P4.4): fit the camera to the items
@@ -970,7 +1072,7 @@ impl RsCamApp {
     /// A field census of the whole 6,146-line `app/mcp.rs` is the reason this
     /// is a short function rather than a rewrite: MCP handlers touch
     /// `self.controller` (169 sites), `mcp_reads`, `mcp_receiver` and
-    /// `mcp_reads_published_at`, and **nothing else** — not
+    /// `mcp_reads_next_publish`, and **nothing else** — not
     /// `viewport_rect`, not `pending_checkpoint_load` (the camera is on
     /// `AppState` since design A C2). `egui::Context` reaches
     /// exactly one handler (`ScreenshotGui`) and is `Clone + Send + Sync`. So
@@ -1070,7 +1172,7 @@ impl RsCamApp {
     /// unsaved-changes dialog or MCP. A save to the same path changes
     /// nothing, and that path is at the front already. A new project sets
     /// no path and pushes nothing.
-    fn remember_recent_project(&mut self) {
+    pub(crate) fn remember_recent_project(&mut self) {
         let current = self.controller.state().gui.file_path.clone();
         if current == self.recent_seen {
             return;
@@ -1575,11 +1677,11 @@ impl RsCamApp {
         {
             // Update after UI/event handling and playback advancement so the
             // rendered tool matches the same move as the stock preview/full mesh.
-            self.update_sim_tool_position(frame);
+            self.update_sim_tool_position(Some(&*frame));
             // Incremental stock simulation: update live heightmap to match current_move.
             // While a scrub stock request is open, ask for the frame that
             // drains its answer: the lane can go idle before the drain.
-            if self.update_live_sim(frame) {
+            if self.update_live_sim(Some(&*frame)) {
                 ctx.request_repaint();
             }
         }

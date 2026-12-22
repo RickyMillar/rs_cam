@@ -212,22 +212,11 @@ impl RsCamApp {
 
     pub(super) fn mcp_collision_check(
         &mut self,
-        _index: usize,
+        index: usize,
         response_tx: tokio::sync::oneshot::Sender<McpResponse>,
     ) {
-        // Push the collision check event
         self.controller
-            .events_mut()
-            .push(crate::ui::AppEvent::RunCollisionCheck);
-
-        // Store the oneshot sender
-        if let Some(ref mut pending) = self.controller.pending_mcp {
-            pending.collision = Some(response_tx);
-        } else {
-            let _ = response_tx.send(McpResponse {
-                result: Err("MCP compute tracking not initialized".to_owned()),
-            });
-        }
+            .request_collision_check_for_mcp(index, response_tx);
     }
 
     pub(super) fn mcp_screenshot_simulation(

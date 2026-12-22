@@ -28,6 +28,8 @@ mod toolpath_panel;
 pub(crate) use feeds_speeds::draw_emitted_feeds_line;
 #[cfg(test)]
 pub(crate) use feeds_speeds::{FEEDS_WARNING_PREFIX, feeds_line_mark};
+#[cfg(feature = "web")]
+pub(crate) use linking_dressup::dressup_range;
 pub use operations::{
     DepthBeyondStock, DiagramFloor, FaceFloor, FloorInputs, FloorRun, ThroughCut,
     ToolpathValidationContext, admit_heights_edit, bottom_z_pin_note, collect_diagnostics,

@@ -128,7 +128,10 @@ impl RsCamApp {
     /// keeps the mesh it shows until the drain installs the answer. The
     /// return value is `true` while that request is open, so the caller
     /// asks for a frame that drains the answer.
-    pub(super) fn update_live_sim(&mut self, frame: &mut eframe::Frame) -> bool {
+    ///
+    /// With no `frame` (the web host) the mesh stays in
+    /// `playback.display_mesh` and nothing goes to a GPU.
+    pub(crate) fn update_live_sim(&mut self, frame: Option<&eframe::Frame>) -> bool {
         use rs_cam_core::stock::dexel_mesh::{
             dexel_stock_to_entry_surface_mesh, dexel_stock_to_mesh_strided,
         };
@@ -161,7 +164,11 @@ impl RsCamApp {
         if let Some(stock) = &self.controller.state().simulation.playback.live_stock {
             let total_start = Instant::now();
             let mesh_start = Instant::now();
-            let use_preview_mesh = self.controller.state().simulation.playback.playing;
+            let stride = self.live_mesh_stride(stock);
+            // A coarser solid is smaller than the preview surface, which
+            // samples every cell.
+            let use_preview_mesh = self.controller.state().simulation.playback.playing
+                && stride == self.display_stride();
             // Which face of the live stock the tool enters from — which is a
             // question about the stock's own frame, not about the setup. In a
             // setup-local frame the tool always comes down local +Z, whatever
@@ -198,7 +205,7 @@ impl RsCamApp {
             } else {
                 // Degrade 4b: the paused live mesh takes the run's display
                 // stride, as the composite and the checkpoint meshes do.
-                dexel_stock_to_mesh_strided(stock, self.display_stride())
+                dexel_stock_to_mesh_strided(stock, stride)
             };
 
             // Append the analytic drill walls for drill ops whose TP the
@@ -235,11 +242,7 @@ impl RsCamApp {
                     // The walls are clipped to `stock`, the stock this mesh
                     // came from, and drawn only for a hole the mesh grid
                     // cannot resolve. The preview mesh samples every cell.
-                    let stride = if use_preview_mesh {
-                        1
-                    } else {
-                        self.display_stride()
-                    };
+                    let stride = if use_preview_mesh { 1 } else { stride };
                     rs_cam_core::stock::dexel_mesh::append_drill_cylinders(
                         &mut mesh, stock, stride, &completed,
                     );
@@ -271,13 +274,13 @@ impl RsCamApp {
                 let pb = &mut self.controller.state_mut().simulation.playback;
                 pb.display_mesh = Some(mesh);
                 pb.display_mesh_move = Some(target_move);
-                pb.display_mesh_preview = use_preview_mesh && !mesh_is_final;
+                pb.display_mesh_preview = pb.playing && !mesh_is_final;
                 pb.display_mesh_is_final = mesh_is_final;
                 pb.last_mesh_upload_at = Some(Instant::now());
             }
 
             let mut upload_elapsed = Duration::ZERO;
-            if let Some(rs) = frame.wgpu_render_state() {
+            if let Some(rs) = frame.and_then(eframe::Frame::wgpu_render_state) {
                 let upload_start = Instant::now();
                 #[expect(
                     clippy::unwrap_used,
@@ -328,6 +331,19 @@ impl RsCamApp {
         false
     }
 
+    /// The stride of the live mesh of `stock`: the one of the run, or a
+    /// coarser one when the web host asks for a smaller mesh.
+    fn live_mesh_stride(&self, stock: &rs_cam_core::dexel_stock::TriDexelStock) -> u32 {
+        let run = self.display_stride();
+        #[cfg(feature = "web")]
+        if let Some(fineness) = self.host_live_mesh {
+            return run.max(fineness.stride(stock));
+        }
+        #[cfg(not(feature = "web"))]
+        let _ = stock;
+        run
+    }
+
     /// The display stride of the shown simulation: `1` for the full
     /// resolution (memory programme 2026-10-01, degrade 4b). The live mesh
     /// takes it, so it agrees with the composite and the checkpoint meshes.
@@ -373,7 +389,7 @@ impl RsCamApp {
     }
 
     /// Update tool model position during simulation playback.
-    pub(super) fn update_sim_tool_position(&mut self, frame: &mut eframe::Frame) {
+    pub(crate) fn update_sim_tool_position(&mut self, frame: Option<&eframe::Frame>) {
         use crate::render::sim_render::ToolGeometry;
 
         if !self.controller.state().simulation.has_results()
@@ -503,7 +519,7 @@ impl RsCamApp {
         }
 
         if let Some((tool, tool_def, shoe)) = tool_info
-            && let Some(rs) = frame.wgpu_render_state()
+            && let Some(rs) = frame.and_then(eframe::Frame::wgpu_render_state)
         {
             let geom = ToolGeometry::from_tool_config(&tool);
             let assembly_info = crate::render::sim_render::ToolBodyDraw::of(

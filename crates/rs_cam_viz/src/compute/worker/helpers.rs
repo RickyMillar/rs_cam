@@ -54,6 +54,7 @@ where
         })
         .collect();
     Ok(CollisionResult {
+        toolpath_id: req.toolpath_id,
         report: core_result.collision_report,
         positions,
     })

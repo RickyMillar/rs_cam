@@ -239,6 +239,7 @@ pub(super) fn run_collision_check(controller: &mut AppController<ScriptedLane>, 
         .compute
         .drained
         .push(ComputeMessage::Collision(Ok(CollisionResult {
+            toolpath_id: ToolpathId::from_raw(0),
             report: report_for(verdict),
             positions: Vec::new(),
         })));
@@ -540,6 +541,7 @@ fn an_edit_during_the_check_leaves_the_verdict_stale_g_holderstale() {
         .compute
         .drained
         .push(ComputeMessage::Collision(Ok(CollisionResult {
+            toolpath_id: ToolpathId::from_raw(0),
             report: report_for(Verdict::Clear),
             positions: Vec::new(),
         })));

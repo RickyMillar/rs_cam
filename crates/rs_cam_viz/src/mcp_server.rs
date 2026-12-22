@@ -204,6 +204,8 @@ pub struct EmbeddedCamServer {
     /// caller that has no event loop to wake — the server then behaves
     /// exactly as it did before B-4.
     waker: Option<GuiWaker>,
+    /// Who the requests of this server come from.
+    author: crate::mcp_bridge::RequestAuthor,
 }
 
 impl EmbeddedCamServer {
@@ -220,7 +222,16 @@ impl EmbeddedCamServer {
             reads,
             memory: MemoryControl::detached(),
             waker: None,
+            author: crate::mcp_bridge::RequestAuthor::default(),
         }
+    }
+
+    /// Name the author of the requests of this server. The browser door of
+    /// the web host takes [`crate::mcp_bridge::RequestAuthor::User`].
+    #[must_use]
+    pub fn with_author(mut self, author: crate::mcp_bridge::RequestAuthor) -> Self {
+        self.author = author;
+        self
     }
 
     /// Attach the event-loop wakeup (G-LV.1). Kept off [`Self::new`] so the
@@ -252,6 +263,7 @@ impl EmbeddedCamServer {
             kind,
             response_tx,
             progress_tx: None,
+            author: self.author,
         };
         self.request_tx
             .send(request)
@@ -314,6 +326,7 @@ impl EmbeddedCamServer {
             kind,
             response_tx,
             progress_tx: None,
+            author: self.author,
         };
         if let Err(e) = self.request_tx.send(request) {
             return Self::format_result(Err(format!("Failed to send MCP request: {e}")));
@@ -441,6 +454,7 @@ impl EmbeddedCamServer {
             kind,
             response_tx,
             progress_tx: Some(progress_tx),
+            author: self.author,
         };
 
         self.request_tx

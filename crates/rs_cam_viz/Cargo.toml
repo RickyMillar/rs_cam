@@ -7,6 +7,13 @@ edition.workspace = true
 name = "rs_cam_gui"
 path = "src/bin/main.rs"
 
+# The application with no window and a web server in front of it. See
+# `src/web/mod.rs`.
+[[bin]]
+name = "rs_cam_web"
+path = "src/bin/web.rs"
+required-features = ["web"]
+
 [lints]
 workspace = true
 
@@ -33,12 +40,25 @@ bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
 rmcp = { version = "1.3", features = ["server", "transport-io"], optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"], optional = true }
 rs_cam_mcp = { path = "../rs_cam_mcp", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
 
 [features]
 default = ["mcp"]
 mcp = ["dep:rmcp", "dep:tokio", "dep:rs_cam_mcp"]
+# Off by default, so the desktop application links no HTTP server.
+web = [
+    "mcp",
+    "dep:axum",
+    "dep:futures-util",
+    "rmcp/client",
+    "rmcp/transport-streamable-http-server",
+    "tokio/net",
+    "tokio/time",
+    "tokio/io-util",
+]
 
 [dev-dependencies]
 # `tests/reach_overlay_p5.rs` calls `maps::reach_map::reach_map_for_mesh`, a

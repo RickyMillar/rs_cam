@@ -1404,17 +1404,7 @@ fn draw_findings(
         if is_never_cut(note) {
             continue;
         }
-        let layer = note
-            .layer
-            .as_deref()
-            .map_or_else(String::new, |l| format!(" on layer {l}"));
-        let verb = if note.count == 1 { "is" } else { "are" };
-        let face = format!(
-            "{} {}{layer} {verb} not cut",
-            note.count,
-            kind_noun(note.kind, note.count)
-        );
-        let row = DataRow::note(Role::Caution, face);
+        let row = DataRow::note(Role::Caution, note.headline());
         let keys = inputs.note_items.get(index).cloned().unwrap_or_default();
         notes = notes.row(if keys.is_empty() {
             row.hover(note.to_string())

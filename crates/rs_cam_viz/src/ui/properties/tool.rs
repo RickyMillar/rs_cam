@@ -207,11 +207,7 @@ pub(crate) fn draw_tool_fields(
         &types,
     );
     if tool.tool_type != previous_type {
-        tool.normalize_geometry();
-        let defaults = ToolConfig::new_default(tool.id, tool.tool_type);
-        for field in tool.missing_defining_geometry() {
-            field.set_on(tool, field.value_of(&defaults));
-        }
+        tool.change_type(tool.tool_type);
     }
 
     ui.add_space(8.0);

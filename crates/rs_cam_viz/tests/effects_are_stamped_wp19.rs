@@ -145,8 +145,9 @@ const MIN_FILES_WALKED: usize = 100;
 /// excluded file is a test file; the resolver reads 47 on 2026-12-12, so
 /// the bar is 47. Stage 7 P2 adds the controller theme child
 /// `an_edit_keeps_the_result_out_of_date_s7.rs`, a test file, so the bar
-/// is 48.
-const MAX_EXCLUDED_FILES: usize = 48;
+/// is 48. The browser host adds `#[cfg(test)] mod tests;` in `web/mod.rs`
+/// (2026-12-23), so the bound is 49.
+const MAX_EXCLUDED_FILES: usize = 49;
 
 /// The lowest number of CLI sites the one path rule must exempt.
 ///

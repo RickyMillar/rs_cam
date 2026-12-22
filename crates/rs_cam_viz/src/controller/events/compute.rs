@@ -564,6 +564,32 @@ impl<B: ComputeBackend> AppController<B> {
             // Was a `continue` while this arm sat inside the drain loop.
             // It skipped THIS message only, so the method returns and the
             // loop goes on to the next result exactly as before.
+            //
+            // A replacement keeps the row `Computing`. A row in another
+            // state has none: a restored project took its place
+            // (`web_host::stop_work_for_a_restored_project`), so this answer
+            // is the last one, and the plan that waits for it must close.
+            let replaced = self
+                .state
+                .gui
+                .toolpath_rt
+                .get(&tp_id)
+                .is_some_and(|rt| matches!(rt.run, ToolpathRun::Computing));
+            if !replaced {
+                self.toolpath_completion_landed(tp_id);
+            }
+            return;
+        }
+        // An answer for an older revision never takes the place of a
+        // current result. An edit empties the core slot, so the two meet
+        // only after an undo restored a result while the run went on
+        // (`web_host::stop_work_for_a_restored_project`).
+        let session = self.state.session();
+        if reply_revision.is_some_and(|run| run != session.toolpath_revision_at(tp_index))
+            && session.result_at(tp_index).is_some()
+        {
+            tracing::debug!(toolpath = tp_index, "an old run ended after an undo");
+            self.toolpath_completion_landed(tp_id);
             return;
         }
         let rt = self.state.gui.toolpath_rt_or_default(tp_id);
@@ -1321,6 +1347,8 @@ impl<B: ComputeBackend> AppController<B> {
                 let mcp_min_safe_stickout = collision.report.min_safe_stickout;
                 #[cfg(feature = "mcp")]
                 let mcp_is_clear = collision.report.is_clear();
+                #[cfg(feature = "mcp")]
+                let mcp_toolpath_id = collision.toolpath_id;
 
                 // P22-0c-3 (Q6): the zone kind of each holder marker.
                 self.collision_zones = collision
@@ -1336,6 +1364,7 @@ impl<B: ComputeBackend> AppController<B> {
                 // Notify pending MCP collision request
                 #[cfg(feature = "mcp")]
                 self.notify_mcp_collision_complete(
+                    mcp_toolpath_id,
                     mcp_collision_count,
                     mcp_min_safe_stickout,
                     mcp_is_clear,
@@ -2634,6 +2663,7 @@ impl<B: ComputeBackend> AppController<B> {
     #[cfg(feature = "mcp")]
     fn notify_mcp_collision_complete(
         &mut self,
+        toolpath_id: rs_cam_core::ToolpathId,
         collision_count: usize,
         min_safe_stickout: f64,
         is_clear: bool,
@@ -2641,15 +2671,32 @@ impl<B: ComputeBackend> AppController<B> {
         use crate::mcp_bridge::McpResponse;
         use rs_cam_mcp::server::json_str;
 
+        // SAFETY: a verdict of another toolpath must not answer this caller.
+        if self
+            .pending_mcp
+            .as_ref()
+            .and_then(|pending| pending.collision.as_ref())
+            .is_some_and(|check| check.toolpath_id != toolpath_id)
+        {
+            self.notify_mcp_collision_error("Another collision check replaced this one");
+            return;
+        }
+        let examined = self
+            .state
+            .session()
+            .find_toolpath_config_by_id(toolpath_id)
+            .map(|(index, tc)| (index, tc.name.clone()));
         if let Some(ref mut pending) = self.pending_mcp
-            && let Some(sender) = pending.collision.take()
+            && let Some(check) = pending.collision.take()
         {
             let resp = json_str(serde_json::json!({
+                "toolpath_index": examined.as_ref().map(|(index, _)| *index),
+                "toolpath_name": examined.as_ref().map(|(_, name)| name),
                 "collision_count": collision_count,
                 "min_safe_stickout_mm": min_safe_stickout,
                 "is_clear": is_clear,
             }));
-            let _ = sender.send(McpResponse { result: Ok(resp) });
+            let _ = check.sender.send(McpResponse { result: Ok(resp) });
         }
     }
 
@@ -2863,14 +2910,14 @@ impl<B: ComputeBackend> AppController<B> {
     }
 
     #[cfg(feature = "mcp")]
-    fn notify_mcp_collision_error(&mut self, error: &str) {
+    pub(super) fn notify_mcp_collision_error(&mut self, error: &str) {
         use crate::mcp_bridge::McpResponse;
         use rs_cam_mcp::server::json_str;
 
         if let Some(ref mut pending) = self.pending_mcp
-            && let Some(sender) = pending.collision.take()
+            && let Some(check) = pending.collision.take()
         {
-            let _ = sender.send(McpResponse {
+            let _ = check.sender.send(McpResponse {
                 result: Ok(json_str(serde_json::json!({"error": error}))),
             });
         }

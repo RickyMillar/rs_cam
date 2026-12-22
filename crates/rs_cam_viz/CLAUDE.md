@@ -16,6 +16,7 @@ directory; it holds the file map, invariants, sentries and traps.
 | `controller/` | The bridge between a UI intent and `ProjectSession` | `controller/CLAUDE.md` |
 | `render/` | The wgpu viewport pipelines | `render/CLAUDE.md` |
 | `state/` | GUI state: freshness, staleness, selection, viewport, jobs | `state/CLAUDE.md` |
+| `web/` | The browser host `rs_cam_web` (feature `web`) | `web/CLAUDE.md` |
 | `ui/` | Every egui panel, modal and workspace | `ui/CLAUDE.md` |
 | `ui/components/` | The shared component set | `ui/components/CLAUDE.md` |
 | `ui/feeds/` | The feeds and speeds surfaces | `ui/feeds/CLAUDE.md` |

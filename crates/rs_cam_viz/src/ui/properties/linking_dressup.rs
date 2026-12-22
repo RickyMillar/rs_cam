@@ -973,7 +973,7 @@ pub(super) fn draw_linking_params(
                     &mut stated,
                     " deg",
                     0.5,
-                    0.5..=45.0,
+                    dressup_range("ramp_angle"),
                     &ramp_rule_hint(material),
                     fields,
                 );
@@ -985,7 +985,7 @@ pub(super) fn draw_linking_params(
                     &mut cfg.entry_clearance_mm,
                     " mm",
                     0.1,
-                    0.0..=5.0,
+                    dressup_range("entry_clearance_mm"),
                     fields,
                 );
             }
@@ -994,7 +994,7 @@ pub(super) fn draw_linking_params(
                 // value. Clearing the rule starts the value at the radius
                 // the rule gives this tool.
                 let resolved = cutter.as_ref().map(|c| cfg.helix_radius_for(c));
-                let radius_range = 0.5..=20.0;
+                let radius_range = dressup_range("helix_radius");
                 let mut rule = cfg.helix_radius.is_none();
                 let rule_label = format!(
                     "Radius {}",
@@ -1055,7 +1055,7 @@ pub(super) fn draw_linking_params(
                     &mut cfg.helix_pitch,
                     " mm",
                     0.1,
-                    0.2..=10.0,
+                    dressup_range("helix_pitch"),
                     fields,
                 );
                 dv_dressup(
@@ -1065,7 +1065,7 @@ pub(super) fn draw_linking_params(
                     &mut cfg.entry_clearance_mm,
                     " mm",
                     0.1,
-                    0.0..=5.0,
+                    dressup_range("entry_clearance_mm"),
                     fields,
                 );
             }
@@ -1107,7 +1107,7 @@ pub(super) fn draw_linking_params(
             &mut lead.radius,
             " mm",
             0.1,
-            0.5..=20.0,
+            dressup_range("lead_radius"),
             fields,
         );
     }
@@ -1163,7 +1163,7 @@ pub(super) fn draw_linking_params(
             &mut link.max_distance,
             " mm",
             0.5,
-            1.0..=50.0,
+            dressup_range("link_max_distance"),
             "8 x D",
             fields,
         );
@@ -1174,7 +1174,7 @@ pub(super) fn draw_linking_params(
             &mut link.feed_rate,
             " mm/min",
             10.0,
-            50.0..=5000.0,
+            dressup_range("link_feed_rate"),
             fields,
         );
     }
@@ -1220,7 +1220,7 @@ pub(super) fn draw_linking_advanced(
             &mut cfg.feed_max_rate,
             " mm/min",
             50.0,
-            500.0..=20000.0,
+            dressup_range("feed_max_rate"),
             "machine max",
             fields,
         );
@@ -1252,7 +1252,7 @@ pub(super) fn draw_linking_advanced(
                 &mut cfg.feed_ramp_rate,
                 " mm/min/mm",
                 10.0,
-                10.0..=2000.0,
+                dressup_range("feed_ramp_rate"),
                 fields,
             );
         }
@@ -1291,7 +1291,7 @@ pub(super) fn draw_dressup_params(
             &mut arc.tolerance,
             " mm",
             0.01,
-            0.01..=0.5,
+            dressup_range("arc_tolerance"),
             fields,
         );
     }
@@ -1323,8 +1323,27 @@ pub(super) fn draw_dressup_params(
             &mut dogbone.angle,
             " deg",
             1.0,
-            45.0..=135.0,
+            dressup_range("dogbone_angle"),
             fields,
         );
+    }
+}
+
+/// The clamp range of each dressup number. The desktop rows and the web page
+/// read it. A name with no range gives an open one.
+pub(crate) fn dressup_range(name: &str) -> std::ops::RangeInclusive<f64> {
+    match name {
+        "ramp_angle" => 0.5..=45.0,
+        "helix_radius" | "lead_radius" => 0.5..=20.0,
+        "helix_pitch" => 0.2..=10.0,
+        "entry_clearance_mm" => 0.0..=5.0,
+        "link_max_distance" => 1.0..=50.0,
+        "link_feed_rate" => 50.0..=5000.0,
+        "feed_max_rate" => 500.0..=20000.0,
+        "feed_ramp_rate" => 10.0..=2000.0,
+        "arc_tolerance" | "segment_merge_tolerance" => 0.01..=0.5,
+        "dogbone_angle" => 45.0..=135.0,
+        "max_depth_of_cut" => schema_range(OperationType::Adaptive3d, "depth_per_pass"),
+        _ => f64::NEG_INFINITY..=f64::INFINITY,
     }
 }

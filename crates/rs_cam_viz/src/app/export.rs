@@ -351,7 +351,7 @@ impl RsCamApp {
     }
 }
 
-fn render_filename(
+pub(crate) fn render_filename(
     template: &str,
     job: &str,
     setup: Option<&str>,

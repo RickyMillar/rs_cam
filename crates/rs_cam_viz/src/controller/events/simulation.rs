@@ -693,12 +693,141 @@ impl<B: ComputeBackend> AppController<B> {
     /// its own population instead, so the row states what it measured rather
     /// than reading Clear for operations it never asked about.
     ///
+    /// MCP names its own toolpath: `request_collision_check_for_mcp`.
+    ///
     /// The selection is unchanged, including the two things it does not do:
     /// it does not skip a DISABLED toolpath, and it does not look for the
     /// toolpath most likely to strike. The scope's `examined` counts the
     /// ENABLED toolpath it reached, so a verdict about a switched-off
     /// operation examines none of the job and cannot read as the job's.
     pub(crate) fn request_collision_check(&mut self) {
+        let count = self.state.session().toolpath_configs().len();
+        // The first toolpath with a result and a matching tool and model.
+        let target = (0..count).find_map(|index| self.holder_check_target(index).ok());
+        let Some(target) = target else {
+            tracing::warn!("No toolpath with STL mesh available for collision check");
+            self.push_notification(
+                "No toolpath with STL mesh available for collision check".into(),
+                super::super::Severity::Warning,
+            );
+            return;
+        };
+        if let Err(text) = self.submit_holder_check(target) {
+            tracing::warn!("{text}");
+            self.push_notification(text, super::super::Severity::Error);
+        }
+    }
+
+    /// The MCP `collision_check` door: check the toolpath at `index`, and
+    /// hold `response_tx` until the result of THAT toolpath lands.
+    ///
+    /// A check that cannot start answers at once with the reason. The
+    /// Analysis lane keeps one run, so a busy lane refuses: a submit would
+    /// stop the simulation or the check that runs.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn request_collision_check_for_mcp(
+        &mut self,
+        index: usize,
+        response_tx: tokio::sync::oneshot::Sender<crate::mcp_bridge::McpResponse>,
+    ) {
+        use crate::mcp_bridge::{McpResponse, PendingCollisionCheck};
+
+        if self.pending_mcp.is_none() {
+            let _ = response_tx.send(McpResponse {
+                result: Err("MCP compute tracking not initialized".to_owned()),
+            });
+            return;
+        }
+        let lane = self.compute.lane_snapshot(ComputeLane::Analysis);
+        let started = if lane.is_active() || lane.queue_depth > 0 {
+            Err(
+                "Collision check refused: a simulation or a check runs now. \
+                 Wait for it to end, then ask again."
+                    .to_owned(),
+            )
+        } else {
+            self.holder_check_target(index).and_then(|target| {
+                let toolpath_id = target.toolpath_id;
+                self.submit_holder_check(target).map(|()| toolpath_id)
+            })
+        };
+        match started {
+            Ok(toolpath_id) => {
+                // A caller that still waits here lost its check: the lane was
+                // idle. It gets an answer, not silence.
+                self.notify_mcp_collision_error("Another collision check replaced this one");
+                if let Some(pending) = self.pending_mcp.as_mut() {
+                    pending.collision = Some(PendingCollisionCheck {
+                        toolpath_id,
+                        sender: response_tx,
+                    });
+                }
+            }
+            Err(error) => {
+                let _ = response_tx.send(McpResponse {
+                    result: Ok(rs_cam_mcp::server::json_str(
+                        serde_json::json!({ "error": error }),
+                    )),
+                });
+            }
+        }
+    }
+
+    /// The inputs of a holder check of the toolpath at `index`, or the
+    /// reason why it cannot run.
+    fn holder_check_target(&self, index: usize) -> Result<HolderCheckTarget, String> {
+        let session = self.state.session();
+        let tc = session
+            .toolpath_configs()
+            .get(index)
+            .ok_or_else(|| format!("Collision check refused: no toolpath at index {index}"))?;
+        let refuse = |why: &str| {
+            format!(
+                "Collision check refused: toolpath {index} '{}' {why}",
+                tc.name
+            )
+        };
+        let annotated = self
+            .state
+            .gui
+            .toolpath_rt
+            .get(&tc.id)
+            .and_then(|rt| rt.run.result())
+            .map(|result| Arc::clone(&result.annotated))
+            .ok_or_else(|| refuse("has no result. Generate it first."))?;
+        let tool = session
+            .tools()
+            .iter()
+            .find(|t| Some(t.id) == tc.tool_id)
+            .cloned()
+            .ok_or_else(|| refuse("has no tool."))?;
+        let mesh = session
+            .models()
+            .iter()
+            .find(|m| m.id == tc.model_id)
+            .and_then(|m| m.mesh.clone())
+            .ok_or_else(|| refuse("has no model with a mesh."))?;
+        Ok(HolderCheckTarget {
+            index,
+            toolpath_id: tc.id,
+            enabled: tc.enabled,
+            annotated,
+            tool,
+            mesh,
+        })
+    }
+
+    /// Stamp the check and send it to the Analysis lane. An obstacle that
+    /// does not resolve is the one refusal.
+    fn submit_holder_check(&mut self, target: HolderCheckTarget) -> Result<(), String> {
+        let HolderCheckTarget {
+            index,
+            toolpath_id,
+            enabled,
+            annotated,
+            tool,
+            mesh,
+        } = target;
         // F2.13: the denominator is the ENABLED operation list, not the list
         // of toolpaths a check could examine. An operation with no mesh is one
         // this checker cannot reach, and counting it out of the denominator
@@ -711,103 +840,67 @@ impl<B: ComputeBackend> AppController<B> {
             .iter()
             .filter(|tc| tc.enabled)
             .count();
-        // Find first toolpath with a result and matching tool/model
-        let toolpath_data = self
-            .state
-            .session()
-            .toolpath_configs()
-            .iter()
-            .enumerate()
-            .find_map(|(index, tc)| {
-                let rt = self.state.gui.toolpath_rt.get(&tc.id)?;
-                let result = rt.run.result()?;
-                let tool = self
-                    .state
-                    .session()
-                    .tools()
-                    .iter()
-                    .find(|t| Some(t.id) == tc.tool_id)?
-                    .clone();
-                let mesh = self
-                    .state
-                    .session()
-                    .models()
-                    .iter()
-                    .find(|m| m.id == tc.model_id)
-                    .and_then(|m| m.mesh.clone())?;
-                Some((
-                    index,
-                    tc.id,
-                    tc.enabled,
-                    Arc::clone(&result.annotated),
-                    tool,
-                    mesh,
-                ))
-            });
-
-        if let Some((index, toolpath_id, enabled, annotated, tool, mesh)) = toolpath_data {
-            // K1: carry the setup's obstacles so the GUI check runs the
-            // obstacle kernel too. An obstacle that cannot be resolved
-            // REFUSES the check and names the obstacle; a check with no
-            // obstacles would read as clear.
-            let obstacles = match self.state.session().obstacle_set_for_toolpath(index) {
-                Ok(obstacles) => obstacles,
-                Err(e) => {
-                    let text = format!("Collision check refused: {e}");
-                    tracing::warn!("{text}");
-                    self.push_notification(text, super::super::Severity::Error);
-                    return;
-                }
-            };
-            let join = self.state.session().obstacle_join_for_toolpath(index);
-            // H1: the head and the shoe of this toolpath, and the stock box
-            // of its setup, from the doors the core check reads.
-            let head = self.state.session().head_fit_for_toolpath(index);
-            let stock = self.state.session().setup_stock_box_for_toolpath(index);
-            // G-HOLDERSTALE (F2.12): the core's simulation epoch as it
-            // stands at SUBMIT, and only on the branch that really submits.
-            // The `else` arm below reaches the lane with nothing, and a stamp
-            // written before the search would sit there for an unrelated
-            // later arrival.
-            //
-            // W4: the epoch, not the GUI edit counter. Every input this check
-            // reads reaches `ProjectSession::drop_simulation`, which is the
-            // one site that moves it.
-            self.state.simulation.submitted_collision_epoch =
-                Some(self.state.session().simulation_epoch());
-            // G-HOLDERSCOPE (F2.13): and the population it covers, on the same
-            // branch and for the same reason.
-            //
-            // `examined` counts the ENABLED toolpath the check reached, and
-            // the selection above can reach a DISABLED one — the Add/Remove
-            // toggle flips the config and leaves the GUI result in place. A
-            // verdict about motion the job does not contain examines NONE of
-            // the job, so it stamps zero and the row refuses to call the job
-            // clear. The arithmetic closes what the selection leaves open;
-            // the selection itself is unchanged.
-            self.state.simulation.submitted_collision_scope = Some(HolderCheckScope {
-                examined: usize::from(enabled),
-                population,
-                position: Some(index + 1),
-                toolpath_id: Some(toolpath_id),
-            });
-            self.compute.submit_collision(CollisionRequest {
-                annotated,
-                tool,
-                mesh,
-                obstacles,
-                join,
-                head,
-                stock: Some(stock),
-            });
-        } else {
-            tracing::warn!("No toolpath with STL mesh available for collision check");
-            self.push_notification(
-                "No toolpath with STL mesh available for collision check".into(),
-                super::super::Severity::Warning,
-            );
-        }
+        // K1: carry the setup's obstacles so the GUI check runs the
+        // obstacle kernel too. An obstacle that cannot be resolved
+        // REFUSES the check and names the obstacle; a check with no
+        // obstacles would read as clear.
+        let obstacles = match self.state.session().obstacle_set_for_toolpath(index) {
+            Ok(obstacles) => obstacles,
+            Err(e) => return Err(format!("Collision check refused: {e}")),
+        };
+        let join = self.state.session().obstacle_join_for_toolpath(index);
+        // H1: the head and the shoe of this toolpath, and the stock box
+        // of its setup, from the doors the core check reads.
+        let head = self.state.session().head_fit_for_toolpath(index);
+        let stock = self.state.session().setup_stock_box_for_toolpath(index);
+        // G-HOLDERSTALE (F2.12): the core's simulation epoch as it
+        // stands at SUBMIT, after the last refusal. A stamp with no submit
+        // would sit there for an unrelated later arrival.
+        //
+        // W4: the epoch, not the GUI edit counter. Every input this check
+        // reads reaches `ProjectSession::drop_simulation`, which is the
+        // one site that moves it.
+        self.state.simulation.submitted_collision_epoch =
+            Some(self.state.session().simulation_epoch());
+        // G-HOLDERSCOPE (F2.13): and the population it covers, for the same
+        // reason.
+        //
+        // `examined` counts the ENABLED toolpath the check reached, and
+        // `holder_check_target` can reach a DISABLED one — the Add/Remove
+        // toggle flips the config and leaves the GUI result in place. A
+        // verdict about motion the job does not contain examines NONE of
+        // the job, so it stamps zero and the row refuses to call the job
+        // clear. The arithmetic closes what the selection leaves open;
+        // the selection itself is unchanged.
+        self.state.simulation.submitted_collision_scope = Some(HolderCheckScope {
+            examined: usize::from(enabled),
+            population,
+            position: Some(index + 1),
+            toolpath_id: Some(toolpath_id),
+        });
+        self.compute.submit_collision(CollisionRequest {
+            toolpath_id,
+            annotated,
+            tool,
+            mesh,
+            obstacles,
+            join,
+            head,
+            stock: Some(stock),
+        });
+        Ok(())
     }
+}
+
+/// The toolpath of one holder check, with the inputs that the GUI result and
+/// the session give.
+struct HolderCheckTarget {
+    index: usize,
+    toolpath_id: ToolpathId,
+    enabled: bool,
+    annotated: Arc<rs_cam_core::trace::toolpath_spans::AnnotatedToolpath>,
+    tool: ToolConfig,
+    mesh: Arc<rs_cam_core::mesh::TriangleMesh>,
 }
 
 /// Build the world-frame stock bbox for a simulation request.

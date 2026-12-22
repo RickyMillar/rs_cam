@@ -313,3 +313,107 @@ fn a_partial_verdict_carries_its_own_population_g_holderscope() {
          one passes and looks healthy"
     );
 }
+
+// ── the MCP door ───────────────────────────────────────────────────────────
+
+/// MCP `collision_check` names a toolpath by index. Before 2026-12-22 the
+/// handler dropped the index, so a caller that asked about operation 2 read
+/// the verdict of operation 1. A refusal gave no answer at all.
+#[cfg(feature = "mcp")]
+mod the_mcp_check_reads_its_index {
+    use super::*;
+    use crate::compute::{CollisionResult, ComputeMessage};
+    use crate::controller::holder_clearance_staleness_g_holderstale::report_for;
+    use crate::mcp_bridge::{McpResponse, PendingMcpCompute};
+    use tokio::sync::oneshot;
+
+    fn job() -> AppController<ScriptedLane> {
+        let mut controller = two_operation_job();
+        controller.pending_mcp = Some(PendingMcpCompute::new());
+        controller
+    }
+
+    fn ask(
+        controller: &mut AppController<ScriptedLane>,
+        index: usize,
+    ) -> oneshot::Receiver<McpResponse> {
+        let (tx, rx) = oneshot::channel();
+        controller.request_collision_check_for_mcp(index, tx);
+        rx
+    }
+
+    fn land(controller: &mut AppController<ScriptedLane>, id: usize, verdict: Verdict) {
+        controller
+            .compute
+            .drained
+            .push(ComputeMessage::Collision(Ok(CollisionResult {
+                toolpath_id: ToolpathId::from_raw(id),
+                report: report_for(verdict),
+                positions: Vec::new(),
+            })));
+        controller.drain_compute_results();
+    }
+
+    fn answer(rx: &mut oneshot::Receiver<McpResponse>) -> serde_json::Value {
+        let text = rx
+            .try_recv()
+            .expect("the caller has an answer")
+            .result
+            .expect("the answer is a JSON reply");
+        serde_json::from_str(&text).expect("the reply parses")
+    }
+
+    #[test]
+    fn the_check_examines_the_toolpath_the_caller_names() {
+        let mut controller = job();
+        let second = motion_of(&controller, ToolpathId::from_raw(1));
+        let mut rx = ask(&mut controller, 1);
+        let submitted = &controller.compute.collision_motion;
+        assert_eq!(submitted.len(), 1, "one ask, one submit");
+        assert!(
+            Arc::ptr_eq(&submitted[0], &second),
+            "index 1 checks the motion of operation 2"
+        );
+        land(&mut controller, 1, Verdict::Colliding);
+        let reply = answer(&mut rx);
+        assert_eq!(reply["toolpath_index"], 1);
+        assert_eq!(reply["toolpath_name"], "Op 1");
+        assert_eq!(reply["is_clear"], false);
+        assert_eq!(
+            controller.state.simulation.checks.checked_scope.position,
+            Some(2),
+            "the GUI row names the same operation"
+        );
+    }
+
+    #[test]
+    fn a_verdict_of_another_toolpath_does_not_answer_the_caller() {
+        let mut controller = job();
+        let mut rx = ask(&mut controller, 1);
+        land(&mut controller, 0, Verdict::Clear);
+        let reply = answer(&mut rx);
+        assert!(reply["error"].is_string(), "{reply}");
+        assert!(reply.get("is_clear").is_none(), "no verdict: {reply}");
+    }
+
+    #[test]
+    fn a_check_that_cannot_start_answers_at_once() {
+        let mut controller = job();
+        let reply = answer(&mut ask(&mut controller, 9));
+        assert_eq!(
+            reply["error"],
+            "Collision check refused: no toolpath at index 9"
+        );
+        controller
+            .state
+            .gui
+            .toolpath_rt
+            .remove(&ToolpathId::from_raw(1));
+        let reply = answer(&mut ask(&mut controller, 1));
+        assert_eq!(
+            reply["error"],
+            "Collision check refused: toolpath 1 'Op 1' has no result. Generate it first."
+        );
+        assert_eq!(controller.compute.collision_submits, 0, "nothing ran");
+    }
+}

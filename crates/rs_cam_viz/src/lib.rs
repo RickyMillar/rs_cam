@@ -18,6 +18,8 @@ pub mod render;
 pub mod state;
 pub mod ui;
 pub mod ui_command;
+#[cfg(feature = "web")]
+pub mod web;
 
 /// A wakeup for the GUI event loop that survives a parked frame loop.
 ///

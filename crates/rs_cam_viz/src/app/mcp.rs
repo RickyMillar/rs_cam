@@ -147,7 +147,11 @@ impl super::RsCamApp {
         }
 
         for request in requests {
+            #[cfg(feature = "web")]
+            let step = self.begin_host_step(&request);
             self.handle_mcp_request(ctx, request);
+            #[cfg(feature = "web")]
+            self.end_host_step(step);
             self.mcp_reads.frame_loop().record_handled();
         }
 
@@ -210,7 +214,8 @@ impl super::RsCamApp {
     /// A/M12: republish the cheap, no-argument reads so the MCP server thread
     /// can answer them while this thread is stalled behind a generation.
     ///
-    /// Rate limited to [`MCP_READ_PUBLISH_INTERVAL`] so it cannot become a
+    /// Rate limited to [`MCP_READ_PUBLISH_INTERVAL`], and to a share of the
+    /// time of this thread, so it cannot become a
     /// per-frame cost: at the MCP heartbeat's 100 ms cadence that is at most
     /// ~2 publishes/second of small-JSON rendering, on the GUI thread, and
     /// **nothing at all on the compute lane** — no synchronisation was added
@@ -220,12 +225,12 @@ impl super::RsCamApp {
             std::time::Duration::from_millis(500);
 
         if self
-            .mcp_reads_published_at
-            .is_some_and(|at| at.elapsed() < MCP_READ_PUBLISH_INTERVAL)
+            .mcp_reads_next_publish
+            .is_some_and(|at| std::time::Instant::now() < at)
         {
             return;
         }
-        self.mcp_reads_published_at = Some(std::time::Instant::now());
+        let start = std::time::Instant::now();
         self.mcp_reads.publish(crate::mcp_bridge::McpReadSnapshot {
             list_toolpaths: self.mcp_list_toolpaths(),
             project_summary: self.mcp_project_summary(),
@@ -234,6 +239,11 @@ impl super::RsCamApp {
             inspect_machine: self.mcp_inspect_machine(),
             published_at: None,
         });
+        // A large job makes the replies slow. The copy then takes a small
+        // part of the time of this thread, and each reply states its age.
+        const SHARE: u32 = 50;
+        let rest = MCP_READ_PUBLISH_INTERVAL.max(start.elapsed() * SHARE);
+        self.mcp_reads_next_publish = Some(std::time::Instant::now() + rest);
     }
 
     #[expect(
@@ -245,6 +255,7 @@ impl super::RsCamApp {
             kind,
             response_tx,
             progress_tx,
+            author: _,
         } = request;
 
         match kind {

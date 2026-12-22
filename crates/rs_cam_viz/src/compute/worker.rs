@@ -397,6 +397,8 @@ pub struct SimulationResult {
 }
 
 pub struct CollisionRequest {
+    /// The toolpath that `annotated` belongs to. The result repeats it.
+    pub toolpath_id: rs_cam_core::ToolpathId,
     pub annotated: Arc<AnnotatedToolpath>,
     pub tool: ToolConfig,
     pub mesh: Arc<TriangleMesh>,
@@ -417,6 +419,9 @@ pub struct CollisionRequest {
 }
 
 pub struct CollisionResult {
+    /// The toolpath the check examined, from the request. A caller that
+    /// asked about one toolpath compares it before it reads the verdict.
+    pub toolpath_id: rs_cam_core::ToolpathId,
     pub report: CollisionReport,
     pub positions: Vec<[f32; 3]>,
 }

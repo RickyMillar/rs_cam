@@ -49,6 +49,8 @@ mod results_parity_tests;
     reason = "test code: a panic is how a test reports a failure"
 )]
 mod tests;
+#[cfg(feature = "web")]
+mod web_host;
 #[cfg(test)]
 #[expect(
     clippy::unwrap_used,

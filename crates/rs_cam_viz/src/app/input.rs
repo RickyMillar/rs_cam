@@ -11,7 +11,7 @@ impl RsCamApp {
         clippy::wildcard_enum_match_arm,
         reason = "pass-through: every other variant keeps its own value (named: UiCommand::SetViewPreset, UiCommand::ToggleProjection, UiCommand::PreviewOrientation, UiCommand::ResetView and 13 more); pass-through: every other variant keeps its own value (named: AppEvent::FileDialog, AppEvent::ImportStl, AppEvent::ImportDialogConfirm, AppEvent::ImportStep and 25 more)"
     )]
-    pub(super) fn handle_events(&mut self, ctx: &egui::Context) {
+    pub(crate) fn handle_events(&mut self, ctx: &egui::Context) {
         // F218: a file dialog that closed since the last frame posts its
         // pick here, so this frame runs it with the other events.
         self.post_file_dialog_pick();
@@ -19,6 +19,14 @@ impl RsCamApp {
 
         for event in events {
             match event {
+                // The web host has no window for a dialog of the system.
+                #[cfg(feature = "web")]
+                AppEvent::FileDialog(_) if self.host_undo.is_some() => {
+                    self.controller.push_notification(
+                        "This action opens a file window of the desktop application".to_owned(),
+                        crate::controller::Severity::Warning,
+                    );
+                }
                 AppEvent::FileDialog(event) => self.handle_file_dialog_event(ctx, event),
                 AppEvent::ImportStl(path) => match self.controller.import_stl_path(&path) {
                     Ok(Some(_)) => {

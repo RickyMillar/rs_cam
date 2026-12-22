@@ -11,6 +11,7 @@ For source attribution and upstream lineage, see [`CREDITS.md`](CREDITS.md).
 | `rs_cam_core` | CAM library: geometry, import, tool modeling, toolpath generation, dressups, simulation, feeds/speeds, and G-code |
 | `rs_cam_cli` | Batch CLI and TOML job runner |
 | `rs_cam_viz` / `rs_cam_gui` | Desktop CAM application built with `egui` and `wgpu` |
+| `rs_cam_web` (`rs_cam_viz`, feature `web`) + `web/` | The browser interface: the application of `rs_cam_gui` with no window, a page at `http://127.0.0.1:8770/` and the MCP tools at `/mcp`, on one open project. Setup, Toolpaths, Simulation, Readiness with export. Start: `scripts/web_ui.sh [PROJECT.toml]`. The gaps to the desktop are in `web/OPEN.md` |
 | `rs_cam_mcp_proxy` | Stdio MCP supervisor in front of `rs_cam_gui --mcp`: keeps the MCP session up when the GUI exits and lets the agent restart the GUI |
 
 ## Operations
