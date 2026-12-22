@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>2 Table</title><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="shared.css">
+<style>
+:root{--bg:#1f2022;--alt:#262729;--sel:#34363a;--line:#3b3d40;--mut:#a0a2a6;--body:#cfd0d3;--ink:#fff;--ok:#74c98c;--warn:#ecb54c;--bad:#ff8f8a;--unk:#a0a2a6}
+body{background:var(--bg);color:var(--body);font:14px/18px UbuntuCond,sans-serif;display:grid;grid-template:32px 36px auto 1fr 34px/1fr}
+:focus-visible{outline:2px solid #fff;outline-offset:-2px}
+.t-ok{color:var(--ok)}.t-warn{color:var(--warn)}.t-bad{color:var(--bad)}.t-unk{color:var(--unk)}.t-busy{color:#fff}
+.i{width:14px;height:14px}.state{display:flex;height:18px}
+header{display:flex;align-items:center;gap:22px;padding:0 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+header b{color:var(--ink);font-weight:600}.ws{display:flex;gap:2px}.ws button{padding:4px 10px;color:var(--mut)}.ws button:hover{color:#fff}.ws [aria-current]{color:var(--ink);box-shadow:inset 0 -2px #fff}
+.rdy{margin-left:auto;display:flex;gap:18px}.rdy button{display:flex;gap:5px;align-items:center}.rdy button:hover span{text-decoration:underline;text-underline-offset:3px}
+kbd{font:600 12px/16px UbuntuCond;border:1px solid #6a6c70;border-radius:3px;padding:0 5px;color:var(--ink);display:inline-block}
+/* the cell line */
+.cell{display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--alt);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.cell .ad{color:var(--ink);font-weight:600;min-width:200px}.cell .big{font-size:18px;color:var(--ink);font-weight:600}.cell .big small{font:14px UbuntuCond;color:var(--mut);margin-left:5px}
+.cell .tx{display:flex;gap:7px;align-items:center;color:var(--ink)}.cell .tx .i{width:16px;height:16px}.cell .tx.t-bad .i{color:var(--bad)}.cell .was{color:var(--mut)}
+.cell .lim{color:var(--mut);margin-left:auto}
+.act{display:inline-flex;gap:6px;align-items:center;border:1px solid #6a6c70;padding:2px 8px;border-radius:2px;color:#fff}.act:hover{background:#fff;color:#000}.act:hover kbd{color:#000;border-color:#000}
+/* the table */
+.wrap{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:#6a6c70 transparent;border-bottom:1px solid var(--line)}
+table{border-collapse:separate;border-spacing:0;font-size:14px}
+th,td{height:27px;padding:0 8px;white-space:nowrap;border-right:1px solid #2f3134;border-bottom:1px solid #2f3134;text-align:right;font-weight:400;min-width:74px}
+thead th{background:var(--bg);color:var(--mut);height:24px;vertical-align:middle}thead tr:first-child th{color:var(--ink);font-weight:600;text-align:left;border-bottom:0}thead tr:first-child th.on{box-shadow:inset 0 2px #fff}
+thead tr:first-child button{width:100%;text-align:left;height:22px}thead small{font-size:12px;margin-left:4px}
+.f0,.f1,.f2,.f3{position:sticky;z-index:2;background:var(--bg);text-align:left}.f0{left:0;min-width:36px;width:36px;text-align:center}.f1{left:36px;min-width:128px;width:128px}.f2{left:164px;min-width:128px;width:128px}.f3{left:292px;min-width:104px;width:104px;border-right:1px solid #6a6c70}
+tr.su td{background:var(--alt);color:var(--mut);text-align:left}tr.su td.f0{background:var(--alt);text-align:left;overflow:visible}
+tr.op{cursor:pointer}tr.op:hover td{background:var(--alt)}tr.op.on td{background:var(--sel);color:var(--ink)}tr.op td.f2{color:var(--ink);font-weight:600}
+td.na{color:#929498}
+td.c{padding:0;position:relative}
+.fld,.sw,.pickc{display:flex;width:100%;height:27px;align-items:center;justify-content:flex-end;padding:0 8px;gap:4px;color:var(--body)}
+tr.on .fld,tr.on .sw,tr.on .pickc{color:#fff}.fld.auto .v{color:var(--mut)}.fld.info{color:var(--mut)}tr.on .fld.info{color:var(--body)}.sw i{display:none}
+.fld:hover,.sw:hover,.pickc:hover{box-shadow:inset 0 0 0 1px #8a8c90}
+.cur{background:#fff!important;color:#000!important;outline:0!important}.cur .v,.cur .in{color:#000!important;font-weight:600}.fld .in{width:5.5ch}
+td.ai::after,td.er::after{content:"";position:absolute;right:0;top:0;border:5px solid;border-color:#fff #fff transparent transparent;pointer-events:none}td.ai .cur~*,td.ai:has(.cur)::after{border-color:#000 #000 transparent transparent}
+td.er::after{border-color:var(--bad) var(--bad) transparent transparent}td.er .fld{box-shadow:inset 0 0 0 1px var(--bad)}
+.fld.flash{animation:none}
+/* lower half */
+.low{display:grid;grid-template-columns:1fr 430px;min-height:0}
+#view{position:relative;overflow:hidden;background:#17181a}
+.vb{position:absolute;left:12px;top:10px;display:flex;gap:14px;color:var(--mut)}.vb .g{display:flex;gap:1px}.vb .g button{padding:2px 9px;background:#2a2b2e;color:var(--body)}.vb .g button:hover{color:#fff}.vb .g [aria-pressed=true]{background:#fff;color:#000}
+#xyz{position:absolute;left:12px;bottom:10px;color:var(--body)}
+.side{border-left:1px solid var(--line);display:grid;grid-template-rows:auto 1fr auto 1fr;min-height:0}.side h2{font:600 14px/18px UbuntuCond;color:var(--ink);padding:9px 14px 6px;display:flex;justify-content:space-between}.side h2 span{font-weight:400;color:var(--mut)}
+.side>div{min-height:0;overflow:hidden}.side h2+div+h2{border-top:1px solid var(--line)}
+.mat{fill:#3a3c40}.cut{fill:#ffffff22}.hatchl{stroke:#fff;stroke-width:1.1}.tool{fill:#ffffff0a;stroke:#d5d6d8;stroke-width:1.2}.ghost{opacity:.45}.flute{fill:none;stroke:#ffffff44}.part{fill:#5b5d62}
+.dim path{fill:none;stroke:var(--mut)}.dim text{fill:#fff;font:600 14px UbuntuCond}.dim .hit{fill:transparent}.dim[data-f]{cursor:ew-resize}.dim[data-axis]{cursor:ns-resize}.dim.hot path{stroke:#fff;stroke-width:2}.note{fill:var(--mut);font:13px UbuntuCond}
+.grid{stroke:var(--line)}.iso{stroke:#8a8c90;fill:none}.ax{fill:var(--mut);font:13px UbuntuCond}.pt circle{fill:#8a8c90;stroke:var(--bg);stroke-width:2}.pt.now circle:not(.hit){fill:#fff}.chart .hit{fill:transparent;stroke:none}.pt{cursor:pointer}.pt.now{cursor:move}.cross{fill:none;stroke:#fff;stroke-dasharray:2 3}
+footer{display:flex;align-items:center;gap:16px;border-top:1px solid var(--line);padding:0 12px;white-space:nowrap;color:var(--mut)}
+footer label{display:flex;align-items:center;gap:8px;flex:0 1 460px;background:var(--alt);height:24px;padding:0 8px}footer input{flex:1;background:none;border:0;outline:0;color:#fff;user-select:text}footer input::placeholder{color:var(--mut);opacity:1}footer label:focus-within{box-shadow:inset 0 0 0 1px #fff}
+footer .ks{display:flex;gap:14px;margin-left:auto}
+@media(max-width:1500px){.low{grid-template-columns:1fr 330px}.ks .x{display:none}.cell .lim{display:none}}
+</style></head><body>
+<header></header><div class="cell"></div><div class="wrap"><table><thead></thead><tbody></tbody></table></div>
+<section class="low"><div id="view"><div class="vb"></div><div id="xyz"></div></div><aside class="side"><h2></h2><div id="dg"></div><h2>Feed rate and spindle<span>Lines of equal chipload</span></h2><div id="ch"></div></aside></section>
+<footer><label><kbd>/</kbd><input id="cmd" placeholder="Type a command: 2 feed 2200" aria-label="Command" spellcheck="false" autocomplete="off"></label><div class="ks"><span><kbd>Arrows</kbd> move</span><span><kbd>Enter</kbd> edit</span><span class="x"><kbd>+</kbd> <kbd>−</kbd> step</span><span><kbd>F</kbd> finding</span><span><kbd>G</kbd> generate</span><span class="x"><kbd>[</kbd> <kbd>]</kbd> group</span><span class="x"><kbd>Ctrl Z</kbd> undo</span></div></footer>
+<script src="terrain.js"></script><script src="shared.js"></script><script src="view3d.js"></script>
+<script>
+'use strict';
+S.strip(2);
+const $ = (q) => document.querySelector(q), I = S.icon, C = ['#8a8c90', '#8a8c90', '#8a8c90', '#8a8c90'];
+const view = new V3.View($('#view'), { bg: '#17181a', raw: '#57595d', cut: '#77797e', wall: '#3a3b3e', part: '#c4c6ca', grid: '#26282a', edge: '#85878b', rapid: '#9a9ca0', colors: ['#fff', '#fff', '#fff', '#fff'].map(() => '#ffffff'), dark: 0.62, grain: 0.04, width: 1.05, hover: (p) => { $('#xyz').textContent = p ? `X ${p[0].toFixed(2)}   Y ${p[1].toFixed(2)}   Z ${p[2].toFixed(2)}` : ''; } });
+const GROUPS = [
+  ['passes', 'Passes', ['stepover', 'dpp', 'depth', 'leave', 'scallop', 'dir', 'strat']], ['passes', 'Speed', ['feed', 'plunge', 'spindle', 'chip']],
+  ['heights', 'Heights', ['h_clearance', 'h_retract', 'h_feedz', 'h_top', 'h_bottom']], ['linking', 'Linking', ['entry', 'rampang', 'link', 'linkmax', 'linkfeed', 'arc', 'arctol', 'feedopt']], ['geometry', 'Geometry', ['model', 'bound', 'contain', 'boff']]];
+const COLS = GROUPS.flatMap((g) => g[2]), LBL = { h_clearance: 'Clearance', h_retract: 'Retract', h_feedz: 'Feed', h_top: 'Top', h_bottom: 'Bottom', linkmax: 'Max distance', linkfeed: 'Link feed', feedopt: 'Feed optimisation', scallop: 'Scallop height', leave: 'Stock to leave', step: 'Stepover' };
+const find = (k) => { for (const o of S.OPS) { const f = S.field(o.id, k); if (f) return f; } };
+const key = (o, k) => (k === 'stepover' && o.id === 3 ? 'step' : k);
+let cur = { op: S.st.sel, k: S.st.tab === 'passes' ? (S.st.sel === 2 ? 'stepover' : 'feed') : GROUPS.find((g) => g[0] === S.st.tab)[2][0] };
+$('thead').innerHTML = `<tr><th class="f0"></th><th class="f1"></th><th class="f2"></th><th class="f3"></th>${GROUPS.map((g) => `<th colspan="${g[2].length}"><button data-grp="${g[2][0]}">${g[1]}</button></th>`).join('')}</tr><tr><th class="f0">Run</th><th class="f1">State</th><th class="f2">Operation</th><th class="f3">Tool</th>${COLS.map((k) => { const f = find(k); return `<th>${LBL[k] || f.label}${f.unit ? `<small>${f.unit}</small>` : ''}</th>`; }).join('')}</tr>`;
+$('.vb').innerHTML = '';
+const where = () => { const o = S.op(cur.op), k = key(o, cur.k); return S.field(o.id, k) ? k : null; };
+function cellLine() {
+  const o = S.op(cur.op), k = where(), f = k && S.field(o.id, k), fi = S.finding(), st = S.st; let mid = '', lim = '';
+  if (f) { if (fi && fi.op === o.id && fi.k === k) mid = `<span class="tx t-bad">${I('bad')}<span>Runs ${fi.more}, above the stated feed</span></span><button class="act" data-act="fix-feed">Set ${fi.hi} <kbd>K</kbd></button><button class="act" data-act="fix-opt">Feed optimisation off</button>`;
+    else if (o.id === S.AI.op && k === S.AI.k && st.ai === 'new') mid = `<span class="tx">${I('ai')}<span>AI set it, was 1.42</span></span><button class="act" data-act="ai-keep">Keep <kbd>K</kbd></button><button class="act" data-act="ai-undo">Undo <kbd>U</kbd></button>`;
+    else if (f.calc) mid = '<span class="was">Calculated</span>'; else if (f.sug && S.val(o.id, k) === S.V0[o.id][k]) mid = `<span class="was">Suggested value</span>`;
+    if (f.t === 'num') lim = `Range ${f.min} to ${f.max}`; }
+  $('.cell').innerHTML = `<span class="ad">${o.id} ${o.name}, ${f ? f.label : (LBL[cur.k] || find(cur.k).label)}</span>${f ? `<span class="big">${S.fmt(o.id, k)}<small>${f.unit || ''}</small></span>` : '<span class="was">This operation does not use it</span>'}${mid}<span class="lim">${lim}</span>`;
+}
+function mark(focus) { document.querySelectorAll('.cur').forEach((e) => e.classList.remove('cur')); const td = document.querySelector(`td[data-c="${cur.op}|${cur.k}"]`); if (!td) return; const e = td.firstElementChild || td; e.classList.add('cur'); if (focus && e.focus && !e.classList.contains('editing')) e.focus({ preventScroll: true });
+  const w = $('.wrap'), l = td.offsetLeft, L = 396; if (l < w.scrollLeft + L) w.scrollLeft = l - L; else if (l + td.offsetWidth > w.scrollLeft + w.clientWidth) w.scrollLeft = l + td.offsetWidth - w.clientWidth;
+  const gi = GROUPS.findIndex((g) => g[2].includes(cur.k)); document.querySelectorAll('thead tr:first-child th').forEach((t, i) => t.classList.toggle('on', i === gi + 4)); cellLine(); }
+function draw(why) {
+  const st = S.st, r = S.ready(), o = S.op(st.sel);
+  if (cur.op !== st.sel) cur.op = st.sel;
+  if (why === 'all') {
+    $('header').innerHTML = `<b>rivmap100</b><span>White Oak 110 × 110 × 25 mm</span><nav class="ws">${['Setup', 'Toolpaths', 'Simulation', 'Readiness'].map((w, i) => `<button data-act="${i === 1 ? '' : 'na'}" ${i === 1 ? 'aria-current="page"' : ''}>${w}</button>`).join('')}</nav><div class="rdy"><b>${r.word}</b>${r.rows.map((x) => `<button class="t-${x.tone}" data-act="${x.act}">${I(x.tone)}<span>${x.text}</span></button>`).join('')}</div>`;
+    const fi = S.finding(), act = document.activeElement, had = act && act.closest && act.closest('table');
+    $('tbody').innerHTML = `<tr class="su"><td class="f0" colspan="4">Setup 1, top</td><td colspan="${COLS.length}"></td></tr>` + S.OPS.map((p) => `<tr class="op ${p.id === st.sel ? 'on' : ''}" data-row="${p.id}"><td class="f0">${p.id}</td><td class="f1">${S.stateTag(p.id)}</td><td class="f2">${p.name}</td><td class="f3">${S.TOOLS[p.tool].n} ${S.TOOLS[p.tool].name}</td>${COLS.map((k0) => { const k = key(p, k0), f = S.field(p.id, k); if (!f) return `<td class="na" data-c="${p.id}|${k0}">–</td>`; const cl = (S.AI.op === p.id && S.AI.k === k && st.ai === 'new' ? ' ai' : '') + (fi && fi.op === p.id && fi.k === k ? ' er' : ''); return `<td class="c${cl}" data-c="${p.id}|${k0}">${S.fld(p.id, k, { nounit: true, cycle: true }).replace('tabindex="0"', 'tabindex="0" data-cell="1"')}</td>`; }).join('')}</tr>`).join('');
+    mark(had);
+    $('.vb').innerHTML = `<span class="g">${[['stock', 'Cut stock'], ['part', 'Part'], ['before', 'Stock before']].map(([k, t]) => `<button data-set="look=${k}" aria-pressed="${st.look === k}">${t}</button>`).join('')}</span><span class="g">${[['selected', 'Selected'], ['all', 'All']].map(([k, t]) => `<button data-set="draw=${k}" aria-pressed="${st.draw === k}">${t}</button>`).join('')}</span><span class="g">${['home', 'top', 'front', 'right'].map((k) => `<button data-look="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</span>`;
+    $('.side h2').innerHTML = `${o.name}<span>Section of the cut</span>`;
+  }
+  cellLine(); const d = $('#dg'), c = $('#ch'); d.innerHTML = Diagram(o.id, d.clientWidth, d.clientHeight); SpeedChart(c, { colors: C, h: c.clientHeight - 6 });
+  if (why !== 'cam') view.set({ scenes: [{ stage: st.look === 'before' ? o.id - 1 : o.id, part: st.look === 'part', vals: S.valsAt(1e9), lines: st.draw === 'all' ? [1, 2, 3, 4] : [o.id], focus: o.id }] });
+}
+const to = (op, k, foc) => { cur = { op, k }; const g = GROUPS.find((x) => x[2].includes(k)); S.st.tab = g[0]; if (S.st.sel !== op) { S.select(op); requestAnimationFrame(() => requestAnimationFrame(() => mark(foc))); } else mark(foc); };
+$('table').addEventListener('pointerdown', (e) => { const td = e.target.closest('[data-c]'), tr = e.target.closest('[data-row]'); if (td) { const [a, k] = td.dataset.c.split('|'); cur = { op: +a, k }; if (S.st.sel === +a) mark(false); else S.st.sel = +a, S.emit('all'); } else if (tr) S.select(tr.dataset.row); });
+document.addEventListener('focusin', (e) => { const td = e.target.closest && e.target.closest('td[data-c]'); if (td) { const [a, k] = td.dataset.c.split('|'); if (cur.op !== +a || cur.k !== k) { cur = { op: +a, k }; if (S.st.sel !== +a) S.select(+a); else mark(false); } } });
+$('thead').addEventListener('click', (e) => { const g = e.target.closest('[data-grp]'); if (g) { const th = g.parentElement; $('.wrap').scrollLeft = th.offsetLeft - 396; to(cur.op, g.dataset.grp, true); } });
+document.addEventListener('click', (e) => { const l = e.target.closest('[data-look]'); if (l) view.look(l.dataset.look); });
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('input') || e.ctrlKey || e.metaKey || e.altKey) return; const i = COLS.indexOf(cur.k), k = where(), go = (x) => { e.preventDefault(); x(); };
+  const step = (s) => { const f = k && S.field(cur.op, k); if (f && f.t === 'num') S.write(cur.op, k, (S.val(cur.op, k) || 0) + s * f.step * (e.shiftKey ? 1 : 1)); };
+  const M = { ArrowRight: () => to(cur.op, COLS[Math.min(COLS.length - 1, i + 1)], true), ArrowLeft: () => to(cur.op, COLS[Math.max(0, i - 1)], true), ArrowDown: () => to(Math.min(4, cur.op + 1), cur.k, true), ArrowUp: () => to(Math.max(1, cur.op - 1), cur.k, true),
+    f: () => S.act('finding'), g: () => S.act('generate'), '/': () => $('#cmd').focus(), '+': () => step(1), '=': () => step(1), '-': () => step(-1),
+    ']': () => { const g = GROUPS.findIndex((x) => x[2].includes(cur.k)); to(cur.op, GROUPS[(g + 1) % 5][2][0], true); }, '[': () => { const g = GROUPS.findIndex((x) => x[2].includes(cur.k)); to(cur.op, GROUPS[(g + 4) % 5][2][0], true); },
+    k: () => { const b = $('.cell [data-act=fix-feed],.cell [data-act=ai-keep]'); if (b) b.click(); }, u: () => { const b = $('.cell [data-act=ai-undo]'); if (b) b.click(); },
+    Enter: () => { const el = document.querySelector('.cur'); if (!el || !el.dataset.f) return; if (el.getAttribute('role') === 'spinbutton') S.edit(el); else el.click(); } };
+  if (M[e.key] && !(e.key === 'Enter' && !e.target.closest('table') && e.target !== document.body)) go(M[e.key]);
+});
+const NAMES = { feed: 'feed', plunge: 'plunge', spindle: 'spindle', rpm: 'spindle', stepover: 'stepover', step: 'stepover', depth: 'dpp', dpp: 'dpp', leave: 'leave', scallop: 'scallop', top: 'h_top', bottom: 'h_bottom', retract: 'h_retract' };
+$('#cmd').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') return e.target.blur(); if (e.key !== 'Enter') return; const m = e.target.value.trim().toLowerCase().match(/^(?:([1-4])\s+)?([a-z]+)(?:\s+(-?[\d.]+))?$/); if (!m) return S.say('Use this form: operation, field, value.'); const id = +(m[1] || cur.op);
+  if (m[2] === 'generate') S.act('generate'); else { let k = NAMES[m[2]]; if (k === 'dpp' && id === 4) k = 'depth'; if (!k || !S.field(id, k)) return S.say(`${S.op(id).name} has no field "${m[2]}".`); if (m[3] !== undefined) S.write(id, k, +m[3]); to(id, k, false); } e.target.value = ''; });
+const ff = S.focusField; S.on((w) => { const a = document.activeElement; if (w === 'all' && a && a.dataset && a.dataset.f && a.closest('table')) { const td = a.closest('[data-c]'); if (td) { const [x, k] = td.dataset.c.split('|'); cur = { op: +x, k }; } } });
+S.on(draw); addEventListener('resize', () => draw('value'));
+document.addEventListener('click', (e) => { const a = e.target.closest('[data-act=finding]'); if (a && S.finding()) cur = { op: 1, k: 'feed' }; }, true);
+S.start();
+</script></body></html>

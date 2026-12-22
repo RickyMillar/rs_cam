@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>rs_cam: design sketches</title><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="fonts.css">
+<style>
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{background:#d9dcdf;color:#23282d;font:15px/21px Inter,sans-serif;display:grid;grid-template-rows:auto 1fr;padding:22px 28px 24px;gap:16px}
+header{display:flex;align-items:baseline;gap:20px}h1{font:600 22px/28px Inter;color:#0e1113}header p{color:#454d54}
+.pic{margin-left:auto;display:flex;gap:2px;background:#c3c8cc;border-radius:7px;padding:3px}.pic button{font:inherit;border:0;background:none;padding:4px 12px;border-radius:5px;cursor:pointer;color:#23282d}.pic [aria-pressed=true]{background:#fff;color:#0e1113;font-weight:500}
+main{display:grid;grid-template-columns:minmax(0,1fr) 430px;gap:22px;min-height:0}
+#big{display:block;align-self:start;border-radius:6px;overflow:hidden;box-shadow:0 10px 34px #0004;max-width:calc((100vh - 110px)*1.7778)}#big img{display:block;width:100%;height:auto}
+ol{list-style:none;padding:0;display:flex;flex-direction:column;gap:6px;overflow:auto}
+li a{display:grid;grid-template-columns:30px 1fr;gap:2px 10px;padding:8px 14px;border-radius:8px;color:inherit;text-decoration:none}
+li a:hover,li a.on{background:#fff}li a:focus-visible,#big:focus-visible,button:focus-visible{outline:2px solid #0e1113;outline-offset:2px}
+kbd{font:600 14px/26px Inter;width:28px;height:28px;border:1px solid #8b939a;border-radius:5px;text-align:center;background:#f3f4f5;color:#0e1113}li a.on kbd{background:#0e1113;color:#fff;border-color:#0e1113}
+b{font:600 17px/28px Inter;color:#0e1113}li p,li dl{grid-column:2}li dl{display:none;grid-template-columns:70px 1fr;gap:2px 8px;margin-top:6px}li a.on dl{display:grid}li:nth-child(2),li:nth-child(4){margin-top:14px;border-top:1px solid #aeb5bb;padding-top:14px}dt{color:#545c63}
+@media(max-width:1500px){body{font-size:14px;line-height:19px;padding:16px 18px;gap:12px}main{grid-template-columns:minmax(0,1fr) 350px;gap:16px}li a{padding:8px 10px}header p{display:none}li:nth-child(n+2) a:not(.on) p{display:none}li:nth-child(2),li:nth-child(4){margin-top:6px;padding-top:6px}}
+</style></head><body>
+<header><h1>Design sketches, round three</h1><p>C is the newest: B with the card of A, and each chart of the app. Press a key to open a sketch. The state stays.</p><div class="pic" role="group" aria-label="Picture"><button data-p="1920" aria-pressed="true">3D Rough</button><button data-p="finding" aria-pressed="false">Finding</button><button data-p="1280" aria-pressed="false">Small window</button></div></header>
+<main><a id="big"><img alt=""></a><ol></ol></main>
+<script>
+'use strict';
+const D = [
+  ['r3.html', 'Floating, all charts', 'The look of B with the hover card of A. It has each chart of the present app, a Setup and a Simulation workspace, dependency lines and progress in the thumbnails.', 'The charts hold real numbers of rivmap100. The view changes one time, when the run is done.', 'The panel is long. Some detail is one click or one hover deeper.', 'C', 'r3'],
+  ['r2a.html', 'Docked', 'The calm layout of sketch 1, with large graphs beside their values and the run order as pictures below.', 'Nothing covers the part. All values of the operation have one place.', 'The 3D view is smaller. The preview card shows a small picture.', 'A', 'r2a'],
+  ['r2b.html', 'Floating', 'The full 3D view of sketch 3, with one panel for all values. A lens comes when you need it.', 'The part is large. A move along the run order plays the job in the main view.', 'The panels cover the edges of the view.', 'B', 'r2b'],
+  ['d1_refined.html', 'Refined present', 'The present layout with one top bar, clear states and one line for each message.', 'Fast to learn. It keeps the calm look that you like.', 'It changes little. The 3D view and the fields stay apart.'],
+  ['d2_table.html', 'Table', 'All operations and all fields are one table. The keyboard does the work.', 'It compares operations, and it scales to 20 or more.', 'It is hard for a new user. Many columns need a scroll.'],
+  ['d3_on_the_part.html', 'On the part', 'The 3D view fills the screen. The values sit on the tool and on a cut section.', 'You see what each number does.', 'It shows fewer fields. Labels can cover the part.'],
+  ['d4_guided.html', 'Guided', 'One question at a time, with a large drawing. The next act always has a button.', 'You cannot miss a step. It is easy to read in daylight.', 'It is slow for an expert. The bright page is tiring in a dark room.'],
+  ['d5_change_line.html', 'Change line', 'You and the AI share one line of changes. The view compares before and now.', 'You see and judge each AI change before you accept it.', 'It needs a full change history in the host.'],
+];
+let on = 0, pic = '1920'; const $ = (q) => document.querySelector(q), href = (i) => D[i][0] + location.hash;
+$('ol').innerHTML = D.map((d, i) => `<li><a href="${href(i)}" data-i="${i}"><kbd>${d[5] || i - 2}</kbd><b>${d[1]}</b><p>${d[2]}</p><dl><dt>Good at</dt><dd>${d[3]}</dd><dt>Costs</dt><dd>${d[4]}</dd></dl></a></li>`).join('');
+const show = (i) => { on = i; document.querySelectorAll('li a').forEach((a, n) => a.classList.toggle('on', n === i)); $('#big').href = href(i); const m = $('#big img'); m.src = `shots/${D[i][6] || 'd' + (i - 2)}_${pic}.png`; m.alt = `Screenshot of sketch ${D[i][5] || i - 2}, ${D[i][1]}`; document.querySelectorAll('[data-p]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.p === pic)); };
+$('ol').addEventListener('pointerover', (e) => { const a = e.target.closest('a'); if (a && +a.dataset.i !== on) show(+a.dataset.i); });
+$('ol').addEventListener('focusin', (e) => { const a = e.target.closest('a'); if (a) show(+a.dataset.i); });
+$('.pic').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (b) { pic = b.dataset.p; show(on); } });
+addEventListener('keydown', (e) => { const k = 'CAB12345'.indexOf(e.key.toUpperCase()); if (e.key.length === 1 && k >= 0 && !e.ctrlKey && !e.metaKey) location.href = href(k); if (e.key === 'ArrowDown') show((on + 1) % 8); if (e.key === 'ArrowUp') show((on + 7) % 8); if (e.key === 'Enter' && document.activeElement === document.body) location.href = href(on); });
+show(0); document.body.classList.add('loaded');
+</script></body></html>

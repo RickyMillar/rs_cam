@@ -1,0 +1,9 @@
+/* Compares COVERAGE.md with the surface rows of the audit files.
+   node checks/coverage.mjs        AUDIT=/path/to/areas gives another place of the audit files. */
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+const dir = path.dirname(fileURLToPath(import.meta.url)), areas = process.env.AUDIT || path.join(dir, '../../web_ui_audit_2026-12-22/areas'), doc = fs.readFileSync(path.join(dir, '../COVERAGE.md'), 'utf8'), bad = [];
+const names = (doc.match(/^Areas in this table: (.*)$/m) || [, ''])[1].split(',').map((s) => s.trim()).filter(Boolean), files = fs.readdirSync(areas), want = new Map(); if (!names.length) bad.push('no line "Areas in this table"');
+for (const n of names) { const f = files.find((x) => x.startsWith(n + '_')); if (!f) { bad.push(`no audit file for ${n}`); continue; } const t = fs.readFileSync(path.join(areas, f), 'utf8'); let k = 0; for (const b of t.matchAll(/```jsonl\n([\s\S]*?)```/g)) for (const l of b[1].split('\n')) { if (!l.trim()) continue; const r = JSON.parse(l); if (r.t === 'surface') { want.set(r.id, n); k++; } } if (!k) bad.push(`${f} has no surface row`); }
+const rows = [...doc.matchAll(/^\| ([a-z]\w*\.[\w.]+) \| (.*?) \| (.*?) \|$/gm)], have = new Map(); for (const [, id, st, why] of rows) { if (have.has(id)) bad.push(`double: ${id}`); have.set(id, st); if (!want.has(id)) bad.push(`not in the audit: ${id}`); if (!['shown', 'later'].includes(st)) bad.push(`state of ${id}: ${st}`); if (why.length < 8) bad.push(`no place or reason: ${id}`); }
+for (const [id, n] of want) if (!have.has(id)) bad.push(`missing: ${id} (${n})`);
+const n = (s) => [...have.values()].filter((v) => v === s).length; console.log(bad.length ? bad.join('\n') : `${want.size} surfaces of ${names.join(', ')}: ${n('shown')} shown, ${n('later')} later`); process.exit(bad.length ? 1 : 0);

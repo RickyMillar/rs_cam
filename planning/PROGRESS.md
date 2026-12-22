@@ -14,6 +14,13 @@
 > with `git show planning-pre-purge-2026-09-17:<path>`, and read
 > `planning/DELETED_INDEX.md` for what each package decided and why it went.
 
+## Update 2026-12-23 — browser interface: first real build
+
+`planning/web_ui_build_2026-12-23/PLAN.md` is the entry point (design, log, open items); `API.md` in the same
+folder is the wire contract. `scripts/web_ui.sh PROJECT.toml` starts the engine and the page on the real session.
+egui stays and behaves as before. The operator has not tested the page yet. Open: `web/OPEN.md`, the desktop
+shell (D9) and the removal of egui.
+
 ## Update 2026-12-10 — simulation perf campaign
 
 `planning/sim_perf_2026-12-09/STATUS.md` is the entry point: one row for each item, the

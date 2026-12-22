@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>B Floating</title><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="round2.css">
+<style>
+:root{--panel:#20272d;--sunk:#171d21;--over:#2f3941;--on:#39454e;--line:#3a454e;--bord:#5b6873;--mut:#a9b4bd;--body:#d3dae0;--ink:#fff;--acc:#ffd98a;--acci:#2a2210;--ok:#7fd69a;--warn:#f3bd58;--bad:#ff9d97;--badb:#ff968f;--badi:#2a0b0a;--badq:#4a2527;--unk:#b4bfc8;--ai:#ffd98a;--r:6px;--h1:18px;--numb:#fff;--numi:#20272d;--chip:#171d21d9;--itb:#2a333a;--cardb:#20272d;--picb:#48535b;--dmat:#a9875c;--dcut:#ffe2ad;--dhat:#8a5f25;--dtool:#c9d1d73d;--dline:#eef2f5;--dpart:#7b766e;--plh:#ffd98a33}
+body{background:#48535b;color:var(--body);font:14px/18px UbuntuS,sans-serif}
+#view{position:fixed;inset:22px 0 0 0;background:radial-gradient(120% 90% at 44% 35%,#66737c,#465159 55%,#343d44);overflow:hidden}
+.p{position:absolute;background:var(--panel);border-radius:10px;box-shadow:0 6px 22px #0005;z-index:3}
+#top{left:16px;top:14px;height:44px;display:flex;align-items:center;padding:0 7px;gap:18px;white-space:nowrap}
+.ws{gap:2px}.ws button{padding:5px 11px;border-radius:6px;color:var(--mut)}.ws button:hover{color:#fff;background:var(--over)}.ws [aria-current]{background:#fff;color:#1b2126;font-weight:600}.status{display:flex;align-items:center;gap:16px}
+.insp{right:16px;top:14px;width:432px;max-height:calc(100% - 30px);overflow:auto;padding:0 0 14px;scrollbar-width:thin;scrollbar-color:var(--bord) transparent}
+.ih{padding:14px 16px 10px}.tabs{gap:2px;background:var(--sunk);border-radius:8px;padding:3px;margin:0 16px}.tabs button{padding:4px 0;border-radius:6px}.tabs [aria-selected=true]{background:var(--on);color:#fff}
+.insp section{padding:13px 16px 0}.insp section+section{margin-top:14px;border-top:1px solid var(--line)}
+#runp{left:16px;bottom:16px;max-width:calc(100% - 432px - 48px);padding:8px 10px 8px}.rh{display:flex;align-items:center;gap:20px;height:26px;margin-bottom:5px}.rh h2{font-size:14px;font-weight:600;color:#fff;margin-right:auto}
+#cube{position:absolute;left:22px;top:70px;width:86px;height:86px;cursor:pointer;z-index:2}#grip{z-index:2}.vn{left:122px;top:98px;z-index:2}.insp .cells{column-gap:10px}
+.many .it{--iw:92px}
+/* the lens: an aid that comes and goes */
+#lens{position:absolute;width:268px;height:268px;border-radius:50%;background:#2a3238;border:2px solid #fff;overflow:hidden;z-index:2;box-shadow:0 8px 28px #0006;pointer-events:none;opacity:0;transform:scale(.94);transition:opacity .16s,transform .16s}#lens.on{opacity:1;transform:none}#lens .dim text{stroke:#20272d}
+#ov{transition:opacity .16s}.ring{fill:#ffffff22;stroke:#fff;stroke-width:1.75}
+.p{transition:opacity .15s}.clean .p,.clean #lens,.clean #cube{opacity:0;pointer-events:none;visibility:hidden}.clean #view{inset:0}
+@media(max-width:1500px){.insp{width:400px;top:10px;right:10px;max-height:calc(100% - 20px);padding-bottom:8px}#top{left:10px;top:10px;gap:10px;height:40px;padding:0 5px}.sim,.ws button:not([aria-current]){display:none}.status{gap:11px}.status>.state{font-size:13px}#runp{left:10px;bottom:10px;max-width:calc(100% - 400px - 30px);padding:6px 8px}.rh{gap:12px;margin-bottom:3px;font-size:13px}.rh .seg button{padding:1px 6px}.it{width:118px}.it{--ih:46px}.ih{padding:9px 13px 7px}.tabs{margin:0 13px}.tabs button{padding:2px 0}.ih{grid-template-columns:auto 1fr auto}.ih h1{grid-column:1/3}.ih>p{grid-column:1}.ih>.state{grid-column:2/-1;margin-left:8px}.insp section{padding:8px 13px 0}.insp section+section{margin-top:8px}section h2{margin-bottom:4px}.cells{gap:0 10px;margin-top:4px}.cell{min-height:28px;padding:1px 0 1px 5px}.keys{margin-top:1px;gap:0 12px}#lens{width:210px;height:210px}#cube{left:14px;top:58px;width:72px;height:72px}.vn{left:98px;top:80px}.insp .dd{font-size:12.5px;padding:0}.ws [aria-current]::after{content:"";display:inline-block;margin:0 0 2px 7px;border:solid #1b2126;border-width:0 1.5px 1.5px 0;width:5px;height:5px;transform:rotate(45deg)}}
+</style></head><body>
+<main id="view"><svg id="ov"></svg><canvas id="cube" aria-label="View cube"></canvas><button id="grip"></button><div id="lens" aria-hidden="true"></div><div class="vn" role="status"></div>
+<div id="top" class="p"></div><aside class="insp p"></aside><div id="runp" class="p"><div class="rh"><h2>Run order</h2><div style="display:contents" id="tools"></div></div><div class="bar" id="run"></div></div></main>
+<script>window.R2 = true;</script><script src="terrain.js"></script><script src="shared.js"></script><script src="view3d.js"></script><script src="round2.js"></script>
+<script>
+'use strict';
+S.strip('B');
+const $ = R.$, small = () => innerWidth <= 1500, WOOD = { raw: '#b08a5a', cut: '#d3ab77', wall: '#8a6740', part: '#ece7dd', fresh: '#fbdca9', grain: 0.26, line: '#0b4f86', other: '#66502f' }, STEEL = '#d5dade';
+const view = new V3.View($('#view'), { ...WOOD, clear: true, grid: '#76838c', edge: '#e6edf2', rapid: '#ffffff', dark: 0.75, width: 1.3, steel: STEEL, keepBufs: 64, keepMeshes: 18, cube: $('#cube'), cubeTheme: { f: ['#eef1f3', '#d3dadf', '#bcc5cc'], l: '#5b6871', t: '#222b31' } });
+if (!S.st.cam) view.cam = { yaw: -0.5, pit: 0.52, dist: 285, t: [51, 58, -4] };
+let sweep = 0, lens = false, anchor = [20, 0, 12], scn = null, lt = 0;
+// version B of the sweep: the view shows the stock after the operation under the pointer
+R.mount($('#run'), { theme: WOOD, follow: true, onSweep: (id) => { sweep = id; paint(); } });
+R.grip($('#grip'), view);
+const CUTK = ['stepover', 'dpp', 'leave', 'step', 'scallop', 'groove', 'depth'], SPD = ['feed', 'plunge', 'spindle', 'chip'];
+const paint = () => { const id = sweep || S.st.sel, o = S.op(S.st.sel); scn = R.scene(id, { sweep: !!sweep }); const a = scn.surf; anchor = o.base === 2 ? V3.step(a, scn.y0, 22) : [22, scn.y0, V3.zat(a, 22, scn.y0)]; view.set({ scenes: [scn] }); $('.vn').innerHTML = sweep ? `Stock after ${S.st.order.indexOf(sweep) + 1} ${S.op(sweep).name}`.replace(/^Stock after/, R.has(sweep) ? 'Stock after' : 'Stock before') : R.viewNote(); };
+R.lit.push((k) => { const cut = S.st.tab === 'passes' && !sweep && k.some((x) => CUTK.includes(x)), spd = k.some((x) => SPD.includes(x)), st = spd ? '#ffc94d' : STEEL; clearTimeout(lt);
+  if (cut !== lens) lt = setTimeout(() => { lens = cut; if (lens) lensDraw(); $('#lens').classList.toggle('on', lens); view.draw(); }, cut ? 130 : 420);
+  if (view.o.steel !== st) { view.o.steel = st; view.draw(); } if (S.st.tab === 'heights') view.draw(); });
+const lensDraw = () => { const w = $('#lens').clientWidth, k = R.keys(); $('#lens').innerHTML = Diagram(S.st.sel, w, w, { cx: 0.36, dv: 20, lx: w * 0.28, ny: w * 0.16, sx: Math.max(w * 0.33, 88) }); R.$$('#lens [data-dim]').forEach((e) => { e.classList.toggle('hot', k.includes(e.dataset.dim)); e.removeAttribute('data-f'); }); };
+view.listeners.push(() => { let h = R.planes(view); const L = $('#lens');
+  if (lens) { const a = view.project(anchor), R0 = L.offsetWidth / 2, r = Math.max(8, 3 / view.mmPerPx()), W = $('#view').clientWidth - $('.insp').offsetWidth - 32, top = small() ? 62 : 74, H = $('#view').clientHeight - $('#runp').offsetHeight - 30; let x = a[0] - R0 * 1.75, y = a[1] - R0 * 1.75; x = Math.max((small() ? 98 : 122) + R0, Math.min(W - R0, x)); y = Math.max(top + R0, Math.min(H - R0, y)); if (Math.hypot(a[0] - x, a[1] - y) < R0 + r + 14) x = Math.min(W - R0, a[0] + R0 + r + 40);
+    L.style.left = x - R0 + 'px'; L.style.top = y - R0 + 'px'; const d = Math.hypot(a[0] - x, a[1] - y) || 1, u = [(a[0] - x) / d, (a[1] - y) / d], n = [-u[1], u[0]]; h += `<circle class="ring" cx="${a[0]}" cy="${a[1]}" r="${r}"/>` + [1, -1].map((s) => `<path class="ld" d="M${a[0] + n[0] * r * s} ${a[1] + n[1] * r * s}L${x + n[0] * R0 * s} ${y + n[1] * R0 * s}"/>`).join(''); }
+  $('#ov').innerHTML = h; });
+function draw(why) {
+  view.o.off = document.body.classList.contains('clean') ? [0, 0] : [-(($('.insp').offsetWidth || 400) + 16) / 2, small() ? -34 : -44]; view.o.zoom = small() ? 0.9 : 1;
+  if (why === 'all') { $('#top').innerHTML = R.nav() + `<div class="status">${R.status()}</div>`; $('#tools').innerHTML = R.tools(); R.inspector($('.insp')); R.strip(); }
+  const s = innerHeight < 860; if (why !== 'cam') { R.diagrams($('.insp'), s ? 128 : 200, s ? 150 : 236); if (lens) lensDraw(); R.relight(); paint(); }
+}
+addEventListener('resize', () => draw('all')); S.on(draw); S.start();
+</script></body></html>

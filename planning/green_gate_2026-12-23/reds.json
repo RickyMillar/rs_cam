@@ -1,0 +1,404 @@
+{
+ "programs": 767,
+ "passed": 6166,
+ "failed": 78,
+ "new": [],
+ "gone": [
+  "folder_maps_name_real_files_f140::every_rs_file_is_on_a_map_f140",
+  "scallop_candidates_m4::the_arms_are_actually_different"
+ ],
+ "still": [
+  "_litmatrix_rubbing_floor_clamp::ipe_pocket_ships_its_computed_feed_above_the_floor_after_r4",
+  "a_body_zone_meets_the_stock_p22_0c::a_shank_wider_than_the_cutter_meets_standing_wood",
+  "a_buried_project_curve_is_named_w6_5::a_curve_under_the_rough_allowance_is_named",
+  "a_clearing_cut_holds_the_pass_load_g_adaptpassload::a_straight_plunge_entry_is_exempt_only_leaving_its_hole",
+  "a_geodesic_arc_end_reads_the_stock_p22f2::a_geodesic_arc_end_reads_the_stock",
+  "a_larger_rest_consumer_tool_refuses_d53::a_larger_rest_consumer_tool_refuses",
+  "a_larger_rest_consumer_tool_refuses_d53::the_read_doors_answer_as_generation_does_g_c",
+  "a_project_curve_keeps_within_the_flute_length_p35g::the_switch_lifts_the_tool_out_of_the_flute_overreach_p35g",
+  "a_rapid_leaves_cut_depth_straight_up_g_adaptrapidlift::a_rapid_leaves_cut_depth_straight_up",
+  "a_rest_entry_does_not_peck_through_cleared_air_d55::a_rest_entry_does_not_peck_through_cleared_air",
+  "a_rest_pocket_cuts_only_below_the_prior_floor_g_restlevels::a_rest_adaptive_skips_the_cleared_levels_and_cuts_only_where_material_stands",
+  "a_sample_states_its_cut_kind_p29_3::a_pocket_sample_states_its_cut_kind",
+  "a_sample_states_its_cut_kind_p29_3::a_shelf_sample_states_its_cut_kind",
+  "adaptive3d_emission_byte_parity::contour_parallel_by_area_emission_is_byte_identical",
+  "adaptive3d_emission_byte_parity::contour_parallel_emission_is_byte_identical",
+  "adaptive3d_emission_byte_parity::contour_parallel_flat_emission_is_byte_identical",
+  "adaptive3d_emission_byte_parity::geodesic_adaptive_boundary_emission_is_byte_identical",
+  "adaptive3d_emission_byte_parity::geodesic_adaptive_emission_is_byte_identical",
+  "adaptive_plans_every_inset_piece_g_adaptpieces::default_cleanup_clears_both_lobes_under_a_helix_entry",
+  "crease_own_region_pr6b::production_unified_finish_output_is_byte_identical",
+  "derived_stepover_pr6a::the_ball_control_does_not_move_and_reports_nothing",
+  "derived_stepover_pr6a::the_claims_stepover_is_the_reach_policy_value_not_the_envelope_rule",
+  "derived_stepover_pr6a::the_derived_stepover_is_reported_as_a_diagnostic",
+  "derived_stepover_pr6a::the_per_point_fan_spaces_passes_off_the_tip_whatever_scalar_the_caller_passes",
+  "drill_material_plumbing_f016::drill_op_carries_hardwood_material_from_stock",
+  "drill_material_plumbing_f016::drill_op_carries_plastic_material_from_stock",
+  "drill_material_plumbing_f016::drill_op_carries_softwood_material_from_stock",
+  "every_op_conforms_w4::check6_every_schema_default_round_trips_and_every_driver_field_is_refused",
+  "every_op_keeps_its_toolpath_g_opgolden::every_op_keeps_its_toolpath",
+  "every_wide_step_has_a_named_source_p22a::every_wide_step_on_the_shelf_has_a_named_source",
+  "feeds_matrix_instrument_fm1::the_sim_subset_is_the_committed_csv_fm1",
+  "fresh_generation_ignores_simulation_b19::a_fresh_op_generates_the_same_moves_before_and_after_a_simulation_b19",
+  "geodesic_adaptive_keeps_the_research_geometry_s7_4::geodesic_adaptive_plans_the_research_geometry",
+  "identity_setup_emission_frame_audit::identity_setup_adaptive3d_anchors_on_world_stock_top",
+  "identity_setup_emission_frame_audit::pinned_bottom_z_floors_adaptive3d_plan",
+  "lateral_setup_end_to_end::a_front_setup_drill_descends_along_local_z_at_the_drawing_coordinates",
+  "lateral_setup_end_to_end::a_front_setup_pocket_cuts_a_two_dimensional_region_in_its_work_plane",
+  "lateral_setup_end_to_end::a_lateral_setup_keeps_the_tool_out_of_its_obstacle",
+  "layered_framework_owns_the_ladder_w3::region_first_keeps_the_pocket_of_before_w3",
+  "layered_framework_owns_the_ladder_w3::region_first_keeps_zigzag_trace_and_profile_of_before_w3_2",
+  "lib::adaptive3d::tests::a_fresh_level_cuts_the_band_of_a_sweep_region_p43",
+  "lib::adaptive3d::tests::a_slot_narrower_than_the_field_is_cut_to_its_floor_p44",
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_contour_parallel",
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_contour_parallel_world_stock_declared",
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_geodesic_adaptive",
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_geodesic_adaptive_world_stock_declared",
+  "lib::compute::simulate::tests::column_deviations_pointwise_against_flat_model",
+  "lib::feeds::envelope::tests::the_envelope_meets_its_time_budget",
+  "one_vbit_shape_owner_g_vflattip::no_file_computes_the_vbit_shape_outside_its_owner",
+  "pencil_tip_float_channel_d1::a_reachable_valley_measures_zero_float_rather_than_staying_silent",
+  "pencil_tip_float_channel_d1::an_operation_without_centrelines_reports_not_measured",
+  "pencil_tip_float_channel_d1::an_unreachable_valley_reports_its_float_on_every_surface",
+  "pencil_tip_float_channel_d1::the_rest_depth_arm_refuses_a_valley_the_cutter_cannot_enter",
+  "perf_golden_depth_level_geometry::depth_stepped_fingerprints_match_golden",
+  "perf_golden_sim_metrics::sim_metrics_3d_match_golden",
+  "perf_golden_sim_metrics::sim_metrics_match_golden",
+  "pindrill_emission_frame_g_pindrill::pin_holes_land_where_the_stock_says_the_pins_are",
+  "project_curve_takes_a_lateral_offset_p35f::a_split_is_cut_piece_by_piece_with_a_warning_p35f",
+  "safe_z_emission_frame_g_safez_local::a_negative_stock_origin_does_not_lift_the_retract_plane_above_the_stock",
+  "safe_z_emission_frame_g_safez_local::a_positive_stock_origin_does_not_put_the_retract_plane_inside_the_stock",
+  "simulation_issue_channel_m1::engagement_is_unmeasurable_below_the_fresh_material_floor",
+  "simulation_issue_channel_m1::issue_channel_census_synthetic_2d",
+  "the_test_doors_are_gated_fld0405::no_product_file_names_a_test_door",
+  "transform_provenance_fingerprints::arc_raster_full_dressups_fingerprint",
+  "transform_provenance_fingerprints::three_pass_full_dressups_fingerprint",
+  "unified_finish_dropped_band_finding_d1::an_operation_with_no_bands_reports_not_measured",
+  "unified_finish_dropped_band_finding_d1::pinned_heights_machine_the_band_and_report_nothing_dropped",
+  "unified_finish_dropped_band_finding_d1::rim_pinned_heights_drop_the_very_steep_band_and_every_surface_reports_it",
+  "unified_finish_tapered_end_to_end_m21::ball_unified_finish_cuts_non_shallow_bands_end_to_end",
+  "unified_finish_tapered_end_to_end_m21::ball_unified_finish_semantic_links_survive_transforms",
+  "unified_finish_tapered_end_to_end_m21::ball_unified_finish_spans_and_annotations_stay_valid",
+  "unified_finish_tapered_end_to_end_m21::tapered_region_areas_prove_tip_scale_dials_end_to_end",
+  "unified_finish_tapered_end_to_end_m21::tapered_unified_finish_cuts_non_shallow_bands_end_to_end",
+  "unified_finish_tapered_end_to_end_m21::tapered_unified_finish_semantic_links_survive_transforms",
+  "unified_finish_tapered_end_to_end_m21::tapered_unified_finish_spans_and_annotations_stay_valid",
+  "vendor_lut_sub_1mm::embedded_count_matches_after_expansion",
+  "vendor_lut_sub_1mm::sub_1mm_tapered_ball_softwood_finish_matches",
+  "wanaka_e2e_chipload_gate::wanaka_back_rough_chipload_still_exceeds_after_auto_fix_o4"
+ ],
+ "detail": {
+  "lib::adaptive3d::tests::a_fresh_level_cuts_the_band_of_a_sweep_region_p43": {
+   "at": "crates/rs_cam_core/src/adaptive3d/tests.rs:4367:5",
+   "text": "a sample cuts 8.98 mm deep; one Depth/Pass and the clearance are 3.5 mm\n\n---- adaptive3d::tests::planner_sim_dexel_parity_geodesic_adaptive stdout ----\n[GeodesicAdaptive hemisphere] PARITY: 1361/7921 cells differ > 0.53mm; interior 1/5184; planner_higher 0 (sim removed more, interior 0); sim_higher 1361 (planner removed more, interior 1); max dz 25.000mm\n[GeodesicAdaptive hemisphere] W5B-F1: 1360/1361 sim_higher cells lie in the F-027 border-clear zone (1360 cells, world_stock_xy_bbox ABSENT)\n  ( 48,  13) world (-16.30,   2.22) surface  14.92: planner top  11.89  sim top  12.46  \u0394  0.57mm\n[Geo"
+  },
+  "lib::adaptive3d::tests::a_slot_narrower_than_the_field_is_cut_to_its_floor_p44": {
+   "at": "crates/rs_cam_core/src/adaptive3d/tests.rs:3389:5",
+   "text": "a sample cuts 3.52 mm deep; one Depth/Pass and the clearance are 3.5 mm"
+  },
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_contour_parallel": {
+   "at": "crates/rs_cam_core/src/adaptive3d/tests.rs:1737:9",
+   "text": "[ContourParallel hemisphere] INTERIOR divergence is 76.00x lopsided (bar 2.50x): interior planner_higher 0 (simulator removed more), interior sim_higher 76 (planner's bookkeeping claims more than its emitted path removes), over 76 interior divergent cells. Symmetric discretisation noise is balanced; a systematic skew means one side is applying a transformation the other is not.\n\n---- adaptive3d::tests::planner_sim_dexel_parity_contour_parallel_world_stock_declared stdout ----\n[ContourParallel hemisphere / world stock declared] PARITY: 128/7921 cells differ > 0.53mm; interior 76/5184; planner_h"
+  },
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_contour_parallel_world_stock_declared": {
+   "at": "crates/rs_cam_core/src/adaptive3d/tests.rs:2439:5",
+   "text": "assertion `left == right` failed: [ContourParallel hemisphere / world stock declared] with the world stock footprint declared \u2014 the configuration `compute::execute` ships \u2014 the planner claimed removal its emitted path does not deliver on 128 of 7921 cells. This was zero when W5B-F1 was root-caused (2026-08-21); it is the bar that would catch a real `stamp_emitted_segment`/`segments_to_toolpath` mirror divergence, with none of the border-clear population masking it.\n  left: 128\n right: 0\n\n---- adaptive3d::tests::a_fresh_level_cuts_the_band_of_a_sweep_region_p43 stdout ----\n\nthread 'adaptive3d::"
+  },
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_geodesic_adaptive": {
+   "at": "crates/rs_cam_core/src/adaptive3d/tests.rs:1786:5",
+   "text": "assertion `left == right` failed: [GeodesicAdaptive hemisphere] 1 of 1361 sim_higher cells lie OUTSIDE the F-027 border-clear zone (1360 cells). Inside that zone the planner reads lower because `path.rs` cleared the ray on purpose (no declared world stock there) \u2014 that is W5B-F1 and it is understood. Outside it, the planner is claiming removal its own emitted path does not deliver, which means `stamp_emitted_segment` is missing a transformation `segments_to_toolpath` applies. Do not relax this into a percentage.\n  left: 1361\n right: 1360\n\n---- adaptive3d::tests::planner_sim_dexel_parity_geodes"
+  },
+  "lib::adaptive3d::tests::planner_sim_dexel_parity_geodesic_adaptive_world_stock_declared": {
+   "at": "crates/rs_cam_core/src/adaptive3d/tests.rs:2439:5",
+   "text": "assertion `left == right` failed: [GeodesicAdaptive hemisphere / world stock declared] with the world stock footprint declared \u2014 the configuration `compute::execute` ships \u2014 the planner claimed removal its emitted path does not deliver on 225 of 7921 cells. This was zero when W5B-F1 was root-caused (2026-08-21); it is the bar that would catch a real `stamp_emitted_segment`/`segments_to_toolpath` mirror divergence, with none of the border-clear population masking it.\n  left: 225\n right: 0\n\n---- compute::simulate::tests::column_deviations_pointwise_against_flat_model stdout ----\n\nthread 'compute"
+  },
+  "lib::compute::simulate::tests::column_deviations_pointwise_against_flat_model": {
+   "at": "crates/rs_cam_core/src/compute/simulate.rs:4020:9",
+   "text": "flat-endmill floor vs flat model must be pointwise-exact within 50um, worst 0.18873018\n\n---- feeds::envelope::tests::the_envelope_meets_its_time_budget stdout ----\none Pocket plane envelope: 348 ms, 64 points\n\nthread 'feeds::envelope::tests::the_envelope_meets_its_time_budget' (3683796) panicked at crates/rs_cam_core/src/feeds/envelope.rs:5961:9:\n348 ms over the budget\n\n\nfailures:\n    adaptive3d::tests::a_fresh_level_cuts_the_band_of_a_sweep_region_p43\n    adaptive3d::tests::a_slot_narrower_than_the_field_is_cut_to_its_floor_p44\n    adaptive3d::tests::planner_sim_dexel_parity_contour_parallel"
+  },
+  "lib::feeds::envelope::tests::the_envelope_meets_its_time_budget": {
+   "at": "crates/rs_cam_core/src/feeds/envelope.rs:5961:9",
+   "text": "348 ms over the budget\n\n\nfailures:\n    adaptive3d::tests::a_fresh_level_cuts_the_band_of_a_sweep_region_p43\n    adaptive3d::tests::a_slot_narrower_than_the_field_is_cut_to_its_floor_p44\n    adaptive3d::tests::planner_sim_dexel_parity_contour_parallel\n    adaptive3d::tests::planner_sim_dexel_parity_contour_parallel_world_stock_declared\n    adaptive3d::tests::planner_sim_dexel_parity_geodesic_adaptive\n    adaptive3d::tests::planner_sim_dexel_parity_geodesic_adaptive_world_stock_declared\n    compute::simulate::tests::column_deviations_pointwise_against_flat_model\n    feeds::envelope::tests::the_e"
+  },
+  "_litmatrix_rubbing_floor_clamp::ipe_pocket_ships_its_computed_feed_above_the_floor_after_r4": {
+   "at": "crates/rs_cam_core/tests/_litmatrix_rubbing_floor_clamp.rs:310:5",
+   "text": "assertion `left == right` failed: the Ipe cell's row moved\n  left: \"amana-flat-hardwood-pocket-6000-2f-spektra\"\n right: \"amana-compression-wood-pocket-6350-2f\""
+  },
+  "a_body_zone_meets_the_stock_p22_0c::a_shank_wider_than_the_cutter_meets_standing_wood": {
+   "at": "crates/rs_cam_core/tests/a_body_zone_meets_the_stock_p22_0c.rs:181:5",
+   "text": "the flutes cut the slot floor 1 mm at a time: [FluteOverreach { move_index: 24, position: [8.0, 0.0, 8.0], material_over_tip_mm: 6.5, flute_length_mm: 6.0 }, FluteOverreach { move_index: 25, position: [0.0, 0.0, 8.0], material_over_tip_mm: 6.5, flute_length_mm: 6.0 }]"
+  },
+  "a_buried_project_curve_is_named_w6_5::a_curve_under_the_rough_allowance_is_named": {
+   "at": "crates/rs_cam_core/tests/a_buried_project_curve_is_named_w6_5.rs:97:5",
+   "text": "the tool cuts at least the allowance plus the depth (0.5 + 1 mm); measured 1.4442334175109863 mm"
+  },
+  "a_clearing_cut_holds_the_pass_load_g_adaptpassload::a_straight_plunge_entry_is_exempt_only_leaving_its_hole": {
+   "at": "crates/rs_cam_core/tests/a_clearing_cut_holds_the_pass_load_g_adaptpassload.rs:741:5",
+   "text": "assertion `left == right` failed: sim-only samples over 0.5460 moved (move, sim, exact): []\n  left: 0\n right: 2"
+  },
+  "a_geodesic_arc_end_reads_the_stock_p22f2::a_geodesic_arc_end_reads_the_stock": {
+   "at": "crates/rs_cam_core/tests/a_geodesic_arc_end_reads_the_stock_p22f2.rs:316:5",
+   "text": "uncapped clearing samples past c D plus both cells with real removal (move, ae, ap, ratio, at): [(1122, 11.25, 7.5, 1.331434945323422, [92.16039508674363, 44.503882863294805, 19.650000000000006]), (1122, 11.25, 7.5, 1.0948855057538815, [92.16039508674363, 44.71108418025064, 18.950000000000006])]"
+  },
+  "a_larger_rest_consumer_tool_refuses_d53::a_larger_rest_consumer_tool_refuses": {
+   "at": "crates/rs_cam_core/tests/a_larger_rest_consumer_tool_refuses_d53.rs:220:5",
+   "text": "assertion `left == right` failed: wide channel: the \u00d88 Inside inset keeps area\n  left: Some(BoundaryCollapse { op_name: \"edges, CP rest\", source_label: \"Rest Regions\", containment: Inside, tool_diameter_mm: 8.0, offset_mm: 0.0, obstacles: [] })\n right: None"
+  },
+  "a_larger_rest_consumer_tool_refuses_d53::the_read_doors_answer_as_generation_does_g_c": {
+   "at": "crates/rs_cam_core/tests/a_larger_rest_consumer_tool_refuses_d53.rs:283:5",
+   "text": "assertion `left == right` failed: Inside keeps area on the wide channel\n  left: Some(BoundaryCollapse { op_name: \"edges, CP rest\", source_label: \"Rest Regions\", containment: Inside, tool_diameter_mm: 8.0, offset_mm: 0.0, obstacles: [] })\n right: None\n\n\nfailures:\n    a_larger_rest_consumer_tool_refuses\n    the_read_doors_answer_as_generation_does_g_c\n\ntest result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.53s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test a_larger_rest_consumer_tool_refuses_d53`\n     Running tests/a_late_simulation_does_not_ref"
+  },
+  "a_project_curve_keeps_within_the_flute_length_p35g::the_switch_lifts_the_tool_out_of_the_flute_overreach_p35g": {
+   "at": "crates/rs_cam_core/tests/a_project_curve_keeps_within_the_flute_length_p35g.rs:297:5",
+   "text": "Project curve: 48 samples are lifted so that the tool is not deeper in the wood than its flute length (5.000 mm): the cut is shallower there. The largest lift is 7.100 mm at X17.00 Y0.00 (tip Z 15.100); the median lift is 7.100 mm."
+  },
+  "a_rapid_leaves_cut_depth_straight_up_g_adaptrapidlift::a_rapid_leaves_cut_depth_straight_up": {
+   "at": "crates/rs_cam_core/tests/a_rapid_leaves_cut_depth_straight_up_g_adaptrapidlift.rs:188:5",
+   "text": "assertion `left == right` failed: sim-only rapid flags moved (move, exact clearance mm): [(6930, 0.24951132908296492)]\n  left: 1\n right: 0"
+  },
+  "a_rest_entry_does_not_peck_through_cleared_air_d55::a_rest_entry_does_not_peck_through_cleared_air": {
+   "at": "crates/rs_cam_core/tests/a_rest_entry_does_not_peck_through_cleared_air_d55.rs:191:5",
+   "text": "assertion `left == right` failed: a rest entry pecked down through cleared air: up to 2 strokes at one site\n  left: 2\n right: 1"
+  },
+  "a_rest_pocket_cuts_only_below_the_prior_floor_g_restlevels::a_rest_adaptive_skips_the_cleared_levels_and_cuts_only_where_material_stands": {
+   "at": "crates/rs_cam_core/tests/a_rest_pocket_cuts_only_below_the_prior_floor_g_restlevels.rs:1318:17",
+   "text": "a cut at (-2.00, -12.00, -3.000) lies 14.44 mm from the material A left; the bound is 4 mm"
+  },
+  "a_sample_states_its_cut_kind_p29_3::a_pocket_sample_states_its_cut_kind": {
+   "at": "crates/rs_cam_core/tests/a_sample_states_its_cut_kind_p29_3.rs:243:13",
+   "text": "pocket: non-vacuity: no sample of kind EntryApproach that removes material: {\"Body\": 716, \"Entry(Ramp)\": 86, \"SlotRing\": 416}"
+  },
+  "a_sample_states_its_cut_kind_p29_3::a_shelf_sample_states_its_cut_kind": {
+   "at": "crates/rs_cam_core/tests/a_sample_states_its_cut_kind_p29_3.rs:478:5",
+   "text": "non-vacuity: a link in an entry span\n\n\nfailures:\n    a_pocket_sample_states_its_cut_kind\n    a_shelf_sample_states_its_cut_kind\n\ntest result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.32s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test a_sample_states_its_cut_kind_p29_3`\n     Running tests/a_scallop_cascade_ends_within_its_ring_cap_g_ringcap.rs (target/debug/deps/a_scallop_cascade_ends_within_its_ring_cap_g_ringcap-9b41778164ad7809)"
+  },
+  "adaptive3d_emission_byte_parity::contour_parallel_by_area_emission_is_byte_identical": {
+   "at": "crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5",
+   "text": "case contour_parallel_by_area: the emitted motion moved.\nline 2:\n  expected: # moves 382\n  actual:   # moves 371"
+  },
+  "adaptive3d_emission_byte_parity::contour_parallel_emission_is_byte_identical": {
+   "at": "crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5",
+   "text": "case contour_parallel: the emitted motion moved.\nline 2:\n  expected: # moves 421\n  actual:   # moves 410\n\n---- contour_parallel_flat_emission_is_byte_identical stdout ----\n\nthread 'contour_parallel_flat_emission_is_byte_identical' (3786427) panicked at crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5:\ncase contour_parallel_flat: the emitted motion moved.\nline 2:\n  expected: # moves 1124\n  actual:   # moves 1123\n\n---- geodesic_adaptive_boundary_emission_is_byte_identical stdout ----\n\nthread 'geodesic_adaptive_boundary_emission_is_byte_identical' (3786429) panicked at crates/rs_"
+  },
+  "adaptive3d_emission_byte_parity::contour_parallel_flat_emission_is_byte_identical": {
+   "at": "crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5",
+   "text": "case contour_parallel_flat: the emitted motion moved.\nline 2:\n  expected: # moves 1124\n  actual:   # moves 1123\n\n---- geodesic_adaptive_boundary_emission_is_byte_identical stdout ----\n\nthread 'geodesic_adaptive_boundary_emission_is_byte_identical' (3786429) panicked at crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5:\ncase geodesic_adaptive_boundary: the emitted motion moved.\nline 2:\n  expected: # moves 864\n  actual:   # moves 841\n\n---- geodesic_adaptive_emission_is_byte_identical stdout ----\n\nthread 'geodesic_adaptive_emission_is_byte_identical' (3786430) panicked at crates/r"
+  },
+  "adaptive3d_emission_byte_parity::geodesic_adaptive_boundary_emission_is_byte_identical": {
+   "at": "crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5",
+   "text": "case geodesic_adaptive_boundary: the emitted motion moved.\nline 2:\n  expected: # moves 864\n  actual:   # moves 841\n\n---- geodesic_adaptive_emission_is_byte_identical stdout ----\n\nthread 'geodesic_adaptive_emission_is_byte_identical' (3786430) panicked at crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5:\ncase geodesic_adaptive: the emitted motion moved.\nline 2:\n  expected: # moves 1455\n  actual:   # moves 1439\n\n\nfailures:\n    contour_parallel_by_area_emission_is_byte_identical\n    contour_parallel_emission_is_byte_identical\n    contour_parallel_flat_emission_is_byte_identical"
+  },
+  "adaptive3d_emission_byte_parity::geodesic_adaptive_emission_is_byte_identical": {
+   "at": "crates/rs_cam_core/tests/adaptive3d_emission_byte_parity.rs:290:5",
+   "text": "case geodesic_adaptive: the emitted motion moved.\nline 2:\n  expected: # moves 1455\n  actual:   # moves 1439\n\n\nfailures:\n    contour_parallel_by_area_emission_is_byte_identical\n    contour_parallel_emission_is_byte_identical\n    contour_parallel_flat_emission_is_byte_identical\n    geodesic_adaptive_boundary_emission_is_byte_identical\n    geodesic_adaptive_emission_is_byte_identical\n\ntest result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.15s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test adaptive3d_emission_byte_parity`\n     Running tests/adaptiv"
+  },
+  "adaptive_plans_every_inset_piece_g_adaptpieces::default_cleanup_clears_both_lobes_under_a_helix_entry": {
+   "at": "crates/rs_cam_core/tests/adaptive_plans_every_inset_piece_g_adaptpieces.rs:323:13",
+   "text": "ContourParallelHybrid / Helix piece 0: material stands above the floor in 3 of 1426 cells in the reach of the piece (worst 1.500 mm)"
+  },
+  "crease_own_region_pr6b::production_unified_finish_output_is_byte_identical": {
+   "at": "crates/rs_cam_core/tests/crease_own_region_pr6b.rs:612:5",
+   "text": "H2.4 must not move a single emitted move -- taper: got (2668, 0xe0f480898727e6aa), pinned (957, 0x852bad70cb78873c); ball: got (913, 0x055e40c613c550c0), pinned (660, 0xea1a57708b12fb52)"
+  },
+  "derived_stepover_pr6a::the_ball_control_does_not_move_and_reports_nothing": {
+   "at": "crates/rs_cam_core/tests/derived_stepover_pr6a.rs:225:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- the_derived_stepover_is_reported_as_a_diagnostic stdout ----\n\nthread 'the_derived_stepover_is_reported_as_a_diagnostic' (3913060) panicked at crates/rs_cam_core/tests/derived_stepover_pr6a.rs:225:10:\nUnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- the_per_point_fan_spaces_passes_of"
+  },
+  "derived_stepover_pr6a::the_claims_stepover_is_the_reach_policy_value_not_the_envelope_rule": {
+   "at": "crates/rs_cam_core/tests/derived_stepover_pr6a.rs:225:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "derived_stepover_pr6a::the_derived_stepover_is_reported_as_a_diagnostic": {
+   "at": "crates/rs_cam_core/tests/derived_stepover_pr6a.rs:225:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- the_per_point_fan_spaces_passes_off_the_tip_whatever_scalar_the_caller_passes stdout ----\n\nthread 'the_per_point_fan_spaces_passes_off_the_tip_whatever_scalar_the_caller_passes' (3913061) panicked at crates/rs_cam_core/tests/derived_stepover_pr6a.rs:225:10:\nUnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\""
+  },
+  "derived_stepover_pr6a::the_per_point_fan_spaces_passes_off_the_tip_whatever_scalar_the_caller_passes": {
+   "at": "crates/rs_cam_core/tests/derived_stepover_pr6a.rs:225:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n\nfailures:\n    the_ball_control_does_not_move_and_reports_nothing\n    the_claims_stepover_is_the_reach_policy_value_not_the_envelope_rule\n    the_derived_stepover_is_reported_as_a_diagnostic\n    the_per_point_fan_spaces_passes_off_the_tip_whatever_scalar_the_caller_passes\n\ntest result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s\n\nerror: test failed, to rerun pass `-p rs_cam_core"
+  },
+  "drill_material_plumbing_f016::drill_op_carries_hardwood_material_from_stock": {
+   "at": "crates/rs_cam_core/tests/drill_material_plumbing_f016.rs:140:10",
+   "text": "drill toolpath generates: Operation(NotSet(NotSet { op: \"Drill\", kind: Feeds, fields: [\"spindle_rpm\"], tool: None }))\n\n\nfailures:\n    drill_op_carries_hardwood_material_from_stock\n    drill_op_carries_plastic_material_from_stock\n    drill_op_carries_softwood_material_from_stock\n\ntest result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test drill_material_plumbing_f016`\n     Running tests/drill_metrics_pr2.rs (target/debug/deps/drill_metrics_pr2-16246935767ed2c7)"
+  },
+  "drill_material_plumbing_f016::drill_op_carries_plastic_material_from_stock": {
+   "at": "crates/rs_cam_core/tests/drill_material_plumbing_f016.rs:140:10",
+   "text": "drill toolpath generates: Operation(NotSet(NotSet { op: \"Drill\", kind: Feeds, fields: [\"spindle_rpm\"], tool: None }))"
+  },
+  "drill_material_plumbing_f016::drill_op_carries_softwood_material_from_stock": {
+   "at": "crates/rs_cam_core/tests/drill_material_plumbing_f016.rs:140:10",
+   "text": "drill toolpath generates: Operation(NotSet(NotSet { op: \"Drill\", kind: Feeds, fields: [\"spindle_rpm\"], tool: None }))\n\n---- drill_op_carries_plastic_material_from_stock stdout ----\n\nthread 'drill_op_carries_plastic_material_from_stock' (3915934) panicked at crates/rs_cam_core/tests/drill_material_plumbing_f016.rs:140:10:\ndrill toolpath generates: Operation(NotSet(NotSet { op: \"Drill\", kind: Feeds, fields: [\"spindle_rpm\"], tool: None }))"
+  },
+  "every_op_conforms_w4::check6_every_schema_default_round_trips_and_every_driver_field_is_refused": {
+   "at": "crates/rs_cam_core/tests/every_op_conforms_w4.rs:1269:5",
+   "text": "adaptive3d/schema: the required param `contour_each_level` names no field the config holds; a write to it writes nothing"
+  },
+  "every_op_keeps_its_toolpath_g_opgolden::every_op_keeps_its_toolpath": {
+   "at": "crates/rs_cam_core/tests/every_op_keeps_its_toolpath_g_opgolden.rs:1602:5",
+   "text": "the generated toolpaths moved (43 changes). Re-bless with RS_CAM_BLESS_OPGOLDEN=1 only for an intended change:\npencil/rest  cutting_length_mm  1421.249 -> 1402.04\npencil/rest  moves_hash  \"b4fa72c97e502152\" -> \"d3f390e1f3e2698b\"\npencil/rest  rapid_length_mm  461.27 -> 471.131\nunified_finish/claims  arc_count  298 -> 275\nunified_finish/claims  cutting_length_mm  2368.77 -> 2457.127\nunified_finish/claims  gcode_hash  \"768e56e23a14163f\" -> \"f694363774d49497\"\nunified_finish/claims  linear_count  2168 -> 2202\nunified_finish/claims  move_count  2648 -> 2656\nunified_finish/claims  moves_hash  \"9f7175"
+  },
+  "every_wide_step_has_a_named_source_p22a::every_wide_step_on_the_shelf_has_a_named_source": {
+   "at": "crates/rs_cam_core/tests/every_wide_step_has_a_named_source_p22a.rs:1098:5",
+   "text": "the island-foot case is gone: the known red flips; assert that no sample is unnamed"
+  },
+  "feeds_matrix_instrument_fm1::the_sim_subset_is_the_committed_csv_fm1": {
+   "at": "crates/rs_cam_core/tests/feeds_matrix_instrument_fm1.rs:1892:9",
+   "text": "the FM1 walk differs from /home/ricky/personal_repos/rs_cam/crates/rs_cam_core/tests/fixtures/feeds_matrix_2026-09-23/matrix_2026-09-23_sim.csv.\ndifferences: 50 (committed -> now).\nper column: deflection_peak_mm 7, depth_cap_mm 2, depth_peak_mm 9, diagnostic_ids_after_sim 9, diagnostic_severities_after_sim 9, force_peak_n 7, power_peak_kw 7\nAdaptive / BullNose / 6.0000 / hardwood: power_peak_kw: \"0.0170\" -> \"0.0175\"\nAdaptive / BullNose / 6.0000 / hardwood: deflection_peak_mm: \"0.0034\" -> \"0.0035\"\nAdaptive / BullNose / 6.0000 / hardwood: force_peak_n: \"16.0577\" -> \"16.4685\"\nAdaptive / BullNose"
+  },
+  "fresh_generation_ignores_simulation_b19::a_fresh_op_generates_the_same_moves_before_and_after_a_simulation_b19": {
+   "at": "crates/rs_cam_core/tests/fresh_generation_ignores_simulation_b19.rs:166:5",
+   "text": "fixture: the simulation must record a prior-stock snapshot for B"
+  },
+  "geodesic_adaptive_keeps_the_research_geometry_s7_4::geodesic_adaptive_plans_the_research_geometry": {
+   "at": "crates/rs_cam_core/tests/geodesic_adaptive_keeps_the_research_geometry_s7_4.rs:209:9",
+   "text": "assertion `left == right` failed: island pocket, one level: the geometry left the research arm's; all: [(\"island pocket, one level\", (958, 11777796832738032067)), (\"island pocket, two levels\", (1967, 9516347402019514913)), (\"shelf, one level\", (1026, 4379019927448323547)), (\"channel, two levels\", (0, 675868731199239589))]\n  left: (958, 11777796832738032067)\n right: (958, 2683663895008439377)"
+  },
+  "identity_setup_emission_frame_audit::identity_setup_adaptive3d_anchors_on_world_stock_top": {
+   "at": "crates/rs_cam_core/tests/identity_setup_emission_frame_audit.rs:142:10",
+   "text": "generate adaptive3d toolpath: Operation(NotSet(NotSet { op: \"Adaptive 3D\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n\nfailures:\n    identity_setup_adaptive3d_anchors_on_world_stock_top\n    pinned_bottom_z_floors_adaptive3d_plan\n\ntest result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test identity_setup_emission_frame_audit`\n     Running tests/import_reports_joins_and_open_shapes_p4_8.rs (target/debug/deps/import_reports_joins_and_open_shapes_p4_8-026fd54bae487"
+  },
+  "identity_setup_emission_frame_audit::pinned_bottom_z_floors_adaptive3d_plan": {
+   "at": "crates/rs_cam_core/tests/identity_setup_emission_frame_audit.rs:142:10",
+   "text": "generate adaptive3d toolpath: Operation(NotSet(NotSet { op: \"Adaptive 3D\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "lateral_setup_end_to_end::a_front_setup_drill_descends_along_local_z_at_the_drawing_coordinates": {
+   "at": "crates/rs_cam_core/tests/lateral_setup_end_to_end.rs:477:10",
+   "text": "generate the Front-setup drill: Operation(NotSet(NotSet { op: \"Drill\", kind: Feeds, fields: [\"spindle_rpm\"], tool: None }))\n\n---- a_lateral_setup_keeps_the_tool_out_of_its_obstacle stdout ----\n\nthread 'a_lateral_setup_keeps_the_tool_out_of_its_obstacle' (4010625) panicked at crates/rs_cam_core/tests/lateral_setup_end_to_end.rs:547:10:\nan obstacle no longer refuses a lateral setup: Operation(NotSet(NotSet { op: \"Pocket\", kind: Feeds, fields: [\"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n\nfailures:\n    a_front_setup_drill_descends_along_local_z_at_the_drawing_coordinates\n    a_front_setup_pock"
+  },
+  "lateral_setup_end_to_end::a_front_setup_pocket_cuts_a_two_dimensional_region_in_its_work_plane": {
+   "at": "crates/rs_cam_core/tests/lateral_setup_end_to_end.rs:380:10",
+   "text": "generate the Front-setup pocket: Operation(NotSet(NotSet { op: \"Pocket\", kind: Feeds, fields: [\"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "lateral_setup_end_to_end::a_lateral_setup_keeps_the_tool_out_of_its_obstacle": {
+   "at": "crates/rs_cam_core/tests/lateral_setup_end_to_end.rs:547:10",
+   "text": "an obstacle no longer refuses a lateral setup: Operation(NotSet(NotSet { op: \"Pocket\", kind: Feeds, fields: [\"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n\nfailures:\n    a_front_setup_drill_descends_along_local_z_at_the_drawing_coordinates\n    a_front_setup_pocket_cuts_a_two_dimensional_region_in_its_work_plane\n    a_lateral_setup_keeps_the_tool_out_of_its_obstacle\n\ntest result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test lateral_setup_end_to_end`\n     Running tests/law_magnitude_measurement.rs"
+  },
+  "layered_framework_owns_the_ladder_w3::region_first_keeps_the_pocket_of_before_w3": {
+   "at": "crates/rs_cam_core/tests/layered_framework_owns_the_ladder_w3.rs:165:5",
+   "text": "assertion `left == right` failed: the Contour pocket changed\n  left: (172, 13551757100276549850)\n right: (232, 18123423408609281905)"
+  },
+  "layered_framework_owns_the_ladder_w3::region_first_keeps_zigzag_trace_and_profile_of_before_w3_2": {
+   "at": "crates/rs_cam_core/tests/layered_framework_owns_the_ladder_w3.rs:494:5",
+   "text": "changed: [\"zigzag\", \"trace\", \"profile tabs\", \"profile tabs spring\"]\n\n\nfailures:\n    region_first_keeps_the_pocket_of_before_w3\n    region_first_keeps_zigzag_trace_and_profile_of_before_w3_2\n\ntest result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test layered_framework_owns_the_ladder_w3`\n     Running tests/lead_in_out_feed_rates_f040.rs (target/debug/deps/lead_in_out_feed_rates_f040-30244daf19229e57)"
+  },
+  "one_vbit_shape_owner_g_vflattip::no_file_computes_the_vbit_shape_outside_its_owner": {
+   "at": "crates/rs_cam_core/tests/one_vbit_shape_owner_g_vflattip.rs:309:5",
+   "text": "a V-bit width or depth is computed from `tan` outside `tool/vbit.rs`. Read `vbit_cone_radius_at_height`, `vbit_height_at_cone_radius` or `vbit_flank_height`, or name the door in ALLOWED with its reason:\ntool/mod.rs: 2 line(s), 0 allowed:\n    Self::Line { tan_alpha, offset } => Some(rho / tan_alpha + offset),\n    (delta / tan_alpha + offset).max(0.0)"
+  },
+  "pencil_tip_float_channel_d1::a_reachable_valley_measures_zero_float_rather_than_staying_silent": {
+   "at": "crates/rs_cam_core/tests/pencil_tip_float_channel_d1.rs:275:10",
+   "text": "must generate \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Pencil\", kind: Geometry, fields: [\"offset_stepover\"], tool: None }))"
+  },
+  "pencil_tip_float_channel_d1::an_operation_without_centrelines_reports_not_measured": {
+   "at": "crates/rs_cam_core/tests/pencil_tip_float_channel_d1.rs:275:10",
+   "text": "must generate \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Waterline\", kind: Geometry, fields: [\"z_step\"], tool: None }))\n\n---- an_unreachable_valley_reports_its_float_on_every_surface stdout ----\n\nthread 'an_unreachable_valley_reports_its_float_on_every_surface' (4065544) panicked at crates/rs_cam_core/tests/pencil_tip_float_channel_d1.rs:275:10:\nmust generate \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Pencil\", kind: Geometry, fields: [\"offset_stepover\"], tool: None }))\n\n---- a_reachable_valley_measures_zero_float_rather_than_staying_silent stdout ----\n\nthr"
+  },
+  "pencil_tip_float_channel_d1::an_unreachable_valley_reports_its_float_on_every_surface": {
+   "at": "crates/rs_cam_core/tests/pencil_tip_float_channel_d1.rs:275:10",
+   "text": "must generate \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Pencil\", kind: Geometry, fields: [\"offset_stepover\"], tool: None }))\n\n---- a_reachable_valley_measures_zero_float_rather_than_staying_silent stdout ----\n\nthread 'a_reachable_valley_measures_zero_float_rather_than_staying_silent' (4065542) panicked at crates/rs_cam_core/tests/pencil_tip_float_channel_d1.rs:275:10:\nmust generate \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Pencil\", kind: Geometry, fields: [\"offset_stepover\"], tool: None }))"
+  },
+  "pencil_tip_float_channel_d1::the_rest_depth_arm_refuses_a_valley_the_cutter_cannot_enter": {
+   "at": "crates/rs_cam_core/tests/pencil_tip_float_channel_d1.rs:275:10",
+   "text": "must generate \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Pencil\", kind: Geometry, fields: [\"offset_stepover\"], tool: None }))\n\n\nfailures:\n    a_reachable_valley_measures_zero_float_rather_than_staying_silent\n    an_operation_without_centrelines_reports_not_measured\n    an_unreachable_valley_reports_its_float_on_every_surface\n    the_rest_depth_arm_refuses_a_valley_the_cutter_cannot_enter\n\ntest result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test pencil_tip_float_channel_d1`"
+  },
+  "perf_golden_depth_level_geometry::depth_stepped_fingerprints_match_golden": {
+   "at": "crates/rs_cam_core/tests/perf_golden_depth_level_geometry.rs:333:5",
+   "text": "depth-stepped emission moved against the golden (4 arm(s)).\npocket_L1: got 3664 moves / hash aaac88b2a8b16f8c, golden 12068 moves / hash c6cdcb2c67a32077\npocket_L8: got 29312 moves / hash 7e776f564d4b8537, golden 96544 moves / hash 3f1ad26d10e5d09d\nprofile_L1: got 2250 moves / hash 2244082c8f811d8c, golden 2250 moves / hash e500c9a82e40cffc\nprofile_L8: got 17993 moves / hash 828f38c8073fa3c4, golden 17993 moves / hash 07df0581e9645058\n\nThe golden is the session output (re-blessed in D3). If this fired on a change to `run_layered` or to a session stage, that change moved the emitted motion; nam"
+  },
+  "perf_golden_sim_metrics::sim_metrics_3d_match_golden": {
+   "at": "crates/rs_cam_core/tests/perf_golden_sim_metrics.rs:1101:5",
+   "text": "simulation metrics moved against the Phase 0 golden `perf_golden_sim_metrics_3d` (35 field(s)).\nproject_air_cut_pct_of_total_runtime: got 32.7430227558, golden 31.7318173758 (rel err 3.088e-2 > 1e-3)\nproject_air_cut_pct_of_cutting_time: got 34.1745077687, golden 33.1190937230 (rel err 3.088e-2 > 1e-3)\nproject_average_engagement: got 0.4432535784, golden 0.5329864454 (rel err 1.684e-1 > 1e-3)\nproject_total_removed_volume_est_mm3: got 3368.4920142889, golden 3378.3581867255 (rel err 2.920e-3 > 1e-3)\n[DropCutter].air_cut_time_s: got 5.1579503578, golden 5.0923228872 (rel err 1.272e-2 > 1e-3)\n[Dro"
+  },
+  "perf_golden_sim_metrics::sim_metrics_match_golden": {
+   "at": "crates/rs_cam_core/tests/perf_golden_sim_metrics.rs:1101:5",
+   "text": "simulation metrics moved against the Phase 0 golden `perf_golden_sim_metrics` (49 field(s)).\nproject_air_cut_pct_of_total_runtime: got 36.4788939627, golden 32.5131213045 (rel err 1.087e-1 > 1e-3)\nproject_air_cut_pct_of_cutting_time: got 38.8805848856, golden 34.9969623913 (rel err 9.989e-2 > 1e-3)\nproject_average_engagement: got 0.2702165393, golden 0.2918638943 (rel err 7.417e-2 > 1e-3)\nproject_total_removed_volume_est_mm3: got 29926.1718750000, golden 30324.4696086496 (rel err 1.313e-2 > 1e-3)\n[Pocket].total_runtime_s: got 159.2496027753, golden 144.4149502000 (rel err 9.315e-2 > 1e-3)\n[Poc"
+  },
+  "pindrill_emission_frame_g_pindrill::pin_holes_land_where_the_stock_says_the_pins_are": {
+   "at": "crates/rs_cam_core/tests/pindrill_emission_frame_g_pindrill.rs:112:56",
+   "text": "generate: Operation(NotSet(NotSet { op: \"Pin drill\", kind: Feeds, fields: [\"spindle_rpm\"], tool: None }))"
+  },
+  "project_curve_takes_a_lateral_offset_p35f::a_split_is_cut_piece_by_piece_with_a_warning_p35f": {
+   "at": "crates/rs_cam_core/tests/project_curve_takes_a_lateral_offset_p35f.rs:465:5",
+   "text": "Project curve: The ring from X-30.00 Y-25.00 gives 2 pieces with a lateral offset of -1.400 mm: each piece is cut, and the parts with no room for the offset are not cut."
+  },
+  "safe_z_emission_frame_g_safez_local::a_negative_stock_origin_does_not_lift_the_retract_plane_above_the_stock": {
+   "at": "crates/rs_cam_core/tests/safe_z_emission_frame_g_safez_local.rs:163:10",
+   "text": "generate adaptive3d toolpath: Operation(NotSet(NotSet { op: \"Adaptive 3D\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- a_positive_stock_origin_does_not_put_the_retract_plane_inside_the_stock stdout ----\n\nthread 'a_positive_stock_origin_does_not_put_the_retract_plane_inside_the_stock' (4092395) panicked at crates/rs_cam_core/tests/safe_z_emission_frame_g_safez_local.rs:163:10:\ngenerate adaptive3d toolpath: Operation(NotSet(NotSet { op: \"Adaptive 3D\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "safe_z_emission_frame_g_safez_local::a_positive_stock_origin_does_not_put_the_retract_plane_inside_the_stock": {
+   "at": "crates/rs_cam_core/tests/safe_z_emission_frame_g_safez_local.rs:163:10",
+   "text": "generate adaptive3d toolpath: Operation(NotSet(NotSet { op: \"Adaptive 3D\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "simulation_issue_channel_m1::engagement_is_unmeasurable_below_the_fresh_material_floor": {
+   "at": "crates/rs_cam_core/tests/simulation_issue_channel_m1.rs:367:43",
+   "text": "gen shallow: Operation(NotSet(NotSet { op: \"Pocket\", kind: Geometry, fields: [\"stepover\"], tool: None }))"
+  },
+  "simulation_issue_channel_m1::issue_channel_census_synthetic_2d": {
+   "at": "crates/rs_cam_core/tests/simulation_issue_channel_m1.rs:207:33",
+   "text": "generate pocket-real: Operation(NotSet(NotSet { op: \"Pocket\", kind: Geometry, fields: [\"stepover\"], tool: None }))\n\n\nfailures:\n    engagement_is_unmeasurable_below_the_fresh_material_floor\n    issue_channel_census_synthetic_2d\n\ntest result: FAILED. 0 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.05s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test simulation_issue_channel_m1`\n     Running tests/skipped_boundary_offset_f8.rs (target/debug/deps/skipped_boundary_offset_f8-64f49587cc30ecdb)"
+  },
+  "the_test_doors_are_gated_fld0405::no_product_file_names_a_test_door": {
+   "at": "crates/rs_cam_core/tests/the_test_doors_are_gated_fld0405.rs:590:5",
+   "text": "FLD-04 + FLD-05: the four cache-stats types, their `stats()`, `reset_stats` and `cache_len` readers, `reach_map_for_mesh`, `reset_drop_call_count`, `TierMap::label_at` and `GridZ::is_covered` are test doors behind the `test-support` feature. A product file that names one in code either breaks the default build or turns the door into a hidden product API. Use `compute_reach_map` for a reach map, or promote the door to a plain `pub` item with a product reader and a sentry. I read 2 line(s):\n  export/runbook/scene.rs:397: let label_at = P3::new(tip.x * 1.16, tip.y * 1.16, tip.z * 1.16);\n  export/"
+  },
+  "transform_provenance_fingerprints::arc_raster_full_dressups_fingerprint": {
+   "at": "crates/rs_cam_core/tests/transform_provenance_fingerprints.rs:472:5",
+   "text": "assertion `left == right` failed: arc_raster geometry moved; re-pinned 2026-09-25 for the full-depth entry helix and ramp (operator ruling 2026-09-24), re-pinned 2026-09-10 for the G-RAMPCONTAIN ramp fold, 2026-08-14 for the lead-out retract lift (f86a38c), before that by PR-6 (arcfit intent key), originally captured at HEAD 4787421 before C1\n  left: (65, 5195990521772487700)\n right: (62, 11149036718235479600)\n\n\nfailures:\n    arc_raster_full_dressups_fingerprint\n    three_pass_full_dressups_fingerprint\n\ntest result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in"
+  },
+  "transform_provenance_fingerprints::three_pass_full_dressups_fingerprint": {
+   "at": "crates/rs_cam_core/tests/transform_provenance_fingerprints.rs:345:5",
+   "text": "assertion `left == right` failed: three_pass geometry moved; re-pinned 2026-09-25 for the full-depth entry helix and ramp (operator ruling 2026-09-24), re-pinned 2026-08-14 for the lead-out retract lift (f86a38c), previously re-pinned by PR-6, originally captured at HEAD 4787421 before C1\n  left: (42, 15544411323994925142)\n right: (41, 9885381240452128106)"
+  },
+  "unified_finish_dropped_band_finding_d1::an_operation_with_no_bands_reports_not_measured": {
+   "at": "crates/rs_cam_core/tests/unified_finish_dropped_band_finding_d1.rs:370:10",
+   "text": "waterline must generate: Operation(NotSet(NotSet { op: \"Waterline\", kind: Geometry, fields: [\"z_step\"], tool: None }))\n\n\nfailures:\n    an_operation_with_no_bands_reports_not_measured\n    pinned_heights_machine_the_band_and_report_nothing_dropped\n    rim_pinned_heights_drop_the_very_steep_band_and_every_surface_reports_it\n\ntest result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test unified_finish_dropped_band_finding_d1`\n     Running tests/unified_finish_partial_clip_finding_c8.rs (target/debug/deps/"
+  },
+  "unified_finish_dropped_band_finding_d1::pinned_heights_machine_the_band_and_report_nothing_dropped": {
+   "at": "crates/rs_cam_core/tests/unified_finish_dropped_band_finding_d1.rs:202:10",
+   "text": "UnifiedFinish must still GENERATE \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- an_operation_with_no_bands_reports_not_measured stdout ----\n\nthread 'an_operation_with_no_bands_reports_not_measured' (8545) panicked at crates/rs_cam_core/tests/unified_finish_dropped_band_finding_d1.rs:370:10:\nwaterline must generate: Operation(NotSet(NotSet { op: \"Waterline\", kind: Geometry, fields: [\"z_step\"], tool: None }))\n\n\nfailures:\n    an_operation_with_no_bands_reports_not_measured\n    pinned_h"
+  },
+  "unified_finish_dropped_band_finding_d1::rim_pinned_heights_drop_the_very_steep_band_and_every_surface_reports_it": {
+   "at": "crates/rs_cam_core/tests/unified_finish_dropped_band_finding_d1.rs:202:10",
+   "text": "UnifiedFinish must still GENERATE \u2014 this channel is report-only: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "unified_finish_tapered_end_to_end_m21::ball_unified_finish_cuts_non_shallow_bands_end_to_end": {
+   "at": "crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- tapered_unified_finish_semantic_links_survive_transforms stdout ----\n\nthread 'tapered_unified_finish_semantic_links_survive_transforms' (40851) panicked at crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10:\nUnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n\nfailures"
+  },
+  "unified_finish_tapered_end_to_end_m21::ball_unified_finish_semantic_links_survive_transforms": {
+   "at": "crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- ball_unified_finish_cuts_non_shallow_bands_end_to_end stdout ----\n\nthread 'ball_unified_finish_cuts_non_shallow_bands_end_to_end' (40846) panicked at crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10:\nUnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- tapered_un"
+  },
+  "unified_finish_tapered_end_to_end_m21::ball_unified_finish_spans_and_annotations_stay_valid": {
+   "at": "crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "unified_finish_tapered_end_to_end_m21::tapered_region_areas_prove_tip_scale_dials_end_to_end": {
+   "at": "crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- tapered_unified_finish_spans_and_annotations_stay_valid stdout ----\n\nthread 'tapered_unified_finish_spans_and_annotations_stay_valid' (40852) panicked at crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10:\nUnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- ball_u"
+  },
+  "unified_finish_tapered_end_to_end_m21::tapered_unified_finish_cuts_non_shallow_bands_end_to_end": {
+   "at": "crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- ball_unified_finish_spans_and_annotations_stay_valid stdout ----\n\nthread 'ball_unified_finish_spans_and_annotations_stay_valid' (40848) panicked at crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10:\nUnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))"
+  },
+  "unified_finish_tapered_end_to_end_m21::tapered_unified_finish_semantic_links_survive_transforms": {
+   "at": "crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n\nfailures:\n    ball_unified_finish_cuts_non_shallow_bands_end_to_end\n    ball_unified_finish_semantic_links_survive_transforms\n    ball_unified_finish_spans_and_annotations_stay_valid\n    tapered_region_areas_prove_tip_scale_dials_end_to_end\n    tapered_unified_finish_cuts_non_shallow_bands_end_to_end\n    tapered_unified_finish_semantic_links_survive_transforms\n    tapered_unified_finish_spans_and_annotations_stay_vali"
+  },
+  "unified_finish_tapered_end_to_end_m21::tapered_unified_finish_spans_and_annotations_stay_valid": {
+   "at": "crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10",
+   "text": "UnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- ball_unified_finish_semantic_links_survive_transforms stdout ----\n\nthread 'ball_unified_finish_semantic_links_survive_transforms' (40847) panicked at crates/rs_cam_core/tests/unified_finish_tapered_end_to_end_m21.rs:291:10:\nUnifiedFinish must generate on the two-groove plateau: Operation(NotSet(NotSet { op: \"Unified\", kind: Feeds, fields: [\"feed_rate\", \"plunge_rate\", \"spindle_rpm\"], tool: None }))\n\n---- ball_unifi"
+  },
+  "vendor_lut_sub_1mm::embedded_count_matches_after_expansion": {
+   "at": "crates/rs_cam_core/tests/vendor_lut_sub_1mm.rs:171:5",
+   "text": "assertion `left == right` failed: expected 502 embedded observations, the same total that vendor_lut::tests::test_embedded_loads_all_observations pins: 389 after feeds matrix R5 (2026-09-23), - 2 Amana ZrN ball_nose rows in cells that list only tapered tools, + 27 Amana ZrN v8 tapered rows, + 27 SpeTool 2D/3D tapered rows (extrapolation P1, 2026-09-24), + 40 Onsrud 37-series V-bit rows (MDF, plywood, chipboard) and + 15 Amana ball v7 pocket rows (extrapolation P2, G2) = 496, - 24 Onsrud 77-100 copy rows (4 sheets x 1/8 and 1/4 in x parallel / scallop / adaptive; A3 step 3, G3) = 472, - 2 deriv"
+  },
+  "vendor_lut_sub_1mm::sub_1mm_tapered_ball_softwood_finish_matches": {
+   "at": "crates/rs_cam_core/tests/vendor_lut_sub_1mm.rs:46:5",
+   "text": "assertion `left == right` failed: expected the 1mm 2-flute ZrN v8 tapered row to win for a 1mm 2-flute query\n  left: \"spetool-tapered-softwood-parallel-1000-2f\"\n right: \"amana-tapered-softwood-parallel-1000-2f-zrn-v8\"\n\n\nfailures:\n    embedded_count_matches_after_expansion\n    sub_1mm_tapered_ball_softwood_finish_matches\n\ntest result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n\nerror: test failed, to rerun pass `-p rs_cam_core --test vendor_lut_sub_1mm`\n     Running tests/vendor_sidebyside_chipload.rs (target/debug/deps/vendor_sidebyside_chipload-f2f49c"
+  },
+  "wanaka_e2e_chipload_gate::wanaka_back_rough_chipload_still_exceeds_after_auto_fix_o4": {
+   "at": "crates/rs_cam_core/tests/wanaka_e2e_chipload_gate.rs:319:5",
+   "text": "Back Rough peak axial DOC = 12.544 mm exceeds commanded DPP 3 mm + tolerance 0.5 mm. The O5b interior-coverage fix should eliminate full-depth bites at deeper Z levels; if this still trips, the cleanup pass isn't catching the cells that produce the wanaka 18mm peak."
+  }
+ }
+}

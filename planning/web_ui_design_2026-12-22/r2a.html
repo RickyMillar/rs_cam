@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A Docked</title><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="round2.css">
+<style>
+:root{--panel:#1b1e22;--sunk:#14161a;--over:#282d33;--on:#33404d;--line:#31373e;--bord:#4b545e;--mut:#9aa3ad;--body:#bfc7cf;--ink:#eaeff4;--acc:#7cc0ff;--acci:#0c1a26;--ok:#6cc987;--warn:#e6b04a;--bad:#ff9a94;--badb:#f58a83;--badi:#2a0b0a;--badq:#43201f;--unk:#a3afbb;--ai:#7cc0ff;--r:4px;--h1:17px;--numb:#eaeff4;--numi:#14161a;--chip:#14161ad9;--itb:#23282d;--cardb:#22272c;--picb:linear-gradient(#4a535a,#343b41);--dmat:#8c6f4b;--dcut:#ecc893;--dhat:#8a5f25;--dtool:#c9d1d72e;--dline:#dbe2e8;--dpart:#7b766e;--plh:#7cc0ff33}
+body{background:var(--panel);color:var(--body);font:13px/18px Inter,sans-serif;display:grid;grid-template:44px minmax(0,1fr) auto/minmax(0,1fr) 492px;grid-template-areas:"top top" "view insp" "run insp"}
+header{grid-area:top;display:flex;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding:0 14px}header>b{font-weight:600;color:var(--ink)}
+.menus{display:flex;gap:2px}.menus button{padding:3px 7px;border-radius:4px;color:var(--mut)}.menus button:hover{background:var(--over);color:var(--ink)}
+.ws{align-self:stretch}.ws button{padding:0 15px;color:var(--mut);font-weight:500;border-bottom:2px solid transparent}.ws button:hover{color:var(--ink)}.ws [aria-current]{color:var(--ink);border-color:var(--acc)}
+.status{margin-left:auto;display:flex;align-items:center;gap:16px}
+#view{grid-area:view;position:relative;overflow:hidden;background:radial-gradient(110% 95% at 50% 32%,#56606a,#3b4248 58%,#2a2f34)}
+#cube{position:absolute;right:14px;top:12px;width:88px;height:88px;cursor:pointer}.vn{left:50%;top:14px;transform:translateX(-50%)}
+.run{grid-area:run;border-top:1px solid var(--line);padding:8px 12px 9px;min-width:0}.rh{display:flex;align-items:center;gap:22px;height:24px;margin-bottom:6px}.rh h2{font-size:13px;font-weight:600;color:var(--ink);margin-right:auto}
+.insp{grid-area:insp;border-left:1px solid var(--line);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--bord) transparent}
+.ih{padding:14px 18px 11px}.tabs{border-bottom:1px solid var(--line);padding:0 18px}.tabs button{padding:7px 0;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}.tabs [aria-selected=true]{color:var(--ink);border-color:var(--acc)}
+.insp section{padding:14px 18px 0}.insp section+section{margin-top:16px;border-top:1px solid var(--line)}
+.clean header,.clean .run,.clean .insp{display:none}body.clean{grid-template:1fr/1fr;grid-template-areas:"view"}
+@media(max-width:1500px){body{grid-template-columns:minmax(0,1fr) 440px}header{gap:10px}.menus,.sim{display:none}header>b{display:none}.ws button{padding:0 11px}.insp section{padding:9px 14px 0}.insp section+section{margin-top:9px}.ih{padding:9px 14px 7px}.ih{grid-template-columns:auto 1fr auto}.ih h1{grid-column:1/3}.ih>p{grid-column:1}.ih>.state{grid-column:2/-1;margin-left:8px}.tabs{padding:0 14px}.tabs button{padding:5px 0}.cells{gap:0 12px;margin-top:5px}.cell{min-height:28px;padding:1px 0 1px 6px}section h2{margin-bottom:4px}.keys{margin-top:2px;gap:0 12px}.run{padding:6px 10px 7px}.rh{gap:14px;margin-bottom:4px}.it{width:128px}.it{--ih:50px}}
+</style></head><body>
+<header><b>rivmap100</b><div class="menus"></div><div class="nav" style="display:contents"></div><div class="status"></div></header>
+<main id="view"><svg id="ov"></svg><canvas id="cube" aria-label="View cube"></canvas><button id="grip"></button><div class="vn" role="status"></div></main>
+<div class="run"><div class="rh"><h2>Run order</h2><div style="display:contents" id="tools"></div></div><div class="bar" id="run"></div></div>
+<aside class="insp"></aside>
+<script>window.R2 = true;</script><script src="terrain.js"></script><script src="shared.js"></script><script src="view3d.js"></script><script src="round2.js"></script>
+<script>
+'use strict';
+S.strip('A');
+const $ = R.$, WOOD = { raw: '#a17d50', cut: '#cfa873', wall: '#80603a', part: '#e6e0d5', fresh: '#f0cf9c', grain: 0.26, line: '#0b4f86', other: '#5d4526' };
+const view = new V3.View($('#view'), { ...WOOD, clear: true, grid: '#59636c', edge: '#cfd9e2', rapid: '#ffffff', dark: 0.72, width: 1.3, steel: '#d5dade', keepBufs: 64, cube: $('#cube'), cubeTheme: { f: ['#e4e9ed', '#c6ced5', '#abb5bd'], l: '#56616a', t: '#20272d' } });
+if (!S.st.cam) view.cam = { yaw: -0.5, pit: 0.56, dist: 292, t: [50, 54, -3] };
+$('.menus').innerHTML = ['File', 'Edit', 'View', 'Help'].map((m) => `<button data-act="na">${m}</button>`).join(''); $('.nav').outerHTML = R.nav();
+R.mount($('#run'), { theme: WOOD }); // version A of the sweep: the card holds the picture, the view stays
+R.grip($('#grip'), view);
+view.listeners.push(() => { $('#ov').innerHTML = R.planes(view); });
+R.lit.push(() => { if (S.st.tab === 'heights') view.draw(); });
+function draw(why) {
+  if (why === 'all') { $('.status').innerHTML = R.status(); $('#tools').innerHTML = R.tools(); R.inspector($('.insp')); R.strip(); $('.vn').innerHTML = R.viewNote(); }
+  const s = innerHeight < 860; if (why !== 'cam') { R.diagrams($('.insp'), s ? 128 : 208, s ? 146 : 244); R.relight(); view.set({ scenes: [R.scene(S.st.sel)] }); }
+}
+addEventListener('resize', () => draw('all')); S.on(draw); S.start();
+</script></body></html>

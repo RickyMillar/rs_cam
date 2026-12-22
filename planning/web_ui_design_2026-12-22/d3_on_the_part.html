@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>3 On the part</title><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="shared.css">
+<style>
+:root{--pan:#20272d;--pan2:#2b343b;--line:#414c55;--mut:#a9b4bd;--body:#d3dae0;--ink:#fff;--acc:#ffd98a;--ok:#7fd69a;--warn:#f3bd58;--bad:#ff9d97;--unk:#b4bfc8}
+body{background:#48535b;color:var(--body);font:14px/18px UbuntuS,sans-serif}
+:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.t-ok{color:var(--ok)}.t-warn{color:var(--warn)}.t-bad{color:var(--bad)}.t-unk{color:var(--unk)}.t-busy{color:#fff}
+#view{position:fixed;inset:22px 0 0 0;background:radial-gradient(120% 90% at 50% 35%,#66737c,#465159 55%,#343d44);overflow:hidden}
+#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+#ov .ld{stroke:#ffffffb8;stroke-width:1.25;fill:none}#ov .ring{fill:#ffffff22;stroke:#fff;stroke-width:1.75}#ov .dot{fill:#fff}
+#ov .pl{fill:#ffffff14;stroke:#ffffffb0;stroke-width:1}#ov .pl.hot{fill:#ffd98a33;stroke:var(--acc)}
+.p{position:absolute;background:var(--pan);border-radius:10px;box-shadow:0 6px 22px #0005;z-index:3}
+#bar{left:16px;top:14px;height:42px;display:flex;align-items:center;padding:0 6px 0 16px;gap:14px;white-space:nowrap}#bar b{color:#fff;font-weight:600}
+.ws{display:flex;gap:2px}.ws button{padding:5px 11px;border-radius:6px;color:var(--mut)}.ws button:hover{color:#fff;background:var(--pan2)}.ws [aria-current]{background:#fff;color:#1b2126;font-weight:600}
+#rdy{right:16px;top:14px;height:42px;display:flex;align-items:center;gap:16px;padding:0 6px 0 16px;white-space:nowrap}#rdy>b{color:#fff;font-weight:600}#rdy .r{display:flex;gap:6px;align-items:center}#rdy .r:hover span{text-decoration:underline;text-underline-offset:3px}
+.go{background:var(--acc);color:#2a2210;font-weight:600;border-radius:6px;height:30px;padding:0 14px;white-space:nowrap}.go:hover{background:#ffe6b3}
+#cube{position:absolute;right:22px;top:68px;width:88px;height:88px;cursor:pointer;z-index:2}
+/* the lens: a detail view of the cut */
+#lens{position:absolute;left:34px;top:84px;width:300px;height:300px;border-radius:50%;background:#2a3238;border:2px solid #fff;overflow:hidden;z-index:3;box-shadow:0 6px 22px #0005}
+#lens svg{position:absolute;left:0;top:0}
+#lcap{position:absolute;left:34px;top:394px;width:300px;text-align:center;z-index:3;display:flex;flex-direction:column;align-items:center;gap:8px}
+.tag{background:var(--pan);border-radius:8px;display:inline-flex;align-items:center;gap:9px;height:34px;padding:0 5px 0 11px;white-space:nowrap;box-shadow:0 4px 14px #0004;color:#fff}.tag s{color:var(--mut);text-decoration-thickness:1px}
+.sm{height:25px;padding:0 9px;border-radius:5px;background:#3a454d;color:#fff}.sm:hover{background:#fff;color:#1b2126}
+.mat{fill:#a9875c}.cut{fill:#ffe2ad}.hatchl{stroke:#6f4d1f;stroke-width:1.3}.tool{fill:#c9d1d73d;stroke:#eef2f5;stroke-width:1.6}.ghost{opacity:.5}.flute{fill:none;stroke:#eef2f588}.part{fill:#ece7dd}
+.dim path{fill:none;stroke:#fff;stroke-width:1.25}.dim text{fill:#fff;font:600 15px UbuntuS;paint-order:stroke;stroke:#20272d;stroke-width:4px;stroke-linejoin:round}.dim .hit{fill:transparent}.dim[data-f]{cursor:ew-resize}.dim[data-axis]{cursor:ns-resize}.dim.hot path{stroke:var(--acc);stroke-width:2}.dim.hot text{fill:var(--acc)}.note{fill:#d9e0e5;font:12px UbuntuS}
+/* values on the tool */
+#tool{position:absolute;left:0;top:0;padding:5px;display:flex;flex-direction:column;gap:1px;width:236px}
+.pr{display:flex;align-items:center;justify-content:space-between;height:28px;padding:0 9px;border-radius:6px}.pr:hover,.pr:has(.hot){background:var(--pan2)}.pr>span:first-child{color:var(--mut)}
+.fld{display:inline-flex;gap:5px;align-items:baseline;border-radius:4px}.fld .v,.fld .in{color:#fff;font-weight:600}.fld .u{color:var(--mut);font-size:12.5px}.fld[role=spinbutton] .v{border-bottom:1px dotted #8b98a2}.fld.auto .v{color:var(--mut);font-weight:400}.fld .in{width:5.5ch;user-select:text}
+.fld.flash{animation:fl 1.6s}@keyframes fl{0%,70%{box-shadow:0 0 0 3px var(--bad)}}
+#tool .er{display:flex;flex-direction:column;gap:7px;background:#4a2527;color:#fff;border-radius:6px;padding:8px 9px;margin:1px 0 3px}#tool .er>span{display:flex;gap:7px}#tool .er .i{color:var(--bad);margin-top:1px}#tool .er .sm{background:#6b3a3b;align-self:flex-start}#tool .er .sm:hover{background:#fff}
+/* sheet */
+#sheet{right:16px;bottom:16px;width:296px;padding:12px 14px 12px}
+#sheet header{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center}#sheet h1{font:600 17px/22px UbuntuS;color:#fff}#sheet header p{color:var(--mut)}#sheet header .state,#sheet header .sm{justify-self:end}
+.tabs{display:flex;gap:2px;margin:11px 0 6px;background:#171d21;border-radius:7px;padding:3px}.tabs button{flex:1;padding:4px 0;border-radius:5px;color:var(--mut);font-size:13.5px}.tabs button:hover{color:#fff}.tabs [aria-selected=true]{background:#46525b;color:#fff}
+.row{display:flex;justify-content:space-between;align-items:center;min-height:29px}.row>span:first-child{color:var(--body)}.row.hot>span{color:#fff}
+.seg{display:inline-flex;background:#171d21;border-radius:6px;padding:2px}.seg button{padding:2px 8px;border-radius:4px;color:var(--mut)}.seg button:hover{color:#fff}.seg [aria-checked=true]{background:#46525b;color:#fff}
+.dd{background:#171d21;border:0;border-radius:6px;height:26px;padding:0 6px;color:#fff}
+.sw{display:flex;gap:8px;align-items:center;color:#fff}.sw i{width:28px;height:16px;border-radius:8px;background:#55626b;position:relative}.sw i::after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:6px;background:#fff;transition:.12s}.sw[aria-checked=true] i{background:var(--acc)}.sw[aria-checked=true] i::after{left:14px;background:#2a2210}
+.hint{color:var(--mut);font-size:13px;padding-top:4px}
+/* run order strip */
+#run{left:16px;bottom:16px;display:flex;padding:7px;gap:0;align-items:center}
+.op{width:174px;height:104px;border-radius:7px;position:relative;cursor:pointer;overflow:hidden;background:#333d45;border:2px solid transparent}.op:hover{border-color:#7b8994}.op.on{border-color:#fff;background:#39444c}
+.op canvas{position:absolute;right:-14px;top:-12px;width:150px;height:100px;opacity:.95}
+.op .n{position:absolute;left:9px;top:6px;color:#fff;font-weight:600;font-size:15px}.op .t{position:absolute;left:0;right:0;bottom:0;padding:16px 9px 6px;background:linear-gradient(#0000,#20272dee 42%);line-height:17px}.op .t b{display:block;color:#fff;font-weight:600}.op .state{font-size:13px}.op .state .i{width:14px;height:14px}
+.ar{width:18px;text-align:center;color:#cfd7dd;flex:none;display:grid;place-items:center}.ar .i{width:14px;height:14px}.ar.no{visibility:hidden}
+.plus{width:36px;height:104px;border-radius:7px;color:var(--mut);display:grid;place-items:center;margin-left:4px}.plus:hover{background:var(--pan2);color:#fff}
+#grip{position:absolute;z-index:3;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#fff;color:#20272d;display:grid;place-items:center;cursor:grab;box-shadow:0 2px 8px #0006;touch-action:none}#grip:active{cursor:grabbing}#grip::after{content:"Section";position:absolute;left:36px;color:#fff;background:var(--pan);border-radius:5px;padding:2px 7px;font-size:13px}
+.hp{position:absolute;z-index:3;background:var(--pan);border-radius:6px;height:27px;display:flex;gap:8px;align-items:center;padding:0 9px;white-space:nowrap}.hp:has(.hot){background:#46525b}
+@media(max-width:1500px){.dim text{font-size:18px}.note{font-size:16px}#lens{left:16px;top:70px;transform:scale(.72);transform-origin:0 0}#lcap{left:16px;top:294px;width:216px;align-items:flex-start}.op{width:118px;height:78px}.op canvas{width:112px;height:74px;right:-12px;top:-14px}.op .t{padding:10px 7px 4px}.op .state span{font-size:12px}.plus{display:none}.ar{width:13px}#sheet{width:270px}#cube{width:76px;height:76px}#rdy{gap:12px}#run{padding:5px}#bar b{display:none}#bar{padding-left:6px}.ws button{padding:5px 9px}}
+</style></head><body>
+<main id="view"><svg id="ov"></svg><canvas id="cube" aria-label="View cube"></canvas><div id="lens"></div><div id="lcap"></div><div id="tool" class="p"></div><div id="hs"></div><button id="grip" aria-label="Section position"></button>
+<div id="bar" class="p"></div><div id="rdy" class="p"></div><div id="run" class="p"></div><div id="sheet" class="p"></div></main>
+<script src="terrain.js"></script><script src="shared.js"></script><script src="view3d.js"></script>
+<script>
+'use strict';
+S.strip(3);
+const $ = (q) => document.querySelector(q), I = S.icon, small = () => innerWidth <= 1500;
+const WOOD = { raw: '#b08a5a', cut: '#d3ab77', wall: '#8a6740', part: '#ece7dd', grain: 0.26 };
+const view = new V3.View($('#view'), { ...WOOD, clear: true, grid: '#76838c', edge: '#e6edf2', rapid: '#ffffff', colors: ['#0d5f8f', '#0d5f8f', '#0d5f8f', '#0d3f8f'], dark: 0.75, width: 1.3, steel: '#d5dade', cube: $('#cube'), cubeTheme: { f: ['#eef1f3', '#d3dadf', '#bcc5cc'], l: '#5b6871', t: '#222b31' } });
+if (!S.st.cam) view.cam = { yaw: -0.5, pit: 0.5, dist: 285, t: [52, 62, -4] };
+const thumb = V3.thumbs(() => [...document.querySelectorAll('.op canvas')], { ...WOOD, w: 190, h: 126, zoom: 1.1 });
+const ONPART = ['stepover', 'dpp', 'leave', 'step', 'scallop', 'groove', 'feed', 'plunge', 'spindle', 'chip'];
+let anchor = [20, 0, 12], tp = [60, 50, 12];
+function draw(why) {
+  const st = S.st, o = S.op(st.sel), r = S.ready(), v = S.valsAt(1e9), fi = S.finding();
+  view.o.off = small() ? [0, -30] : [30, -36]; view.o.zoom = small() ? 0.86 : 1;
+  if (why === 'all') {
+    $('#bar').innerHTML = `<b>rivmap100</b><nav class="ws">${['Setup', 'Toolpaths', 'Simulation', 'Readiness'].map((w, i) => `<button data-act="${i === 1 ? '' : 'na'}" ${i === 1 ? 'aria-current="page"' : ''}>${w}</button>`).join('')}</nav>`;
+    $('#rdy').innerHTML = `${small() ? '' : `<b>${r.word}</b>`}${r.rows.map((x) => `<button class="r t-${x.tone}" data-act="${x.act}">${I(x.tone)}<span>${x.text}</span></button>`).join('')}<button class="go" data-act="${r.next[0] === 'finding' ? 'generate' : r.next[0]}">${r.next[0] === 'finding' ? 'Generate All' : r.next[1]}</button>`;
+    $('#run').innerHTML = S.OPS.map((p, i) => `${i ? `<span class="ar ${p.needs ? '' : 'no'}" title="${p.needs ? 'Uses the stock of the operation before it' : ''}">${I('right')}</span>` : ''}<div class="op ${p.id === st.sel ? 'on' : ''}" data-sel="${p.id}" tabindex="0"><canvas></canvas><span class="n">${p.id}</span><div class="t"><b>${p.name}</b>${fi && p.id === fi.op && st.gen[1] === 'current' ? `<button class="state t-bad" data-act="finding">${I('bad')}<span>1 to act on</span></button>` : S.stateTag(p.id)}</div></div>`).join('') + `<button class="plus" data-act="na" title="Add toolpath">${I('plus')}</button>`;
+    thumb(v);
+    const list = o[st.tab].filter((f) => st.tab !== 'passes' || !(ONPART.includes(f.k) || (f.k === 'depth' && o.id === 4)));
+    $('#sheet').innerHTML = `<header><h1>${o.name}</h1><button class="sm" data-act="regen">${st.gen[o.id] === 'none' ? 'Generate' : 'Regenerate'}</button><p>${S.TOOLS[o.tool].label}</p>${S.stateTag(o.id)}</header><div class="tabs" role="tablist">${S.TABS.map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${st.tab === k}">${t}</button>`).join('')}</div>${list.map((f) => `<div class="row"><span>${f.label}</span>${S.fld(o.id, f.k, { menu: ['strat', 'bound', 'contain'].includes(f.k) })}</div>`).join('')}`;
+    const bad = fi && fi.op === o.id;
+    $('#tool').innerHTML = [['feed', 'Feed rate'], ['plunge', 'Plunge rate'], ['spindle', 'Spindle'], ['chip', 'Chipload']].map(([k, l]) => `<div class="pr"><span>${l}</span>${S.fld(o.id, k)}</div>${bad && k === 'feed' ? `<div class="er"><span>${I('bad')}Runs ${fi.more}</span><button class="sm" data-act="fix-feed">Set ${fi.hi}</button></div>` : ''}`).join('');
+    $('#lcap').innerHTML = o.id === S.AI.op && st.ai === 'new' ? `<div class="tag">${I('ai')}<span>AI <s>1.42</s> 1.20</span><button class="sm" data-act="ai-undo">Undo</button><button class="sm" data-act="ai-keep">Keep</button></div>` : '';
+    $('#grip').innerHTML = '<svg class="i" viewBox="0 0 16 16"><path d="M5 4.5L1.8 8 5 11.5M11 4.5L14.2 8 11 11.5M2 8h12"/></svg>';
+  }
+  $('#lens').hidden = $('#lcap').hidden = st.tab !== 'passes'; $('#lens').innerHTML = Diagram(o.id, 300, 300, { cx: 0.36, dv: 22, lx: 84, ny: 44, sx: 96 });
+  if (why !== 'cam') { const p = V3.paths(o.id, v), y0 = V3.LO + st.section / 100 * (V3.HI - V3.LO), A = V3.surface(o.id, v); tp = V3.near(p.cut, 70, Math.max(y0 + 20, 50), y0 + 3); anchor = o.id === 2 ? V3.step(A, y0, 22) : [22, y0, V3.zat(A, 22, y0)]; if (o.id === 4) anchor = V3.near(p.cut, 22, y0 + 6, y0);
+    view.set({ scenes: [{ stage: o.id, vals: v, lines: [o.id], section: st.section, tool: { kind: S.TOOLS[o.tool].kind, pos: tp } }] }); }
+}
+view.listeners.push(() => { // the overlay follows the camera
+  const st = S.st, sc = small() ? 0.72 : 1, lx = small() ? 16 : 34, ly = small() ? 70 : 84, R = 150 * sc, c = [lx + R, ly + R], a = view.project(anchor), k = 1 / view.mmPerPx(), rr = Math.max(7, 3 * k), d = Math.hypot(a[0] - c[0], a[1] - c[1]) || 1, u = [(a[0] - c[0]) / d, (a[1] - c[1]) / d], n = [-u[1], u[0]]; let h = '';
+  if (d > R + rr && st.tab === 'passes') h += `<circle class="ring" cx="${a[0]}" cy="${a[1]}" r="${rr}"/>` + [1, -1].map((s) => `<path class="ld" d="M${a[0] + n[0] * rr * s} ${a[1] + n[1] * rr * s}L${c[0] + n[0] * R * s} ${c[1] + n[1] * R * s}"/>`).join('');
+  const kind = S.TOOLS[S.op(st.sel).tool].kind, tt = view.project([tp[0], tp[1], tp[2] + 27]), T = $('#tool'), W = $('#view').clientWidth, H = $('#view').clientHeight, sheet = $('#sheet'), run = $('#run');
+  let x = small() ? W - T.offsetWidth - 16 : Math.min(W - T.offsetWidth - 16, tt[0] + 70), y = Math.max(small() ? 150 : 72, tt[1] - 40); const lim = (x + T.offsetWidth > W - sheet.offsetWidth - 24 ? H - sheet.offsetHeight - 26 : H - run.offsetHeight - 26) - T.offsetHeight; y = Math.max(64, Math.min(y, lim));
+  T.style.transform = `translate(${Math.round(Math.max(16, x))}px,${Math.round(y)}px)`; h += `<circle class="dot" cx="${tt[0]}" cy="${tt[1]}" r="3.5"/><path class="ld" d="M${tt[0]} ${tt[1]}L${Math.max(16, x)} ${y + 19}"/>`;
+  const y0 = V3.LO + st.section / 100 * (V3.HI - V3.LO), g = view.project([V3.LO + 0, y0, V3.BOT]); $('#grip').style.left = g[0] + 'px'; $('#grip').style.top = g[1] + 'px';
+  let hs = ''; if (st.tab === 'heights') { const o = S.op(st.sel); const placed = []; o.heights.forEach((f) => { const z = S.val(o.id, f.k); if (z === null) return; const q = [[V3.LO, V3.LO], [V3.HI, V3.LO], [V3.HI, V3.HI], [V3.LO, V3.HI]].map(([a2, b]) => view.project([a2, b, z]).map((m) => m.toFixed(1)).join()); h += `<polygon class="pl" data-dim="${f.k}" points="${q.join(' ')}"/>`; const e = view.project([V3.LO, V3.HI, z]); placed.push([e, f]); });
+    placed.sort((a2, b) => a2[0][1] - b[0][1]); let py = -99; placed.forEach(([e, f]) => { const Y = Math.max(py + 30, e[1] - 14); py = Y; hs += `<div class="hp" style="left:${Math.round(e[0] - 40)}px;top:${Math.round(Y)}px;transform:translateX(-100%)"><span>${f.label}</span>${S.fld(o.id, f.k)}</div>`; h += `<path class="ld" d="M${e[0] - 40} ${Y + 14}L${e[0]} ${e[1]}"/>`; }); }
+  $('#ov').innerHTML = h; if (!document.querySelector('#hs .editing,#hs .drag') && $('#hs')._h !== hs) { $('#hs').innerHTML = hs; $('#hs')._h = hs; }
+});
+$('#grip').addEventListener('pointerdown', (e) => { e.preventDefault(); const s0 = S.st.section, y0 = V3.LO + s0 / 100 * 110, a = view.project([V3.LO, y0, V3.BOT]), b = view.project([V3.LO, y0 + 10, V3.BOT]), d = [(b[0] - a[0]) / 10, (b[1] - a[1]) / 10], l = d[0] ** 2 + d[1] ** 2, X = e.clientX, Y = e.clientY;
+  const mv = (m) => { S.st.section = Math.min(92, Math.max(0, s0 + ((m.clientX - X) * d[0] + (m.clientY - Y) * d[1]) / l / 110 * 100)); S.emit('value'); }, up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); });
+$('#grip').addEventListener('keydown', (e) => { const d = { ArrowUp: 3, ArrowRight: 3, ArrowDown: -3, ArrowLeft: -3 }[e.key]; if (d) { S.st.section = Math.min(92, Math.max(0, S.st.section + d)); S.emit('value'); } });
+document.addEventListener('keydown', (e) => { const p = e.target.closest && e.target.closest('.op'); if (p && e.target === p && e.key === 'Enter') S.select(p.dataset.sel); });
+addEventListener('resize', () => draw('all')); S.on(draw); S.start();
+</script></body></html>
