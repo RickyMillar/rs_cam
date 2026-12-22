@@ -1,0 +1,414 @@
+/* What the product adds to the look of the sketch. */
+#view > #gl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#pop.menu > div {
+  display: flex;
+  flex-direction: column;
+}
+
+#pop .i {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+#pop.addp {
+  max-height: calc(100% - 16px);
+  overflow: auto;
+}
+
+.find1 {
+  width: 240px;
+  margin-bottom: 9px;
+}
+
+.dl .dh {
+  stroke: transparent !important;
+  stroke-width: 10 !important;
+  stroke-dasharray: none !important;
+}
+
+.it.works {
+  box-shadow: inset 0 0 0 1.5px var(--acc);
+}
+
+.it.works canvas {
+  opacity: 0.45;
+}
+
+.crow {
+  display: contents;
+}
+
+.flst {
+  display: flex;
+  flex-direction: column;
+  height: min(420px, calc(100vh - 300px));
+  overflow: auto;
+  background: var(--sunk);
+  border-radius: 6px;
+  padding: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bord) transparent;
+}
+
+.flst button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 5px;
+  text-align: left;
+}
+
+.flst button:hover,
+.flst button:focus-visible {
+  background: var(--over);
+  outline: 0;
+}
+
+.flst b {
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flst span {
+  margin-left: auto;
+  color: var(--mut);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.flst .i {
+  width: 14px;
+  height: 14px;
+  color: var(--mut);
+}
+
+.dirp {
+  color: var(--mut);
+  font-size: 12.5px;
+  margin: 6px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.start {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--body);
+}
+
+.boot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+/* The fields of the cut drawing are below the drawing, so that a long number has its place. */
+.onfs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+  margin-top: 6px;
+}
+
+.onfr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  padding-left: 8px;
+  color: var(--mut);
+}
+
+.cutm {
+  fill: var(--acc);
+  opacity: 0.35;
+}
+
+.hrow.two {
+  grid-template-columns: 74px 1fr;
+}
+
+.safec.still svg {
+  cursor: default;
+}
+
+.prog.fine {
+  stroke: var(--body);
+}
+
+.lr1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 8px;
+}
+
+.lr1 > :first-child {
+  margin-right: auto;
+}
+
+.sell {
+  max-height: 232px;
+  overflow: auto;
+  background: var(--sunk);
+  border-radius: 6px;
+  padding: 3px;
+  margin-top: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bord) transparent;
+}
+
+.selr {
+  display: flex;
+  align-items: center;
+}
+
+.selb {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 26px;
+  padding: 0 7px;
+  border-radius: 5px;
+  text-align: left;
+}
+
+.selb:hover {
+  background: var(--over);
+}
+
+.selb .end {
+  margin-left: auto;
+}
+
+.selb .mut {
+  color: var(--mut);
+}
+
+.tick {
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--bord);
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+}
+
+.selb.on .tick {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--sunk);
+}
+
+.tick .i {
+  width: 11px;
+  height: 11px;
+}
+
+.hc.still {
+  cursor: default;
+}
+
+/* findings by kind */
+.fdl {
+  list-style: none;
+  padding: 0;
+}
+.fdk {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 27px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 13px;
+  text-align: left;
+}
+.fdk:hover {
+  background: var(--over);
+}
+.fdk span {
+  flex: 1;
+}
+.fdk em {
+  font-style: normal;
+  color: var(--mut);
+}
+.fdk .i {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.fdk .chv {
+  color: var(--mut);
+  width: 11px;
+  height: 11px;
+}
+.fdb {
+  padding: 2px 8px 8px 29px;
+}
+.fpl {
+  font-size: 13px;
+  line-height: 18px;
+  padding: 4px 0;
+}
+.fpl + .fpl {
+  border-top: 1px solid var(--line);
+}
+.fpl b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.fpl p {
+  overflow-wrap: anywhere;
+}
+#shd.d-large {
+  width: min(1100px, calc(100% - 40px));
+}
+#shd.d-large h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 12px 0 4px;
+}
+
+/* the hover card can hold the pointer, because it has buttons */
+#card.on {
+  pointer-events: auto;
+}
+#card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 10px;
+}
+#card .hca {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+#card h2 {
+  display: flex;
+  gap: 7px;
+}
+.offm {
+  position: absolute;
+  right: 6px;
+  top: calc(var(--ih, 62px) - 17px);
+  display: flex;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--chip);
+  color: #fff;
+  pointer-events: none;
+}
+.offm .i {
+  width: 12px;
+  height: 12px;
+}
+.tabs em.w {
+  background: #6b4e16;
+  color: #ffd98a;
+}
+.runnow {
+  margin: 6px 8px 0;
+}
+
+/* Only the lines in sight are in the page, so each line has its own place. */
+.gc .gall {
+  position: relative;
+  padding: 0;
+}
+.gc .gall > div {
+  position: absolute;
+  left: 0;
+}
+
+/* The library, the machines and the finishing plan */
+#shd.d-library {
+  width: min(660px, calc(100% - 40px));
+}
+#shd .lbar {
+  margin: 10px 0 6px;
+}
+.lst.tall {
+  max-height: min(52vh, 460px);
+  margin-top: 8px;
+}
+.dump {
+  width: 100%;
+  height: 220px;
+  padding: 8px;
+  resize: none;
+  font: 12.5px/18px ui-monospace, monospace;
+}
+.plan2 {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 22px;
+}
+.plan2 .lst.tall {
+  max-height: 260px;
+}
+.tier .tr2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 2px 0 8px 40px;
+}
+.pmap img {
+  display: block;
+  width: 100%;
+  max-height: 460px;
+  object-fit: contain;
+  margin-bottom: 10px;
+}
+.tier .tg,
+.tier button {
+  text-align: left;
+}
+
+/* A line for a wait shows only when the wait is long enough to read it. */
+section.late,
+.vn:has(.late) {
+  animation: late 0.01s 0.5s both;
+}
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+
+.overc {
+  fill: var(--bad);
+  cursor: pointer;
+}
+
+.pri:disabled,
+.dgr:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

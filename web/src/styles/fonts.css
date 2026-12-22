@@ -1,0 +1,6 @@
+@font-face {
+  font-family: 'Ubuntu Sans rs';
+  font-weight: 400 700;
+  font-display: block;
+  src: url('../fonts/ubuntu-sans.woff2') format('woff2');
+}

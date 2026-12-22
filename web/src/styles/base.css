@@ -1,0 +1,124 @@
+/* Reset, prototype strip and field behaviour only. Each page owns its look. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+canvas {
+  display: block;
+  touch-action: none;
+}
+.i {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.i-busy {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.fld[role=spinbutton] {
+  cursor: ew-resize;
+}
+.fld .in {
+  background: none;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  text-align: right;
+  width: 6.5ch;
+  min-width: 0;
+}
+[hidden] {
+  display: none!important;
+}
+body.dragging,
+body.dragging * {
+  cursor: ew-resize!important;
+}
+#say {
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  transform: translate(-50%,8px);
+  background: #000;
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 4px;
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transition: .15s;
+  z-index: 98;
+}
+#say.on {
+  opacity: 1;
+  transform: translate(-50%,0);
+}
+@media (prefers-reduced-motion:reduce) {
+  * {
+    animation-duration: 0s!important;
+    transition-duration: 0s!important;
+  }
+}
+#dimedit {
+  position: fixed;
+  z-index: 97;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  background: #fff;
+  color: #111;
+  border-radius: 5px;
+  padding: 4px 10px;
+  box-shadow: 0 4px 16px #0006;
+  font-size: 15px;
+}
+#dimedit input {
+  width: 74px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: #111;
+  font-weight: 600;
+  text-align: right;
+  user-select: text;
+}

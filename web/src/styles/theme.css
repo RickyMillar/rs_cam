@@ -1,0 +1,299 @@
+:root {
+  --panel: #20272d;
+  --sunk: #171d21;
+  --over: #2f3941;
+  --on: #39454e;
+  --line: #3a454e;
+  --bord: #5b6873;
+  --mut: #a9b4bd;
+  --body: #d3dae0;
+  --ink: #fff;
+  --acc: #ffd98a;
+  --acci: #2a2210;
+  --ok: #7fd69a;
+  --warn: #f3bd58;
+  --bad: #ff9d97;
+  --badb: #ff968f;
+  --badi: #2a0b0a;
+  --badq: #4a2527;
+  --unk: #b4bfc8;
+  --ai: #ffd98a;
+  --r: 6px;
+  --h1: 18px;
+  --numb: #fff;
+  --numi: #20272d;
+  --chip: #171d21d9;
+  --itb: #2a333a;
+  --cardb: #20272d;
+  --picb: #48535b;
+  --dmat: #a9875c;
+  --dcut: #ffe2ad;
+  --dhat: #8a5f25;
+  --dtool: #c9d1d73d;
+  --dline: #eef2f5;
+  --dpart: #7b766e;
+  --plh: #ffd98a33;
+}
+body {
+  background: #48535b;
+  color: var(--body);
+  font: 14px/18px 'Ubuntu Sans rs', sans-serif;
+}
+#view {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(120% 90% at 44% 35%,#66737c,#465159 55%,#343d44);
+  overflow: hidden;
+}
+.p {
+  position: absolute;
+  background: var(--panel);
+  border-radius: 10px;
+  box-shadow: 0 6px 22px #0005;
+  z-index: 3;
+}
+#top {
+  left: 16px;
+  top: 14px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 7px;
+  gap: 18px;
+  white-space: nowrap;
+}
+.ws {
+  gap: 2px;
+}
+.ws button {
+  padding: 5px 11px;
+  border-radius: 6px;
+  color: var(--mut);
+}
+.ws button:hover {
+  color: #fff;
+  background: var(--over);
+}
+.ws [aria-current] {
+  background: #fff!important;
+  color: #1b2126!important;
+  font-weight: 600;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.insp {
+  right: 16px;
+  top: 14px;
+  width: 432px;
+  max-height: calc(100% - 30px);
+  overflow: auto;
+  padding: 0 0 14px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bord) transparent;
+}
+.ih {
+  padding: 14px 16px 10px;
+}
+.tabs {
+  gap: 2px;
+  background: var(--sunk);
+  border-radius: 8px;
+  padding: 3px;
+  margin: 0 16px;
+}
+.tabs button {
+  padding: 4px 0;
+  border-radius: 6px;
+}
+.tabs [aria-selected=true] {
+  background: var(--on);
+  color: #fff;
+}
+#runp {
+  left: 16px;
+  bottom: 16px;
+  max-width: calc(100% - 432px - 48px);
+  min-width: 560px;
+  padding: 8px 10px 8px;
+}
+.rh {
+  display: flex;
+  align-items: center;
+  height: 26px;
+}
+.rh h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+}
+#cube {
+  position: absolute;
+  left: 22px;
+  top: 70px;
+  width: 86px;
+  height: 86px;
+  cursor: pointer;
+  z-index: 2;
+}
+#grip {
+  z-index: 2;
+}
+.vn {
+  left: 122px;
+  top: 116px;
+  z-index: 2;
+}
+.lg-on .vn {
+  top: 142px;
+}
+.insp .cells {
+  column-gap: 10px;
+}
+.many .it {
+  --iw: 92px;
+}
+#ov {
+  transition: opacity .16s;
+}
+.p {
+  transition: opacity .15s;
+}
+.clean .p,
+.clean #cube,
+.clean #dlg {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+.clean #view {
+  inset: 0;
+}
+@media(max-width:1500px) {
+  .insp {
+    width: 400px;
+    top: 10px;
+    right: 10px;
+    max-height: calc(100% - 20px);
+    padding-bottom: 8px;
+  }
+  #top {
+    left: 10px;
+    top: 10px;
+    gap: 10px;
+    height: 40px;
+    padding: 0 5px;
+  }
+  .ws button {
+    padding: 5px 8px;
+  }
+  .status {
+    gap: 11px;
+    font-size: 13px;
+  }
+  #runp {
+    left: 10px;
+    bottom: 10px;
+    max-width: calc(100% - 400px - 30px);
+    padding: 6px 8px;
+  }
+  .rh {
+    font-size: 13px;
+  }
+  #timep {
+    left: 10px;
+    right: 420px;
+    bottom: 10px;
+    padding: 5px 10px 7px;
+  }
+  #timep .pill:disabled,
+  .spd input {
+    display: none;
+  }
+  .pill {
+    padding: 0 6px;
+  }
+  .it {
+    width: 118px;
+  }
+  .it {
+    --ih: 46px;
+  }
+  .ih {
+    padding: 9px 13px 7px;
+  }
+  .hd0 {
+    padding-bottom: 6px;
+  }
+  .tabs {
+    margin: 0 13px;
+  }
+  .tabs button {
+    padding: 2px 0;
+  }
+  .ih {
+    grid-template-columns: auto 1fr auto;
+  }
+  .ih h1 {
+    grid-column: 1/3;
+  }
+  .ih>p {
+    grid-column: 1;
+  }
+  .ih>.state {
+    grid-column: 2/-1;
+    margin-left: 8px;
+  }
+  .insp section {
+    padding: 8px 13px 0;
+  }
+  .insp section+section {
+    margin-top: 8px;
+  }
+  .cells {
+    gap: 0 10px;
+    margin-top: 4px;
+  }
+  .cell {
+    min-height: 28px;
+    padding: 1px 0 1px 5px;
+  }
+  .keys {
+    margin-top: 3px;
+    gap: 0 12px;
+  }
+  #cube {
+    left: 14px;
+    top: 58px;
+    width: 72px;
+    height: 72px;
+  }
+  #vb {
+    left: 96px;
+    top: 58px;
+    padding: 3px 8px;
+    font-size: 13px;
+  }
+  .vr {
+    gap: 10px;
+  }
+  .vr .seg button {
+    padding: 1px 6px;
+  }
+  .vr .tg {
+    gap: 5px;
+  }
+  .vn {
+    left: 96px;
+    top: 98px;
+  }
+  .lg-on .vn {
+    top: 124px;
+  }
+  .insp .dd {
+    font-size: 12.5px;
+    padding: 0;
+  }
+}
