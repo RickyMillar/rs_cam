@@ -17,6 +17,7 @@ mod automatic_submit_skips_not_ready_w2c;
 mod crud;
 mod diagnostics_null_without_trace_u2;
 mod drain_results;
+mod frame_time_after_generate_g_frametime;
 mod freshness;
 mod generate_all;
 mod generate_all_plan_g_genplan;

@@ -1,12 +1,12 @@
 # `session/` — `ProjectSession`, commands and effects
 
-The one door for project state and compute is `ProjectSession::apply(Command)`.
+The one door for project state and compute: `ProjectSession::apply(Command)`.
 
 ## Files
 - `mod.rs` (`ProjectSession`), `command.rs` (registry), `dependencies.rs`, `generation_plan.rs`, `mutation.rs` + `mutation/{config,entities,stock_change,toolpath}.rs`, `builder.rs`, `project_file.rs` (loader, `RETIRED_KEYS`), `save.rs`, `diagnostics_types.rs` (keep the `mod.rs` re-export).
 - `compute.rs` + `compute/`: `generation.rs`, `simulation.rs`, `simulation_preflight.rs`, `export.rs`, `toolpath_diagnostics.rs`, `measured.rs`, `diagnostics.rs`, `params.rs`, `clip_entry.rs` (THE entry step after the clips), `max_depth.rs` (depth: `max_depth_state.rs`).
 - `run_state.rs`, `heights.rs` (THE rules), `selection_status.rs`, `rule_offers.rs`, `tab_layout.rs`, `op_draft.rs` (`draft_toolpath`), `pick_index.rs`, `run_book.rs`, `undo_snapshot.rs`, `verdict.rs`.
-- `eval_context.rs`, `cycle_time.rs`, `reach.rs`, `multitool.rs`, `pins.rs`, `pin_report.rs`, `shoe.rs`, `rest_fresh.rs`, `rest_stock.rs`, `auto_stock.rs`, `load_report.rs`, `limit_rows.rs`, `result_provenance.rs` (`run_modulation_of`), `emitted_feeds.rs` (`EmittedFeeds`), `stock_change_report.rs`.
+- `eval_context.rs`, `cycle_time.rs`, `reach.rs`, `multitool.rs`, `pins.rs`, `pin_report.rs`, `shoe.rs`, `rest_fresh.rs`, `rest_stock.rs`, `auto_stock.rs`, `load_report.rs`, `export_memo.rs`, `limit_rows.rs`, `result_provenance.rs` (`run_modulation_of`), `emitted_feeds.rs` (`EmittedFeeds`), `stock_change_report.rs`.
 
 ## Invariants
 - A command returns `Effects`; `Effects.stale` is the stale set. No setter without a command row. No public `*_mut` hatches.
@@ -20,7 +20,7 @@ The one door for project state and compute is `ProjectSession::apply(Command)`.
 - A walk over toolpaths calls `diagnose_toolpath_with_held_trace`, never `diagnose_toolpath_with_trace` in a loop.
 - Generation passes `entry_feed_rate()` and the STOCK top (never `heights.top_z`) as the descent ceiling.
 - Load: each `RETIRED_KEYS` / `RETIRED_OP_ENTRIES` key refuses; every section but the toolpath and op tables is `deny_unknown_fields`. Match a `SessionError` variant, never the text.
-- Heights: every surface reads `toolpath_heights` (`Peek`). A height-order break warns, never refuses.
+- Heights: every surface reads `toolpath_heights` (`Peek`). A height-order break warns.
 - Selection: a model id and a tool id are EXACT. A click goes through `pick_edit` / `click_edit`; `edit_toolpath_selection` is the batch door. `LoadedModel::ray_pick` never builds.
 
 ## Sentries

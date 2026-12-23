@@ -23,6 +23,7 @@ pub mod dependencies;
 mod diagnostics_types;
 mod emitted_feeds;
 mod eval_context;
+mod export_memo;
 pub mod generation_plan;
 mod heights;
 mod limit_rows;
@@ -2065,6 +2066,9 @@ pub struct ProjectSession {
     /// The memo behind [`Self::stated_cut_over_a_limit`] (P30-2, review F4).
     /// Derived data: a clone starts empty, and the key reads the inputs.
     pub(crate) unmodulated_row_memo: limit_rows::UnmodulatedRowMemo,
+    /// The memo behind [`Self::export_warnings`] (G-FRAMETIME). Derived
+    /// data: a clone starts empty, and the key reads the inputs.
+    pub(crate) export_warnings_memo: export_memo::ExportWarningsMemo,
 
     // ID generators (max existing ID + 1)
     pub(crate) next_toolpath_id: usize,
@@ -2116,6 +2120,7 @@ impl ProjectSession {
             selection_status_memo: selection_status::SelectionStatusMemo::default(),
             emitted_feeds_memo: emitted_feeds::EmittedFeedsMemo::default(),
             unmodulated_row_memo: limit_rows::UnmodulatedRowMemo::default(),
+            export_warnings_memo: export_memo::ExportWarningsMemo::default(),
             next_toolpath_id: 0,
             next_tool_id: 0,
             next_setup_id: 1,

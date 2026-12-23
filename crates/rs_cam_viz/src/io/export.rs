@@ -239,21 +239,7 @@ fn emitted_toolpaths<'a>(
     gui: &'a GuiState,
     indices: impl Iterator<Item = usize>,
 ) -> Emitted<'a> {
-    let scope = session.export_scope(
-        indices,
-        |idx| {
-            session.result_at(idx).is_some()
-                && freshness_at(session, gui, idx) == Some(FreshnessState::Current)
-        },
-        |idx| {
-            let name = session
-                .toolpath_configs()
-                .get(idx)
-                .map_or("?", |tc| tc.name.as_str());
-            let freshness = freshness_at(session, gui, idx).unwrap_or(FreshnessState::NoResult);
-            left_out_message(name, &freshness)
-        },
-    );
+    let scope = export_scope_of(session, gui, indices);
     let toolpaths = scope
         .emitted
         .into_iter()
@@ -272,6 +258,32 @@ fn emitted_toolpaths<'a>(
         toolpaths,
         left_out: scope.left_out,
     }
+}
+
+/// K6: the export scope of the GUI ([`ProjectSession::export_scope`]): an
+/// enabled toolpath is emitted when its session result is current on
+/// screen, else left out and named. It reads no move, so the pre-flight
+/// rows of each frame take it (G-FRAMETIME).
+fn export_scope_of(
+    session: &ProjectSession,
+    gui: &GuiState,
+    indices: impl Iterator<Item = usize>,
+) -> rs_cam_core::session::ExportScope {
+    session.export_scope(
+        indices,
+        |idx| {
+            session.result_at(idx).is_some()
+                && freshness_at(session, gui, idx) == Some(FreshnessState::Current)
+        },
+        |idx| {
+            let name = session
+                .toolpath_configs()
+                .get(idx)
+                .map_or("?", |tc| tc.name.as_str());
+            let freshness = freshness_at(session, gui, idx).unwrap_or(FreshnessState::NoResult);
+            left_out_message(name, &freshness)
+        },
+    )
 }
 
 /// An ENABLED toolpath inside an export scope whose result is not the
@@ -356,14 +368,12 @@ pub fn preflight_warnings(
     gui: &GuiState,
     sim: &SimulationState,
 ) -> Vec<ExportWarning> {
-    let emitted = emitted_toolpaths(session, gui, 0..session.toolpath_configs().len());
-    let indices: Vec<usize> = emitted.toolpaths.iter().map(|e| e.index).collect();
+    let scope = export_scope_of(session, gui, 0..session.toolpath_configs().len());
     session.export_warnings(
-        &indices,
-        &emitted.left_out,
+        &scope.emitted,
+        &scope.left_out,
         &viz_load_report(session, sim),
-        sim.current_cut_trace_arc(session)
-            .map(std::sync::Arc::as_ref),
+        sim.current_cut_trace_arc(session),
     )
 }
 

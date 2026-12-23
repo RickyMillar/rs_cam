@@ -791,7 +791,7 @@ impl ProjectSession {
             &scope.emitted,
             &scope.left_out,
             &self.tool_load_report_for(trace),
-            trace.map(Arc::as_ref),
+            trace,
         );
         self.verdict_report(&findings, &export, &HashSet::new())
     }

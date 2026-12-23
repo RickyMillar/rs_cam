@@ -50,7 +50,7 @@ use super::ProjectSession;
 /// the same address while the key exists (no ABA). `Arc::make_mut` on an
 /// `Arc` with only `Weak` peers moves the value to a new allocation, so an
 /// in-place rewrite of the trace also reads as a new identity.
-fn same_allocation<T>(stored: Option<&Weak<T>>, live: Option<&Arc<T>>) -> bool {
+pub(super) fn same_allocation<T>(stored: Option<&Weak<T>>, live: Option<&Arc<T>>) -> bool {
     match (stored, live) {
         (None, None) => true,
         (Some(weak), Some(arc)) => weak.upgrade().is_some_and(|up| Arc::ptr_eq(&up, arc)),

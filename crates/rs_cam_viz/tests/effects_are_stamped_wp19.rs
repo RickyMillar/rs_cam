@@ -146,8 +146,10 @@ const MIN_FILES_WALKED: usize = 100;
 /// the bar is 47. Stage 7 P2 adds the controller theme child
 /// `an_edit_keeps_the_result_out_of_date_s7.rs`, a test file, so the bar
 /// is 48. The browser host adds `#[cfg(test)] mod tests;` in `web/mod.rs`
-/// (2026-12-23), so the bound is 49.
-const MAX_EXCLUDED_FILES: usize = 49;
+/// (2026-12-23), so the bound is 49. G-FRAMETIME adds the controller
+/// theme child `frame_time_after_generate_g_frametime.rs`, a test file, so
+/// the bound is 50.
+const MAX_EXCLUDED_FILES: usize = 50;
 
 /// The lowest number of CLI sites the one path rule must exempt.
 ///

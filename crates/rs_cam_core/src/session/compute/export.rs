@@ -70,7 +70,7 @@ impl ProjectSession {
             sim_trace,
             overlay,
         } = request;
-        let warnings = self.export_warnings(&emitted, &left_out, report, sim_trace);
+        let warnings = self.export_warnings_walk(&emitted, &left_out, report, sim_trace);
         let load_outcome = self.export_load_findings(&emitted, report).outcome;
         let post_config = &self.post;
         let post = post_config.format.definition();
@@ -157,8 +157,12 @@ impl ProjectSession {
     /// says why ([`Self::export_scope`]); `report` the load report the
     /// load rows read; `sim_trace` the cut trace that report was built
     /// from (the K5 simulation rows read it for freshness).
+    ///
+    /// G-FRAMETIME: this is the walk. A reader takes the memoised door
+    /// [`Self::export_warnings`]; the export door
+    /// ([`Self::export_program`]) walks once for its one program.
     #[must_use]
-    pub fn export_warnings(
+    pub(in crate::session) fn export_warnings_walk(
         &self,
         emitted: &[usize],
         left_out: &[(usize, String)],
