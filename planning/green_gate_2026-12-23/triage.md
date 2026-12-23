@@ -95,6 +95,15 @@ Which commit made each one red:
 
 **Is it D-2?** The effect is the same: a strip stays on each level and a later level cuts it over its full height. The wanaka sample is a clear D-2 case. The cause above also fits D-2, because D-2 occurs on fresh stock with both strategies. That it is the ONLY cause of D-2 is not proven. D-6 has another cause (the boundary clip clears the planner stock).
 
+**Is it the descent clamp or a refused core entry?** No, for p43, p44, p22f2, wanaka and D-2. The lead found the clamp as the cause of wide deep cuts on `nz_wanaka_wide_r2_r1_c025.toml`. That is a second, separate defect.
+
+- [C] `clamp_descents_to_limit` (`adaptive3d/path.rs:2313`) and `core_entry_refused` (`adaptive3d/clearing.rs:1270`) act only when `tool::body::core_of` gives a core. For a bare shape it gives `None` (`tool/body.rs:499`).
+- [C] p43 uses `FlatEndmill::new(18.0, 25.0)`, p44 uses `flat_cutter()`, and p22f2 uses `FlatEndmill::new`. All three are bare shapes.
+- [C] All 12 tools of the wanaka fixture state `centre_cutting = "yes"`. The D-2 command states `--tool-set centre_cutting=yes`.
+- [M] p43 and p44 gave the same 8.98 and 3.52 mm on 2026-12-10 (`~/.cache/rs_cam_simperf/recovery8/01_core_full.log`). `29f1ddeff` and `363f39f98` are of 2026-12-20.
+
+So a correction of the clamp does not make these tests green, and G1-A does not correct the clamp. A tool that does not cut at its centre can have both defects.
+
 Smallest correct change:
 
 1. Give the planner stock the replay record. Owner: the place in `adaptive3d/clearing.rs` that makes `material_stock`; the rule stays in `cut_cell`. The parity tests are the sentry.

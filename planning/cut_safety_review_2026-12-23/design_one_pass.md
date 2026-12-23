@@ -17,7 +17,7 @@ Set `depth_per_pass = 3.4` in toolpath 1 "Back bulk rough 18 mm". Change nothing
 - 3.4 lowers the steps. It does not repair the rule. Over its own limit (3.95 mm) 343 mm of path stays, nearly all narrow; 1 mm of it is wide (4.51 mm deep).
 - "3.3 with ramp" is the second choice. Over its own limit (3.85 mm) 464 mm stays, 2 mm of it wide (4.20 mm deep).
 - The result depends on where the levels meet the plateau at Z 15.75. 3.5 leaves 9 mm of wide deep cut and 2.75 leaves 11 mm. Measure each other value and each other job again.
-- Only toolpath 1 of the back is measured. The front rough (`depth_per_pass = 4.0`) is NOT measured.
+- The front rough needs no change. At its present `depth_per_pass = 4.0` (limit 4.5 mm) it has no cut over 4.5 mm: deepest 4.00 mm, 0.5 mm grid (`ONE/ref/nearf.py` on `lead/w/full34/all.nc`) [M].
 - Another entry style, ramp angle, region order or `contour_parallel` at 4.125 does not remove the wide cuts (table in the evidence).
 
 ## 1. Recommendation
@@ -25,7 +25,7 @@ Set `depth_per_pass = 3.4` in toolpath 1 "Back bulk rough 18 mm". Change nothing
 1. Cause 1 of the brief is not the cause on this job. The run logs hold no refused entry [M]. The core descent clamp makes the wood: it raises a cut that leaves the plateau, and no path of that level cuts the wedge under it.
 2. First make the planner stock true (S1 the replay record, S2 the boundary). No depth rule works on a stock that has lost the wood.
 3. Then add ONE rule, `complete_level`: a level is complete only when no cell that a centre can reach stands over the limit above the cutter of the next level. It cuts such a place at once, in steps of one Depth/Pass, from the open low end up.
-4. The rule reads the height of the wood and not its cause. So it covers the wedge, the entry bowl, the skipped box and the wall strip, for both strategies, on fresh and remaining stock.
+4. The rule reads the height of the wood and not its cause. So it covers the wedge, the entry bowl, the skipped box, the wall strip and the band that a mesh contour cuts (cause 4), for both strategies, on fresh and remaining stock.
 5. It replaces the P42/P43 wall pass, the P44 region contour, the P45 strip pass and the `NoCoreEntry` hold. A place that no legal path can cut is held off and reported.
 
 ## 2. The decided design
@@ -42,7 +42,36 @@ Set `depth_per_pass = 3.4` in toolpath 1 "Back bulk rough 18 mm". Change nothing
 
 ### 2.2 S1: the replay record
 
-`path.rs::adaptive_3d_segments_probed` makes `material_stock` (`let mut material_stock = match &params.initial_stock`). Call `material_stock.z_grid.begin_toolpath(..)` one time, for the clone of a remaining stock too. The argument is the value the simulation uses for a cut from the top: `StockCutDirection::FromTop.cuts_from_high_side()`. Put the call AFTER the border clear and the boundary clear, and before the first stamp: `ToolpathCell::start` takes the end of the ray as its base [C], so the base must hold the cleared rays.
+This is the first code stage. The design agrees with group G1-A of `planning/green_gate_2026-12-23/triage.md`: the planner and the simulation must hold the same stock. The maker of the stock is `path.rs`, not `clearing.rs` as the triage says [C].
+
+**Open.** `path.rs::adaptive_3d_segments_probed` makes `material_stock` (`let mut material_stock = match &params.initial_stock`). Call `material_stock.z_grid.begin_toolpath(..)` one time. The argument is the value of the simulation for a cut from the top: `StockCutDirection::FromTop.cuts_from_high_side()`.
+- Call it AFTER `stock.clone()`. A clone does not copy the record [C]. So no later code may clone the planner stock and stamp the clone.
+- Call it AFTER the border clear and the boundary clear. `ToolpathCell::start` takes the end of the ray as its base [C], so the base must hold the cleared rays.
+- Call it BEFORE the first stamp.
+
+**Close.** Call `end_toolpath` after the last stamp and the last read of `left_stock`. The stock is local to the function, so an early return also drops the record.
+
+**One record for the toolpath, not one for each level.** The simulation has one for each toolpath. A new record at each level takes the area mean as its base, so the true top of the strip is lost again.
+
+**Small pieces.** They are harmless. Each of the 16 sub-samples keeps the lowest cut, and a minimum does not depend on the number, the order or the length of the stamps [C].
+
+**Trial stamps.** There are none [C]. The only stock clone in `adaptive3d` outside the tests is the one above. `OutlineRecords::restore` takes back lists and counters, not stock. `refused_first_entry` reads the stock before the plan is stamped. If a later stage adds a trial stamp, it must work on a read and not on an undo: the record has no undo.
+
+**A later level.** A covered sub-sample takes the lower of its height and the new cut. A sub-sample that no cut covered keeps the old height. So the strip stays in the cell. But the ray still holds the area MEAN: a strip that fills a small share of the cell reads low. For that reason `complete_level` reads the `StripTops` bound and not the mean.
+
+**Cost** (calculated from 8 B for each cell and 64 B for each partly cut cell [C]; not measured):
+
+| Planner stock of rivmap100 (110 x 110 mm) | cells | record, least | record, most |
+|---|---|---|---|
+| cell = 6 mm tool radius / 6 = 0.5 mm | 48.8 k | 0.39 MB | 3.5 MB |
+| cell 0.1 mm, an assumed fine machined stock | 1.21 M | 9.7 MB | 87 MB |
+
+The rough of rivmap100 cuts remaining stock, so it keeps the cell of the machined stock. I did not find that cell size. Time: one linear pass to open, and at most 16 compares for each partly covered cell of a stamp. No campaign file has a time for it. S1 measures both (stop rule 2).
+
+**What stays after S1.**
+- The clamp wedge (cause 1) stays in full. The stamp uses the clamped path, so the planner already knows this wood. No path cuts it. S3 is necessary.
+- D-6 (cause 3) stays in full. The boundary clear removes the wood before the record opens. S2 is necessary.
+- The refused bowl and the skipped box stay. The planner knows them too. S3 and S4 cut or report them.
 
 ### 2.3 S2: one boundary for the planner
 
@@ -131,7 +160,8 @@ Each stage also runs: `adaptive3d_planner_never_ahead_of_emitted_path`, `adaptiv
 |---|---|---|---|
 | Plateau that ends between two levels, with a drop of 0.8 of one pass | fresh | with core | the clamp wedge (cause 1) |
 | The same | fresh | centre cutting | control: green for the wide cut today |
-| Bowl with no legal helix at its floor | fresh | with core | the refused entry |
+| Bowl with no legal helix at its floor, with one more level below it | fresh | with core | the refused entry |
+| Block 60 x 60 x 20 mm in stock 70 x 70 x 25 mm (`ONE/ref/small.stl`), 6 mm tool | fresh | with core, centre cutting | the mesh contour in a band that the levels left (cause 4). Wide with Geodesic Adaptive; at most 1.34 mm wide with Contour Parallel today |
 | `sweep_wall_fixture_p43`, `slot_fixture_p44` | fresh, remaining | their own | wall band, slot |
 | Island and slot 6 mm wide, as in `findings_D.md` D-2 | fresh | flat | wall strips (cause 2) |
 | Boundary with containment `outside`, stock wider than polygon + 2 radii | fresh | flat | cause 3 |
@@ -187,11 +217,29 @@ Proof 2, `ONE/prov.py`: the area cut over 4.7 mm, by the move that left the wood
 
 I did not find why Contour Parallel leaves the 1262 mm² at the plateau edge. S5 must find it before it changes code.
 
-Refused entries: the short-copy logs hold none [M]. The log of the full job at 3.4 (`lead/w/full34/log.txt`) holds one, for the toolpath at index 14, at X309.28 Y260.09 Z18.30 [M]. The bowl and the skipped box are real in the code (`clearing.rs::entry_bowl`, `skipped_box`, `requeue_without_bowl`), and the front rough leaves 344.7 mm² as `NoCoreEntry` (keepdown report of 2026-12-19). The new rule covers them. They do not explain the back rough.
+Refused entries: the short-copy logs hold none [M]. The log of the full job at 3.4 (`lead/w/full34/log.txt`) holds one, for the toolpath at index 14, at X309.28 Y260.09 Z18.30 [M]. The front rough leaves 344.7 mm² as `NoCoreEntry` (keepdown report of 2026-12-19). They do not explain the back rough. The end of E1 says what they do on other jobs.
 
 **Cause 2: the planner stock loses thin strips (D-2).** `adaptive3d/` never calls `begin_toolpath` [C]. The simulation does (`dexel_stock/simulation.rs`). So each planner stamp blends a partly covered cell again, and the strip goes to zero in the planner and stays in the wood. `planning/green_gate_2026-12-23/triage.md` (G1-A) measures this: four parity tests are red, worst cell 8.516 mm; the p43 fixture falls from 8.98 to 3.75 mm when the wall line reads `conservative_top_at`. That the record alone is the full cause is [I]. S1 decides it.
 
 **Cause 3: the boundary clear (D-6).** `path.rs`, block "Boundary clip on the internal stock" [C]. Contour Parallel and By Area clear every cell outside the polygon. Geodesic with Global keeps polygon + radius, but `RegionClip` stops the regions at the polygon. With containment `outside` the centre limit is polygon + radius, so a disc reaches polygon + 2 radii. No level cuts that band. A later contour goes there at full depth: 19.5 mm deep, 2.42 mm wide (`findings_D.md`, `b_outside.nc` lines 2482-2485) [M]. That `waterline_cleanup` writes that contour is [I].
+
+**Cause 4 (new): a mesh contour cuts a band that the levels left.** The stock band round the block is 5 mm wide and the tool is 6 mm, so Geodesic Adaptive leaves it at seven levels, from Z 16 down, with `why="no field"` [M]. `waterline_cleanup` has no hold on fresh stock, because `OnePass::on` is false [C]. In `small_plunge_yes_geodesic_adaptive.nc`, lines 2449-2450, the contour goes from Z 20.5 to Z 7 and cuts along Y 39.5 to 64.25: 13.5 mm deep and 6.0 mm wide at Depth/Pass 3.0 [M]. Contour Parallel writes the same contour (lines 576-577), but its levels leave no such band: over the whole program its cuts over 3.6 mm are at most 1.34 mm wide [M]. So the wide cut is shown for Geodesic Adaptive only. The tool there has centre cutting, so the core is not the cause. The contours of the levels before and after it stay at Z 20.5. That contour line is one radius from the block wall, so the lift can change between the block top and the level by a rounding step [I]. This tie is a finding of its own. `complete_level` cuts the band, and `blocks` on the residue holds the contour off. S4 must show this case green.
+
+**Can the refused entries of 29f1ddeff and 363f39f98 leave double depth on another job? Yes, the code permits it.** I did not see it in the back rough or the front rough of this job. The refusal at index 14 of the full job is not measured.
+
+- [C] At the level of the refusal, `plan_and_emit_region` takes the bowl (a disc of R round the seed) out of the outline. The disc stays whole.
+- [C] At each lower level, `leave_no_core_entry_parts` takes the bowl out of the REGION. The outline then grows, and the plan sets in by R again. So a centre can stand at the edge of the bowl, and its disc reaches into the bowl. The wood there is two passes high or more.
+- [C] On fresh stock no hold is active. Contour Parallel does not call `leave_no_core_entry_parts` at all, and it records nothing (D-4).
+- [M] I ran 24 programs (two parts, three entry styles, core and centre cutting, two strategies; `ONE/ref`). The helix gives no refusal. Plunge and ramp give 7 to 11 with Geodesic and 2118 to 2429 with Contour Parallel. Centre cutting gives none.
+- [M] Nine refused places have a level below them: seven on the small block, one on the islands part, one on the front rough of the full job (G-code X372.28 Y281.09).
+
+| Result at the nine places [M] | places |
+|---|---|
+| The disc never comes down to its level: the wood stays | 5 (one is the front rough) |
+| A lower cut takes the bowl over the limit | 1: 3.82 mm deep, 5.24 mm wide, limit 3.5 (`small_plunge_no_geodesic_adaptive.nc` line 6821) |
+| Cut with no excess of the bowl itself | 3 (two have thin strips over the limit) |
+
+The one deep cut is the contour of cause 4 and not a region pass. So the reach of a region pass into a bowl is read in the code and is not shown in a program. The usual result is standing wood. S0 needs a bowl fixture with a level below it.
 
 ### E2. Question 2: the three options
 
@@ -229,7 +277,7 @@ Tests that touch the changed paths (from `rg`; that they move is [I]):
 
 Do S1 and S2 before any re-bless of an `adaptive3d` golden.
 
-Time: I ran no code of this design, so there is no measured effect. The wanaka back rough has room for 125 s before the workaround is better. I did not run rivmap100 or the front rough. Measure both before S1 and after S1, S3 and S4, with one program each.
+Time: I ran no code of this design, so there is no measured effect. The wanaka back rough has room for 125 s before the workaround is better. I did not run rivmap100. Measure both before S1 and after S1, S3 and S4, with one program each.
 
 ### E5. Question 7: all runs of the short copy
 
@@ -256,7 +304,8 @@ Do not use 3.3 or 3.2 with the helix entry: each has one rapid through stock.
 ### E6. Not proven
 
 - No code of this design ran. Section 2 is a design from the code and from the measured programs.
-- The front rough and rivmap100 are not measured, and neither is the time of `complete_level`.
+- rivmap100 is not measured, and neither is the time of `complete_level` or of the replay record.
+- The front rough is measured for depth only, at 0.5 mm, with Depth/Pass 4.0.
 - The measuring grid is 0.5 mm. A cut one cell wide can be an effect of the grid.
 - The effect of S2 on containment `inside` is not known: the regions then end at the inset polygon, not at the outline.
 
