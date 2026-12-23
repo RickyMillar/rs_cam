@@ -1,0 +1,29 @@
+# Repair queue of the search for cutting errors
+
+One implementer at a time. The lead reviews, repeats and commits each stage. Operator, 2026-12-23: improve the tool only,
+no tuning of a project.
+
+| # | Repair | Design | State |
+|---|---|---|---|
+| 1 | B-1: a Profile cuts every ring | `refute_B.md` 1 | done, fb7e666e9 |
+| 2 | A dropped offset loop ends a pocket (since da4ed5efd) | brief of `fix-ringdrop` | in work |
+| 3 | B-2: an SVG imports with +Y up, everywhere | `refute_B.md` 6, ruling below | ready |
+| 4 | C-8: no rapid below the stock bottom | `refute_C.md` 1 | ready |
+| 5 | 3D Rough: one pass per layer (D-2, D-4, D-6, descent wedge) | `design_one_pass.md` | ready, S0 first |
+| 6 | B-1 rest: a hand tab goes on the nearest ring; the split note and B-7 reach the G-code header | `fix_B1_report.md`, `refute_B.md` 2 | ready |
+| 7 | A-1, A-3, A-8/A-9: helix containment, a far region, dogbone only at a wall corner | `refute_A.md` 1-3 | ready |
+| 8 | A-2, A-4, A-5: the first row, the last strip, the remainder of the ring cascade | `refute_A.md` 4-6 | ready |
+| 9 | C-3, C-1, C-2, C-6/C-9: pins, table datum, run book text, reports near a clamp | `refute_C.md` | ready |
+| 10 | E-1, E-2, E-3, E-5, E-7: the straight move between two safe points | `refute_E.md` | check in work |
+| 11 | B-4, B-5, B-6, A-6, C-5, C-7: V-bit fit and small warnings | `refute_*.md` | ready |
+
+## Operator ruling on B-2 (2026-12-23): "fix that everywhere"
+
+- Each SVG import turns Y, for new imports and for saved projects. No option, no version flag, no old rule.
+- A saved project with an SVG turns over at its next load. The commit and `FEATURE_CATALOG.md` state this break.
+- The operator says that there were workarounds. The lead searched `crates`, `web`, `scripts`, `planning/*.py` and
+  `~/cnc_jobs`: no import workaround exists. The Y turns in `export/viz.rs`, `maps/tier_islands.rs`,
+  `finish/finish_planner.rs` and `adaptive/mod.rs` belong to code that WRITES an SVG. They are correct and stay. The
+  implementer checks each of them again, and also each place that draws an imported drawing (egui, web, run book).
+- Expected values in tests and fixtures change because of this ruling. The report lists each one, with the hand
+  calculation `y' = H - y`.
