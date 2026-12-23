@@ -386,7 +386,8 @@ impl RecordFindings for BuriedCurveFinding {
 }
 
 /// The items an op left out. APPENDS: the prologue records the notes of the
-/// selection once, then the Drill adapter adds the holes with no stock.
+/// selection once, then the Drill adapter adds the holes with no stock and
+/// the boundary clip adds the holes that it takes out.
 impl RecordFindings for SelectionNoteFinding {
     fn record_into(&self, findings: &mut GenerationFindings) {
         match &mut findings.selection_note {

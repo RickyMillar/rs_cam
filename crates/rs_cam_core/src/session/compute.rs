@@ -621,7 +621,7 @@ pub fn execute_job(
     // guard. It needs no mesh. Every outcome is a warning (ruling Q6).
     // Check 1 (2026-11-24): the drill-op view is built once, here, so the
     // reach rules measure each hole and the result stores the same holes.
-    let (drill_op, drill_hole_depths) = phases.drill_op().unzip();
+    let (drill_op, drill_hole_depths) = phases.drill_op(&findings).unzip();
     phases.guard_feasibility(
         &annotated,
         drill_hole_depths.as_deref().unwrap_or_default(),
@@ -943,7 +943,14 @@ impl JobPhases<'_, '_> {
     /// obstacle ceiling is left out; a hole that the ceiling cuts short ends
     /// at the ceiling. The simulation and the gates then read no hole that
     /// the program does not drill.
-    fn drill_op(&self) -> Option<(crate::ops::drill_op::DrillOp, Vec<f64>)> {
+    ///
+    /// G-BOUNDARYHOLE: the boundary clip records each hole that it takes out
+    /// ([`crate::compute::execute::HolesBeforeClip`]); the view leaves the
+    /// same holes out, before the obstacle rule.
+    fn drill_op(
+        &self,
+        findings: &crate::compute::execute::GenerationFindings,
+    ) -> Option<(crate::ops::drill_op::DrillOp, Vec<f64>)> {
         let (mut drill, depths) = crate::compute::execute::build_drill_op_with_wood_depths(
             &self.inputs.operation,
             &self.inputs.selection,
@@ -957,10 +964,21 @@ impl JobPhases<'_, '_> {
         )?;
         let view = &self.inputs.obstacle_view;
         let selected = drill.holes.len();
+        let outside: Vec<[f64; 2]> = findings
+            .selection_note
+            .iter()
+            .flat_map(crate::compute::toolpath_stats::SelectionNoteFinding::outside_boundary)
+            .collect();
         let (holes, depths): (Vec<_>, Vec<f64>) = std::mem::take(&mut drill.holes)
             .into_iter()
             .zip(depths)
             .filter_map(|(mut hole, depth)| {
+                if outside
+                    .iter()
+                    .any(|at| crate::compute::execute::same_place(*at, hole.xy))
+                {
+                    return None;
+                }
                 let [x, y] = hole.xy;
                 if view.point_allowed(crate::geo::P3::new(x, y, hole.bottom_z)) {
                     return Some((hole, depth));
@@ -1191,6 +1209,16 @@ impl JobPhases<'_, '_> {
                     | crate::compute::config::BoundarySource::DerivedRestRegions { .. }
                     | crate::compute::config::BoundarySource::Selection { .. }
             );
+            // G-BOUNDARYHOLE: the clip can take a hole out of the program.
+            let holes = crate::compute::execute::HolesBeforeClip::of(
+                &self.inputs.operation,
+                &self.inputs.selection,
+                crate::selection::OpTool {
+                    cutter: &self.inputs.tool_def,
+                    config: &self.inputs.tool,
+                },
+                &clipped.annotated().toolpath,
+            );
             clipped = if resolves_to_a_region_set {
                 // The submit step resolved this set, for exactly
                 // these three sources. It re-read the SAME memoised
@@ -1234,6 +1262,7 @@ impl JobPhases<'_, '_> {
                     channels,
                 )?
             };
+            holes.record_lost(&clipped.annotated().toolpath, findings);
         }
 
         // ── K1: the obstacle step ─────────────────────────────

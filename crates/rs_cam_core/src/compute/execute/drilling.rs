@@ -18,7 +18,8 @@ use crate::compute::tool_config::ToolConfig;
 use crate::compute::toolpath_stats::SelectionNoteFinding;
 use crate::geo::BoundingBox3;
 use crate::selection::{
-    Holes, ItemRef, KEY_MATCH_EPS_MM, NoteCause, ResolvedSelection, SelectionNote, SetupFrame,
+    Holes, ItemRef, KEY_MATCH_EPS_MM, NoteCause, ResolvedItem, ResolvedSelection, SelectionNote,
+    SetupFrame,
 };
 use crate::tool::{MillingCutter, ToolDefinition};
 
@@ -362,10 +363,7 @@ fn unique_holes(holes: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     let total = holes.len();
     let mut out: Vec<[f64; 2]> = Vec::with_capacity(total);
     for xy in holes {
-        let repeat = out.iter().any(|h| {
-            (h[0] - xy[0]).abs() < KEY_MATCH_EPS_MM && (h[1] - xy[1]).abs() < KEY_MATCH_EPS_MM
-        });
-        if !repeat {
+        if !out.iter().any(|h| same_place(*h, xy)) {
             out.push(xy);
         }
     }
@@ -377,6 +375,31 @@ fn unique_holes(holes: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
         );
     }
     out
+}
+
+/// Do two hole centres name one hole (G-DRILLTWICE, [`KEY_MATCH_EPS_MM`])?
+pub(crate) fn same_place(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).abs() < KEY_MATCH_EPS_MM && (a[1] - b[1]).abs() < KEY_MATCH_EPS_MM
+}
+
+/// The note of one hole that the op leaves out: the hole at `index` of
+/// `holes`, with its item in `items` (the items of the selection).
+pub(super) fn hole_note(
+    items: &[ResolvedItem],
+    holes: &Holes,
+    index: usize,
+    op: &OperationConfig,
+    cause: NoteCause,
+) -> Option<SelectionNote> {
+    let r = items.get(holes.item(index)?)?;
+    Some(SelectionNote {
+        kind: r.item().kind(),
+        layer: r.item().layer().map(str::to_owned),
+        count: 1,
+        first: ItemRef::new(r.identity().clone()),
+        item_use: op.capabilities().item_use,
+        cause,
+    })
 }
 
 /// The hole tops a Drill cuts: D8 (W3.4, `RestUse::StockColumn`).
@@ -528,15 +551,7 @@ fn record_no_stock_holes(
                 .as_slice()
                 .iter()
                 .position(|h| [h.xy.x, h.xy.y] == *xy)?;
-            let r = ctx.selection.items().get(holes.item(index)?)?;
-            Some(SelectionNote {
-                kind: r.item().kind(),
-                layer: r.item().layer().map(str::to_owned),
-                count: 1,
-                first: ItemRef::new(r.identity().clone()),
-                item_use: op.capabilities().item_use,
-                cause: NoteCause::NoStock,
-            })
+            hole_note(ctx.selection.items(), holes, index, op, NoteCause::NoStock)
         })
         .collect();
     if !notes.is_empty() {

@@ -1511,7 +1511,7 @@ const ARC_CHORD_MM: f64 = 0.25;
 /// Does a feed of this intent cut material that the op asks for? An entry
 /// goes to the start of a cut, and a link or a lead joins two cuts: where
 /// the obstacle step lifts one of them, no asked wood stays.
-fn cuts_asked_material(intent: MoveIntent) -> bool {
+pub(crate) fn cuts_asked_material(intent: MoveIntent) -> bool {
     match intent {
         MoveIntent::Drilling
         | MoveIntent::ClearingCut

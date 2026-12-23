@@ -693,6 +693,7 @@ macro_rules! config_guard {
 // it, and every family child calls `config_guard!`.
 
 mod bore;
+mod boundary_loss;
 mod clearing_2d;
 mod composed;
 mod curve;
@@ -712,6 +713,7 @@ mod territory;
 mod volumetric;
 
 pub(crate) use bore::generate_bore;
+pub(crate) use boundary_loss::HolesBeforeClip;
 pub(crate) use clearing_2d::{
     generate_adaptive, generate_face, generate_pocket, generate_profile, generate_trace,
     generate_zigzag,
@@ -727,7 +729,7 @@ pub use dressup_apply::{
 };
 pub use drilling::{build_drill_op_for_config, build_drill_op_with_wood_depths, drill_depth_bases};
 pub(crate) use drilling::{
-    generate_alignment_pin_drill, generate_drill, pin_holes_in_emission_frame,
+    generate_alignment_pin_drill, generate_drill, pin_holes_in_emission_frame, same_place,
 };
 pub(crate) use findings::OffsetFailures;
 pub(crate) use finish_3d::{

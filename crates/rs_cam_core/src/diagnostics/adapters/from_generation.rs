@@ -651,7 +651,7 @@ fn selection_note(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnos
         source: Source::StaticValidation,
         face: crate::diagnostics::presentation::face(ids::GEOM_SELECTION_NOTE),
         anchor: crate::diagnostics::presentation::anchor(ids::GEOM_SELECTION_NOTE),
-        message: f.message(),
+        message: f.message(stats.cutting_distance > 0.0),
         evidence: None,
         fix: None,
         supersedes: vec![],

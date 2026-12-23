@@ -270,6 +270,8 @@ impl HoverDetector {
 ///   the first edge that the note names.
 /// - A hole with no stock over it (`NoteCause::NoStock`): the hole that the
 ///   note names.
+/// - A hole outside the machining boundary (`NoteCause::OutsideBoundary`):
+///   the hole that the note names.
 /// - A Pocket with "Cut past open sides" whose faces have no open side
 ///   (`NoteCause::NoOpenSide`): the first face that the note names; R-A
 ///   (`NoteCause::FreesThePart`): the part outline.
@@ -290,6 +292,7 @@ pub fn note_item_keys(
             | NoteCause::StopsShort { .. }
             | NoteCause::AtAWall
             | NoteCause::NoStock
+            | NoteCause::OutsideBoundary { .. }
             | NoteCause::NoOpenSide
             | NoteCause::FreesThePart => {
                 vec![(*note.first.key).clone()]

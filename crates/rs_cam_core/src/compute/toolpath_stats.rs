@@ -1319,7 +1319,9 @@ impl BuriedCurveFinding {
 ///   per circle, from the hole fit step `selection::fit_holes` (P6.5,
 ///   ruling L-18);
 /// - a hole with no stock over it (`NoteCause::NoStock`): one note per
-///   hole, from the Drill adapter (G-HEADERWARN).
+///   hole, from the Drill adapter (G-HEADERWARN);
+/// - a hole outside the machining boundary (`NoteCause::OutsideBoundary`):
+///   one note per hole, from the boundary clip (G-BOUNDARYHOLE).
 ///
 /// Other skipped kinds (a loop in a Drill, a point in a Pocket) are
 /// expected: `OpItems::skipped_by_kind` counts them, and they give no
@@ -1332,22 +1334,53 @@ pub struct SelectionNoteFinding {
     pub op: &'static str,
     /// The notes of the op, in the order of the steps: the open paths and
     /// the misfit circles (the view, then the hole fit), then the faces at
-    /// the top, then the holes with no stock. Never empty on a recorded finding.
+    /// the top, then the holes with no stock, then the holes outside the
+    /// machining boundary. Never empty on a recorded finding.
     pub notes: Vec<crate::selection::SelectionNote>,
 }
 
 impl SelectionNoteFinding {
     /// The operator-facing sentence of the finding. The diagnostic adapter
-    /// adds the id and the severity.
+    /// adds the id and the severity. `cuts` is false for a program with no
+    /// cut of this op: the text then does not say that other items are cut.
     #[must_use]
-    pub fn message(&self) -> String {
-        let notes: Vec<String> = self.notes.iter().map(ToString::to_string).collect();
+    pub fn message(&self, cuts: bool) -> String {
+        let places: Vec<[f64; 2]> = self.outside_boundary().collect();
+        let mut notes: Vec<String> = self
+            .notes
+            .iter()
+            .filter(|note| outside_boundary_place(note).is_none())
+            .map(ToString::to_string)
+            .collect();
+        if !places.is_empty() {
+            notes.push(crate::selection::outside_boundary_text(&places));
+        }
+        let rest = if cuts {
+            "The other items are cut."
+        } else {
+            "The operation cuts no item."
+        };
         format!(
-            "{}: {} The other items are cut. [Counted at generation over the \
-             drawing this operation reads.]",
+            "{}: {} {rest} [Counted at generation over the drawing this operation reads.]",
             self.op,
             notes.join(" ")
         )
+    }
+
+    /// The XY (setup frame) of each hole that the machining boundary takes
+    /// out of the program (G-BOUNDARYHOLE).
+    pub fn outside_boundary(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        self.notes.iter().filter_map(outside_boundary_place)
+    }
+}
+
+/// The place of a [`NoteCause::OutsideBoundary`](crate::selection::NoteCause)
+/// note.
+fn outside_boundary_place(note: &crate::selection::SelectionNote) -> Option<[f64; 2]> {
+    if let crate::selection::NoteCause::OutsideBoundary { at } = note.cause {
+        Some(at)
+    } else {
+        None
     }
 }
 

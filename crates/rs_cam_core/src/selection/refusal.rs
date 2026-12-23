@@ -263,6 +263,13 @@ pub enum NoteCause {
     /// stock over this hole down to its bottom (an earlier op opened it), so
     /// the op does not drill it. One note for each hole.
     NoStock,
+    /// G-BOUNDARYHOLE: the clip to the machining boundary takes this hole of
+    /// a Drill or a Bore out of the program
+    /// (`compute::execute::boundary_loss`). One note for each hole.
+    OutsideBoundary {
+        /// The XY of the hole centre, in the setup frame.
+        at: [f64; 2],
+    },
     /// "Cut past open sides" (operator ruling 2026-10-23): the setting is
     /// on, and no side of any face of the op is open (a wall stands at
     /// each side), so the pocket stays inside each face
@@ -286,6 +293,37 @@ pub const PART_FREE_TEXT: &str =
 pub const NO_OPEN_SIDE_TEXT: &str =
     "No side of the face is open; the pocket stays inside the face.";
 
+/// The most hole places that one line names. The line gives the count of the
+/// holes too (lead ruling, queue row 6e).
+const NAMED_HOLE_PLACES: usize = 5;
+
+/// The text of the [`NoteCause::OutsideBoundary`] notes of one op: the holes
+/// at `places` (setup frame).
+pub(crate) fn outside_boundary_text(places: &[[f64; 2]]) -> String {
+    let named: Vec<String> = places
+        .iter()
+        .take(NAMED_HOLE_PLACES)
+        .map(|[x, y]| format!("X{x:.3} Y{y:.3}"))
+        .collect();
+    let (what, them) = if places.len() == 1 {
+        ("1 hole is not cut: it is".to_owned(), "it")
+    } else {
+        let count = places.len();
+        (format!("{count} holes are not cut: they are"), "them")
+    };
+    let which = if places.len() > NAMED_HOLE_PLACES {
+        format!("The first {NAMED_HOLE_PLACES}, in the setup frame")
+    } else {
+        "In the setup frame".to_owned()
+    };
+    format!(
+        "{what} outside the machining boundary. {which}: {}. The boundary has its offset and its \
+         containment, and it leaves out each obstacle. To cut {them}, change the boundary or move \
+         the obstacle.",
+        named.join(", ")
+    )
+}
+
 impl SelectionNote {
     /// The one line a list row shows; `Display` gives the full text.
     ///
@@ -304,7 +342,8 @@ impl SelectionNote {
             | NoteCause::AtTheTop { .. }
             | NoteCause::HoleFit { .. }
             | NoteCause::AtAWall
-            | NoteCause::NoStock => {
+            | NoteCause::NoStock
+            | NoteCause::OutsideBoundary { .. } => {
                 let layer = self
                     .layer
                     .as_deref()
@@ -391,6 +430,9 @@ impl fmt::Display for SelectionNote {
                 layer_phrase(self.layer.as_deref()),
                 self.first
             );
+        }
+        if let NoteCause::OutsideBoundary { at } = self.cause {
+            return f.write_str(&outside_boundary_text(&[at]));
         }
         if let NoteCause::AtTheTop { floor_z, top_z } = self.cause {
             return write!(

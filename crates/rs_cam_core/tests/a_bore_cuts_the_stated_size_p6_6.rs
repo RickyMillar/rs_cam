@@ -327,6 +327,7 @@ fn the_default_rule_leaves_out_each_misfit_circle_with_a_note() {
             | NoteCause::StopsShort { .. }
             | NoteCause::AtAWall
             | NoteCause::NoStock
+            | NoteCause::OutsideBoundary { .. }
             | NoteCause::NoOpenSide
             | NoteCause::FreesThePart => None,
         })
@@ -341,7 +342,7 @@ fn the_default_rule_leaves_out_each_misfit_circle_with_a_note() {
         ]
     );
     assert_eq!(notes.len(), 3, "the point gives no note: {notes:?}");
-    let text = finding.unwrap().message();
+    let text = finding.unwrap().message(true);
     eprintln!("{text}");
     for fix in [
         "drill it with a Drill op",

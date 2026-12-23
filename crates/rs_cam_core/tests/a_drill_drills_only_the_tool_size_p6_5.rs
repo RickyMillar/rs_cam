@@ -212,6 +212,7 @@ fn fit_notes(s: &ProjectSession) -> Vec<([i64; 2], HoleFit, usize)> {
                     | NoteCause::StopsShort { .. }
                     | NoteCause::AtAWall
                     | NoteCause::NoStock
+                    | NoteCause::OutsideBoundary { .. }
                     | NoteCause::NoOpenSide
                     | NoteCause::FreesThePart => None,
                 })
@@ -260,7 +261,7 @@ fn the_default_rule_drills_the_points_and_the_tool_size_circle() {
         .selection_note
         .as_ref()
         .unwrap()
-        .message();
+        .message(true);
     assert!(
         text.contains("is larger than the tool diameter 6.350 mm")
             && text.contains("is smaller than the tool diameter 6.350 mm")
@@ -459,7 +460,7 @@ fn note_text(s: &ProjectSession) -> String {
         .selection_note
         .as_ref()
         .unwrap()
-        .message()
+        .message(true)
 }
 
 /// Claim 6: a tolerance of 0.2 mm drills the 5.859 mm circle and leaves
