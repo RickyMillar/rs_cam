@@ -34,6 +34,7 @@
 mod band;
 mod band_batch;
 mod cut_direction;
+mod front_query;
 mod layer_query;
 mod playback;
 mod sample_coalesce;

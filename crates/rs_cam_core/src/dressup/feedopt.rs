@@ -2,9 +2,37 @@
 //! based on material engagement.
 //!
 //! Works as a dressup (post-processing pass) on any operation's toolpath.
-//! Simulates material removal using a tri-dexel stock, computes engagement at
-//! each move, and adjusts feed rates using the Radial Chip Thinning Factor
-//! (RCTF) to maintain consistent chip load.
+//! It cuts a tri-dexel stock along the toolpath, reads the wood that each
+//! move meets, and lifts the feed only as far as the peak chip stays at the
+//! chip of the nominal feed.
+//!
+//! # The law (G-FEEDPATH)
+//!
+//! A tooth at the angle `a` from the feed direction cuts a chip of
+//! `fz cos(a)` (`fz` is the advance per tooth). The wood that lies nearest
+//! to the feed direction sets the peak chip `fz F`, with `F` the largest
+//! `cos(a)` over the wood on the front half of the tool. So the lift that
+//! keeps the peak chip is `1 / F`.
+//!
+//! That is the law of a straight side cut, read at the foremost wood. Wood
+//! on the rim at the lateral distance `y` from the path has `sin(a) = y / R`,
+//! so `F = sqrt(1 - (y / R)^2)`. A side cut of the width `ae` has its
+//! foremost wood at `y = R - ae`. With `ae = R - y` the shipped law
+//! ([`crate::feeds::geometry::RadialThinning::Applied`], `1 / sin(psi)`,
+//! `cos(psi) = 1 - ae / R = y / R`) gives `1 / F`; in fractions,
+//! `ae / D = (1 - sqrt(1 - F^2)) / 2`. So this pass holds no thinning law:
+//! it gives that owner the width `R - y`.
+//!
+//! - The width of the wood is not the measure. A centred rib of 0.2 D has
+//!   `y = 0`, so its chip is the full advance and it takes no lift.
+//! - Wood behind the tool centre is not cut and does not count.
+//! - No wood in front along the whole move is air: the feed ceiling.
+//!
+//! `F` is the maximum over the whole path of the move, on the stock before
+//! the move ([`TriDexelStock::front_width_mm`]). One move has one feed, so
+//! the worst place of the move sets it. Before G-FEEDPATH the pass read 24
+//! rim samples at the target only, so a slot that ends in a hole ran at the
+//! ceiling through full wood.
 //!
 //! Benefits for wood:
 //! - Eliminates burn marks from lingering in light cuts
@@ -19,10 +47,13 @@
 //! number is wanted here, it needs both sides of the ratio stated — see
 //! `planning/review_2026-07-29/MEASUREMENT_DOMAINS.md`.
 
+use crate::budget::GridCapRole;
 use crate::dexel_stock::{StockCutDirection, TriDexelStock};
 use crate::feeds::entry_rule::EntryFeedRule;
-use crate::geo::P3;
-use crate::stock::dexel::ray_top;
+use crate::feeds::geometry::RadialThinning;
+use crate::geo::{BoundingBox3, P3};
+use crate::geometry::arc_util::linearize_arc_into;
+use crate::machine::kinematics::move_length;
 use crate::tool::MillingCutter;
 use crate::toolpath::{Move, MoveIntent, MoveType, Toolpath};
 use crate::trace::toolpath_spans::AnnotatedToolpath;
@@ -48,10 +79,9 @@ pub struct FeedOptParams {
     /// which panics when the pair inverts.
     pub min_feed_rate: f64,
     /// Maximum feed rate change per mm of travel (mm/min per mm).
-    /// Prevents abrupt acceleration/deceleration.
+    /// Prevents abrupt acceleration/deceleration. The travel is the path of
+    /// the move ([`move_length`]), for an arc its arc length.
     pub ramp_rate: f64,
-    /// Below this engagement fraction, use max feed (air cutting).
-    pub air_cut_threshold: f64,
     /// The entry feed rule of the op ([`EntryFeedRule`], built by
     /// `EntryFeedRule::of_op`), the one owner of the entry feed. The pass
     /// lowers each move to [`EntryFeedRule::limit`] BEFORE the smoothing,
@@ -61,56 +91,125 @@ pub struct FeedOptParams {
     pub entry_feed: Option<EntryFeedRule>,
 }
 
-/// Compute the Radial Chip Thinning Factor (RCTF) at an ae fraction (0..1).
+/// The cell (mm) of the stock that the pass cuts, for a tool of `diameter`:
+/// `D / 24`.
 ///
-/// Feeds contract P14 (review M2): the one law, `RadialThinning::Applied`
-/// (Garr, `1 / sin psi`, no cap) on a unit diameter, so the fraction is
-/// `ae / D`. Before P14 this read a copy clamped to `[1, 4]`; the feed
-/// ceiling now bounds the lift (`.min(ceiling)` at the call site).
-fn rctf(ae_fraction: f64) -> f64 {
-    crate::feeds::geometry::RadialThinning::Applied.lift(ae_fraction, 1.0)
+/// The error of the lift sets the cell. The front query counts a wood cell
+/// with its full square, so it never reads too little wood. Beside a finished
+/// wall it reads a cut of at most `e = sqrt(2) cell` ([`TriDexelStock::front_width_mm`]),
+/// where the true width is zero. The law then gives the lift
+/// `1 / sqrt(1 - (1 - 2 e / D)^2)`, and only the ratio `cell / D` counts.
+/// Two limits hold that ratio:
+///
+/// - A ceiling of twice the stated feed (the speed gate: 3000 over 1500)
+///   stays in reach beside a finished wall when
+///   `e / D <= (1 - sqrt(1 - 1 / 2^2)) / 2`, so `cell <= D / 21.1`.
+/// - The pass takes at most 3 % of the job time. On rivmap100 `D / 24` takes
+///   1.7 % and `D / 48` takes 6 %; the time goes with `1 / cell^2`, so
+///   `cell >= D / 32`.
+///
+/// `D / 24` holds both. `D / 12` is also safe (no move over the limit in the
+/// replay of 2026-12-23), but the programs of the speed gate take longer.
+fn engagement_cell_mm(diameter: f64) -> f64 {
+    diameter / 24.0
 }
 
-/// Estimate material engagement fraction at a point using the tri-dexel stock.
+/// The path points of the move `from` -> `mv` in `buf`, its start first.
+/// The result is the margin (mm) that the front query adds to the wood for
+/// the difference between the chords and the arc; `0` for a line.
 ///
-/// Samples points on the tool circumference and counts how many are above
-/// the stock surface (i.e., material exists there).
-fn estimate_engagement(
-    stock: &TriDexelStock,
-    cx: f64,
-    cy: f64,
-    tool_z: f64,
-    tool_radius: f64,
-    n_samples: usize,
-) -> f64 {
-    let mut engaged = 0;
-    let step = std::f64::consts::TAU / n_samples as f64;
-    let grid = &stock.z_grid;
+/// An arc takes the one linearisation of the simulation
+/// (`dexel_stock/simulation.rs`). Its step is the cell, on the path and on
+/// the rim of the tool: one chord turns by at most `turn = cell / max(r, R)`.
+/// The feed direction of a chord differs from the arc by at most `turn / 2`,
+/// so wood on the rim shifts by at most `R turn / 2` across the path. The
+/// chord lies at most the sagitta `r turn^2 / 8` from the arc.
+///
+/// A line takes pieces of at most the tool diameter `2 radius`. The pieces
+/// change nothing on a level line; on a ramp each stamp then credits its own
+/// depth, and a diagonal line walks a chain of small cell boxes and not one
+/// large box.
+fn path_points(buf: &mut Vec<P3>, from: P3, mv: &Move, radius: f64, cell: f64) -> f64 {
+    let to = mv.target;
+    let (i, j, clockwise) = match mv.move_type {
+        MoveType::ArcCW { i, j, .. } => (i, j, true),
+        MoveType::ArcCCW { i, j, .. } => (i, j, false),
+        MoveType::Rapid | MoveType::Linear { .. } => {
+            buf.clear();
+            buf.push(from);
+            let run = (to.x - from.x).hypot(to.y - from.y);
+            let pieces = crate::util::steps::steps(run, 2.0 * radius).unwrap_or(1);
+            for k in 1..pieces {
+                buf.push(from + (to - from) * (k as f64 / pieces as f64));
+            }
+            buf.push(to);
+            return 0.0;
+        }
+    };
+    let r = i.hypot(j);
+    let turn = cell / r.max(radius);
+    linearize_arc_into(buf, from, to, i, j, clockwise, turn * r);
+    radius * turn / 2.0 + r * turn * turn / 8.0
+}
 
-    for i in 0..n_samples {
-        let angle = i as f64 * step;
-        let sx = cx + tool_radius * angle.cos();
-        let sy = cy + tool_radius * angle.sin();
+/// The start of the first fed move of a toolpath that begins with it: the
+/// tool comes down on the target from the top of the block.
+fn above(target: P3, block: &BoundingBox3) -> P3 {
+    P3::new(target.x, target.y, target.z.max(block.max.z))
+}
 
-        // Look up top Z at this point in the z_grid
-        if let Some((row, col)) = grid.world_to_cell(sx, sy) {
-            let ray = grid.ray(row, col);
-            if let Some(top_z) = ray_top(ray) {
-                let cell_z = top_z as f64;
-                if cell_z > tool_z + 0.01 {
-                    engaged += 1;
-                }
+/// The part of `block` that the fed moves of `moves` can touch, as a full
+/// block of wood; `None` when they touch no part of it.
+///
+/// The box holds the path points, plus the tool radius, plus one cell (the
+/// bulge of an arc over its chord of one cell is under one cell). The cell
+/// takes the cap of a transient grid ([`GridCapRole::TransientGrid`]); above
+/// it the cell grows, and the margin of the front query grows with it.
+fn stock_under(moves: &[Move], block: &BoundingBox3, radius: f64) -> Option<TriDexelStock> {
+    let cell = engagement_cell_mm(2.0 * radius);
+    let mut swept = BoundingBox3::empty();
+    let mut points = Vec::new();
+    let mut prev: Option<P3> = None;
+    for mv in moves {
+        if mv.move_type.is_cutting() {
+            let from = prev.unwrap_or_else(|| above(mv.target, block));
+            let _margin = path_points(&mut points, from, mv, radius, cell);
+            for &p in &points {
+                swept.expand_to(p);
             }
         }
+        prev = Some(mv.target);
     }
-
-    engaged as f64 / n_samples as f64
+    let reach = radius + cell;
+    let mut part = *block;
+    part.min.x = block.min.x.max(swept.min.x - reach);
+    part.min.y = block.min.y.max(swept.min.y - reach);
+    part.max.x = block.max.x.min(swept.max.x + reach);
+    part.max.y = block.max.y.min(swept.max.y + reach);
+    if part.min.x >= part.max.x || part.min.y >= part.max.y {
+        return None;
+    }
+    let cell = GridCapRole::TransientGrid.capped_cell(
+        cell,
+        part.max.x - part.min.x,
+        part.max.y - part.min.y,
+    );
+    Some(TriDexelStock::from_bounds(&part, cell))
 }
 
 /// Apply feed rate optimization to an annotated toolpath (Phase 3h / #57).
 ///
-/// Walks the toolpath, simulates material removal, computes engagement
-/// at each cutting move, and adjusts feed rates using RCTF.
+/// Walks the toolpath. For each fed move it reads the foremost wood along the
+/// whole path of the move on the stock before the move, sets the feed by the
+/// law of the module documentation, then cuts the stock along the same path.
+/// The stock starts as the full `block`: the pass sees no earlier op, so it
+/// takes wood that an earlier op removed as standing (a lower feed, never a
+/// higher one).
+///
+/// Known limit: the boundary clip and the obstacle clip run after this pass
+/// (`session/compute.rs`, `clip_and_split_entries`). The pass counts a cut
+/// that a clip removes later, so the cut beside it can get a lift that its
+/// standing wood does not allow. The feed ceiling still holds.
 ///
 /// This transform rewrites feed rates only — it does NOT change move count,
 /// order, target position, `MoveType` variant (incl. arc i/j offsets), or
@@ -131,7 +230,7 @@ fn estimate_engagement(
 pub fn optimize_feed_rates(
     annotated: AnnotatedToolpath,
     cutter: &dyn MillingCutter,
-    stock: &mut TriDexelStock,
+    block: &BoundingBox3,
     params: &FeedOptParams,
 ) -> AnnotatedToolpath {
     let AnnotatedToolpath {
@@ -140,7 +239,7 @@ pub fn optimize_feed_rates(
         spans_valid,
         produced,
     } = annotated;
-    let result = optimize_feed_rates_inner(&toolpath, cutter, stock, params);
+    let result = optimize_feed_rates_inner(&toolpath, cutter, block, params);
     debug_assert_eq!(
         toolpath.moves.len(),
         result.moves.len(),
@@ -158,11 +257,10 @@ pub fn optimize_feed_rates(
 fn optimize_feed_rates_inner(
     toolpath: &Toolpath,
     cutter: &dyn MillingCutter,
-    stock: &mut TriDexelStock,
+    block: &BoundingBox3,
     params: &FeedOptParams,
 ) -> Toolpath {
-    let tool_radius = cutter.radius();
-    let n_samples = 24; // circumference samples for engagement
+    let radius = cutter.radius();
     // G-SIMCORE (P22-0b): the simulation's table, so the stock this pass
     // reads keeps the wood under the core of a non-centre-cutting tool.
     let lut = crate::tool::body::cut_table(cutter, crate::stock::radial_profile::LUT_SAMPLES);
@@ -179,6 +277,9 @@ fn optimize_feed_rates_inner(
     // First pass: compute optimal feed rate for each move
     let mut feed_rates: Vec<f64> = Vec::with_capacity(toolpath.moves.len());
 
+    let mut stock = stock_under(&toolpath.moves, block, radius);
+    let mut points: Vec<P3> = Vec::new();
+
     // The previous move's target, over EVERY move including rapids: the
     // delta that `EntryFeedRule::apply` reads.
     let mut prev_target: Option<P3> = None;
@@ -189,25 +290,31 @@ fn optimize_feed_rates_inner(
                 feed_rates.push(0.0); // Rapids don't have feed rates
             }
             MoveType::Linear { .. } | MoveType::ArcCW { .. } | MoveType::ArcCCW { .. } => {
-                let cx = mv.target.x;
-                let cy = mv.target.y;
-                let cz = mv.target.z;
+                let to = mv.target;
 
-                // Estimate engagement before stamping
-                let engagement = estimate_engagement(stock, cx, cy, cz, tool_radius, n_samples);
-
-                // Compute adjusted feed rate
-                let mut adjusted = if engagement < params.air_cut_threshold {
-                    ceiling
-                } else {
-                    let factor = rctf(engagement);
-                    (params.nominal_feed_rate * factor).max(floor).min(ceiling)
-                };
+                // Read the whole path first, then cut it: the read is on the
+                // stock before the move.
+                let mut width = None;
+                if let Some(stock) = stock.as_mut() {
+                    let from = prev_target.unwrap_or_else(|| above(to, block));
+                    let margin = path_points(&mut points, from, mv, radius, stock.z_grid.cell_size);
+                    for (&p, &q) in points.iter().zip(points.iter().skip(1)) {
+                        width = stock.front_width_mm(&lut, p, q, margin, width);
+                    }
+                    for (&p, &q) in points.iter().zip(points.iter().skip(1)) {
+                        let down = StockCutDirection::FromTop;
+                        stock.stamp_linear_segment(&lut, radius, p, q, down);
+                    }
+                }
+                let mut adjusted = width.map_or(ceiling, |ae| {
+                    let lift = RadialThinning::Applied.lift(ae, 2.0 * radius);
+                    (params.nominal_feed_rate * lift).max(floor).min(ceiling)
+                });
 
                 // Entry feeds: the limit of the one owner, before the
                 // smoothing. The first move has no delta, as in `apply`.
                 if let (Some(prev), Some(rule)) = (prev_target, params.entry_feed.as_ref()) {
-                    let delta = [cx - prev.x, cy - prev.y, cz - prev.z];
+                    let delta = [to.x - prev.x, to.y - prev.y, to.z - prev.z];
                     if let Some((limit, _)) = rule.limit(mv.move_type, mv.intent, delta) {
                         adjusted = adjusted.min(limit);
                     }
@@ -223,9 +330,6 @@ fn optimize_feed_rates_inner(
                 }
 
                 feed_rates.push(adjusted);
-
-                // Stamp tool into stock (update material state)
-                stock.stamp_tool_at(&lut, tool_radius, cx, cy, cz, StockCutDirection::FromTop);
             }
         }
         prev_target = Some(mv.target);
@@ -253,7 +357,19 @@ fn optimize_feed_rates_inner(
 }
 
 /// Smooth feed rate transitions to limit acceleration.
-/// Forward pass limits increases, backward pass limits decreases.
+///
+/// The rule: a feed changes by at most `ramp_rate` per mm of path. The feed
+/// of a move is the feed at its end. So the feed changes from `feeds[i - 1]`
+/// to `feeds[i]` over the path of move `i`, and the length of move `i`
+/// limits the difference in both directions. The forward pass limits the
+/// increases. The backward pass limits the decreases.
+///
+/// G-ARCFEED: the path is [`move_length`], the one owner of the travelled
+/// length. The chord of an almost full circle is near 0, so a chord here
+/// holds the whole circle near the feed of the plunge before it.
+///
+/// Both passes only lower a feed, so no feed leaves above its value from the
+/// first pass (the ceiling, the entry limit and the drill feed).
 fn smooth_feed_rates(feeds: &mut [f64], moves: &[Move], ramp_rate: f64) {
     if feeds.len() < 2 || ramp_rate <= 0.0 {
         return;
@@ -269,7 +385,7 @@ fn smooth_feed_rates(feeds: &mut [f64], moves: &[Move], ramp_rate: f64) {
             if feeds[i] <= 0.0 || feeds[i - 1] <= 0.0 {
                 continue; // Skip rapids
             }
-            let dist = move_distance(&moves[i - 1].target, &moves[i].target);
+            let dist = move_length(&moves[i - 1].target, &moves[i].target, moves[i].move_type);
             let max_increase = ramp_rate * dist;
             feeds[i] = feeds[i].min(feeds[i - 1] + max_increase);
         }
@@ -279,18 +395,16 @@ fn smooth_feed_rates(feeds: &mut [f64], moves: &[Move], ramp_rate: f64) {
             if feeds[i] <= 0.0 || feeds[i + 1] <= 0.0 {
                 continue;
             }
-            let dist = move_distance(&moves[i].target, &moves[i + 1].target);
+            // The feed falls from feeds[i] to feeds[i + 1] on move i + 1.
+            let dist = move_length(
+                &moves[i].target,
+                &moves[i + 1].target,
+                moves[i + 1].move_type,
+            );
             let max_increase = ramp_rate * dist;
             feeds[i] = feeds[i].min(feeds[i + 1] + max_increase);
         }
     }
-}
-
-fn move_distance(a: &P3, b: &P3) -> f64 {
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let dz = b.z - a.z;
-    (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
 #[cfg(test)]
@@ -308,48 +422,32 @@ mod tests {
             max_feed_rate: 3000.0,
             min_feed_rate: 200.0,
             ramp_rate: 500.0, // mm/min per mm
-            air_cut_threshold: 0.05,
             entry_feed: None,
         }
     }
 
-    #[test]
-    fn test_rctf_full_engagement() {
-        let f = rctf(1.0);
-        assert!(
-            (f - 1.0).abs() < 0.01,
-            "Full engagement RCTF should be ~1.0, got {:.3}",
-            f
-        );
+    /// The block `0..50` in X and Y from `z_min` to `z_max`.
+    fn block(z_min: f64, z_max: f64) -> BoundingBox3 {
+        BoundingBox3 {
+            min: P3::new(0.0, 0.0, z_min),
+            max: P3::new(50.0, 50.0, z_max),
+        }
     }
 
+    /// The module law: the shipped lift at the width `R - y` is `1 / F`, and
+    /// the width fraction is `(1 - sqrt(1 - F^2)) / 2`.
     #[test]
-    fn test_rctf_half_engagement() {
-        // At 50% radial engagement (ae = D/2), RCTF = 1.0 (no thinning)
-        let f = rctf(0.5);
-        assert!(
-            (f - 1.0).abs() < 0.01,
-            "50% engagement RCTF should be 1.0, got {:.3}",
-            f
-        );
-    }
-
-    #[test]
-    fn test_rctf_quarter_engagement() {
-        // At 25% engagement, chip thinning occurs → RCTF > 1.0
-        let f = rctf(0.25);
-        assert!(f > 1.1, "25% engagement RCTF should be > 1.1, got {:.3}", f);
-        assert!(f < 1.3, "25% engagement RCTF should be < 1.3, got {:.3}", f);
-    }
-
-    #[test]
-    fn test_rctf_light_engagement() {
-        let f = rctf(0.1);
-        assert!(
-            f > 1.5,
-            "Light engagement should have high RCTF, got {:.3}",
-            f
-        );
+    fn the_shipped_lift_at_the_foremost_wood_is_one_over_f() {
+        let r = 3.0;
+        for k in 0..100 {
+            let y = r * f64::from(k) / 100.0;
+            let f = (1.0 - (y / r).powi(2)).sqrt();
+            let ae = r - y;
+            let lift = RadialThinning::Applied.lift(ae, 2.0 * r);
+            assert!((lift * f - 1.0).abs() < 1e-9, "y {y}: lift {lift}, F {f}");
+            let fraction = (1.0 - (1.0 - f * f).max(0.0).sqrt()) / 2.0;
+            assert!((ae / (2.0 * r) - fraction).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -358,7 +456,7 @@ mod tests {
         let params = default_params();
 
         // Stock with top at -10 — all material well below tool path (air cutting)
-        let mut stock = TriDexelStock::from_stock(0.0, 0.0, 50.0, 50.0, -20.0, -10.0, 1.0);
+        let stock = block(-20.0, -10.0);
 
         let mut tp = Toolpath::new();
         tp.rapid_to(P3::new(10.0, 10.0, 5.0));
@@ -366,7 +464,7 @@ mod tests {
         tp.feed_to(P3::new(30.0, 10.0, 5.0), 1000.0);
 
         let result =
-            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &mut stock, &params).toolpath;
+            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params).toolpath;
 
         // Air cutting should get max feed (or close)
         for mv in &result.moves {
@@ -386,7 +484,7 @@ mod tests {
         let params = default_params();
 
         // Full block of material: Z from 0 to 10
-        let mut stock = TriDexelStock::from_stock(0.0, 0.0, 50.0, 50.0, 0.0, 10.0, 1.0);
+        let stock = block(0.0, 10.0);
 
         let mut tp = Toolpath::new();
         tp.rapid_to(P3::new(10.0, 10.0, 15.0));
@@ -394,7 +492,7 @@ mod tests {
         tp.feed_to(P3::new(20.0, 10.0, 5.0), 1000.0); // full engagement cut
 
         let result =
-            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &mut stock, &params).toolpath;
+            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params).toolpath;
 
         // With smoothing, feeds should stay reasonable
         for mv in &result.moves {
@@ -420,7 +518,7 @@ mod tests {
         let tool = FlatEndmill::new(10.0, 25.0);
         let params = default_params();
 
-        let mut stock = TriDexelStock::from_stock(0.0, 0.0, 50.0, 50.0, 0.0, 10.0, 1.0);
+        let stock = block(0.0, 10.0);
 
         let mut tp = Toolpath::new();
         tp.rapid_to(P3::new(10.0, 10.0, 15.0));
@@ -438,7 +536,7 @@ mod tests {
             crate::trace::toolpath_spans::AnnotatedToolpath::with_spans(tp, spans.clone());
         annotated.spans_valid = true;
 
-        let result = optimize_feed_rates(annotated, &tool, &mut stock, &params);
+        let result = optimize_feed_rates(annotated, &tool, &stock, &params);
 
         // Move count must be preserved (asserted internally too).
         assert_eq!(result.toolpath.moves.len(), n_moves);
@@ -453,7 +551,7 @@ mod tests {
 
         let tool = FlatEndmill::new(10.0, 25.0);
         let params = default_params();
-        let mut stock = TriDexelStock::from_stock(0.0, 0.0, 50.0, 50.0, 0.0, 10.0, 1.0);
+        let stock = block(0.0, 10.0);
 
         let mut tp = Toolpath::new();
         tp.rapid_to(P3::new(10.0, 10.0, 15.0));
@@ -465,7 +563,7 @@ mod tests {
             crate::trace::toolpath_spans::AnnotatedToolpath::with_spans(tp, spans.clone());
         annotated.spans_valid = false;
 
-        let result = optimize_feed_rates(annotated, &tool, &mut stock, &params);
+        let result = optimize_feed_rates(annotated, &tool, &stock, &params);
         assert_eq!(result.spans, spans);
         assert!(!result.spans_valid);
     }
@@ -482,7 +580,7 @@ mod tests {
 
         let tool = FlatEndmill::new(10.0, 25.0);
         let params = default_params();
-        let mut stock = TriDexelStock::from_stock(0.0, 0.0, 50.0, 50.0, 0.0, 10.0, 1.0);
+        let stock = block(0.0, 10.0);
 
         let mut tp = Toolpath::new();
         tp.rapid_to_with_intent(P3::new(10.0, 10.0, 15.0), MoveIntent::Linking);
@@ -522,7 +620,7 @@ mod tests {
             .collect();
 
         let result =
-            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &mut stock, &params).toolpath;
+            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params).toolpath;
 
         assert_eq!(result.moves.len(), before.len());
         for (mv, (target, intent, discr, arc_ij)) in result.moves.iter().zip(before.iter()) {

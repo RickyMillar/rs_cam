@@ -18,7 +18,7 @@
 //!   reads are conservative, so a coarse cell costs air time, never a
 //!   collision.
 //! - [`GridCapRole::TransientGrid`] caps a transient grid of generation:
-//!   the feed-optimisation stock (`session/compute.rs`) and the adaptive 3D
+//!   the feed-optimisation stock (`dressup/feedopt.rs`) and the adaptive 3D
 //!   planner stock (`adaptive3d/path.rs`). No estimate counts these grids,
 //!   so without the cap a sheet job allocates them at full size.
 //!

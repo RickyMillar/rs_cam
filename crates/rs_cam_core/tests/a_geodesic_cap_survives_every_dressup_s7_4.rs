@@ -161,7 +161,7 @@ fn dress(planned: &Toolpath, cutter: &FlatEndmill) -> Toolpath {
     let cfg = every_dressup();
     let link = MachineProfile::default().link_kinematics();
     let prior = board();
-    let mut feed_stock = board();
+    let feed_block = board().stock_bbox;
     apply_dressups(
         AnnotatedToolpath::new(planned.clone()),
         DressupContext {
@@ -179,7 +179,7 @@ fn dress(planned: &Toolpath, cutter: &FlatEndmill) -> Toolpath {
             op_cutting_ceiling: Some(
                 MachineProfile::default().op_cutting_ceiling(cfg.feed_max_rate),
             ),
-            feed_opt_stock: Some(&mut feed_stock),
+            feed_opt_stock: Some(&feed_block),
             cutter: Some(cutter),
             entry_surface: None,
             transform_capabilities: OperationType::Adaptive3d.capabilities().transform,

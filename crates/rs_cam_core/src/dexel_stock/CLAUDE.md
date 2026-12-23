@@ -8,7 +8,7 @@ Stamps a tool along a toolpath into a tri-dexel stock. Entry: `TriDexelStock::si
 - `stamping.rs`, `swept.rs`: stamping helpers, swept-volume stamping. `swept_surface_skip_tests.rs`: K1 sentry; a cell the swept surface cannot reach is skipped with equal bits (`--lib -- surface_skip`).
 - `band.rs` (re-exports `BAND_ROWS` from `stock/dexel.rs`: one partition for bands, level pools, overflow pools), `band_batch.rs` (the ONE batch dispatcher), `tile_mip.rs` (coarse mip). `cut_direction.rs`: `StockCutDirection`.
 - `whole_path.rs`, `playback.rs`: each route's caps, job shape, serial tail.
-- `sample_coalesce.rs`: the trace sample step (its 28 B staging column is a pinned policy on `DexelRay`, not the grid cost). `stock_edit.rs`: stock-change scans. `layer_query.rs`: `standing_layer_mm`, read-only, full-coverage cells only; `LayerProbe` prunes it to the same bits.
+- `sample_coalesce.rs`: the trace sample step (its 28 B staging column is a pinned policy on `DexelRay`, not the grid cost). `stock_edit.rs`: stock-change scans. `layer_query.rs`: `standing_layer_mm`, full-coverage cells only; `LayerProbe` prunes it. `front_query.rs`: `front_width_mm`. Read-only.
 
 ## Invariants
 

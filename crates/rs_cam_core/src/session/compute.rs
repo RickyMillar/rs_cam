@@ -1051,7 +1051,7 @@ impl JobPhases<'_, '_> {
     ) {
         let prior_stock_ref = self.context.prior_stock.as_deref();
         self.observer.set_phase("Apply dressups");
-        // N12 item 3: the feed-optimisation stock. The GUI worker built
+        // N12 item 3: the feed-optimisation block. The GUI worker gave
         // one and this door passed `None`, so one configuration emitted
         // two sets of feed rates (the P0 parity test pinned it). The
         // predicate was always core's own; only the stock was missing.
@@ -1062,7 +1062,7 @@ impl JobPhases<'_, '_> {
         // remaining-stock, Rest and 3D operations. A refusal is a
         // report, not an error: the pass is skipped and the generation
         // continues, which is what the GUI door did.
-        let mut feed_opt_stock = if self.context.dressups.feed_optimization {
+        let feed_opt_stock = if self.context.dressups.feed_optimization {
             match crate::compute::catalog::feed_optimization_unavailable_reason(
                 &self.inputs.operation,
                 self.context.stock_source,
@@ -1074,19 +1074,7 @@ impl JobPhases<'_, '_> {
                     );
                     None
                 }
-                None => {
-                    let bbox = &self.inputs.emission_stock_bbox;
-                    // The GUI worker's own cell size, moved here unchanged
-                    // (`worker/helpers.rs`). Sim perf item A: the grid has
-                    // no cap of its own, so this transient grid takes the
-                    // legacy 16 M cap through its policy role; same bits.
-                    let cell = crate::budget::GridCapRole::TransientGrid.capped_cell(
-                        (self.inputs.tool.diameter / 4.0).clamp(0.25, 2.0),
-                        bbox.max.x - bbox.min.x,
-                        bbox.max.y - bbox.min.y,
-                    );
-                    Some(crate::dexel_stock::TriDexelStock::from_bounds(bbox, cell))
-                }
+                None => Some(&self.inputs.emission_stock_bbox),
             }
         } else {
             None
@@ -1118,7 +1106,7 @@ impl JobPhases<'_, '_> {
                 prior_stock: prior_stock_ref,
                 link_kinematics: self.context.link_kinematics.as_ref(),
                 op_cutting_ceiling: Some(self.context.op_cutting_ceiling),
-                feed_opt_stock: feed_opt_stock.as_mut(),
+                feed_opt_stock,
                 cutter: Some(&self.inputs.tool_def as &dyn crate::tool::MillingCutter),
                 entry_surface,
                 transform_capabilities: self.context.transform_capabilities,

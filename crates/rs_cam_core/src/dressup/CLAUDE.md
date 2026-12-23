@@ -21,6 +21,6 @@ The passes run after an op generates a toolpath. `apply_dressups` in `compute/ex
 
 ## Sentries
 - `cargo test -p rs_cam_core -q --features test-support --test capability_link_moves_safety --test dressup_span_invariants --test constrained_max_modulation_f039 --test entry_moves_stock_aware_g_rampterrain`
-- `... --test one_entry_rule_two_emitters_p29_8 --test a_feed_cap_binds_every_feed_stage_c38 --test feed_modulation_has_three_modes_p32 --test an_air_lead_is_an_approach_not_a_plunge_k4`; `--lib _p40`, `--lib _p48`. Full list: history file.
+- `... --test one_entry_rule_two_emitters_p29_8 --test a_feed_cap_binds_every_feed_stage_c38 --test feed_modulation_has_three_modes_p32 --test an_air_lead_is_an_approach_not_a_plunge_k4 --test a_lift_reads_the_wood_along_the_move_g_feedpath`; `--lib _p40`, `--lib _p48`. Full list: history file.
 
 History and reasons: `planning/folder_notes/rs_cam_core__dressup.md`.

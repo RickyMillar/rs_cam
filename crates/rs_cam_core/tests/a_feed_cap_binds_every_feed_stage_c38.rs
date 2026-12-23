@@ -21,13 +21,12 @@
     reason = "test code: a panic is how a test reports a failure"
 )]
 
-use rs_cam_core::dexel_stock::TriDexelStock;
 use rs_cam_core::dressup::feed_modulation::{
     BindingConstraint, ChiploadBand, ModulationContext, ModulationStrategy, PerMoveEngagement,
     adaptive_feed_modulate,
 };
 use rs_cam_core::dressup::feedopt::{FeedOptParams, optimize_feed_rates};
-use rs_cam_core::geo::P3;
+use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::machine::kinematics::MachineKinematics;
 use rs_cam_core::tool::FlatEndmill;
 use rs_cam_core::toolpath::{MoveIntent, Toolpath};
@@ -187,17 +186,19 @@ fn feed_optimisation_keeps_a_capped_move_at_its_cap() {
     let run = |cap: Option<f64>| {
         let tool = FlatEndmill::new(6.0, 25.0);
         // Stock far below the path: every move cuts air.
-        let mut stock = TriDexelStock::from_stock(0.0, 0.0, 250.0, 10.0, -50.0, -40.0, 1.0);
+        let block = BoundingBox3 {
+            min: P3::new(0.0, 0.0, -50.0),
+            max: P3::new(250.0, 10.0, -40.0),
+        };
         let params = FeedOptParams {
             nominal_feed_rate: 1000.0,
             max_feed_rate: 3000.0,
             min_feed_rate: 200.0,
             ramp_rate: 500.0,
-            air_cut_threshold: 0.05,
             entry_feed: None,
         };
         let tp = straight(COMMANDED, cap);
-        feeds(&optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &mut stock, &params).toolpath)
+        feeds(&optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &block, &params).toolpath)
     };
     let free = run(None);
     let capped = run(Some(COMMANDED));

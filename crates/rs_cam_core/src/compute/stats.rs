@@ -1,5 +1,6 @@
 use super::execute::GenerationFindings;
 use super::toolpath_stats::{RetractTripCount, ToolpathStats};
+use crate::machine::kinematics::move_length;
 use crate::toolpath::{MoveType, Toolpath};
 use crate::trace::toolpath_spans::Span;
 
@@ -32,8 +33,8 @@ pub fn compute_stats_with_spans(tp: &Toolpath, spans: Option<&[Span]>) -> Toolpa
     for i in 1..tp.moves.len() {
         let from = tp.moves[i - 1].target;
         let to = tp.moves[i].target;
-        let distance =
-            ((to.x - from.x).powi(2) + (to.y - from.y).powi(2) + (to.z - from.z).powi(2)).sqrt();
+        // The path the tool travels: an arc at its arc length (G-ARCFEED).
+        let distance = move_length(&from, &to, tp.moves[i].move_type);
         match tp.moves[i].move_type {
             MoveType::Rapid => rapid += distance,
             MoveType::Linear { .. } | MoveType::ArcCW { .. } | MoveType::ArcCCW { .. } => {

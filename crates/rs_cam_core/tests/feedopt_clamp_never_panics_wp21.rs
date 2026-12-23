@@ -64,9 +64,8 @@ use std::sync::atomic::AtomicBool;
 
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::PocketConfig;
-use rs_cam_core::dexel_stock::TriDexelStock;
 use rs_cam_core::dressup::feedopt::{FeedOptParams, optimize_feed_rates};
-use rs_cam_core::geo::P3;
+use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::session::{
     GenObserver, GenerateToolpathArgs, GenerateToolpathHandle, Job, JobHandle, ProjectSession,
     ToolpathComputeResult, execute_job,
@@ -220,7 +219,6 @@ fn the_pass_caps_the_floor_at_the_ceiling_instead_of_panicking() {
         max_feed_rate: ceiling,
         min_feed_rate: nominal * 0.5,
         ramp_rate: 500.0,
-        air_cut_threshold: 0.05,
         // This arm measures the WP21 clamp, not the entry feed rule.
         entry_feed: None,
     };
@@ -230,15 +228,17 @@ fn the_pass_caps_the_floor_at_the_ceiling_instead_of_panicking() {
     );
 
     // A full block of material, so the engaged branch of the pass runs.
-    let mut stock = TriDexelStock::from_stock(0.0, 0.0, 50.0, 50.0, 0.0, 10.0, 1.0);
+    let block = BoundingBox3 {
+        min: P3::new(0.0, 0.0, 0.0),
+        max: P3::new(50.0, 50.0, 10.0),
+    };
 
     let mut tp = Toolpath::new();
     tp.rapid_to(P3::new(10.0, 10.0, 15.0));
     tp.feed_to(P3::new(10.0, 10.0, 5.0), nominal);
     tp.feed_to(P3::new(20.0, 10.0, 5.0), nominal);
 
-    let result =
-        optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &mut stock, &params).toolpath;
+    let result = optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &block, &params).toolpath;
 
     // The floor takes the ceiling's value, so the capped range is one point.
     let capped_floor = params.min_feed_rate.min(params.max_feed_rate);

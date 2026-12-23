@@ -127,9 +127,10 @@
 //! 1.0 and 2.5, at most 0.143 mm). Contour vertices on levels 1.0 / 2.5 / 5.5 /
 //! 7.0 sat down to 0.135 / 0.038 / 0.039 / 0.012 mm under that surface; now
 //! within 0.0001 mm of it, and none stands off it (no over-blocking). The
-//! smoother loops fit into fewer, longer arcs. `cutting_distance_mm` sums
-//! arc CHORDS (`compute_stats_with_spans`), so it falls by 38 %; the arc
-//! length of the fed moves is 414.4 → 414.2 mm.
+//! smoother loops fit into fewer, longer arcs. `cutting_distance_mm`
+//! summed arc CHORDS at that bless, so it fell by 38 %; the arc length of
+//! the fed moves is 414.4 → 414.2 mm. Since G-ARCFEED
+//! `compute_stats_with_spans` sums the arc length (`move_length`).
 //!
 //! | field | was | now |
 //! |---|---:|---:|

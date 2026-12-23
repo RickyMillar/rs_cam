@@ -376,9 +376,13 @@ impl Toolpath {
         for i in 1..self.moves.len() {
             match self.moves[i].move_type {
                 MoveType::Linear { .. } | MoveType::ArcCW { .. } | MoveType::ArcCCW { .. } => {
-                    let p1 = &self.moves[i - 1].target;
-                    let p2 = &self.moves[i].target;
-                    dist += (p2 - p1).norm();
+                    // The path the tool travels: an arc at its arc length
+                    // (G-ARCFEED).
+                    dist += crate::machine::kinematics::move_length(
+                        &self.moves[i - 1].target,
+                        &self.moves[i].target,
+                        self.moves[i].move_type,
+                    );
                 }
                 MoveType::Rapid => {}
             }

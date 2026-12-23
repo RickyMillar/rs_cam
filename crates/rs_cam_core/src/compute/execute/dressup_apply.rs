@@ -541,7 +541,10 @@ pub struct DressupContext<'a> {
     /// names a caller with no machine in scope; the optimiser then does
     /// not run.
     pub op_cutting_ceiling: Option<crate::machine::CuttingCeilingMmMin>,
-    pub feed_opt_stock: Option<&'a mut crate::dexel_stock::TriDexelStock>,
+    /// The block that the feed optimiser starts from, as full wood
+    /// (`dressup::feedopt`). The pass builds its own grid over the part that
+    /// the op touches. `None`: the optimiser does not run.
+    pub feed_opt_stock: Option<&'a crate::geo::BoundingBox3>,
     pub cutter: Option<&'a dyn MillingCutter>,
     /// G-RAMPTERRAIN: drop-cutter surface probe for stock-aware entry
     /// moves. `None` only for operations with no mesh surface.
@@ -1344,7 +1347,7 @@ impl<'a> PipelineRun<'a> {
         if !cfg.feed_optimization {
             return current;
         }
-        let (Some(stock), Some(cut)) = (self.ctx.feed_opt_stock.take(), self.ctx.cutter) else {
+        let (Some(stock), Some(cut)) = (self.ctx.feed_opt_stock, self.ctx.cutter) else {
             return current;
         };
         let nominal = self.ctx.nominal_feed_rate;
@@ -1367,7 +1370,6 @@ impl<'a> PipelineRun<'a> {
             // inverted pair reached `f64::clamp`, which panics on it.
             min_feed_rate: (nominal * 0.5).min(max_rate),
             ramp_rate,
-            air_cut_threshold: 0.05,
             entry_feed: self.ctx.entry_feed,
         };
         self.traced(

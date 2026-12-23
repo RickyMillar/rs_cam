@@ -1577,7 +1577,7 @@ fn feed_optimization_uses_configured_nominal_feed_not_entry_plunge() {
         ..DressupConfig::default()
     };
     let (tool_def, tool_cfg) = make_tool(ToolType::EndMill);
-    let mut stock = crate::dexel_stock::TriDexelStock::from_bounds(&test_stock_bbox(), 2.0);
+    let stock = test_stock_bbox();
     let cutter = build_cutter(&tool_cfg).unwrap();
     let recorder =
         crate::trace::semantic_trace::ToolpathSemanticRecorder::new("FeedOpt nominal", "Pocket");
@@ -1603,7 +1603,7 @@ fn feed_optimization_uses_configured_nominal_feed_not_entry_plunge() {
             op_cutting_ceiling: Some(
                 crate::machine::MachineProfile::default().op_cutting_ceiling(cfg.feed_max_rate),
             ),
-            feed_opt_stock: Some(&mut stock),
+            feed_opt_stock: Some(&stock),
             cutter: Some(&cutter),
             entry_surface: None,
             transform_capabilities: OperationType::Pocket.capabilities().transform,

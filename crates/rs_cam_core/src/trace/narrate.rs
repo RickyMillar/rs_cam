@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::geo::P3;
+use crate::machine::kinematics::move_length;
 use crate::stock::simulation_cut::{RadialEngagementClass, SimulationCutTrace};
 use crate::tool::{MillingCutter, ToolDefinition};
 use crate::toolpath::{Move, MoveType, Toolpath};
@@ -462,7 +463,7 @@ impl ZLevelAccumulator {
             self.summary.arc_moves += 1;
         }
         if let Some(prev) = prior_target {
-            self.summary.cutting_distance_mm += (mv.target - prev).norm();
+            self.summary.cutting_distance_mm += move_length(&prev, &mv.target, mv.move_type);
         }
         self.centroid_sum_x += mv.target.x;
         self.centroid_sum_y += mv.target.y;
