@@ -6,7 +6,7 @@ no tuning of a project.
 | # | Repair | Design | State |
 |---|---|---|---|
 | 1 | B-1: a Profile cuts every ring | `refute_B.md` 1 | done, fb7e666e9 |
-| 2 | A dropped offset loop ends a pocket (since da4ed5efd) | brief of `fix-ringdrop` | in work |
+| 2 | A dropped offset loop ends a pocket (since da4ed5efd) | `fix_ringdrop_report.md` | done, the commit of 2026-12-23 with G-RINGDROP |
 | 3 | B-2: an SVG imports with +Y up, everywhere | `refute_B.md` 6, ruling below | ready |
 | 4 | C-8: no rapid below the stock bottom | `refute_C.md` 1 | ready |
 | 5 | 3D Rough: one pass per layer (D-2, D-4, D-6, descent wedge) | `design_one_pass.md` | ready, S0 first |
@@ -20,6 +20,7 @@ no tuning of a project.
 
 | 12 | Core tests, the sure rows of `green_gate_2026-12-23/triage.md` (cause and commit named) | `triage.md` group 4, G2-C, G3-F | ready, a short stage between two repairs |
 | 13 | Core tests, the rows that wait for repair 2 or 5 | `triage.md` G1-A, G2, G3 | after 2 and 5 |
+| 14 | Scallop spacing: the smallest step of a region comes from ONE slope sample in a map cell. A move of 0.00001 mm can change the cell, the step (0.3551 to 0.3501 mm) and the ring count (200 to 201). A rule with no such edge can save machine time | `fix_ringdrop_report.md`, "Machine time" | needs a design; measure time and scallop height |
 
 Rule for 12 and 13: no expected value changes before its commit is named and the new value is proved. The operator sees
 the Ipe chip (0.049 to 0.082 mm per tooth) and the Waterline depth reading (3.93 to 6.72 mm) before those two change.
@@ -40,6 +41,10 @@ beside vertical walls and take more moves. The lead measures the extra time firs
 - Instrument: `speed_gate.py` (24 toolpaths, one `nc-time` machine for both sides). First result, before and after
   repair 1: 16267 s and 16267 s, no toolpath changes. Its dense pocket does not show the ring drop; repair 2 also needs
   the shapes of the ring-drop sentry.
+- Repair 2: 16267 s and 16267 s. A dense pocket that stopped early takes 25 to 209 s more and clears 606 to 6368 mm2.
+  In the full test job (35769 s), `Finish tier 1 scallop` takes 50 s more (0.45 %) and removes no useful wood. The repair
+  is not the cause: the OLD program gives the same longer path (201 rings, 246466 mm) when its start step changes by
+  0.00001 mm. The cause is row 14. The operator has this number.
 - The 3.4 mm workaround of the wanaka back rough costs 94 s. Repair 5 must remove the need for it at a lower cost.
 - Watch: repair 5 (extra passes, only where wood stands), repair 10 (inserted points: `radial_finish` +11 %,
   `ramp_finish` +9 % moves on the rivmap100 terrain, +55 % on `terrain_small`; moves are not time, so measure time).

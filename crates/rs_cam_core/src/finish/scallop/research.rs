@@ -188,6 +188,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
     let mut standing_mm2 = 0.0_f64;
     // G-SEEDRING: see `ScallopReport::capped_chords`.
     let mut capped_chords = 0_usize;
+    let mut offset_failures = 0_usize;
     // All cusp/stepover math uses the cusp-forming radius (tip sphere for
     // tapered tools — see `cusp_radius`).
     let cusp_r = cutter.cusp_radius_mm();
@@ -334,6 +335,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
         untouched_mm2 += region_metrics.untouched_mm2;
         standing_mm2 += region_metrics.standing_mm2;
         capped_chords += region_metrics.capped_chords;
+        offset_failures += region_metrics.offset_failures;
     }
 
     info!(rings = rings.len(), "Scallop rings generated");
@@ -352,6 +354,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 // ran. `None` = not measured, per the field's contract.
                 relink: None,
                 capped_chords,
+                offset_failures,
             },
             trace,
             crate::trace::produced::AirborneLinks::default(),
@@ -806,6 +809,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
         ring_count: annotations.len(),
         relink: relink_totals,
         capped_chords,
+        offset_failures,
     };
     Ok((tp, annotations, report, trace, airborne_links))
 }

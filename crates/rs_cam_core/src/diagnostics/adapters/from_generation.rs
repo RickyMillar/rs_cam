@@ -958,8 +958,9 @@ fn derived_stepover(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagn
         .collect()
 }
 
-/// The A/M9 finding: a ring cascade that hit its cap and left the interior
-/// of a region uncut.
+/// The A/M9 finding: a ring cascade left the interior of a region uncut. It
+/// hit its cap, or a Pocket cascade ended while a part that the tool can
+/// reach still stands (G-RINGDROP).
 ///
 /// Split out of [`diagnostics_from_generation`] by Wave D1 — it used to
 /// early-`return` the whole adapter when nothing measured a cascade, which
@@ -1000,10 +1001,10 @@ fn truncated_core(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnos
         anchor: crate::diagnostics::presentation::anchor(ids::GEOM_STANDING_MATERIAL),
         message: format!(
             "{area:.0} mm² of material is left UNCUT inside the area: the \
-             scallop rings reached their limit before they met in the middle, \
-             so the tool never cut the centre. The part has a raised island. \
-             Make the area smaller, use a larger scallop height, or split the \
-             operation.{split} [{domain}; {stage}; {resolution}. Report-only — \
+             rings of the toolpath ended before they covered it. The part has \
+             a raised island there. Use a stepover not larger than the tool \
+             radius in a pocket or a larger scallop height in a scallop \
+             finish, or split the area.{split} [{domain}; {stage}; {resolution}. Report-only — \
              no gate.]",
             split = untouched_standing_clause(stats),
             domain = TRUNCATED_CORE_DOMAIN,

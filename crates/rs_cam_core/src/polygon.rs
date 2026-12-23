@@ -14,6 +14,11 @@
 //! | this module's own guard refused the input | `(empty, Some(`[`OffsetFailure::RejectedInput`]`))` | do not treat as a collapse |
 //! | `cavalier_contours` panicked, and was contained | `(_, Some(`[`OffsetFailure::LibraryFailure`]`))` | do not treat as a collapse |
 //!
+//! Before a loop is lost, the closed offset tries to get it back
+//! (`offset_loops`, G-RINGDROP). It runs cavalier in small units, so short
+//! segments do not count as parallel, and it repeats a failed attempt with a
+//! wider join limit. A failure in the table is a loss after each attempt.
+//!
 //! [`offset_polygon`] and [`OffsetRingSet::offset`] keep the old
 //! `Vec<Polygon2>` / `Self` shape and drop the channel;
 //! [`offset_polygon_reported`] and [`OffsetRingSet::offset_reported`] keep
@@ -629,9 +634,11 @@ pub fn offset_polygon_reported(
     (out, failure)
 }
 
-/// The single chokepoint where cavalier_contours' closed single-shot offset
-/// is called. The open offset ([`offset_open_path_reported`], P6.2) and the
-/// cascade ([`RingGroup::offset`]) each hold their own containment.
+/// One closed single-shot offset with its panic containment. Each attempt of
+/// [`offset_loops`] contains a panic of the offset itself, so a retry can
+/// follow. The containment here is for the steps around it: the repeat
+/// removal, the flatten and the pairing. The open offset
+/// ([`offset_open_path_reported`], P6.2) holds its own.
 fn offset_one(polygon: &Polygon2, distance: f64) -> (Vec<Polygon2>, Option<OffsetFailure>) {
     // R1 (tech-debt review 2026-06-10): cavalier_contours 0.7.0 asserts
     // on some degenerate offset inputs ("start index should be less
@@ -639,8 +646,7 @@ fn offset_one(polygon: &Polygon2, distance: f64) -> (Vec<Polygon2>, Option<Offse
     // `Shape::parallel_offset`'s slice stitching — reproduced live by
     // WANAKA Back Rough's terrain slices: 86-vertex exterior, 13 holes,
     // inward 5.53 mm; asset at test_data/cavalier_panic_polygon_r1.json).
-    // This is the single chokepoint where the dependency is called, so
-    // contain the panic here: treat an offset that panics as a collapsed
+    // Treat an offset that panics as a collapsed
     // offset (empty result). Every caller already handles empty as
     // "polygon collapsed" — pocket rings end, the adaptive machinability
     // probe reports not-machinable — all under-cut directions, never a
@@ -779,8 +785,8 @@ fn remove_redundant_contained(pline: &Polyline<f64>, pos_equal_eps: f64) -> Redu
 /// `ToolpathStats::offset_library_failures` rather than vanishing; the
 /// caller merges it with whatever the offset itself reported.
 ///
-/// Shared by both of [`RingGroup::offset`]'s arms so the boundary and hole
-/// paths cannot drift.
+/// [`offset_attempt`] calls it on the boundaries and on the holes of a cascade
+/// offset, so the two paths cannot drift.
 fn tidy_offset_ring(
     pl: Polyline<f64>,
     failure: &mut Option<OffsetFailure>,
@@ -859,12 +865,12 @@ fn pair_offset_holes(
             owner.holes.push(hole);
         } else {
             orphans += 1;
-            tracing::warn!(
+            tracing::debug!(
                 hole_mm2 = hole.area(),
                 hole_verts = hole.vertex_count(),
                 boundaries = tests.len(),
-                "offset: cavalier_contours gave a hole that no boundary contains; \
-                 dropping it as a collapsed loop (G-RINGCAP)"
+                "offset: cavalier_contours gave a hole that no boundary contains \
+                 (G-RINGCAP)"
             );
         }
     }
@@ -919,6 +925,14 @@ struct OffsetInput {
     /// `(|area|, path length)` of the hole with the largest area; `None`
     /// when the input has no hole.
     largest_hole: Option<(f64, f64)>,
+    /// The sum of the hole areas (absolute).
+    holes_area: f64,
+    /// The sum of the hole path lengths.
+    holes_len: f64,
+    /// The number of holes.
+    hole_count: usize,
+    /// The number of vertices of all input loops.
+    vertices: usize,
 }
 
 impl OffsetInput {
@@ -931,7 +945,57 @@ impl OffsetInput {
             exterior_area: exterior.area(),
             exterior_len: exterior.path_length(),
             largest_hole,
+            holes_area: holes.iter().map(|h| h.area().abs()).sum(),
+            holes_len: holes.iter().map(PlineSource::path_length).sum(),
+            hole_count: holes.len(),
+            vertices: exterior.vertex_count()
+                + holes.iter().map(PlineSource::vertex_count).sum::<usize>(),
         }
+    }
+
+    /// `true` when `distance` moves the exterior loop to its own inside.
+    /// [`Self::keep_valid_loops`] gives the reason.
+    fn shrinks(&self, distance: f64) -> bool {
+        (distance > 0.0) == (self.exterior_area > 0.0)
+    }
+
+    /// `true` when `groups` hold less area than the offset of the input can
+    /// have: a loop is missing, and cavalier gave no open loop to show it.
+    ///
+    /// An inward offset by `d` takes at most `d L - pi d²` from inside a
+    /// simple loop of length `L` (the bound of Sz.-Nagy on inner parallel
+    /// curves). For `d` over `L / (2 pi)` the offset is empty: no circle of
+    /// that radius fits in the loop (the isoperimetric inequality). A hole
+    /// grows by at most `d L + pi d²` (Steiner). An outward offset takes no
+    /// area. The tolerance is the area that [`OFFSET_DIST_EPS_MM`] moves
+    /// along the longest possible output, plus the area that the tidy takes
+    /// with each vertex.
+    ///
+    /// The bound finds a loss, but it does not find each loss: for a loop
+    /// with `d L` over its area it gives nothing.
+    fn misses_area(&self, distance: f64, groups: &[RingGroup]) -> bool {
+        let d = distance.abs();
+        let circle = std::f64::consts::PI * d * d;
+        let holes = self.hole_count as f64;
+        let exterior = self.exterior_area.abs();
+        let least = if !self.shrinks(distance) {
+            exterior - self.holes_area
+        } else if std::f64::consts::TAU * d < self.exterior_len {
+            let kept = exterior - d * self.exterior_len + circle;
+            let grown = self.holes_area + d * self.holes_len + holes * circle;
+            kept - grown
+        } else {
+            0.0
+        };
+        let len = self.exterior_len + self.holes_len;
+        let longest = (std::f64::consts::TAU * d).mul_add(holes + 1.0, len);
+        let tolerance =
+            OFFSET_DIST_EPS_MM.mul_add(longest, PLINE_POS_EQUAL_EPS * self.vertices as f64);
+        let have: f64 = groups
+            .iter()
+            .map(|g| g.boundary.area().abs() - g.holes.iter().map(|h| h.area().abs()).sum::<f64>())
+            .sum();
+        have + tolerance < least
     }
 
     /// THE orientation rule of a closed offset. Every door that calls
@@ -967,8 +1031,8 @@ impl OffsetInput {
     /// one chord, and a larger gap is a broken loop that is dropped. With a
     /// zero or non-finite input area or distance, only that check runs.
     ///
-    /// A dropped loop is a collapse of that loop. The drop goes on
-    /// `failure` as [`OffsetFailure::LibraryFailure`] with
+    /// [`offset_loops`] tries to get a dropped loop back. A loop that stays
+    /// lost is a collapse of that loop. The drop goes on `failure` as [`OffsetFailure::LibraryFailure`] with
     /// [`INVERTED_OFFSET_LOOP`], the same channel as the tidy collapse.
     /// A closed loop with a zero or non-finite area stays: the tidy and the
     /// vertex count judge it.
@@ -982,7 +1046,7 @@ impl OffsetInput {
         let oriented = exterior_abs > 0.0 && exterior_abs.is_finite();
         let moves = distance.abs() > 0.0 && distance.is_finite();
         let exterior_ccw = self.exterior_area > 0.0;
-        let exterior_shrinks = (distance > 0.0) == exterior_ccw;
+        let exterior_shrinks = self.shrinks(distance);
         let exterior_bound = PLINE_POS_EQUAL_EPS.mul_add(self.exterior_len, exterior_abs);
         let hole_bound = self
             .largest_hole
@@ -998,11 +1062,11 @@ impl OffsetInput {
             // (G-RINGCAP: ring 7 of the replayed region).
             let Some(pl) = close_small_gap(pl) else {
                 dropped += 1;
-                tracing::warn!(
+                tracing::debug!(
                     distance,
                     input_exterior_mm2 = self.exterior_area,
                     "offset: cavalier_contours gave an open loop with a gap over the flatten \
-                     tolerance; dropping it as a collapsed loop (G-RINGCAP)"
+                     tolerance (G-RINGCAP)"
                 );
                 continue;
             };
@@ -1022,13 +1086,13 @@ impl OffsetInput {
                 kept.push(pl);
             } else {
                 dropped += 1;
-                tracing::warn!(
+                tracing::debug!(
                     distance,
                     input_exterior_mm2 = self.exterior_area,
                     output_mm2 = area,
                     output_verts = pl.vertex_count(),
-                    "offset: cavalier_contours gave an inverted or grown loop; \
-                     dropping it as a collapsed loop (G-RINGCAP)"
+                    "offset: cavalier_contours gave an inverted or grown loop \
+                     (G-RINGCAP)"
                 );
             }
         }
@@ -1043,6 +1107,397 @@ impl OffsetInput {
         }
         kept
     }
+}
+
+/// Test door: force the loss of an offset loop (G-RINGDROP). No known input
+/// loses a loop on each attempt, so a test cannot get one from geometry.
+///
+/// The state is per thread, and it exists only under `cfg(test)` or
+/// `test-support`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod offset_fault {
+    use std::cell::Cell;
+
+    /// What a faulted closed offset does.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Fault {
+        /// Each attempt loses its loops.
+        LoseEachAttempt,
+        /// The first attempt loses its loops. A retry gives loops at half
+        /// the offset distance: a correct orientation and a larger area.
+        RetryTooNear,
+    }
+
+    /// The assertion text of a forced loss.
+    pub const FORCED: &str = "a test forced the loss of this loop";
+
+    thread_local! {
+        /// The fault, and the closed offsets that still run before it.
+        static ARMED: Cell<Option<(Fault, usize)>> = const { Cell::new(None) };
+        /// The fault of the closed offset that runs now.
+        static NOW: Cell<Option<Fault>> = const { Cell::new(None) };
+    }
+
+    /// Run `body` with `fault` on closed offset number `after` (from 0) and on
+    /// each later one of this thread.
+    pub fn with<T>(fault: Fault, after: usize, body: impl FnOnce() -> T) -> T {
+        ARMED.set(Some((fault, after)));
+        let out = body();
+        ARMED.set(None);
+        NOW.set(None);
+        out
+    }
+
+    pub(super) fn count_offset() {
+        match ARMED.get() {
+            Some((fault, 0)) => NOW.set(Some(fault)),
+            Some((fault, left)) => ARMED.set(Some((fault, left - 1))),
+            None => {}
+        }
+    }
+
+    /// The distance that the attempt uses, or `None` when it loses its loops.
+    pub(super) fn attempt_distance(distance: f64, slice_join_eps_mm: f64) -> Option<f64> {
+        let first = slice_join_eps_mm <= super::SLICE_JOIN_EPS_MM;
+        match NOW.get() {
+            None => Some(distance),
+            Some(Fault::LoseEachAttempt) => None,
+            Some(Fault::RetryTooNear) => (!first).then_some(distance / 2.0),
+        }
+    }
+}
+
+/// Units of cavalier per mm in a closed offset (G-RINGDROP).
+///
+/// The cause is in `cavalier_contours` 0.7.0, `core::math::line_line_intr`:
+/// `if !v_pdot_u.fuzzy_eq_zero_eps(eps)`. It compares the CROSS PRODUCT of
+/// two segment vectors (an area) with `pos_equal_eps` (a length, here
+/// [`PLINE_POS_EQUAL_EPS`]). Below that limit, `e`, two segments are
+/// "parallel". This has two effects:
+///
+/// - A crossing of two short segments comes back as an overlap, or as an end
+///   of a segment, and not as the crossing point. The slices are then cut
+///   away from the crossing, and the loop can stay open.
+/// - `line_line_join` takes an almost straight joint as a turn of 180
+///   degrees, and puts a half circle there. For two segments of length `s`
+///   that turn by `t`, at the offset distance `d`, that needs `s² t < e` and
+///   `s d t² / 2 >= e`. Both hold for some `t` only when `2 s³ < e d`.
+///
+/// The offset runs in units of `1 / K` mm, `K = OFFSET_UNITS_PER_MM`, so the
+/// limit is `e = 1e-5 / K²` mm². The door must handle a segment as short as
+/// the smallest sample deviation of this module, `s` =
+/// [`FlattenPolicy::MIN_DEVIATION_MM`] = 0.001 mm. The largest offset step is
+/// one tool diameter, and the tool editor stops at 100 mm
+/// (`ToolDimension::Diameter`, `ui_range`). `2 s³ >= e d` then gives
+/// `K >= 707`, and `e` = 9.5e-12 mm². `K` is the next power of two, because a
+/// multiply by a power of two is exact in `f64`: a decision of cavalier that
+/// reads no epsilon keeps its result.
+///
+/// The tests `offset_units_follow_from_the_shortest_segment` and
+/// `cavalier_compares_a_cross_product_with_a_length` hold this. A library
+/// upgrade that changes the condition makes the second one fail.
+const OFFSET_UNITS_PER_MM: f64 = 1024.0;
+
+/// How much nearer than the offset distance cavalier accepts a loop (mm):
+/// its own `PlineOffsetOptions::default().offset_dist_eps`.
+const OFFSET_DIST_EPS_MM: f64 = 1e-4;
+
+/// The end-to-start gap (mm) over which cavalier does not join two slices:
+/// its own `PlineOffsetOptions::default().slice_join_eps`.
+const SLICE_JOIN_EPS_MM: f64 = 1e-4;
+
+/// The slice join limits (mm) of the retries of [`offset_loops`], in order.
+/// A slice can fold back by up to [`OFFSET_DIST_EPS_MM`] at an end, and the
+/// gap to the next slice is then over [`SLICE_JOIN_EPS_MM`]. Both limits are
+/// deviations that this module accepts on a ring already.
+const RETRY_JOIN_EPS_MM: [f64; 2] = [
+    FlattenPolicy::MIN_DEVIATION_MM,
+    FlattenPolicy::UNTOLERANCED_MM,
+];
+
+/// The assertion text of [`OffsetFailure::LibraryFailure`] when the loops of
+/// an offset hold less area than the offset of the input can have.
+const MISSING_OFFSET_LOOP: &str = "parallel_offset gave less area than the offset of its input \
+     has (a loop is missing from the output); the missing loop is a collapse";
+
+/// Which closed offset door calls [`offset_loops`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OffsetDoor {
+    /// [`offset_polygon`]: the vertices of the input are sample points for
+    /// some consumers (see [`cleaned_flat_ring`]), so the output keeps the
+    /// redundant ones.
+    SingleShot,
+    /// [`RingGroup::offset`]: [`FlattenPolicy`] sets the samples again, so
+    /// the redundant vertices leave the output.
+    Cascade,
+}
+
+/// The largest move (mm) of an outline when `remove_redundant` takes out one
+/// vertex. It takes a vertex out when the triangle with its two neighbours
+/// has a cross product under `PLINE_POS_EQUAL_EPS`, and the travel does not
+/// reverse. The height is the cross product over the base. The base of a
+/// turn of 90 degrees or less is at least `sqrt(2 · cross product)`, for two
+/// equal sides. So the height is at most `sqrt(PLINE_POS_EQUAL_EPS / 2)`.
+fn redundant_vertex_move_mm() -> f64 {
+    (PLINE_POS_EQUAL_EPS / 2.0).sqrt()
+}
+
+/// Take the redundant vertices out of an input ring. A ring that would
+/// reduce to less than a triangle stays as it is.
+fn cleaned_input_ring(pl: &Polyline<f64>) -> Polyline<f64> {
+    match remove_redundant_contained(pl, PLINE_POS_EQUAL_EPS) {
+        RedundantOutcome::Reduced(reduced) if reduced.vertex_count() >= 3 => reduced,
+        RedundantOutcome::Reduced(_)
+        | RedundantOutcome::Unchanged
+        | RedundantOutcome::Collapsed { .. } => pl.clone(),
+    }
+}
+
+/// The one call of cavalier's closed `parallel_offset`: the output loops as
+/// `(boundaries, holes)` by orientation. It runs in units of
+/// `1 / OFFSET_UNITS_PER_MM` mm. The two length limits scale with the units.
+/// `pos_equal_eps` does not: cavalier checks its slices against fixed limits
+/// (`PlineViewData::VALIDATION_EPS`) that a larger value breaks, and the
+/// smaller limit is the correction.
+fn cavalier_offset(
+    exterior: &Polyline<f64>,
+    holes: &[Polyline<f64>],
+    distance: f64,
+    slice_join_eps_mm: f64,
+) -> (Vec<Polyline<f64>>, Vec<Polyline<f64>>) {
+    use cavalier_contours::polyline::PlineOffsetOptions;
+    use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
+
+    let scaled = |pl: &Polyline<f64>| {
+        let mut pl = pl.clone();
+        pl.scale_mut(OFFSET_UNITS_PER_MM);
+        pl
+    };
+    let in_mm = |mut pl: Polyline<f64>| {
+        pl.scale_mut(1.0 / OFFSET_UNITS_PER_MM);
+        pl
+    };
+    let distance = distance * OFFSET_UNITS_PER_MM;
+    let slice_join_eps = slice_join_eps_mm * OFFSET_UNITS_PER_MM;
+    let offset_dist_eps = OFFSET_DIST_EPS_MM * OFFSET_UNITS_PER_MM;
+    if holes.is_empty() {
+        let options = PlineOffsetOptions {
+            aabb_index: None,
+            handle_self_intersects: false,
+            pos_equal_eps: PLINE_POS_EQUAL_EPS,
+            slice_join_eps,
+            offset_dist_eps,
+        };
+        let loops = scaled(exterior).parallel_offset_opt(distance, &options);
+        (loops.into_iter().map(in_mm).collect(), Vec::new())
+    } else {
+        let shape = Shape::from_plines(std::iter::once(exterior).chain(holes).map(scaled));
+        let result = shape.parallel_offset(
+            distance,
+            ShapeOffsetOptions {
+                pos_equal_eps: PLINE_POS_EQUAL_EPS,
+                offset_dist_eps,
+                slice_join_eps,
+            },
+        );
+        (
+            result
+                .ccw_plines
+                .into_iter()
+                .map(|ip| in_mm(ip.polyline))
+                .collect(),
+            result
+                .cw_plines
+                .into_iter()
+                .map(|ip| in_mm(ip.polyline))
+                .collect(),
+        )
+    }
+}
+
+/// THE closed offset (G-RINGDROP). Both closed offset doors
+/// (`offset_polygon_inner` and [`RingGroup::offset`]) call it, so each
+/// consumer gets the same loops and the same recovery.
+///
+/// 1. One attempt, checked by [`offset_attempt`]. A clean attempt returns.
+/// 2. An attempt that loses a loop gets a retry on the cleaned input for
+///    each limit of [`RETRY_JOIN_EPS_MM`]. A retry returns only when it
+///    loses no loop AND each of its loops passes [`loops_lie_at_distance`].
+/// 3. With no good retry the valid loops of the first attempt return, with
+///    the failure. The lost loop is a collapse, and it is reported.
+///
+/// A cascade reads "no loop" as its end, so one lost ring left the middle
+/// of a pocket uncut (`tests/a_pocket_clears_its_core_on_a_dense_outline.rs`).
+fn offset_loops(
+    exterior: &Polyline<f64>,
+    holes: &[Polyline<f64>],
+    distance: f64,
+    door: OffsetDoor,
+) -> (Vec<RingGroup>, Option<OffsetFailure>) {
+    #[cfg(any(test, feature = "test-support"))]
+    offset_fault::count_offset();
+    let input = OffsetInput::of(exterior, holes);
+    let first = offset_attempt(&input, exterior, holes, distance, SLICE_JOIN_EPS_MM, door);
+    let (groups, Some(failure)) = first else {
+        return first;
+    };
+    if input.exterior_area.is_finite() && distance.is_finite() {
+        let clean_exterior = cleaned_input_ring(exterior);
+        let clean_holes: Vec<_> = holes.iter().map(cleaned_input_ring).collect();
+        for join_eps_mm in RETRY_JOIN_EPS_MM {
+            let (retried, lost) = offset_attempt(
+                &input,
+                &clean_exterior,
+                &clean_holes,
+                distance,
+                join_eps_mm,
+                door,
+            );
+            if lost.is_none() && loops_lie_at_distance(&input, exterior, holes, distance, &retried)
+            {
+                tracing::debug!(
+                    distance,
+                    join_eps_mm,
+                    input_exterior_mm2 = input.exterior_area,
+                    first_failure = %failure.describe(),
+                    "offset: a retry recovered the lost loop (G-RINGDROP)"
+                );
+                return (retried, None);
+            }
+        }
+    }
+    tracing::warn!(
+        distance,
+        input_exterior_mm2 = input.exterior_area,
+        exterior_verts = exterior.vertex_count(),
+        holes = holes.len(),
+        kept = groups.len(),
+        failure = %failure.describe(),
+        "offset: cavalier_contours lost a loop and no retry recovered it; dropping it as a \
+         collapsed loop (G-RINGCAP)"
+    );
+    (groups, Some(failure))
+}
+
+/// One attempt of [`offset_loops`]: the offset, the orientation rule, the
+/// tidy of the cascade door, the hole pairing and the area bound. The
+/// failure is `Some` when the attempt lost a loop.
+///
+/// A panic of cavalier is contained here (R1), so a retry can follow it.
+fn offset_attempt(
+    input: &OffsetInput,
+    exterior: &Polyline<f64>,
+    holes: &[Polyline<f64>],
+    distance: f64,
+    slice_join_eps_mm: f64,
+    door: OffsetDoor,
+) -> (Vec<RingGroup>, Option<OffsetFailure>) {
+    #[cfg(any(test, feature = "test-support"))]
+    let Some(distance) = offset_fault::attempt_distance(distance, slice_join_eps_mm) else {
+        return (
+            Vec::new(),
+            Some(OffsetFailure::LibraryFailure {
+                assertion: offset_fault::FORCED.to_owned(),
+            }),
+        );
+    };
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cavalier_offset(exterior, holes, distance, slice_join_eps_mm)
+    }));
+    let (boundaries, hole_loops) = match caught {
+        Ok(loops) => loops,
+        Err(payload) => {
+            let assertion = crate::util::panic_message::panic_payload_message(payload.as_ref());
+            return (
+                Vec::new(),
+                Some(OffsetFailure::LibraryFailure { assertion }),
+            );
+        }
+    };
+    let mut failure: Option<OffsetFailure> = None;
+    let mut boundaries = input.keep_valid_loops(distance, boundaries, &mut failure);
+    let mut hole_loops = input.keep_valid_loops(distance, hole_loops, &mut failure);
+    // The containment flatten of the hole pairing answers only "is this hole
+    // inside that boundary"; it is never emitted. The cascade takes the
+    // coarse one for speed.
+    let containment = match door {
+        OffsetDoor::SingleShot => FlattenPolicy::untoleranced(),
+        OffsetDoor::Cascade => {
+            // The lossless companion, in the ARC domain (`tidy_offset_ring`),
+            // which is also where a ring that COLLAPSES gets its answer
+            // (G-UNIFIEDCRASH).
+            boundaries = boundaries
+                .into_iter()
+                .filter_map(|pl| tidy_offset_ring(pl, &mut failure))
+                .collect();
+            hole_loops = hole_loops
+                .into_iter()
+                .filter_map(|pl| tidy_offset_ring(pl, &mut failure))
+                .collect();
+            FlattenPolicy {
+                max_deviation_mm: FlattenPolicy::MAX_DEVIATION_MM,
+                max_segment_mm: None,
+            }
+        }
+    };
+    let groups = pair_offset_holes(boundaries, hole_loops, containment, &mut failure);
+    if failure.is_none() && input.misses_area(distance, &groups) {
+        failure = Some(OffsetFailure::LibraryFailure {
+            assertion: MISSING_OFFSET_LOOP.to_owned(),
+        });
+    }
+    (groups, failure)
+}
+
+/// The geometry check of a retry: each loop lies at the offset distance from
+/// the ORIGINAL input, on the correct side.
+///
+/// The check reads each vertex, and the middle of each segment longer than
+/// the longest gap that a join closes. The offset of a region is the set of
+/// points at `|distance|` from its boundary, so the check is two-sided. The
+/// tolerance is the sum of the three moves between the input and the loop:
+///
+/// - [`OFFSET_DIST_EPS_MM`]: cavalier accepts a loop that much nearer;
+/// - [`redundant_vertex_move_mm`]: the retry offsets the cleaned input;
+/// - [`FlattenPolicy::MIN_DEVIATION_MM`]: the distance field reads chords in
+///   place of the arcs of the input.
+fn loops_lie_at_distance(
+    input: &OffsetInput,
+    exterior: &Polyline<f64>,
+    holes: &[Polyline<f64>],
+    distance: f64,
+    groups: &[RingGroup],
+) -> bool {
+    let fine = FlattenPolicy {
+        max_deviation_mm: FlattenPolicy::MIN_DEVIATION_MM,
+        max_segment_mm: None,
+    };
+    let ring = |pl: &Polyline<f64>| -> Vec<P2> {
+        flatten_arcs(pl, fine)
+            .unwrap_or_else(|| pl.clone())
+            .iter_vertexes()
+            .map(|v| P2::new(v.x, v.y))
+            .collect()
+    };
+    let region = Polygon2::with_holes(ring(exterior), holes.iter().map(ring).collect());
+    let field = crate::geometry::edge_distance::EdgeDistanceField::from_polygon(&region);
+    let tolerance =
+        OFFSET_DIST_EPS_MM + redundant_vertex_move_mm() + FlattenPolicy::MIN_DEVIATION_MM;
+    let inward = input.shrinks(distance);
+    let holds = |p: P2| {
+        (field.distance(&p) - distance.abs()).abs() <= tolerance
+            && region.contains_point(&p) == inward
+    };
+    groups
+        .iter()
+        .flat_map(|g| std::iter::once(&g.boundary).chain(&g.holes))
+        .all(|pl| {
+            pl.iter_segments().all(|(a, b)| {
+                let long = (b.x - a.x).hypot(b.y - a.y) > FlattenPolicy::UNTOLERANCED_MM;
+                let middle = cavalier_contours::polyline::seg_midpoint(a, b);
+                holds(P2::new(a.x, a.y)) && (!long || holds(P2::new(middle.x, middle.y)))
+            })
+        })
 }
 
 /// cavalier's own lossless cleanup, applied to a CHORD-FLATTENED ring.
@@ -1144,79 +1599,33 @@ fn offset_polygon_inner(
         return Err(rejected(OffsetRejection::ExteriorBelowTriangle));
     }
 
-    if polygon.holes.is_empty() {
-        // Simple case: just offset the exterior
-        let pline = dedupe_pline(polygon.exterior_to_pline());
-        if pline.vertex_count() < 3 {
-            return Err(rejected(OffsetRejection::ExteriorDegenerateAfterDedupe));
-        }
-        let mut dropped: Option<OffsetFailure> = None;
-        let results = OffsetInput::of(&pline, &[]).keep_valid_loops(
-            distance,
-            pline.parallel_offset(distance),
-            &mut dropped,
-        );
-        let polygons = results
-            .iter()
-            .map(|pl| flat(pl).map(Polygon2::new))
-            .collect::<Result<_, _>>()?;
-        Ok((polygons, dropped))
-    } else {
-        // Polygon with holes: use Shape to handle hole interaction
-        use cavalier_contours::shape_algorithms::Shape;
-
-        let exterior = dedupe_pline(polygon.exterior_to_pline());
-        if exterior.vertex_count() < 3 {
-            return Err(rejected(OffsetRejection::ExteriorDegenerateAfterDedupe));
-        }
-        let mut plines = vec![exterior];
-        for hole in &polygon.holes {
+    let exterior = dedupe_pline(polygon.exterior_to_pline());
+    if exterior.vertex_count() < 3 {
+        return Err(rejected(OffsetRejection::ExteriorDegenerateAfterDedupe));
+    }
+    let holes: Vec<Polyline<f64>> = polygon
+        .holes
+        .iter()
+        .map(|hole| {
             let mut hole_pline = Polyline::with_capacity(hole.len(), true);
             for p in hole {
                 hole_pline.add(p.x, p.y, 0.0);
             }
-            let hole_pline = dedupe_pline(hole_pline);
-            // A hole that dedupes below a triangle is pure noise.
-            if hole_pline.vertex_count() >= 3 {
-                plines.push(hole_pline);
-            }
-        }
-
-        let input = match plines.split_first() {
-            Some((exterior, holes)) => OffsetInput::of(exterior, holes),
-            None => return Err(rejected(OffsetRejection::ExteriorDegenerateAfterDedupe)),
-        };
-        let shape = Shape::from_plines(plines);
-        let result = shape.parallel_offset(distance, Default::default());
-        let mut dropped: Option<OffsetFailure> = None;
-        let boundaries = input.keep_valid_loops(
-            distance,
-            result
-                .ccw_plines
-                .into_iter()
-                .map(|ip| ip.polyline)
-                .collect(),
-            &mut dropped,
-        );
-        let hole_loops = input.keep_valid_loops(
-            distance,
-            result.cw_plines.into_iter().map(|ip| ip.polyline).collect(),
-            &mut dropped,
-        );
-
-        // CCW plines are boundaries, CW are holes. The owner pairs each hole
-        // with the boundary that contains it, and drops an orphan hole.
-        let polygons = pair_offset_holes(boundaries, hole_loops, policy, &mut dropped)
-            .iter()
-            .map(|g| {
-                let mut polygon = Polygon2::new(flat(&g.boundary)?);
-                polygon.holes = g.holes.iter().map(&flat).collect::<Result<_, _>>()?;
-                Ok(polygon)
-            })
-            .collect::<Result<Vec<Polygon2>, OffsetFailure>>()?;
-
-        Ok((polygons, dropped))
-    }
+            dedupe_pline(hole_pline)
+        })
+        // A hole that dedupes below a triangle is pure noise.
+        .filter(|hole| hole.vertex_count() >= 3)
+        .collect();
+    let (groups, dropped) = offset_loops(&exterior, &holes, distance, OffsetDoor::SingleShot);
+    let polygons = groups
+        .iter()
+        .map(|g| {
+            let mut polygon = Polygon2::new(flat(&g.boundary)?);
+            polygon.holes = g.holes.iter().map(&flat).collect::<Result<_, _>>()?;
+            Ok(polygon)
+        })
+        .collect::<Result<Vec<Polygon2>, OffsetFailure>>()?;
+    Ok((polygons, dropped))
 }
 
 /// The offset of an OPEN path by `distance` to one side (P6.2).
@@ -1645,14 +2054,12 @@ impl RingGroup {
                 .sum::<usize>()
     }
 
-    /// Offset this group once, through the SAME cavalier entry points
-    /// `offset_polygon_inner` picks between, with the same panic containment
-    /// and the same hole/container pairing — the only difference is that the
-    /// bulges survive.
+    /// Offset this group once, through [`offset_loops`], the same function
+    /// that `offset_polygon_inner` calls. The bulges survive, and the
+    /// redundant vertices leave the output ([`OffsetDoor::Cascade`]).
     ///
-    /// The second chokepoint, and it carries the same failure channel as the
-    /// single-shot one (Checkpoint C, Q1). `None` is a collapse; `Some` is a
-    /// cause.
+    /// It carries the same failure channel as the single-shot door
+    /// (Checkpoint C, Q1). `None` is a collapse; `Some` is a cause.
     fn offset(&self, distance: f64) -> (Vec<RingGroup>, Option<OffsetFailure>) {
         let boundary = dedupe_pline(self.boundary.clone());
         if boundary.vertex_count() < 3 {
@@ -1671,86 +2078,7 @@ impl RingGroup {
             .filter(|h| h.vertex_count() >= 3)
             .collect();
 
-        // G-RINGCAP: the orientation rule reads the input before the
-        // closure takes it.
-        let input = OffsetInput::of(&boundary, &holes);
-
-        // Same containment as `offset_one`: a cavalier panic is a collapsed
-        // offset, which every caller already handles as "the ring ended".
-        let out = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            if holes.is_empty() {
-                (boundary.parallel_offset(distance), Vec::new())
-            } else {
-                use cavalier_contours::shape_algorithms::Shape;
-                let mut plines = vec![boundary];
-                plines.extend(holes);
-                let shape = Shape::from_plines(plines);
-                let result = shape.parallel_offset(distance, Default::default());
-                (
-                    result
-                        .ccw_plines
-                        .into_iter()
-                        .map(|ip| ip.polyline)
-                        .collect::<Vec<_>>(),
-                    result
-                        .cw_plines
-                        .into_iter()
-                        .map(|ip| ip.polyline)
-                        .collect::<Vec<_>>(),
-                )
-            }
-        })) {
-            Ok(v) => v,
-            Err(payload) => {
-                let assertion = crate::util::panic_message::panic_payload_message(payload.as_ref());
-                tracing::warn!(
-                    distance,
-                    boundary_verts = self.boundary.vertex_count(),
-                    holes = self.holes.len(),
-                    assertion = %assertion,
-                    "offset cascade: cavalier_contours panicked; treating as a \
-                     collapsed offset (empty result)"
-                );
-                return (
-                    Vec::new(),
-                    Some(OffsetFailure::LibraryFailure { assertion }),
-                );
-            }
-        };
-        let (boundaries, holes) = out;
-
-        // G-RINGCAP: drop an inverted or grown loop before the tidy. The
-        // drop goes on the same failure channel as a tidy collapse.
-        let mut tidy_failure: Option<OffsetFailure> = None;
-        let boundaries = input.keep_valid_loops(distance, boundaries, &mut tidy_failure);
-        let holes = input.keep_valid_loops(distance, holes, &mut tidy_failure);
-
-        // The lossless companion, in the ARC domain — see `tidy_offset_ring`,
-        // which is also where the ring that COLLAPSES gets its answer
-        // (G-UNIFIEDCRASH).
-        //
-        // The containment flatten of the hole pairing is coarse: it only
-        // answers "is this hole inside that boundary", is never emitted and
-        // never goes back into the cascade, so its tolerance is a speed
-        // choice rather than a fidelity one.
-        let boundaries: Vec<Polyline<f64>> = boundaries
-            .into_iter()
-            .filter_map(|pl| tidy_offset_ring(pl, &mut tidy_failure))
-            .collect();
-        let holes: Vec<Polyline<f64>> = holes
-            .into_iter()
-            .filter_map(|pl| tidy_offset_ring(pl, &mut tidy_failure))
-            .collect();
-        let groups = pair_offset_holes(
-            boundaries,
-            holes,
-            FlattenPolicy {
-                max_deviation_mm: FlattenPolicy::MAX_DEVIATION_MM,
-                max_segment_mm: None,
-            },
-            &mut tidy_failure,
-        );
-        (groups, tidy_failure)
+        offset_loops(&boundary, &holes, distance, OffsetDoor::Cascade)
     }
 
     /// Flatten to a `Polygon2` — the ONE place the arcs leave the cascade.
@@ -4608,5 +4936,112 @@ mod g_ringcap {
         );
         assert!(groups.is_empty());
         assert!(is_collapse(failure.as_ref(), ORPHAN_OFFSET_HOLE));
+    }
+}
+
+/// G-RINGDROP: the unit scale of the closed offset.
+#[cfg(test)]
+mod g_ringdrop {
+    use super::*;
+    use cavalier_contours::core::math::{LineLineIntr, Vector2, line_line_intr};
+
+    /// `line_line_intr` of the segments `a` and `b` (mm) in units of
+    /// `1 / units` mm, with the epsilon of this module.
+    fn intersect(a: [(f64, f64); 2], b: [(f64, f64); 2], units: f64) -> LineLineIntr<f64> {
+        let [v1, v2] = a.map(|(x, y)| Vector2::new(x * units, y * units));
+        let [u1, u2] = b.map(|(x, y)| Vector2::new(x * units, y * units));
+        line_line_intr(v1, v2, u1, u2, PLINE_POS_EQUAL_EPS)
+    }
+
+    /// The behaviour of the library that the unit scale corrects.
+    #[test]
+    fn cavalier_compares_a_cross_product_with_a_length() {
+        // Two segments of 0.003 mm that cross at 90 degrees in their middle.
+        // The cross product is 9e-6, under 1e-5.
+        let h = 0.0015;
+        let (a, b) = ([(-h, 0.0), (h, 0.0)], [(0.0, -h), (0.0, h)]);
+        // In mm the library gives an end of the first segment.
+        let in_the_middle = |r: LineLineIntr<f64>| {
+            matches!(r, LineLineIntr::TrueIntersect { seg1_t, seg2_t }
+                if (seg1_t - 0.5).abs() < 1e-9 && (seg2_t - 0.5).abs() < 1e-9)
+        };
+        assert!(!in_the_middle(intersect(a, b, 1.0)));
+        assert!(in_the_middle(intersect(a, b, OFFSET_UNITS_PER_MM)));
+
+        // Two offset segments of 0.02 mm at a joint that turns by 0.022 rad,
+        // at the distance 3 mm. The joint is almost straight, and "no
+        // intersect" is the answer that gives a half circle there.
+        let (s, turn, d) = (0.02_f64, 0.022_f64, 3.0_f64);
+        assert!(
+            s * s * turn < PLINE_POS_EQUAL_EPS && s * d * turn * turn / 2.0 > PLINE_POS_EQUAL_EPS
+        );
+        let start = (s - d * turn.sin(), d * turn.cos());
+        let end = (start.0 + s * turn.cos(), start.1 + s * turn.sin());
+        let (a, b) = ([(0.0, d), (s, d)], [start, end]);
+        assert!(matches!(intersect(a, b, 1.0), LineLineIntr::NoIntersect));
+        assert!(!matches!(
+            intersect(a, b, OFFSET_UNITS_PER_MM),
+            LineLineIntr::NoIntersect
+        ));
+    }
+
+    /// The derivation in the doc of [`OFFSET_UNITS_PER_MM`].
+    #[test]
+    fn offset_units_follow_from_the_shortest_segment() {
+        let step = *crate::tool::ToolDimension::Diameter.ui_range(1.0).end();
+        let holds = |units: f64| {
+            let limit = PLINE_POS_EQUAL_EPS / units.powi(2);
+            2.0 * FlattenPolicy::MIN_DEVIATION_MM.powi(3) >= limit * step
+        };
+        assert!(holds(OFFSET_UNITS_PER_MM));
+        assert!(!holds(OFFSET_UNITS_PER_MM / 2.0));
+        assert_eq!(OFFSET_UNITS_PER_MM.log2().fract(), 0.0);
+    }
+
+    /// The normal path: each ring of a dense cascade comes from the FIRST
+    /// attempt, and it passes the distance check that a retry must pass.
+    #[test]
+    fn each_ring_of_the_normal_path_lies_at_its_distance() {
+        for (r, a, ka, b, kb, n) in [
+            (40.0, 0.6, 7.0, 0.25, 23.0, 1400_u32),
+            (40.0, 6.0, 7.0, 0.0, 1.0, 1400),
+            (25.0, 1.5, 5.0, 0.4, 31.0, 700),
+        ] {
+            let mut ring = Polyline::with_capacity(n as usize, true);
+            for i in 0..n {
+                let t = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                let q: f64 = r + a * f64::sin(ka * t) + b * f64::cos(kb * t);
+                ring.add(q * t.cos(), q * t.sin(), 0.0);
+            }
+            let mut groups = vec![RingGroup {
+                boundary: ring,
+                holes: Vec::new(),
+            }];
+            let mut steps = 0;
+            while !groups.is_empty() && steps < 100 {
+                let distance = if steps == 0 { 3.0 } else { 2.0 };
+                let mut next = Vec::new();
+                for g in &groups {
+                    let input = OffsetInput::of(&g.boundary, &g.holes);
+                    let (out, lost) = offset_attempt(
+                        &input,
+                        &g.boundary,
+                        &g.holes,
+                        distance,
+                        SLICE_JOIN_EPS_MM,
+                        OffsetDoor::Cascade,
+                    );
+                    assert!(lost.is_none(), "step {steps} of n = {n}: {lost:?}");
+                    assert!(
+                        loops_lie_at_distance(&input, &g.boundary, &g.holes, distance, &out),
+                        "step {steps} of n = {n}"
+                    );
+                    next.extend(out);
+                }
+                groups = next;
+                steps += 1;
+            }
+            assert!(steps > 5 && groups.is_empty(), "{steps} steps");
+        }
     }
 }

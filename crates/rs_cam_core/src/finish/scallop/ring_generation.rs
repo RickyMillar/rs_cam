@@ -8,7 +8,7 @@
 use crate::geo::{P2, P3};
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
 use crate::mesh::{SpatialIndex, TriangleMesh};
-use crate::polygon::{Polygon2, offset_polygon};
+use crate::polygon::{Polygon2, offset_polygon_reported};
 use crate::surface::chord_refine::{CHORD_REFINE_MAX_DEPTH, refine_chord};
 use crate::surface::dropcutter::point_drop_cutter;
 use crate::tool::MillingCutter;
@@ -738,6 +738,8 @@ pub(super) fn generate_scallop_rings_with_cancel(
     // `ScallopReport::standing_mm2` reports that independently of whether
     // the cascade was truncated.
     let mut standing_mm2 = 0.0_f64;
+    // G-RINGDROP: see `ScallopReport::offset_failures`.
+    let mut offset_failures = 0_usize;
 
     for iteration in 0..=max_rings {
         let probe = iteration == max_rings;
@@ -818,7 +820,8 @@ pub(super) fn generate_scallop_rings_with_cancel(
         };
         let next_polys = if let Some(rings) = arc_rings.take() {
             let distances: Vec<f64> = (0..rings.group_count().max(1)).map(distance_for).collect();
-            let next = rings.offset_per_group(&distances);
+            let (next, failure) = rings.offset_per_group_reported(&distances);
+            offset_failures += usize::from(failure.is_some());
             let polys = next.to_polygons(flatten);
             arc_rings = Some(next);
             polys
@@ -828,7 +831,9 @@ pub(super) fn generate_scallop_rings_with_cancel(
         } else {
             let mut next_polys = Vec::new();
             for (i, poly) in current_polys.iter().enumerate() {
-                for offset in offset_polygon(poly, distance_for(i)) {
+                let (offsets, failure) = offset_polygon_reported(poly, distance_for(i));
+                offset_failures += usize::from(failure.is_some());
+                for offset in offsets {
                     if let Some(reduced) =
                         policy
                             .cleanup
@@ -917,6 +922,7 @@ pub(super) fn generate_scallop_rings_with_cancel(
             untouched_mm2,
             standing_mm2,
             capped_chords,
+            offset_failures,
             seed_rings,
         },
     ))

@@ -797,6 +797,8 @@ pub struct RingCascadeMetrics {
     pub standing_mm2: f64,
     /// See [`ScallopReport::capped_chords`].
     pub capped_chords: usize,
+    /// See [`ScallopReport::offset_failures`].
+    pub offset_failures: usize,
     /// G-SEEDEDGE: how many rings at the front of the ring list are seed
     /// rings (the region exterior and its holes, lifted as they are). They
     /// lie ON the region boundary, so the emission does not send them
@@ -1016,6 +1018,11 @@ pub struct ScallopReport {
     /// a cliff. A finding, never a refusal (operator rule: never refuse a
     /// job; findings warn).
     pub capped_chords: usize,
+    /// G-RINGDROP: ring offsets that FAILED rather than collapsed, summed
+    /// over the regions. A lost loop ends its branch of the cascade, so
+    /// surface can stay uncut there. It goes on
+    /// [`crate::compute::toolpath_stats::ToolpathStats::offset_library_failures`].
+    pub offset_failures: usize,
 }
 
 impl ScallopReport {

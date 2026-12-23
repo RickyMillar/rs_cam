@@ -104,13 +104,14 @@ impl RecordFindings for CascadeResidual {
     }
 }
 
-/// A pocket ring cascade: its offset failures, and the standing area when a
-/// bound stopped it (Checkpoint C, Q1 and Q3).
+/// A pocket ring cascade: its offset failures, and the area it leaves uncut:
+/// a bound stopped it (Checkpoint C, Q1 and Q3), or its rings do not cover
+/// the reachable area (G-RINGDROP).
 ///
 /// Only the continuity residual: pocket computes no `untouched_mm2` and no
 /// `standing_mm2`, and two zeroes there would publish "measured zero" for
 /// two measures nobody took (X-19). `None` on `truncated_core_mm2` = no
-/// bound fired, so nothing is written.
+/// part stays uncut, so nothing is written.
 impl RecordFindings for crate::ops::pocket::PocketCascadeReport {
     fn record_into(&self, findings: &mut GenerationFindings) {
         findings.record(&OffsetFailures(self.offset_failures));
@@ -121,11 +122,12 @@ impl RecordFindings for crate::ops::pocket::PocketCascadeReport {
     }
 }
 
-/// A scallop pass: its cascade residual (always), and its link-stage
-/// totals when the stage ran (G-LINKVISIBLE: the generator decided, so its
-/// `Option` goes straight through).
+/// A scallop pass: its offset failures and its cascade residual (always),
+/// and its link-stage totals when the stage ran (G-LINKVISIBLE: the
+/// generator decided, so its `Option` goes straight through).
 impl RecordFindings for crate::finish::scallop::ScallopReport {
     fn record_into(&self, findings: &mut GenerationFindings) {
+        findings.record(&OffsetFailures(self.offset_failures));
         findings.record(&CascadeResidual {
             uncut_core_mm2: self.uncut_core_mm2,
             untouched_mm2: self.untouched_mm2,

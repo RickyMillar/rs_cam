@@ -5,6 +5,7 @@
 //! automatically so the tool edge follows the pocket wall.
 
 use crate::geo::{P2, P3};
+use crate::geometry::edge_distance::EdgeDistanceField;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
 use crate::polygon::{FlattenPolicy, OffsetRingSet, Polygon2};
 use crate::toolpath::{ClosedPassMoves, MaterialRing, MoveIntent, RingMaterial, SidedToolpath};
@@ -93,14 +94,19 @@ pub struct PocketCascadeReport {
     /// Which bound stopped it, if a bound did. `None` is the normal case:
     /// the cascade collapsed on its own.
     pub stopped_by: Option<CascadeBound>,
-    /// XY-projected area (mm²) of ring interior still standing when a bound
-    /// stopped the cascade — material this pocket will NOT clear.
+    /// XY-projected area (mm²) that this pocket will NOT clear. It goes on
+    /// [`crate::compute::toolpath_stats::ToolpathStats::truncated_core_mm2`],
+    /// and from there to the diagnostics list (`geom.standing_material`).
+    /// The G-code header does not name that finding.
     ///
-    /// `None` when no bound fired, which is the same three-valued contract
-    /// [`crate::compute::toolpath_stats::ToolpathStats::truncated_core_mm2`] carries
-    /// and is why it can be recorded straight onto that existing channel
-    /// rather than needing a new one. On the divergent-winding case this
-    /// number is enormous, which is exactly the right signal.
+    /// - A bound stopped the cascade: the ring interior that still stands.
+    ///   On the divergent-winding case this number is enormous, which is
+    ///   exactly the right signal.
+    /// - The cascade ended on its own: the part that `uncut_reachable_area`
+    ///   finds (G-RINGDROP). A lost offset loop and a stepover over the tool
+    ///   radius both leave such a part.
+    ///
+    /// `None` = the pocket leaves no reachable part uncut.
     pub truncated_core_mm2: Option<f64>,
 }
 
@@ -342,7 +348,105 @@ pub fn pocket_contours_reported_with_cancel(
         }
     }
 
+    // A bound states its own standing area above.
+    if report.stopped_by.is_none() {
+        let uncut = uncut_reachable_area(polygon, &all_contours, tool_radius, cancel)?;
+        if uncut > 0.0 {
+            tracing::warn!(
+                uncut_mm2 = uncut,
+                stepover,
+                tool_radius,
+                offset_failures = report.offset_failures,
+                "pocket ring cascade ended and left a reachable part uncut (G-RINGDROP)"
+            );
+            report.truncated_core_mm2 = Some(uncut);
+        }
+    }
+
     Ok((all_contours, report))
+}
+
+/// The side (mm) of the smallest cell of [`uncut_reachable_area`]. It is an
+/// instrument resolution. The standing-material diagnostic reports from 1 mm²
+/// (`STANDING_MATERIAL_FLOOR_MM2` in `diagnostics/adapters/from_generation.rs`),
+/// and that area holds 16 of these cells.
+const UNCUT_CELL_MM: f64 = 0.25;
+
+/// The area (mm²) of `polygon` where the tool centre can stand and that no
+/// ring of `contours` clears (G-RINGDROP).
+///
+/// A point is uncut when its distance to each ring is over the tool radius,
+/// plus the [`FlattenPolicy::UNTOLERANCED_MM`] by which a chord of a ring can
+/// miss its arc. The measure reads the drawn outline and the rings that the
+/// op emits. It does not read an offset result, so it also finds a loop that
+/// an offset lost with no failure.
+///
+/// Both distances change by at most the distance between two points. So one
+/// query at the centre of a cell decides the full cell, unless a limit passes
+/// through it; then the cell splits, down to [`UNCUT_CELL_MM`]. In a complete
+/// pocket almost each cell of about the tool radius is decided at once.
+///
+/// The area is a lower bound: a point nearer to the wall than the tool radius
+/// does not count.
+fn uncut_reachable_area(
+    polygon: &Polygon2,
+    contours: &[MaterialRing],
+    tool_radius: f64,
+    cancel: &dyn CancelCheck,
+) -> Result<f64, Cancelled> {
+    let mut min = P2::new(f64::INFINITY, f64::INFINITY);
+    let mut max = P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in &polygon.exterior {
+        min = P2::new(min.x.min(p.x), min.y.min(p.y));
+        max = P2::new(max.x.max(p.x), max.y.max(p.y));
+    }
+    let half = (max.x - min.x).max(max.y - min.y) / 2.0;
+    if !half.is_finite() || half <= 0.0 || !tool_radius.is_finite() || tool_radius <= 0.0 {
+        return Ok(0.0);
+    }
+    let wall = EdgeDistanceField::from_polygon(polygon);
+    let rings: Vec<Vec<P2>> = contours.iter().map(|ring| ring.points.clone()).collect();
+    let cut = EdgeDistanceField::from_rings(&[], &rings);
+    let reach = tool_radius + FlattenPolicy::UNTOLERANCED_MM;
+
+    let mut uncut = 0.0;
+    let mut cells = vec![(
+        P2::new(f64::midpoint(min.x, max.x), f64::midpoint(min.y, max.y)),
+        half,
+    )];
+    while let Some((centre, half)) = cells.pop() {
+        check_cancel(cancel)?;
+        let corner = half * std::f64::consts::SQRT_2;
+        let to_ring = cut.distance(&centre);
+        if to_ring + corner <= reach {
+            continue;
+        }
+        let to_wall = wall.distance(&centre);
+        if to_wall + corner < tool_radius {
+            continue;
+        }
+        let one_side = to_wall > corner;
+        if one_side && !polygon.contains_point(&centre) {
+            continue;
+        }
+        let full = one_side && to_ring - corner > reach && to_wall - corner >= tool_radius;
+        if full || half * 2.0 <= UNCUT_CELL_MM {
+            let stands = full
+                || (to_ring > reach && to_wall >= tool_radius && polygon.contains_point(&centre));
+            if stands {
+                uncut += 4.0 * half * half;
+            }
+            continue;
+        }
+        let quarter = half / 2.0;
+        for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            cells.push((
+                P2::new(centre.x + sx * quarter, centre.y + sy * quarter),
+                quarter,
+            ));
+        }
+    }
+    Ok(uncut)
 }
 
 /// Convert 2D contour rings into a 3D toolpath at the given parameters.

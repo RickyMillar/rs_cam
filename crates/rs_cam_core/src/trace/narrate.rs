@@ -1052,7 +1052,7 @@ fn append_truncated_core(output: &mut String, measured: Option<f64>) {
         Some(area) if area > STANDING_MATERIAL_NARRATION_FLOOR_MM2 => {
             output.push_str(&format!(
                 "Standing material: {area:.0} mm² left UNCUT inside the machining region — \
-                 the ring cascade hit its ring cap before the offsets collapsed, so the \
+                 the ring cascade ended before its rings covered the region, so the \
                  part will carry a raised island. {TRUNCATED_CORE_DOMAIN}; \
                  {TRUNCATED_CORE_STAGE}; {TRUNCATED_CORE_RESOLUTION}. \
                  Report-only — no gate consumes this.\n"
