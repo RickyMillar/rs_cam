@@ -46,6 +46,9 @@ impl JobPhases<'_, '_> {
         entry: &crate::compute::execute::PipelineEntry,
         channels: &mut crate::trace::transform_provenance::ReconcileSet<'_>,
     ) -> crate::compute::execute::GeneratedToolpath {
+        // G-FEEDCLIP: the feed optimisation runs later and must know which
+        // moves a clip made; the channel follows them through each stage.
+        channels.record_clip_reentries(clipped.reentries());
         match self.reentry_owner() {
             ReentryOwner::RestRamp => {
                 clipped.stay_plunges(crate::geometry::boundary::PlungesStay::RestEntryRamp)
@@ -64,17 +67,11 @@ impl JobPhases<'_, '_> {
                         nominal_feed_rate: self.context.feed_rate,
                         plunge_rate_mm_min: self.context.plunge_rate,
                         ramp_feed_rate_mm_min: self.context.ramp_feed_rate,
-                        entry_feed: crate::feeds::entry_rule::EntryFeedRule::of_op(
-                            &self.inputs.operation,
-                        )
-                        .ok(),
                         tool_diameter: self.inputs.tool_def.diameter(),
                         safe_z: self.inputs.heights.retract_z,
                         stock_top: self.inputs.emission_stock_bbox.max.z,
                         prior_stock: self.context.prior_stock.as_deref(),
                         link_kinematics: self.context.link_kinematics.as_ref(),
-                        op_cutting_ceiling: Some(self.context.op_cutting_ceiling),
-                        feed_opt_stock: None,
                         cutter: Some(&self.inputs.tool_def as &dyn crate::tool::MillingCutter),
                         // Q10: the owner is `EntryRule` only with no
                         // surface probe, so the step's ramp is the fold.

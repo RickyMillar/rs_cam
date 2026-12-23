@@ -714,6 +714,7 @@ pub(crate) use clearing_2d::{
 pub(crate) use curve_engrave::{
     generate_chamfer, generate_inlay, generate_inlay_plug, generate_project_curve, generate_vcarve,
 };
+pub(crate) use dressup_apply::apply_dressup_traced;
 use dressup_apply::attach_generic_rest_analysis;
 pub use dressup_apply::{
     DRESSUP_PIPELINE, DressupContext, DressupStage, DressupStep, PipelineEntry, apply_dressups,

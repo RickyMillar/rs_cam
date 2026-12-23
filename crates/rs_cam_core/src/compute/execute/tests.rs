@@ -9,9 +9,7 @@
     reason = "test code: a panic is how a test reports a failure"
 )]
 
-use crate::compute::config::{DressupConfig, DressupEntryStyle};
-use crate::tool::MillingCutter;
-use crate::trace::semantic_trace::SemanticKey;
+use crate::compute::config::DressupConfig;
 use crate::trace::transform_provenance::ReconcileSet;
 
 use crate::toolpath::Toolpath;
@@ -1562,72 +1560,6 @@ fn drill_semantic_trace_has_hole_and_cycle_children() {
 }
 
 #[test]
-fn feed_optimization_uses_configured_nominal_feed_not_entry_plunge() {
-    let configured_feed = 1200.0;
-    let first_raw_feed = 300.0;
-    let mut tp = Toolpath::new();
-    tp.rapid_to(P3::new(10.0, 10.0, 30.0));
-    tp.feed_to(P3::new(10.0, 10.0, 0.0), first_raw_feed);
-    tp.feed_to(P3::new(50.0, 10.0, 0.0), first_raw_feed);
-
-    let cfg = DressupConfig {
-        entry_style: DressupEntryStyle::Ramp,
-        feed_optimization: true,
-        feed_max_rate: Some(5000.0),
-        ..DressupConfig::default()
-    };
-    let (tool_def, tool_cfg) = make_tool(ToolType::EndMill);
-    let stock = test_stock_bbox();
-    let cutter = build_cutter(&tool_cfg).unwrap();
-    let recorder =
-        crate::trace::semantic_trace::ToolpathSemanticRecorder::new("FeedOpt nominal", "Pocket");
-    let semantic_root = recorder.root_context();
-
-    let _result = apply_dressups(
-        AnnotatedToolpath::new(tp),
-        crate::compute::execute::DressupContext {
-            material: &crate::material::Material::default(),
-            ramp_feed_rate_mm_min: None,
-            entry_feed: None,
-            cfg: &cfg,
-            nominal_feed_rate: configured_feed,
-            // P29-8 8c: the dressup door needs the op plunge rate; this fixture
-            // plunges at its cut feed.
-            plunge_rate_mm_min: configured_feed,
-            tool_diameter: tool_def.diameter(),
-            safe_z: 30.0,
-            stock_top: 25.0,
-            prior_stock: None,
-            link_kinematics: None,
-            // P20e: the feed optimiser caps at THE op ceiling.
-            op_cutting_ceiling: Some(
-                crate::machine::MachineProfile::default().op_cutting_ceiling(cfg.feed_max_rate),
-            ),
-            feed_opt_stock: Some(&stock),
-            cutter: Some(&cutter),
-            entry_surface: None,
-            transform_capabilities: OperationType::Pocket.capabilities().transform,
-            entry: OperationType::Pocket.registry_entry().entry,
-            debug_ctx: None,
-            semantic_ctx: Some(&semantic_root),
-            entry_containment: None,
-        },
-        &mut ReconcileSet::empty(),
-    );
-    let semantic = recorder.finish();
-    let nominal = semantic
-        .items
-        .iter()
-        .find(|item| item.label == "Feed optimization")
-        .and_then(|item| item.params.get(SemanticKey::NominalFeedRate))
-        .and_then(serde_json::Value::as_f64)
-        .expect("feed optimization trace should carry nominal_feed_rate");
-
-    assert_eq!(nominal, configured_feed);
-    assert_ne!(nominal, first_raw_feed * 0.5);
-}
-
-#[test]
 fn apply_dressups_preserves_moves() {
     // Build a simple toolpath with a few moves
     let mut tp = Toolpath::new();
@@ -1644,7 +1576,6 @@ fn apply_dressups_preserves_moves() {
         crate::compute::execute::DressupContext {
             material: &crate::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -1655,8 +1586,6 @@ fn apply_dressups_preserves_moves() {
             stock_top: 0.0,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: None,
             entry_surface: None,
             transform_capabilities: OperationType::DropCutter.capabilities().transform,

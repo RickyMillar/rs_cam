@@ -46,6 +46,10 @@ use rs_cam_core::dexel_stock::TriDexelStock;
 use rs_cam_core::dressup::feed_modulation::{
     ChiploadBand, ModulationContext, ModulationStrategy, PerMoveEngagement, adaptive_feed_modulate,
 };
+use rs_cam_core::dressup::feedopt::{FeedOptParams, optimize_feed_rates};
+use rs_cam_core::feeds::ToolGeometryHint;
+use rs_cam_core::feeds::engagement::EngagedDiameter;
+use rs_cam_core::feeds::geometry::{RadialThinning, UnliftedFeed};
 use rs_cam_core::geo::P3;
 use rs_cam_core::machine::MachineProfile;
 use rs_cam_core::machine::kinematics::MachineKinematics;
@@ -161,8 +165,7 @@ fn dress(planned: &Toolpath, cutter: &FlatEndmill) -> Toolpath {
     let cfg = every_dressup();
     let link = MachineProfile::default().link_kinematics();
     let prior = board();
-    let feed_block = board().stock_bbox;
-    apply_dressups(
+    let dressed = apply_dressups(
         AnnotatedToolpath::new(planned.clone()),
         DressupContext {
             material: &rs_cam_core::material::Material::default(),
@@ -170,16 +173,11 @@ fn dress(planned: &Toolpath, cutter: &FlatEndmill) -> Toolpath {
             nominal_feed_rate: FEED,
             plunge_rate_mm_min: PLUNGE,
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             tool_diameter: 2.0 * TOOL_RADIUS,
             safe_z: SAFE_Z,
             stock_top: TOP_Z,
             prior_stock: Some(&prior),
             link_kinematics: Some(&link),
-            op_cutting_ceiling: Some(
-                MachineProfile::default().op_cutting_ceiling(cfg.feed_max_rate),
-            ),
-            feed_opt_stock: Some(&feed_block),
             cutter: Some(cutter),
             entry_surface: None,
             transform_capabilities: OperationType::Adaptive3d.capabilities().transform,
@@ -189,6 +187,31 @@ fn dress(planned: &Toolpath, cutter: &FlatEndmill) -> Toolpath {
             entry_containment: None,
         },
         &mut ReconcileSet::empty(),
+    );
+    // The feed optimisation is a feed stage after the dressups and the clips
+    // (`session/compute/feed_opt.rs`). It must hold the cap too.
+    optimize_feed_rates(
+        dressed,
+        cutter,
+        &board().stock_bbox,
+        &FeedOptParams {
+            nominal_feed_rate: FEED,
+            unlifted_feed: UnliftedFeed::at_cut(
+                FEED,
+                RadialThinning::Applied,
+                2.0 * TOOL_RADIUS,
+                EngagedDiameter::of_hint(
+                    ToolGeometryHint::Flat,
+                    2.0 * TOOL_RADIUS,
+                    2.0 * TOOL_RADIUS,
+                    TOP_Z - FLOOR_Z,
+                ),
+            ),
+            max_feed_rate: MachineProfile::default().cutting_ceiling().mm_min(),
+            ramp_rate: cfg.feed_ramp_rate,
+            entry_feed: entry_rule_of_plunge(PLUNGE),
+        },
+        &[],
     )
     .toolpath
 }

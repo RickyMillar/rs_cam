@@ -19,7 +19,7 @@
 //! WP22 put a plunge cap inside the pass. Stage 4 of the entry feed design
 //! deletes that cap. The pass still lifts the descent; the generation stage
 //! `feeds::entry_rule::EntryFeedRule::apply` (`session/compute.rs`,
-//! `JobPhases::run_stages`) runs after every dressup and lowers it again.
+//! `JobPhases::run_stages`) runs after the pass and lowers it again.
 //! That stage is the one owner of the entry feed. The geometry of the rule
 //! (the plunge class, the ramp class, a descent through air) has its unit
 //! tests in `feeds/entry_rule.rs`; the old arm (b), which drove the pass

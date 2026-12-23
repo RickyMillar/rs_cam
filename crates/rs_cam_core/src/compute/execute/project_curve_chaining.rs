@@ -836,7 +836,6 @@ fn chained_junctions_survive_the_rapid_order_dressup() {
         crate::compute::execute::DressupContext {
             material: &crate::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &dressups,
             nominal_feed_rate: 800.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -847,8 +846,6 @@ fn chained_junctions_survive_the_rapid_order_dressup() {
             stock_top: 0.0,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: Some(&tool_def as &dyn MillingCutter),
             entry_surface: None,
             transform_capabilities: OperationType::ProjectCurve.capabilities().transform,
@@ -1040,7 +1037,6 @@ fn dressed(generated: AnnotatedToolpath, stock: &TriDexelStock) -> AnnotatedTool
         crate::compute::execute::DressupContext {
             material: &crate::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &dressups,
             nominal_feed_rate: 800.0,
             plunge_rate_mm_min: 400.0,
@@ -1049,8 +1045,6 @@ fn dressed(generated: AnnotatedToolpath, stock: &TriDexelStock) -> AnnotatedTool
             stock_top: 0.0,
             prior_stock: Some(stock),
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: Some(&tool_def as &dyn MillingCutter),
             entry_surface: None,
             transform_capabilities: OperationType::ProjectCurve.capabilities().transform,

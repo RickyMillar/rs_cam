@@ -311,7 +311,6 @@ fn dressup(tp: Toolpath, cfg: &DressupConfig, op: OperationType, tool_diameter: 
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -322,8 +321,6 @@ fn dressup(tp: Toolpath, cfg: &DressupConfig, op: OperationType, tool_diameter: 
             stock_top: /* stock_top */ 0.0,
             prior_stock: /* prior_stock */ None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: /* feed_opt_stock */ None,
             cutter: /* cutter */ None,
             entry_surface: None,
             transform_capabilities: op.capabilities().transform,
@@ -355,7 +352,6 @@ fn dressup_with_caps(
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -366,8 +362,6 @@ fn dressup_with_caps(
             stock_top: /* stock_top */ 0.0,
             prior_stock: /* prior_stock */ None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: /* feed_opt_stock */ None,
             cutter: /* cutter */ None,
             entry_surface: None,
             transform_capabilities: caps,
@@ -1839,7 +1833,6 @@ fn unified_finish_node_barriers_allow_intra_region_reorder_and_pin_depth() {
             rs_cam_core::compute::execute::DressupContext {
                 material: &rs_cam_core::material::Material::default(),
                 ramp_feed_rate_mm_min: None,
-                entry_feed: None,
                 cfg,
                 nominal_feed_rate: 1000.0,
                 // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -1850,8 +1843,6 @@ fn unified_finish_node_barriers_allow_intra_region_reorder_and_pin_depth() {
                 stock_top: /* stock_top */ 0.0,
                 prior_stock: None,
                 link_kinematics: None,
-                op_cutting_ceiling: None,
-                feed_opt_stock: None,
                 cutter: None,
                 entry_surface: None,
                 transform_capabilities: caps,

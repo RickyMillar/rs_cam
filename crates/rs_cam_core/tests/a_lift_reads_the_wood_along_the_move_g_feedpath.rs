@@ -23,6 +23,9 @@
 )]
 
 use rs_cam_core::dressup::feedopt::{FeedOptParams, optimize_feed_rates};
+use rs_cam_core::feeds::ToolGeometryHint;
+use rs_cam_core::feeds::engagement::EngagedDiameter;
+use rs_cam_core::feeds::geometry::{RadialThinning, UnliftedFeed};
 use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::tool::FlatEndmill;
 use rs_cam_core::toolpath::{MoveIntent, Toolpath};
@@ -123,8 +126,14 @@ impl Path {
         };
         let params = FeedOptParams {
             nominal_feed_rate: NOMINAL,
+            // The op feed holds no lift: the law starts from it.
+            unlifted_feed: UnliftedFeed::at_cut(
+                NOMINAL,
+                RadialThinning::Applied,
+                2.0 * R,
+                EngagedDiameter::of_hint(ToolGeometryHint::Flat, 2.0 * R, 2.0 * R, -CUT_Z),
+            ),
             max_feed_rate: CEILING,
-            min_feed_rate: 0.5 * NOMINAL,
             ramp_rate: 1e9,
             entry_feed: None,
         };
@@ -133,6 +142,7 @@ impl Path {
             &FlatEndmill::new(2.0 * R, 25.0),
             &block,
             &params,
+            &[],
         )
         .toolpath;
         assert_eq!(out.moves.len(), self.0.moves.len());

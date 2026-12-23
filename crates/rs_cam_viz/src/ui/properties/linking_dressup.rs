@@ -1225,8 +1225,8 @@ pub(super) fn draw_linking_advanced(
             fields,
         );
         // G-LINKFEEDOPT: viewing a tab commits nothing. A disabled box
-        // reads a local copy; `dressup_apply` already skips the pass when
-        // `feed_opt_stock` is `None`, so the stored flag is inert.
+        // reads a local copy; the feed stage (`JobPhases::optimize_feeds`)
+        // skips the pass for the same reason, so the stored flag is inert.
         let mut shown = false;
         let value = if feed_opt_reason.is_some() {
             &mut shown

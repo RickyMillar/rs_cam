@@ -1,7 +1,9 @@
 //! The dressup pipeline that runs after an operation generates.
 //!
-//! [`apply_dressups`] drives entry moves, leads, arc fitting, conditioning and
-//! feed optimisation; the generic rest analysis attaches its findings on the
+//! [`apply_dressups`] drives entry moves, leads, arc fitting and conditioning.
+//! It writes no optimised feed: the feed optimisation is a feed stage that
+//! runs after the clips (`session/compute/feed_opt.rs`, G-FEEDCLIP). The
+//! generic rest analysis attaches its findings on the
 //! same pass. Split out of `compute/execute.rs` (P4). F128: the run order is
 //! [`DRESSUP_PIPELINE`], one [`DressupStep`] per position and one function
 //! per step.
@@ -199,7 +201,8 @@ pub(super) const SHALLOW_SLOPE_DERATE_BASIS: &str =
 
 // ── Dressup tracing helper (Phase 4 / #44) ────────────────────────────
 
-/// One stage of the dressup pipeline: the four identifiers it traces under.
+/// One stage of the dressup pipeline, or the feed stage after it: the four
+/// identifiers it traces under.
 ///
 /// CMP-20 / CUT-06: each stage used to write these four strings as a literal
 /// at its own call site, and they existed nowhere else. Nothing could
@@ -274,6 +277,8 @@ impl DressupStage {
         kind: ToolpathSemanticKind::Optimization,
         semantic_label: "Air-cut filter",
     };
+    /// Not a position of [`DRESSUP_PIPELINE`]: the feed stage of the session
+    /// after the clips traces under it.
     pub const FEED_OPTIMIZATION: Self = Self {
         debug_kind: DebugSpanKind::FeedOptimization,
         debug_label: "Optimize feeds",
@@ -311,7 +316,6 @@ pub enum DressupStep {
     SegmentMerge,
     RapidOrderUnbarriered,
     AirCutFilter,
-    FeedOptimization,
 }
 
 impl DressupStep {
@@ -330,7 +334,6 @@ impl DressupStep {
             Self::ArcFit => DressupStage::ARC_FIT,
             Self::SegmentMerge => DressupStage::SEGMENT_MERGE,
             Self::AirCutFilter => DressupStage::AIR_CUT_FILTER,
-            Self::FeedOptimization => DressupStage::FEED_OPTIMIZATION,
         }
     }
 }
@@ -350,7 +353,7 @@ impl DressupStep {
 /// Every step is GATED. A run emits a subsequence of this list, never a
 /// different order and never a key that is not here.
 /// `tests/dressup_span_invariants.rs` is the guard.
-pub const DRESSUP_PIPELINE: [DressupStep; 12] = crate::all_variants!(DressupStep:
+pub const DRESSUP_PIPELINE: [DressupStep; 11] = crate::all_variants!(DressupStep:
     RapidOrderBarriered,
     RampEntry,
     HelixEntry,
@@ -362,7 +365,6 @@ pub const DRESSUP_PIPELINE: [DressupStep; 12] = crate::all_variants!(DressupStep
     SegmentMerge,
     RapidOrderUnbarriered,
     AirCutFilter,
-    FeedOptimization,
 );
 
 /// Run one dressup step with optional debug + semantic tracing scopes.
@@ -379,7 +381,7 @@ pub const DRESSUP_PIPELINE: [DressupStep; 12] = crate::all_variants!(DressupStep
 /// session path registers its generation recorder there while passing
 /// `None` for `semantic_ctx` — it wants the links kept honest without
 /// adding per-dressup items to the trace.
-fn apply_dressup_traced(
+pub(crate) fn apply_dressup_traced(
     annotated: AnnotatedToolpath,
     debug_ctx: Option<&ToolpathDebugContext>,
     semantic_ctx: Option<&ToolpathSemanticContext>,
@@ -519,11 +521,6 @@ pub struct DressupContext<'a> {
     /// (mm/min). `None` keeps the entry dressup's own feed (the plunge
     /// feed it derives), which was the behaviour before the field.
     pub ramp_feed_rate_mm_min: Option<f64>,
-    /// The entry feed rule of the op (`EntryFeedRule::of_op`), the one
-    /// owner of the entry feed. The feed optimiser lowers each move to its
-    /// limit before the smoothing. `None`: no op with a usable plunge rate,
-    /// and the optimiser applies no entry limit.
-    pub entry_feed: Option<crate::feeds::entry_rule::EntryFeedRule>,
     pub tool_diameter: f64,
     pub safe_z: f64,
     pub stock_top: f64,
@@ -535,16 +532,6 @@ pub struct DressupContext<'a> {
     /// air-cut filter times a bridge with. `None` skips the filter, as a
     /// missing cutter does: nothing becomes a rapid.
     pub link_kinematics: Option<&'a crate::machine::kinematics::LinkKinematics>,
-    /// P20e: THE cutting ceiling of this op,
-    /// `MachineProfile::op_cutting_ceiling(cfg.feed_max_rate)` (the cap the
-    /// post-sim modulator reads). The feed optimiser caps at it. `None`
-    /// names a caller with no machine in scope; the optimiser then does
-    /// not run.
-    pub op_cutting_ceiling: Option<crate::machine::CuttingCeilingMmMin>,
-    /// The block that the feed optimiser starts from, as full wood
-    /// (`dressup::feedopt`). The pass builds its own grid over the part that
-    /// the op touches. `None`: the optimiser does not run.
-    pub feed_opt_stock: Option<&'a crate::geo::BoundingBox3>,
     pub cutter: Option<&'a dyn MillingCutter>,
     /// G-RAMPTERRAIN: drop-cutter surface probe for stock-aware entry
     /// moves. `None` only for operations with no mesh surface.
@@ -574,9 +561,8 @@ pub struct DressupContext<'a> {
 /// `prior_stock` + `cutter` + `link_kinematics` enable the air-cut filter
 /// step (S3: the filter judges air for the whole cutter, so it refuses to
 /// run without one; it times a bridge with the envelope — see
-/// [`crate::dressup::filter_air_cuts`]). `feed_opt_stock` + `cutter`
-/// enable feed optimization. Both `debug_ctx` and `semantic_ctx` are optional
-/// per-step tracing scopes — the GUI passes them through to populate the
+/// [`crate::dressup::filter_air_cuts`]). Both `debug_ctx` and `semantic_ctx`
+/// are optional per-step tracing scopes — the GUI passes them through to populate the
 /// sim-tree view; CLI / session callers pass `None` and pay zero overhead.
 ///
 /// All dressups in this pipeline are span-aware (Phase 3 sub-tasks
@@ -669,7 +655,6 @@ pub fn apply_dressups_with_entry(
             DressupStep::SegmentMerge => run.segment_merge(current, channels),
             DressupStep::RapidOrderUnbarriered => run.rapid_order_unbarriered(current, channels),
             DressupStep::AirCutFilter => run.air_cut_filter(current, channels),
-            DressupStep::FeedOptimization => run.feed_optimization(current, channels),
         };
     }
 
@@ -1331,63 +1316,6 @@ impl<'a> PipelineRun<'a> {
                     crate::dressup::AIR_CUT_CLEARANCE_MM,
                     timing,
                 )
-            },
-        )
-    }
-
-    /// Feed rate optimization: the dressup is on, with a stock and a
-    /// cutter. It rewrites feed rates only — move count/order and spans
-    /// pass through unchanged.
-    fn feed_optimization(
-        &mut self,
-        current: AnnotatedToolpath,
-        channels: &mut ReconcileSet<'_>,
-    ) -> AnnotatedToolpath {
-        let cfg = self.ctx.cfg;
-        if !cfg.feed_optimization {
-            return current;
-        }
-        let (Some(stock), Some(cut)) = (self.ctx.feed_opt_stock, self.ctx.cutter) else {
-            return current;
-        };
-        let nominal = self.ctx.nominal_feed_rate;
-        // P20e: THE op ceiling, `min(machine cutting ceiling,
-        // feed_max_rate)` (`MachineProfile::op_cutting_ceiling`), the cap
-        // the post-sim modulator reads. With no machine in scope there is
-        // no ceiling, so the pass does not run.
-        let Some(max_rate) = self.ctx.op_cutting_ceiling.map(|c| c.mm_min()) else {
-            return current;
-        };
-        let ramp_rate = cfg.feed_ramp_rate;
-        let params = crate::dressup::feedopt::FeedOptParams {
-            nominal_feed_rate: nominal,
-            max_feed_rate: max_rate,
-            // WP21: the ceiling is the operator's own dial and the floor is
-            // DERIVED from a second, independent dial. A nominal feed above
-            // twice the ceiling therefore puts the floor above the ceiling.
-            // The ceiling is the hard limit and the floor is a preference,
-            // so the floor takes the ceiling's value. Before WP21 the
-            // inverted pair reached `f64::clamp`, which panics on it.
-            min_feed_rate: (nominal * 0.5).min(max_rate),
-            ramp_rate,
-            entry_feed: self.ctx.entry_feed,
-        };
-        self.traced(
-            current,
-            channels,
-            DressupStep::FeedOptimization.stage(),
-            |scope| {
-                scope.set_param(SemanticKey::NominalFeedRate, nominal);
-                scope.set_param(SemanticKey::MaxFeedRate, max_rate);
-                scope.set_param(SemanticKey::RampRate, ramp_rate);
-            },
-            // Feed optimisation rewrites feed rates only — move count, order and
-            // spans pass through untouched. The claim is made explicitly rather
-            // than by omission.
-            |at| {
-                Transformed::index_preserving(crate::dressup::feedopt::optimize_feed_rates(
-                    at, cut, stock, &params,
-                ))
             },
         )
     }

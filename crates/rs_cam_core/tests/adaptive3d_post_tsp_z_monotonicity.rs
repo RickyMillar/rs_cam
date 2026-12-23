@@ -72,7 +72,6 @@ mod tests {
             rs_cam_core::compute::execute::DressupContext {
                 material: &rs_cam_core::material::Material::default(),
                 ramp_feed_rate_mm_min: None,
-                entry_feed: None,
                 cfg: &cfg,
                 nominal_feed_rate: 1000.0,
                 // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -83,8 +82,6 @@ mod tests {
                 stock_top: 0.0,
                 prior_stock: None,
                 link_kinematics: None,
-                op_cutting_ceiling: None,
-                feed_opt_stock: None,
                 cutter: None,
                 entry_surface: None,
                 transform_capabilities: OperationType::Adaptive3d.capabilities().transform,
@@ -129,7 +126,6 @@ mod tests {
             rs_cam_core::compute::execute::DressupContext {
                 material: &rs_cam_core::material::Material::default(),
                 ramp_feed_rate_mm_min: None,
-                entry_feed: None,
                 cfg: &cfg,
                 nominal_feed_rate: 1000.0,
                 // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -140,8 +136,6 @@ mod tests {
                 stock_top: 0.0,
                 prior_stock: None,
                 link_kinematics: None,
-                op_cutting_ceiling: None,
-                feed_opt_stock: None,
                 cutter: None,
                 entry_surface: None,
                 transform_capabilities: OperationType::Adaptive3d.capabilities().transform,

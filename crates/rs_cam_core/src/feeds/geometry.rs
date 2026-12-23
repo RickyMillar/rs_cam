@@ -87,7 +87,8 @@ impl RadialThinning {
 /// so the value is never above the feed.
 ///
 /// The field is private. The doors are [`Self::at_cut`] (a cut: the
-/// thinning rule, the width and the engaged diameter),
+/// thinning rule, the width and the engaged diameter), [`Self::of_op`] (the
+/// stated feed of an op),
 /// [`crate::feeds::FeedsResult::unlifted_feed`] (the calculator's lift) and
 /// the apply funnel's door at the kept geometry. The plunge resolver
 /// ([`crate::feeds::plunge::resolve_plunge_at`]) and the ramp resolver
@@ -113,12 +114,7 @@ impl UnliftedFeed {
     /// slot-first ring of `operation`, or `None` for an op with no such
     /// ring or no feed. The first (outermost) ring of each level of a
     /// contour Pocket cuts a full slot in fresh stock, where the radial
-    /// chip-thinning lift does not hold. Its feed is the op feed over the
-    /// lift that Suggest sized the op feed with: the thinning rule of the
-    /// op's feeds style at the lift width of its stepover
-    /// (`CutList::full_feed_width`), on the engaged diameter at its
-    /// depth per pass. The value is at or below the op feed; it equals the
-    /// op feed where the lift is 1.
+    /// chip-thinning lift does not hold. Its feed is [`Self::of_op`].
     ///
     /// The one door: the Pocket generator (`compute::execute::clearing_2d`)
     /// feeds the ring at it, and Suggest prints it
@@ -136,12 +132,32 @@ impl UnliftedFeed {
     ) -> Option<Self> {
         // P29-3: the op declares the slot ring (`OperationConfig::cuts`:
         // a contour Pocket).
+        operation
+            .cuts(&crate::feeds::entry_rule::ConfiguredEntry::registry_default(operation))
+            .declares(crate::limits::CutKind::SlotRing)
+            .then(|| Self::of_op(operation, geometry, tool_diameter_mm, max_cut_diameter_mm))
+            .flatten()
+    }
+
+    /// The op feed of `operation` over the lift that Suggest sized it with:
+    /// the thinning rule of the op's feeds style at the lift width of its
+    /// stepover (`CutList::full_feed_width`), on the engaged diameter at its
+    /// depth per pass. It is the feed of a full cut. The value is at or below
+    /// the op feed; it equals the op feed where the lift is 1. `None`: the op
+    /// states no feed.
+    ///
+    /// Two readers: [`Self::of_slot_ring`], and the feed optimisation stage
+    /// (G-FEEDLIFT, `session/compute/feed_opt.rs`), which lifts this feed by
+    /// the wood that each move meets.
+    #[must_use]
+    pub fn of_op(
+        operation: &crate::compute::catalog::OperationConfig,
+        geometry: crate::feeds::ToolGeometryHint,
+        tool_diameter_mm: f64,
+        max_cut_diameter_mm: f64,
+    ) -> Option<Self> {
         let cuts =
             operation.cuts(&crate::feeds::entry_rule::ConfiguredEntry::registry_default(operation));
-        let slot_first = cuts.declares(crate::limits::CutKind::SlotRing);
-        if !slot_first {
-            return None;
-        }
         let usable = |v: f64| v.is_finite() && v > 0.0;
         let feed = operation.feed_rate().filter(|v| usable(*v))?;
         let Some(ae) = operation.stepover().filter(|v| usable(*v)) else {

@@ -29,6 +29,7 @@ use super::{
 mod clip_entry;
 mod diagnostics;
 mod export;
+mod feed_opt;
 mod generation;
 mod max_depth;
 mod measured;
@@ -540,14 +541,14 @@ impl<'a> GenObserver<'a> {
 /// coercion.
 ///
 /// The function runs the generator, the dressups, the boundary clip, the
-/// entry-descent split and the empty-generation gate — the tail
+/// entry-descent split, the feed stages and the empty-generation gate — the tail
 /// [`ProjectSession::generate_toolpath`] used to run inline. It writes
 /// nothing: the answer goes back to the session through step (iii),
 /// `apply(Command::AdoptResult { .. })`.
 ///
 /// SES-04: the body calls [`JobPhases::run_stages`] (the operation label,
-/// `Apply dressups`, `Clip to boundary`) and then `finish` (`Compute
-/// stats`), the phases the observer already names. Only the recorder lifecycle
+/// `Apply dressups`, `Clip to boundary`, `Optimize feeds`) and then
+/// `finish` (`Compute stats`), the phases the observer already names. Only the recorder lifecycle
 /// and the refusal doors stay here, because each of them chooses what to
 /// do with the two traces.
 ///
@@ -658,9 +659,9 @@ pub fn execute_job(
 /// The fresh twin of a rest generation (operator ruling 2026-10-15): the
 /// cycle time (s) the same operation takes with `StockSource::Fresh`.
 ///
-/// It runs the same four phases as [`execute_job`] on a copy of the
-/// context with `StockSource::Fresh` and no machined-stock snapshot: the
-/// generator, the dressups, the boundary clip and the entry split, as a
+/// It runs the same stages as [`execute_job`] (`JobPhases::run_stages`) on a
+/// copy of the context with `StockSource::Fresh` and no machined-stock
+/// snapshot: the generator, the dressups, the clips and the feed stages, as a
 /// fresh op on the board generates them. The time is the integrator the
 /// simulator uses
 /// (`machine::kinematics::compute_cycle_time` over
@@ -739,10 +740,13 @@ impl JobPhases<'_, '_> {
     /// motion it produced.
     ///
     /// The phase string is the operation label, which is the first of the
-    /// four seams `execute_job`'s doc names.
+    /// seams `execute_job`'s doc names.
     /// The stages of one generation up to `finish`, in order: the
     /// dispatch (with the generic rest analysis, `generate`), the dressups,
-    /// then the boundary clip and the entry split. The ONE call site of
+    /// the boundary clip and the entry split, the depth steps, then the feed
+    /// stages: the feed optimisation, the entry feed rule and the axis rate
+    /// cap. A feed is written after the last stage that moves, adds or
+    /// removes a move (G-FEEDCLIP). The ONE call site of
     /// each stage; [`execute_job`] and [`fresh_twin_cycle_time`] both call
     /// this.
     ///
@@ -769,14 +773,18 @@ impl JobPhases<'_, '_> {
         let annotated = self.clip_and_split_entries(annotated, &entry, &mut channels)?;
         // G-MAXDEPTH (B2b): the extra cuts of a finishing op go before the
         // finish here, after the last stage that moves a finish move and
-        // before the feed cap, which then caps them too.
-        let mut annotated = self.max_depth_steps(
+        // before the feed stages, which then hold them too.
+        let annotated = self.max_depth_steps(
             annotated,
             entry.plunge_feed(),
             &mut findings,
             cancel,
             &mut channels,
         )?;
+        // G-FEEDCLIP: every stage above can move, add or remove a move, and
+        // no stage below does. So a feed is written from here on, and the
+        // feed optimisation reads the path that the machine runs.
+        let mut annotated = self.optimize_feeds(annotated, &mut channels);
         // Entry feeds in the plan (operator ruling O1 and the ramp rule):
         // the ONE generation stage of `EntryFeedRule`, on every op. A
         // descent of the plunge class runs at or below the op plunge rate,
@@ -1051,34 +1059,6 @@ impl JobPhases<'_, '_> {
     ) {
         let prior_stock_ref = self.context.prior_stock.as_deref();
         self.observer.set_phase("Apply dressups");
-        // N12 item 3: the feed-optimisation block. The GUI worker gave
-        // one and this door passed `None`, so one configuration emitted
-        // two sets of feed rates (the P0 parity test pinned it). The
-        // predicate was always core's own; only the stock was missing.
-        // Everything it reads is on the handle, so the item closes with
-        // no new field.
-        //
-        // `feed_optimization_unavailable_reason` refuses
-        // remaining-stock, Rest and 3D operations. A refusal is a
-        // report, not an error: the pass is skipped and the generation
-        // continues, which is what the GUI door did.
-        let feed_opt_stock = if self.context.dressups.feed_optimization {
-            match crate::compute::catalog::feed_optimization_unavailable_reason(
-                &self.inputs.operation,
-                self.context.stock_source,
-            ) {
-                Some(reason) => {
-                    tracing::warn!(
-                        toolpath = %self.context.toolpath_name,
-                        "Skipping feed optimization: {reason}"
-                    );
-                    None
-                }
-                None => Some(&self.inputs.emission_stock_bbox),
-            }
-        } else {
-            None
-        };
         // G-RAMPTERRAIN: entry moves of SURFACE-RIDING operations clip to
         // the drop-cutter surface (`clip_entry::entry_surface_probe`).
         let entry_surface = self.entry_surface_probe();
@@ -1098,15 +1078,11 @@ impl JobPhases<'_, '_> {
                 nominal_feed_rate: self.context.feed_rate,
                 plunge_rate_mm_min: self.context.plunge_rate,
                 ramp_feed_rate_mm_min: self.context.ramp_feed_rate,
-                entry_feed: crate::feeds::entry_rule::EntryFeedRule::of_op(&self.inputs.operation)
-                    .ok(),
                 tool_diameter: self.inputs.tool_def.diameter(),
                 safe_z: self.inputs.heights.retract_z,
                 stock_top: self.inputs.emission_stock_bbox.max.z,
                 prior_stock: prior_stock_ref,
                 link_kinematics: self.context.link_kinematics.as_ref(),
-                op_cutting_ceiling: Some(self.context.op_cutting_ceiling),
-                feed_opt_stock,
                 cutter: Some(&self.inputs.tool_def as &dyn crate::tool::MillingCutter),
                 entry_surface,
                 transform_capabilities: self.context.transform_capabilities,
@@ -1301,14 +1277,15 @@ impl JobPhases<'_, '_> {
         if self.inputs.obstacles.is_empty() {
             return Ok(annotated);
         }
-        Ok(crate::compute::obstacle::clip_annotated_to_obstacles(
+        let clipped = crate::compute::obstacle::clip_annotated_to_obstacles(
             crate::geometry::boundary::Reentering::none(annotated),
             &self.inputs.obstacle_view,
             self.inputs.heights.retract_z,
             plunge_feed,
         )
-        .reconcile(channels)
-        .stay_plunges(crate::geometry::boundary::PlungesStay::ObstacleBackstop))
+        .reconcile(channels);
+        channels.record_clip_reentries(clipped.reentries());
+        Ok(clipped.stay_plunges(crate::geometry::boundary::PlungesStay::ObstacleBackstop))
     }
 
     /// Phase 4 — the empty gate, then the stats and the result.

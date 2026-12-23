@@ -134,7 +134,6 @@ fn run_full_pipeline(
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -145,8 +144,6 @@ fn run_full_pipeline(
             stock_top: /* stock_top */ 0.0,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: None,
             entry_surface: None,
             transform_capabilities: op.capabilities().transform,
@@ -203,7 +200,6 @@ fn synthetic_three_pass_preserves_invariants_across_all_combos() {
             rs_cam_core::compute::execute::DressupContext {
                 material: &rs_cam_core::material::Material::default(),
                 ramp_feed_rate_mm_min: None,
-                entry_feed: None,
                 cfg: &cfg,
                 nominal_feed_rate: 1000.0,
                 // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -214,8 +210,6 @@ fn synthetic_three_pass_preserves_invariants_across_all_combos() {
                 stock_top: 0.0,
                 prior_stock: None,
                 link_kinematics: None,
-                op_cutting_ceiling: None,
-                feed_opt_stock: None,
                 cutter: None,
                 entry_surface: None,
                 transform_capabilities: cap,
@@ -258,7 +252,6 @@ fn synthetic_three_pass_link_moves_never_straddles_barrier() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -269,8 +262,6 @@ fn synthetic_three_pass_link_moves_never_straddles_barrier() {
             stock_top: 0.0,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: None,
             entry_surface: None,
             transform_capabilities: cap,
@@ -329,7 +320,6 @@ fn synthetic_with_invalid_input_spans_stays_invalid() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -340,8 +330,6 @@ fn synthetic_with_invalid_input_spans_stays_invalid() {
             stock_top: 0.0,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: None,
             entry_surface: None,
             transform_capabilities: cap,
@@ -424,7 +412,6 @@ fn one_way_face_vetoes_rapid_order_but_runs_other_dressups() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: 1500.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -435,8 +422,6 @@ fn one_way_face_vetoes_rapid_order_but_runs_other_dressups() {
             stock_top: 0.0,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: None,
             entry_surface: None,
             transform_capabilities: OperationType::Face.capabilities().transform,
@@ -507,7 +492,6 @@ fn dressup_stages_run_in_the_order_the_pipeline_lists() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: 1000.0,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -518,8 +502,6 @@ fn dressup_stages_run_in_the_order_the_pipeline_lists() {
             stock_top: 0.0,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: None,
             entry_surface: None,
             transform_capabilities: OperationType::Pocket.capabilities().transform,

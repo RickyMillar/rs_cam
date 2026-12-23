@@ -340,7 +340,6 @@ fn c_no_rapid_crosses_the_rest_stock() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: CUT_FEED,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -351,8 +350,6 @@ fn c_no_rapid_crosses_the_rest_stock() {
             stock_top: STOCK_TOP_Z,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: Some(&cutter),
             entry_surface: Some(floor.probe()),
             transform_capabilities: OperationType::Scallop.capabilities().transform,

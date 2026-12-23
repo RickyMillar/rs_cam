@@ -26,6 +26,9 @@ use rs_cam_core::dressup::feed_modulation::{
     adaptive_feed_modulate,
 };
 use rs_cam_core::dressup::feedopt::{FeedOptParams, optimize_feed_rates};
+use rs_cam_core::feeds::ToolGeometryHint;
+use rs_cam_core::feeds::engagement::EngagedDiameter;
+use rs_cam_core::feeds::geometry::{RadialThinning, UnliftedFeed};
 use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::machine::kinematics::MachineKinematics;
 use rs_cam_core::tool::FlatEndmill;
@@ -192,13 +195,20 @@ fn feed_optimisation_keeps_a_capped_move_at_its_cap() {
         };
         let params = FeedOptParams {
             nominal_feed_rate: 1000.0,
+            unlifted_feed: UnliftedFeed::at_cut(
+                1000.0,
+                RadialThinning::Applied,
+                6.0,
+                EngagedDiameter::of_hint(ToolGeometryHint::Flat, 6.0, 6.0, 3.0),
+            ),
             max_feed_rate: 3000.0,
-            min_feed_rate: 200.0,
             ramp_rate: 500.0,
             entry_feed: None,
         };
         let tp = straight(COMMANDED, cap);
-        feeds(&optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &block, &params).toolpath)
+        feeds(
+            &optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &block, &params, &[]).toolpath,
+        )
     };
     let free = run(None);
     let capped = run(Some(COMMANDED));

@@ -12,7 +12,7 @@
 //! `feed_optimization_rejects_mesh_derived_operations`. They measured the
 //! GUI worker's own `helpers::feed_optimization_stock`. That helper is gone:
 //! the core door builds the feed-optimisation stock now
-//! (`session/compute.rs`, the `feed_optimization` block of
+//! (`session/compute/feed_opt.rs`, the feed optimisation stage of
 //! [`execute_job`](rs_cam_core::session::execute_job)), and it gates on
 //! `compute::catalog::feed_optimization_unavailable_reason`. No test in the
 //! workspace named that function, so the three subjects lost their cover.

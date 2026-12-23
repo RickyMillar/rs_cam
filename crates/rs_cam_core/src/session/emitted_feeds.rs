@@ -183,7 +183,7 @@ struct Figures {
 pub struct EmittedFeeds {
     /// The feed stage of the result.
     pub stage: FeedStage,
-    /// `true` when the feed optimisation dressup ran on the result: the
+    /// `true` when the feed optimisation stage ran on the result: the
     /// option is on and `feed_optimization_unavailable_reason` gives no
     /// reason (the predicate of the step).
     pub feed_optimised: bool,
@@ -350,7 +350,7 @@ impl EmittedFeeds {
     }
 
     /// What set the feeds of the result, for the warning text: the feed
-    /// modulation of a simulation run, the feed optimisation dressup, or
+    /// modulation of a simulation run, the feed optimisation stage, or
     /// the generator.
     #[must_use]
     ///
@@ -724,7 +724,7 @@ impl Clone for EmittedFeedsMemo {
 }
 
 impl ProjectSession {
-    /// The feed optimisation dressup ran on the result of `tc`: the option
+    /// The feed optimisation stage ran on the result of `tc`: the option
     /// is on and the step gives no reason to skip
     /// (`feed_optimization_unavailable_reason`, the predicate of the step).
     fn feed_optimisation_ran(tc: &super::ToolpathConfig) -> bool {

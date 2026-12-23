@@ -54,7 +54,8 @@
 //! 1. Add a `RemapConsumer` implementation in this module (the trait is
 //!    sealed; it will not compile anywhere else).
 //! 2. Add a field to [`ReconcileSet`] and a parameter to
-//!    [`ReconcileSet::new`].
+//!    [`ReconcileSet::new`]. A channel that the set itself owns, and that
+//!    starts empty, takes no parameter ([`ClipReentryChannel`]).
 //! 3. Fix the compile errors. Each one is a call site deciding, on the
 //!    record, whether it owns that channel.
 
@@ -527,6 +528,38 @@ impl RemapConsumer for ScallopAnnotationChannel<'_> {
     }
 }
 
+/// The moves that enter the wood again after a clip: one range per re-entry
+/// descent of the boundary clip and the obstacle clip
+/// ([`crate::geometry::boundary::ClipReentries`]).
+///
+/// The entry step can replace a descent with a ramp, the entry split can cut
+/// it in two, and the depth steps move it. Each of them reports a
+/// provenance, so the ranges follow. The feed optimisation reads the ranges:
+/// its smoothing does not hold a cut near the feed of a clip re-entry
+/// (`dressup::feedopt`).
+///
+/// A range carries a claim over the moves of one descent, so it asks
+/// [`MoveProvenance::remap_range`]. A descent that did not survive is dropped.
+#[derive(Debug, Default)]
+pub struct ClipReentryChannel(Vec<Range<usize>>);
+
+impl sealed::Sealed for ClipReentryChannel {}
+
+impl RemapConsumer for ClipReentryChannel {
+    fn consume_provenance(&mut self, provenance: &MoveProvenance, toolpath: &Toolpath) {
+        let n = toolpath.moves.len();
+        self.0.retain_mut(
+            |range| match provenance.remap_range(range.start, range.end, n) {
+                Some(new) if !new.is_empty() => {
+                    *range = new;
+                    true
+                }
+                Some(_) | None => false,
+            },
+        );
+    }
+}
+
 // ── ReconcileSet ────────────────────────────────────────────────────────
 
 /// Every index-carrying channel a call site owns.
@@ -539,6 +572,10 @@ impl RemapConsumer for ScallopAnnotationChannel<'_> {
 /// A site that owns nothing at all uses [`Self::empty`], which reads as the
 /// claim it is.
 ///
+/// One channel has no constructor argument: [`ClipReentryChannel`]. The set
+/// owns it, it starts empty, and no site can hold an older copy of it. So a
+/// site has nothing to state, and the channel is in every set.
+///
 /// ```compile_fail
 /// use rs_cam_core::trace::transform_provenance::ReconcileSet;
 /// // The registered channels are not optional to MENTION, only to own.
@@ -547,6 +584,7 @@ impl RemapConsumer for ScallopAnnotationChannel<'_> {
 pub struct ReconcileSet<'a> {
     semantic_links: Option<SemanticLinkChannel<'a>>,
     scallop_annotations: Option<ScallopAnnotationChannel<'a>>,
+    clip_reentries: ClipReentryChannel,
 }
 
 impl<'a> ReconcileSet<'a> {
@@ -565,6 +603,7 @@ impl<'a> ReconcileSet<'a> {
         Self {
             semantic_links: semantic_trace.map(SemanticLinkChannel::new),
             scallop_annotations: scallop_annotations.map(ScallopAnnotationChannel::new),
+            clip_reentries: ClipReentryChannel::default(),
         }
     }
 
@@ -578,7 +617,27 @@ impl<'a> ReconcileSet<'a> {
     /// work it would only throw away.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.semantic_links.is_none() && self.scallop_annotations.is_none()
+        self.semantic_links.is_none()
+            && self.scallop_annotations.is_none()
+            && self.clip_reentries.0.is_empty()
+    }
+
+    /// Record the re-entry descents of a clip. `reentries` indexes the
+    /// toolpath as it is now, so call it after the reconcile of the clip and
+    /// before the next transform.
+    pub(crate) fn record_clip_reentries(
+        &mut self,
+        reentries: &crate::geometry::boundary::ClipReentries,
+    ) {
+        let ranges = reentries.indices().iter().map(|&i| i..i + 1);
+        self.clip_reentries.0.extend(ranges);
+    }
+
+    /// The moves that enter the wood again after a clip, as ranges into the
+    /// toolpath as it is now ([`ClipReentryChannel`]).
+    #[must_use]
+    pub fn clip_reentry_moves(&self) -> &[Range<usize>] {
+        &self.clip_reentries.0
     }
 
     fn consume(&mut self, provenance: &MoveProvenance, toolpath: &Toolpath) {
@@ -588,6 +647,7 @@ impl<'a> ReconcileSet<'a> {
         let Self {
             semantic_links,
             scallop_annotations,
+            clip_reentries,
         } = self;
         if let Some(channel) = semantic_links {
             channel.consume_provenance(provenance, toolpath);
@@ -595,6 +655,7 @@ impl<'a> ReconcileSet<'a> {
         if let Some(channel) = scallop_annotations {
             channel.consume_provenance(provenance, toolpath);
         }
+        clip_reentries.consume_provenance(provenance, toolpath);
     }
 }
 

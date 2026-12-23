@@ -38,7 +38,10 @@ use rs_cam_core::compute::config::DressupEntryStyle;
 use rs_cam_core::compute::fixture_values::fixture_op;
 use rs_cam_core::compute::operation_configs::PocketPattern;
 use rs_cam_core::dressup::feedopt::{FeedOptParams, optimize_feed_rates};
+use rs_cam_core::feeds::ToolGeometryHint;
+use rs_cam_core::feeds::engagement::EngagedDiameter;
 use rs_cam_core::feeds::entry_rule::EntryFeedRule;
+use rs_cam_core::feeds::geometry::{RadialThinning, UnliftedFeed};
 use rs_cam_core::geo::{BoundingBox3, P2, P3};
 use rs_cam_core::polygon::Polygon2;
 use rs_cam_core::tool::FlatEndmill;
@@ -96,8 +99,13 @@ fn optimised(tp: Toolpath, entry_feed: Option<EntryFeedRule>) -> Toolpath {
     };
     let params = FeedOptParams {
         nominal_feed_rate: 1500.0,
+        unlifted_feed: UnliftedFeed::at_cut(
+            1500.0,
+            RadialThinning::Applied,
+            6.0,
+            EngagedDiameter::of_hint(ToolGeometryHint::Flat, 6.0, 6.0, 3.0),
+        ),
         max_feed_rate: CEILING,
-        min_feed_rate: 750.0,
         ramp_rate: RAMP,
         entry_feed,
     };
@@ -106,6 +114,7 @@ fn optimised(tp: Toolpath, entry_feed: Option<EntryFeedRule>) -> Toolpath {
         &FlatEndmill::new(6.0, 25.0),
         &block,
         &params,
+        &[],
     )
     .toolpath
 }

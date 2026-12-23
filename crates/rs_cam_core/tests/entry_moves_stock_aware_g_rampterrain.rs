@@ -136,7 +136,6 @@ fn dress_on_ridge(entry_x: f64, style: DressupEntryStyle, tool_diameter_mm: f64)
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: FEED,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -147,8 +146,6 @@ fn dress_on_ridge(entry_x: f64, style: DressupEntryStyle, tool_diameter_mm: f64)
             stock_top: RIDGE_HEIGHT_MM,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: Some(&cutter),
             entry_surface: Some(probe),
             transform_capabilities: OperationType::Scallop.capabilities().transform,
@@ -302,7 +299,6 @@ fn unclipped_ramp_keeps_its_planned_legs() {
         rs_cam_core::compute::execute::DressupContext {
             material: &rs_cam_core::material::Material::default(),
             ramp_feed_rate_mm_min: None,
-            entry_feed: None,
             cfg: &cfg,
             nominal_feed_rate: FEED,
             // P29-8 8c: the dressup door needs the op plunge rate; this fixture
@@ -313,8 +309,6 @@ fn unclipped_ramp_keeps_its_planned_legs() {
             stock_top: RIDGE_HEIGHT_MM,
             prior_stock: None,
             link_kinematics: None,
-            op_cutting_ceiling: None,
-            feed_opt_stock: None,
             cutter: Some(&cutter),
             entry_surface: Some(probe),
             transform_capabilities: OperationType::Scallop.capabilities().transform,

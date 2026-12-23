@@ -4,8 +4,11 @@
 //! Works as a dressup (post-processing pass) on any operation's toolpath.
 //! It cuts a tri-dexel stock along the toolpath, reads the wood that each
 //! move meets, and lifts the feed only as far as the peak chip stays at the
-//! chip of the nominal feed.
+//! chip of a full cut.
 //!
+//! It is a feed stage of the generation (`session/compute/feed_opt.rs`). It
+//! runs after the last stage that moves, adds or removes a move (G-FEEDCLIP):
+//! a cut that a clip removes is not in the path that it reads.
 //! # The law (G-FEEDPATH)
 //!
 //! A tooth at the angle `a` from the feed direction cuts a chip of
@@ -34,6 +37,18 @@
 //! rim samples at the target only, so a slot that ends in a hole ran at the
 //! ceiling through full wood.
 //!
+//! # The feed that the lift starts from (G-FEEDLIFT)
+//!
+//! The op feed already holds the lift for the width of the op: Suggest puts
+//! it there. So the feed of a full cut is the op feed over that lift
+//! ([`UnliftedFeed`], operator ruling P23d), and the feed of a move is
+//!
+//! `max(op feed, unlifted feed x lift of the foremost wood)`.
+//!
+//! The op feed is the stated feed of the op, so the pass never lowers a cut
+//! below it. A lift of the op feed counts the width of the op two times: at a
+//! width of 0.1 D the peak chip is then 1.67 times the chip of a full cut.
+//!
 //! Benefits for wood:
 //! - Eliminates burn marks from lingering in light cuts
 //! - Shorter cycle times on variable-engagement operations
@@ -47,10 +62,12 @@
 //! number is wanted here, it needs both sides of the ratio stated — see
 //! `planning/review_2026-07-29/MEASUREMENT_DOMAINS.md`.
 
+use std::ops::Range;
+
 use crate::budget::GridCapRole;
 use crate::dexel_stock::{StockCutDirection, TriDexelStock};
 use crate::feeds::entry_rule::EntryFeedRule;
-use crate::feeds::geometry::RadialThinning;
+use crate::feeds::geometry::{RadialThinning, UnliftedFeed};
 use crate::geo::{BoundingBox3, P3};
 use crate::geometry::arc_util::linearize_arc_into;
 use crate::machine::kinematics::move_length;
@@ -60,24 +77,23 @@ use crate::trace::toolpath_spans::AnnotatedToolpath;
 
 /// Parameters for feed rate optimization.
 pub struct FeedOptParams {
-    /// Base feed rate at full engagement (mm/min).
+    /// The stated cutting feed of the op (mm/min). No cut in wood gets a
+    /// target below it, but the ceiling, the entry limit, the smoothing and
+    /// the feed cap of a move can lower the feed.
     pub nominal_feed_rate: f64,
+    /// The feed of a full cut ([`UnliftedFeed::of_op`]): the op feed over
+    /// the chip thinning lift that it holds for the width of the op. The
+    /// pass lifts this feed, and not the op feed, by the wood of the move.
+    pub unlifted_feed: UnliftedFeed,
     /// Maximum allowed feed rate (mm/min). The operator sets this dial
     /// (`DressupConfig::feed_max_rate`), and it is the hard ceiling: no
     /// cutting move leaves this pass above it.
     ///
     /// WP21: the dial is independent of `nominal_feed_rate`, so it MAY sit
-    /// below it. The doc line here used to say "Typically 2-4× nominal",
-    /// and that assumption is exactly what broke — see `min_feed_rate`.
+    /// below it. The ceiling wins then. The pass composes `f64::max` and
+    /// `f64::min` and does not call `f64::clamp`, which panics on such a
+    /// pair.
     pub max_feed_rate: f64,
-    /// Minimum allowed feed rate (mm/min). A preference, not a limit.
-    ///
-    /// The caller derives this from `nominal_feed_rate`, so a nominal feed
-    /// above twice `max_feed_rate` puts it above the ceiling. The ceiling
-    /// wins, and the caller caps the floor at the ceiling (WP21). The pass
-    /// composes `f64::max` and `f64::min` rather than calling `f64::clamp`,
-    /// which panics when the pair inverts.
-    pub min_feed_rate: f64,
     /// Maximum feed rate change per mm of travel (mm/min per mm).
     /// Prevents abrupt acceleration/deceleration. The travel is the path of
     /// the move ([`move_length`]), for an arc its arc length.
@@ -86,7 +102,8 @@ pub struct FeedOptParams {
     /// `EntryFeedRule::of_op`), the one owner of the entry feed. The pass
     /// lowers each move to [`EntryFeedRule::limit`] BEFORE the smoothing,
     /// so the smoothing holds the neighbours of an entry near the entry
-    /// feed. `None`: the caller holds no op with a usable plunge rate, and
+    /// feed. A clip re-entry is the exception ([`optimize_feed_rates`]).
+    /// `None`: the caller holds no op with a usable plunge rate, and
     /// no entry limit applies.
     pub entry_feed: Option<EntryFeedRule>,
 }
@@ -206,11 +223,6 @@ fn stock_under(moves: &[Move], block: &BoundingBox3, radius: f64) -> Option<TriD
 /// takes wood that an earlier op removed as standing (a lower feed, never a
 /// higher one).
 ///
-/// Known limit: the boundary clip and the obstacle clip run after this pass
-/// (`session/compute.rs`, `clip_and_split_entries`). The pass counts a cut
-/// that a clip removes later, so the cut beside it can get a lift that its
-/// standing wood does not allow. The feed ceiling still holds.
-///
 /// This transform rewrites feed rates only — it does NOT change move count,
 /// order, target position, `MoveType` variant (incl. arc i/j offsets), or
 /// `MoveIntent`. Every move is preserved as-is except for its feed rate
@@ -227,11 +239,19 @@ fn stock_under(moves: &[Move], block: &BoundingBox3, radius: f64) -> Option<TriD
 /// above its commanded feed. The rule exempts `Drilling`, because the drill
 /// op owns that feed, so no later stage lowers a lifted drill move (sentry
 /// `feedopt_caps_plunges_g_feedoptplunge::the_pass_never_raises_a_fed_drill_move`).
+///
+/// Clip re-entries: `clip_reentries` holds the moves that enter the wood
+/// again after a clip (`ReconcileSet::clip_reentry_moves`). They keep their
+/// entry limit, and the smoothing treats them as it treats a rapid: it
+/// starts again at the cut after them. The clip cut one pass into parts, so
+/// the feed of its own plunge is no reason to slow the cut after it. The
+/// wood, the ceiling and the other cuts still limit that cut.
 pub fn optimize_feed_rates(
     annotated: AnnotatedToolpath,
     cutter: &dyn MillingCutter,
     block: &BoundingBox3,
     params: &FeedOptParams,
+    clip_reentries: &[Range<usize>],
 ) -> AnnotatedToolpath {
     let AnnotatedToolpath {
         toolpath,
@@ -239,7 +259,7 @@ pub fn optimize_feed_rates(
         spans_valid,
         produced,
     } = annotated;
-    let result = optimize_feed_rates_inner(&toolpath, cutter, block, params);
+    let result = optimize_feed_rates_inner(&toolpath, cutter, block, params, clip_reentries);
     debug_assert_eq!(
         toolpath.moves.len(),
         result.moves.len(),
@@ -259,6 +279,7 @@ fn optimize_feed_rates_inner(
     cutter: &dyn MillingCutter,
     block: &BoundingBox3,
     params: &FeedOptParams,
+    clip_reentries: &[Range<usize>],
 ) -> Toolpath {
     let radius = cutter.radius();
     // G-SIMCORE (P22-0b): the simulation's table, so the stock this pass
@@ -267,12 +288,8 @@ fn optimize_feed_rates_inner(
 
     // WP21: one read of the feed range serves both arms below, so the
     // air-cut arm and the engaged arm cannot disagree about the ceiling.
-    // The caller caps the floor at the ceiling. This pass applies the floor
-    // FIRST and the ceiling LAST, so the ceiling still wins if a later
-    // caller hands over an inverted pair. `f64::clamp` panics on such a
-    // pair, and this workspace denies `panic`.
+    // The ceiling applies LAST, so it wins over an op feed above it.
     let ceiling = params.max_feed_rate;
-    let floor = params.min_feed_rate;
 
     // First pass: compute optimal feed rate for each move
     let mut feed_rates: Vec<f64> = Vec::with_capacity(toolpath.moves.len());
@@ -308,7 +325,9 @@ fn optimize_feed_rates_inner(
                 }
                 let mut adjusted = width.map_or(ceiling, |ae| {
                     let lift = RadialThinning::Applied.lift(ae, 2.0 * radius);
-                    (params.nominal_feed_rate * lift).max(floor).min(ceiling)
+                    (params.unlifted_feed.mm_min() * lift)
+                        .max(params.nominal_feed_rate)
+                        .min(ceiling)
                 });
 
                 // Entry feeds: the limit of the one owner, before the
@@ -336,7 +355,12 @@ fn optimize_feed_rates_inner(
     }
 
     // Second pass: smooth feed rate transitions
-    smooth_feed_rates(&mut feed_rates, &toolpath.moves, params.ramp_rate);
+    smooth_feed_rates(
+        &mut feed_rates,
+        &toolpath.moves,
+        params.ramp_rate,
+        clip_reentries,
+    );
 
     // Third pass: rewrite feed rates IN PLACE on a clone of the original
     // moves. This preserves every move's `target`, `MoveType` variant
@@ -368,11 +392,22 @@ fn optimize_feed_rates_inner(
 /// length. The chord of an almost full circle is near 0, so a chord here
 /// holds the whole circle near the feed of the plunge before it.
 ///
+/// Two moves with a rapid or a clip re-entry (`apart`) between them are no
+/// neighbours, and a clip re-entry is no neighbour of a cut: no limit goes
+/// from one to the other.
+///
 /// Both passes only lower a feed, so no feed leaves above its value from the
 /// first pass (the ceiling, the entry limit and the drill feed).
-fn smooth_feed_rates(feeds: &mut [f64], moves: &[Move], ramp_rate: f64) {
+fn smooth_feed_rates(feeds: &mut [f64], moves: &[Move], ramp_rate: f64, apart: &[Range<usize>]) {
     if feeds.len() < 2 || ramp_rate <= 0.0 {
         return;
+    }
+
+    let mut is_apart = vec![false; feeds.len()];
+    for range in apart {
+        if let Some(flags) = is_apart.get_mut(range.clone()) {
+            flags.fill(true);
+        }
     }
 
     #[expect(
@@ -382,8 +417,8 @@ fn smooth_feed_rates(feeds: &mut [f64], moves: &[Move], ramp_rate: f64) {
     {
         // Forward pass: limit feed rate increases
         for i in 1..feeds.len() {
-            if feeds[i] <= 0.0 || feeds[i - 1] <= 0.0 {
-                continue; // Skip rapids
+            if feeds[i] <= 0.0 || feeds[i - 1] <= 0.0 || is_apart[i] || is_apart[i - 1] {
+                continue; // Skip rapids and clip re-entries
             }
             let dist = move_length(&moves[i - 1].target, &moves[i].target, moves[i].move_type);
             let max_increase = ramp_rate * dist;
@@ -392,7 +427,7 @@ fn smooth_feed_rates(feeds: &mut [f64], moves: &[Move], ramp_rate: f64) {
 
         // Backward pass: limit feed rate decreases
         for i in (0..feeds.len() - 1).rev() {
-            if feeds[i] <= 0.0 || feeds[i + 1] <= 0.0 {
+            if feeds[i] <= 0.0 || feeds[i + 1] <= 0.0 || is_apart[i] || is_apart[i + 1] {
                 continue;
             }
             // The feed falls from feeds[i] to feeds[i + 1] on move i + 1.
@@ -419,8 +454,19 @@ mod tests {
     fn default_params() -> FeedOptParams {
         FeedOptParams {
             nominal_feed_rate: 1000.0,
+            // A full cut has the lift 1.
+            unlifted_feed: UnliftedFeed::at_cut(
+                1000.0,
+                RadialThinning::Applied,
+                10.0,
+                crate::feeds::engagement::EngagedDiameter::of_hint(
+                    crate::feeds::ToolGeometryHint::Flat,
+                    10.0,
+                    10.0,
+                    5.0,
+                ),
+            ),
             max_feed_rate: 3000.0,
-            min_feed_rate: 200.0,
             ramp_rate: 500.0, // mm/min per mm
             entry_feed: None,
         }
@@ -464,7 +510,7 @@ mod tests {
         tp.feed_to(P3::new(30.0, 10.0, 5.0), 1000.0);
 
         let result =
-            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params).toolpath;
+            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params, &[]).toolpath;
 
         // Air cutting should get max feed (or close)
         for mv in &result.moves {
@@ -492,14 +538,14 @@ mod tests {
         tp.feed_to(P3::new(20.0, 10.0, 5.0), 1000.0); // full engagement cut
 
         let result =
-            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params).toolpath;
+            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params, &[]).toolpath;
 
         // With smoothing, feeds should stay reasonable
         for mv in &result.moves {
             if let MoveType::Linear { feed_rate } = mv.move_type {
                 assert!(
-                    feed_rate >= params.min_feed_rate,
-                    "Feed should not go below min, got {:.0}",
+                    feed_rate >= params.nominal_feed_rate,
+                    "Feed should not go below the op feed, got {:.0}",
                     feed_rate
                 );
                 assert!(
@@ -536,7 +582,7 @@ mod tests {
             crate::trace::toolpath_spans::AnnotatedToolpath::with_spans(tp, spans.clone());
         annotated.spans_valid = true;
 
-        let result = optimize_feed_rates(annotated, &tool, &stock, &params);
+        let result = optimize_feed_rates(annotated, &tool, &stock, &params, &[]);
 
         // Move count must be preserved (asserted internally too).
         assert_eq!(result.toolpath.moves.len(), n_moves);
@@ -563,7 +609,7 @@ mod tests {
             crate::trace::toolpath_spans::AnnotatedToolpath::with_spans(tp, spans.clone());
         annotated.spans_valid = false;
 
-        let result = optimize_feed_rates(annotated, &tool, &stock, &params);
+        let result = optimize_feed_rates(annotated, &tool, &stock, &params, &[]);
         assert_eq!(result.spans, spans);
         assert!(!result.spans_valid);
     }
@@ -620,7 +666,7 @@ mod tests {
             .collect();
 
         let result =
-            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params).toolpath;
+            optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &stock, &params, &[]).toolpath;
 
         assert_eq!(result.moves.len(), before.len());
         for (mv, (target, intent, discr, arc_ij)) in result.moves.iter().zip(before.iter()) {
@@ -669,7 +715,7 @@ mod tests {
             },
         ];
 
-        smooth_feed_rates(&mut feeds, &moves, 500.0);
+        smooth_feed_rates(&mut feeds, &moves, 500.0, &[]);
 
         // With 500 mm/min per mm ramp rate, jumping from 1000 to 3000 in 1mm
         // should be limited to 1000 + 500 = 1500

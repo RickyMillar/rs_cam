@@ -5,7 +5,7 @@
 //! 1. Before a simulation, with feed optimisation off: the stated feeds.
 //! 2. With feed optimisation on (the 2D Adaptive fixture): the dressed
 //!    feeds, above and below the stated feed.
-//! 3. After a simulation with feed modulation (the Pocket fixture): the
+//! 3. After a simulation with feed modulation (the Pocket of state 1): the
 //!    modulated feeds, up to the op ceiling.
 //!
 //! The test parses the G-code: each fed line (`G1`, `G2`, `G3`) of the op
@@ -33,7 +33,7 @@ use rs_cam_core::session::{
 use rs_cam_core::toolpath::MoveIntent;
 
 mod common;
-use common::kind_fixtures::{FLAT_CELL, TOOL_D, adaptive_session, pocket_session};
+use common::kind_fixtures::{FLAT_CELL, TOOL_D, adaptive_session};
 use common::op_fixtures::{flat_stock, outline_model};
 use common::session::single_op_session_with;
 use common::tools::endmill_tool_config;
@@ -232,7 +232,11 @@ fn feed_optimisation_feeds_are_the_gcode_feeds_p30_1() {
 
 #[test]
 fn modulated_feeds_are_the_gcode_feeds_p30_1() {
-    let mut session = pocket_session(false);
+    // The feed optimisation is off on both sides: the test measures the
+    // modulator. The two stages read one lift law, so with the pass on the
+    // light moves already run at their lifted feed before the modulation
+    // (G-FEEDPATH) and the top feed is the ceiling on both sides.
+    let mut session = stated_pocket();
     // P32: the default switch is cap only; this file asserts lifted feeds,
     // so it states the full mode.
     let _ = session

@@ -1,20 +1,23 @@
-//! WP21 sentry — the feed-optimisation clamp never panics when the derived
-//! floor exceeds the dressup's own ceiling.
+//! WP21 sentry — the feed optimisation holds the ceiling, with no panic, when
+//! the op feed is above the dressup's own ceiling.
 //!
 //! Programme: `planning/arch_consolidation_2026-09-09/IMPLEMENTATION_PLAN.md`,
 //! row WP21.
 //!
 //! # The defect
 //!
-//! `compute::execute::apply_dressups` builds the feed-optimisation
-//! parameters. It reads the ceiling from the operator's own dial,
-//! `DressupConfig::feed_max_rate`, and it DERIVES the floor as half the
+//! The pass read its ceiling from the operator's own dial,
+//! `DressupConfig::feed_max_rate`, and it DERIVED a floor as half the
 //! operation's nominal feed rate. The two dials are independent, so a
-//! nominal feed above twice the ceiling puts the floor above the ceiling.
+//! nominal feed above twice the ceiling put the floor above the ceiling.
 //!
-//! `feedopt::optimize_feed_rates_inner` then handed that inverted pair to
-//! `f64::clamp`, and `clamp` panics when `min > max`. The pass is default
-//! ON for a pocket, so the panic reached the operator.
+//! The pass then handed that inverted pair to `f64::clamp`, and `clamp`
+//! panics when `min > max`. The pass is default ON for a pocket, so the
+//! panic reached the operator.
+//!
+//! Since G-FEEDLIFT (repair 3f) the floor is the op feed itself
+//! (`feed = max(op feed, unlifted feed x lift)`), so an op feed above the
+//! ceiling gives the inverted pair. The ceiling wins.
 //!
 //! # The observed shape
 //!
@@ -34,14 +37,14 @@
 //!   feed above the ceiling.
 //! * **(b) The pass itself.** `optimize_feed_rates` takes a hand-built
 //!   inverted pair over a full block of material. The arm measures that
-//!   every emitted cutting feed sits inside the capped range. Arm (a)
-//!   covers the construction site; arm (b) covers the clamp site, so a
-//!   later inversion from any other caller stays caught.
+//!   every emitted cutting feed reads the ceiling. Arm (a) covers the
+//!   construction site; arm (b) covers the pass, so a later inversion from
+//!   any other caller stays caught.
 //!
 //! # Non-vacuity
 //!
-//! The air-cut branch of the pass never reaches the clamp. The pre-fix red
-//! is the `clamp` panic itself, so the red output proves both arms drive
+//! The air-cut branch of the pass never reached the clamp. The pre-fix red
+//! was the `clamp` panic itself, so the red output proves both arms drive
 //! the ENGAGED branch. Arm (a) also asserts that the dial is on and that
 //! the toolpath holds cutting motion.
 //!
@@ -51,7 +54,7 @@
 //!   measures that case, and this file leaves it there.
 //! * The floor on arm (a). The boundary clip re-emits a re-entry descent at
 //!   the operation's plunge rate (G-BOUNDARYPLUNGE), which sits below the
-//!   capped floor for reasons that have nothing to do with WP21. Arm (b)
+//!   ceiling for reasons that have nothing to do with WP21. Arm (b)
 //!   measures the floor on the pass's own output instead.
 
 #![expect(
@@ -65,6 +68,9 @@ use std::sync::atomic::AtomicBool;
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::PocketConfig;
 use rs_cam_core::dressup::feedopt::{FeedOptParams, optimize_feed_rates};
+use rs_cam_core::feeds::ToolGeometryHint;
+use rs_cam_core::feeds::engagement::EngagedDiameter;
+use rs_cam_core::feeds::geometry::{RadialThinning, UnliftedFeed};
 use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::session::{
     GenObserver, GenerateToolpathArgs, GenerateToolpathHandle, Job, JobHandle, ProjectSession,
@@ -91,8 +97,8 @@ const TOOL_D: f64 = 6.0;
 
 /// How far above the dressup ceiling the commanded feed sits.
 ///
-/// The floor is half the nominal feed, so any multiple above two inverts the
-/// pair. The value is read off the dial rather than written down, so a later
+/// Any multiple above one inverts the pair; a multiple above two inverted the
+/// pair of the old floor too. The value is read off the dial rather than written down, so a later
 /// change to the dial's default keeps this arm exercising the inversion.
 const FEED_MULTIPLE_OF_CEILING: f64 = 4.0;
 
@@ -159,8 +165,8 @@ fn cutting_feeds(toolpath: &Toolpath) -> Vec<f64> {
 /// A pocket commanded above twice the dressup ceiling generates, and every
 /// cutting move stays at or below that ceiling.
 ///
-/// Pre-WP21 this call panicked inside `f64::clamp`, because the derived
-/// floor (half of 12 000 mm/min) sat above the ceiling (3 000 mm/min).
+/// Pre-WP21 this call panicked inside `f64::clamp`, because the old floor
+/// (half of 12 000 mm/min) sat above the ceiling (3 000 mm/min).
 #[test]
 fn a_pocket_above_twice_the_ceiling_generates_without_a_panic() {
     let mut session = inverted_pocket_session();
@@ -181,9 +187,7 @@ fn a_pocket_above_twice_the_ceiling_generates_without_a_panic() {
     assert!(
         commanded > 2.0 * ceiling,
         "the fixture must invert the pair: the commanded feed is {commanded} \
-         mm/min and the dressup ceiling is {ceiling} mm/min, so the derived \
-         floor of {} mm/min does not exceed it",
-        commanded * 0.5
+         mm/min and the dressup ceiling is {ceiling} mm/min"
     );
 
     let result = run_job(&mut session, 0);
@@ -206,24 +210,29 @@ fn a_pocket_above_twice_the_ceiling_generates_without_a_panic() {
 
 /// The pass takes an inverted pair and emits feeds inside the capped range.
 ///
-/// The parameters are built the way `apply_dressups` builds them: the
-/// ceiling is the dial, and the floor is half the nominal feed. The capped
-/// floor is the ceiling, so every emitted cutting feed reads the ceiling.
+/// The parameters are built the way the feed stage builds them: the ceiling
+/// is the dial, and the floor is the op feed. The ceiling wins, so every
+/// emitted cutting feed reads the ceiling.
 #[test]
-fn the_pass_caps_the_floor_at_the_ceiling_instead_of_panicking() {
+fn the_pass_caps_the_op_feed_at_the_ceiling_instead_of_panicking() {
     let tool = FlatEndmill::new(10.0, 25.0);
     let ceiling = 3000.0;
     let nominal = FEED_MULTIPLE_OF_CEILING * ceiling;
     let params = FeedOptParams {
         nominal_feed_rate: nominal,
+        unlifted_feed: UnliftedFeed::at_cut(
+            nominal,
+            RadialThinning::Applied,
+            10.0,
+            EngagedDiameter::of_hint(ToolGeometryHint::Flat, 10.0, 10.0, 5.0),
+        ),
         max_feed_rate: ceiling,
-        min_feed_rate: nominal * 0.5,
         ramp_rate: 500.0,
         // This arm measures the WP21 clamp, not the entry feed rule.
         entry_feed: None,
     };
     assert!(
-        params.min_feed_rate > params.max_feed_rate,
+        params.nominal_feed_rate > params.max_feed_rate,
         "the arm measures an inverted pair; it must build one"
     );
 
@@ -238,10 +247,9 @@ fn the_pass_caps_the_floor_at_the_ceiling_instead_of_panicking() {
     tp.feed_to(P3::new(10.0, 10.0, 5.0), nominal);
     tp.feed_to(P3::new(20.0, 10.0, 5.0), nominal);
 
-    let result = optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &block, &params).toolpath;
+    let result =
+        optimize_feed_rates(AnnotatedToolpath::new(tp), &tool, &block, &params, &[]).toolpath;
 
-    // The floor takes the ceiling's value, so the capped range is one point.
-    let capped_floor = params.min_feed_rate.min(params.max_feed_rate);
     let mut cutting = 0;
     for mv in &result.moves {
         let MoveType::Linear { feed_rate } = mv.move_type else {
@@ -249,20 +257,14 @@ fn the_pass_caps_the_floor_at_the_ceiling_instead_of_panicking() {
         };
         cutting += 1;
         assert!(
-            feed_rate <= ceiling,
-            "the ceiling is the hard limit: a move carries {feed_rate} \
+            (feed_rate - ceiling).abs() < 1e-9,
+            "the ceiling wins over the op feed: a move carries {feed_rate} \
              mm/min against {ceiling} mm/min"
-        );
-        assert!(
-            feed_rate >= capped_floor,
-            "the floor takes the ceiling's value: a move carries \
-             {feed_rate} mm/min against a capped floor of {capped_floor} \
-             mm/min"
         );
     }
     assert_eq!(
         cutting, 2,
         "the fixture emits two cutting moves; a different count makes the \
-         bounds above vacuous"
+         check above vacuous"
     );
 }
