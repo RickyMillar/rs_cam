@@ -1,0 +1,274 @@
+# Design: a 3D Rough takes no layer deeper than one pass (2026-12-23)
+
+Marks: [C] read in the code, [M] measured, [I] inferred. HEAD is `68ec27cac`.
+`ONE` = `/tmp/claude-1001/s/053100356723/scratchpad/lead/cut/onepass` (scripts and programs of this design).
+"Limit" = Depth/Pass + stay-down clearance = `OnePass::limit_mm` (`one_pass.rs`, `OnePass::new`) [C].
+
+## 0. What the operator can do now (question 7)
+
+Set `depth_per_pass = 3.4` in toolpath 1 "Back bulk rough 18 mm". Change nothing else.
+
+| Short copy [M] | path deeper than 4.7 mm | wide (> 6 mm) and deep | deepest | tp 1 time | rapid through stock |
+|---|---|---|---|---|---|
+| 4.125, helix (now) | 717 mm | 47 mm | 7.50 mm | 1795 s | 0 |
+| **3.4, helix** | **0** | **0** | **4.60 mm** | **1920 s (+125 s)** | **0** |
+| 3.3, ramp entry | 0 | 0 | 4.20 mm | 1894 s (+98 s) | 0 |
+
+- 3.4 lowers the steps. It does not repair the rule. Over its own limit (3.95 mm) 343 mm of path stays, nearly all narrow; 1 mm of it is wide (4.51 mm deep).
+- "3.3 with ramp" is the second choice. Over its own limit (3.85 mm) 464 mm stays, 2 mm of it wide (4.20 mm deep).
+- The result depends on where the levels meet the plateau at Z 15.75. 3.5 leaves 9 mm of wide deep cut and 2.75 leaves 11 mm. Measure each other value and each other job again.
+- Only toolpath 1 of the back is measured. The front rough (`depth_per_pass = 4.0`) is NOT measured.
+- Another entry style, ramp angle, region order or `contour_parallel` at 4.125 does not remove the wide cuts (table in the evidence).
+
+## 1. Recommendation
+
+1. Cause 1 of the brief is not the cause on this job. The run logs hold no refused entry [M]. The core descent clamp makes the wood: it raises a cut that leaves the plateau, and no path of that level cuts the wedge under it.
+2. First make the planner stock true (S1 the replay record, S2 the boundary). No depth rule works on a stock that has lost the wood.
+3. Then add ONE rule, `complete_level`: a level is complete only when no cell that a centre can reach stands over the limit above the cutter of the next level. It cuts such a place at once, in steps of one Depth/Pass, from the open low end up.
+4. The rule reads the height of the wood and not its cause. So it covers the wedge, the entry bowl, the skipped box and the wall strip, for both strategies, on fresh and remaining stock.
+5. It replaces the P42/P43 wall pass, the P44 region contour, the P45 strip pass and the `NoCoreEntry` hold. A place that no legal path can cut is held off and reported.
+
+## 2. The decided design
+
+### 2.1 Owners
+
+| Rule | Owner |
+|---|---|
+| How much one toolpath removes from a partly covered cell | `dexel_stock/stamping.rs::cut_cell` (no change). The planner opens the record that it reads |
+| Which stock a centre can reach | `path.rs::tool_reach_cells`, on the centre polygons |
+| Is this stock too tall | `one_pass.rs::OnePass::over_limit` (no change) |
+| Cut the stock that is too tall | NEW `adaptive3d/complete_level.rs::complete_level` |
+| Keep off what cannot be cut | `one_pass.rs::OnePass::hold_off` and `blocks`, on the residue only |
+
+### 2.2 S1: the replay record
+
+`path.rs::adaptive_3d_segments_probed` makes `material_stock` (`let mut material_stock = match &params.initial_stock`). Call `material_stock.z_grid.begin_toolpath(..)` one time, for the clone of a remaining stock too. The argument is the value the simulation uses for a cut from the top: `StockCutDirection::FromTop.cuts_from_high_side()`. Put the call AFTER the border clear and the boundary clear, and before the first stamp: `ToolpathCell::start` takes the end of the ray as its base [C], so the base must hold the cleared rays.
+
+### 2.3 S2: one boundary for the planner
+
+- New function in `outer_band.rs`: `centre_polygons(geometry) -> Cow<[Polygon2]>`. It gives `centre_boundary`; if that is empty, it gives `boundary` as one polygon; if both are empty, none.
+- The boundary clear in `path.rs` keeps each cell of `tool_reach_cells(stock, centre_polygons, tool_radius)`. It clears each other cell, as now.
+- `RegionClip` is built from `centre_polygons`, not from `boundary`.
+- Both apply to both strategies and both orderings. Delete `boundary_reach` and the test of strategy and ordering at the call site.
+- For containment `outside` the region then ends at the polygon grown by the radius, where the centre limit is. So each level cuts the band that a disc can reach.
+
+### 2.4 S3 to S5: `complete_level`
+
+```rust
+/// The level that the pass completes.
+pub(super) struct LevelStep {
+    pub z_level: f64,
+    /// The next level of this plan. `None`: the last level.
+    pub next_z: Option<f64>,
+}
+
+pub(super) fn complete_level(
+    ctx: &ClearZLevelContext<'_>,
+    material_stock: &mut TriDexelStock,
+    surface_hm: &SurfaceHeightmap,
+    step: LevelStep,
+    region: Option<&AreaMask>,
+    segments: &mut Vec<Adaptive3dSegment>,
+    cursor: &mut PlannerCursor,
+    cancel: &dyn CancelCheck,
+) -> Result<LevelContourStats, Cancelled>
+```
+
+**One call site.** The end of `path.rs::clear_planned_level`, after `level_contour_pass`, for both strategies and both orderings. `waterline_cleanup` runs after it, so the mesh contour never meets a tall strip. Before the first level, call it one time with `z_level = z0 + depth_per_pass` and `next_z = Some(z0)`. On a fresh block this call finds nothing.
+
+**The cells.**
+1. `StripTops::new` gives the upper bound of the stock at each cell. Do not read `stock_top_z_at` here: a partly covered cell reads too low.
+2. With a next level: a cell counts when `over_limit(bound - lowest_cutter_over(cell, next_z))`.
+3. At the last level: a cell counts by the present rule of `standing.rs::standing_cells` with `strips = true`.
+4. A cell counts only when a legal centre covers it in full: inside the centre clip, inside the area mask, at its own level floor. The other cells are the wall or belong to another job.
+5. A cell of a piece that `rest_region_filter` skipped does not count. That piece is for another tool. It is residue (below).
+
+**The lines.** Take the outlines of the cells as `strip_pass` does (marching squares, then `grow_open_side`). The first line is `contour_line_inset` inside the outline. Add more lines, one stepover apart, until the inset is empty. The present passes cut one line only, so a place wider than the tool would keep a core.
+
+**The cut.** Use `contour_rounds` with the reads of `ContourRule::Region` and the `StripTops` state: one Depth/Pass per round, then read again. Change `emit_runs` in three points:
+1. A run starts at the end with the lower disc top (the bound), not at the nearest end. A closed ring starts at its point with the lowest disc top. A tie goes to the nearest.
+2. When the disc at the start is open at the target Z, the tool goes down there with no cut and cuts UP into the wedge. A climb has no core limit (`CoreZone::clamp_descents` raises descents only [C]).
+3. When no point is open and the tool has a core (`tool::body::core_of` is `Some`), the run starts at the disc top and goes along the line. The clamp gives the legal slope. The next round starts again from the lowest point. This is the longer ramp that the brief asks for.
+
+The entry still goes through `routed_entry`. The path still goes through `push_segment_with_stamp` and `emitted_cut_path`. Add no depth rule there.
+
+**The dial.** `min_region_cut_length_mm` does not drop a place that is over the limit. It still drops a place at the last level. This is a behaviour break; state it in the commit and in `FEATURE_CATALOG.md` if the dial is listed there.
+
+**The residue.** After the rounds, a counted cell that still stands is residue: its entry is refused, its line has no room, or the filter skipped it. Record it in `ctx.unplanned` with its `LeftWhy`, and in a new `OnePass::residue: RefCell<BTreeMap<(usize, usize), f64>>` (cell, bound). `hold_off` and `blocks` read ONLY the residue, on fresh and remaining stock. `OnePass::on` goes away.
+
+### 2.5 What goes away
+
+`region_wall_pass`, `region_contour_pass`, `strip_pass`, `WallRule`, `ContourRule`, `wall_point_ships`, `fresh_line_shift`, `leave_no_core_entry_parts`, `OnePassHold::{RemainingStock, FreshStock}` and `OnePass::on`. The dial becomes `one_pass: Option<LinkKinematics>` only if `run_feed_cap` or the run join still needs the timing; else delete it. `unleave_cut_pieces` moves to `complete_level.rs`. `StripTops` and `contour_rounds` move there too.
+
+## 3. Stages, in order
+
+One implementer does one stage. The lead commits each stage. No golden is re-blessed before S6, but each stage lists the goldens that move.
+
+| Stage | Owned files | Proof (gate) |
+|---|---|---|
+| **S0** sentry, red | `tests/a_rough_takes_one_pass_per_layer.rs`, `tests/common/deepest_layer.rs` | Red today on at least: bowl or plateau with core, wall strip, boundary `outside`. The controls of section 4 are green |
+| **S1** replay record | `adaptive3d/path.rs`, `tests.rs` (parity tests only) | The four `planner_sim_dexel_parity_*` lib tests are green. Report `_p43`, `_p44`, `_p22f2`, `wanaka_back_rough_chipload_still_exceeds_after_auto_fix_o4`: the number before and after. `--lib _p39` to `_p46` |
+| **S2** boundary | `adaptive3d/path.rs`, `outer_band.rs` | The `outside` cases of S0 are green for both strategies. `adaptive3d_boundary_clear_parity`, `adaptive3d_boundary_clip_leaves_no_phantom_stock_g_boundaryphantom`, viz `new_3d_op_boundary_is_silhouette_plus_tool_r2`. Containment `inside` and `center`: compare the program before and after, and report each change |
+| **S3** `complete_level`, Geodesic, all levels but the last | new `complete_level.rs`; `path.rs`, `level_contour.rs`, `clearing.rs` | S0 green for Geodesic on fresh stock. `region_wall_pass` and its rules are deleted. The run of section 5 |
+| **S4** last level, residue, remaining stock | `complete_level.rs`, `one_pass.rs`, `standing.rs`, `left_stock.rs`, `clearing.rs`, `compute/execute/rough_3d.rs`, `mod.rs` | S0 green on remaining stock. `strip_pass`, `region_contour_pass`, `leave_no_core_entry_parts` and `OnePass::on` are deleted. `a_rough_publishes_the_regions_it_leaves_d44`, `a_derived_rest_rough_cuts_only_the_leftovers_d44`, `a_rest_consumer_stays_inside_the_source_boundary_d48` |
+| **S5** Contour Parallel | `path.rs`, `clearing.rs` | S0 green for Contour Parallel. D-4 (`findings_D.md`): the 1155 mm² ring is cut or is reported |
+| **S6** close | goldens, `adaptive3d/CLAUDE.md`, `planning/folder_notes/rs_cam_core__adaptive3d.md` | The lead re-blesses after it reads each delta. The full gate of the lead |
+
+Each stage also runs: `adaptive3d_planner_never_ahead_of_emitted_path`, `adaptive3d_plan_matches_merged_path_g_plansimgap`, `a_rough_plans_its_cut_and_link_descents_to_the_core_limit_k5_centrecut`, viz `--lib`, then clippy.
+
+## 4. The sentry
+
+**The measure.** Use a grid of POINTS, not of dexel cells. A point is cut or it is not, so no blend can hide a strip. The P45 fixture in `adaptive3d/tests.rs` (`wall_strip_fixture_p45`) already measures this way; move that measure to `tests/common/deepest_layer.rs`. Read the emitted `Toolpath`, not the planner stock.
+
+- For each fed move, a point under the disc loses `height - cutter Z`. A vertical descent counts as one move, also when it has many pieces.
+- Helix and ramp entries have their own rule (`a_rough_plans_its_cut_and_link_descents_...`). Leave their spans out, but keep their cut in the grid.
+- Assert: no point loses more than `limit + cut tolerance`. Take the limit from the parameters of the fixture.
+- Assert also: the wood that stands at the end is not more than before the stage, or it is in `left_stock`. Without this assert a rule that only holds off is green.
+
+**The cases** (each with Geodesic Adaptive and Contour Parallel):
+
+| Case | Stock | Tool | Shows |
+|---|---|---|---|
+| Plateau that ends between two levels, with a drop of 0.8 of one pass | fresh | with core | the clamp wedge (cause 1) |
+| The same | fresh | centre cutting | control: green for the wide cut today |
+| Bowl with no legal helix at its floor | fresh | with core | the refused entry |
+| `sweep_wall_fixture_p43`, `slot_fixture_p44` | fresh, remaining | their own | wall band, slot |
+| Island and slot 6 mm wide, as in `findings_D.md` D-2 | fresh | flat | wall strips (cause 2) |
+| Boundary with containment `outside`, stock wider than polygon + 2 radii | fresh | flat | cause 3 |
+| Boundary `inside` and `center` | fresh | flat | control |
+| `deepest_cut_on_rib_fixture_p41` | remaining | flat | a level that starts under tall stock |
+
+**Injections. Each must go red.**
+1. Remove the `begin_toolpath` call: the parity tests and the island case.
+2. Give the boundary clear `boundary` in place of `centre_polygons`: the `outside` case.
+3. Start each run at its high end: the plateau case with the core tool. The control stays green.
+4. Read `stock_top_z_at` in place of the `StripTops` bound: the wall band case.
+5. Return from `complete_level` with no cut: the plateau, bowl and island cases.
+6. Hold off all counted cells and cut none: the depth assert stays green, the standing wood assert goes red.
+
+If an injection stays green, the fixture is wrong. Correct the fixture before the next stage.
+
+## 5. Stop rules
+
+Stop and report to the lead when one of these is true.
+
+1. S1: a parity test stays red. Then the record is not the full cause of G1-A.
+2. S1: planner memory or time on the back rough grows by more than 10 %. The record adds one `ToolpathCell` per ray.
+3. S3: tp 1 of the short copy (`lead/w/base.toml`, 4.125) takes more than 1920 s. That is the time of the workaround with no code change. A slower correction has no value over 3.4.
+4. S3: the short copy has a wide cut over 4.7 mm, or `ONE/wedge.py` finds a place of 25 mm² or more over the limit.
+5. S3 or S4: the deepest cut of a case goes UP. This occurred in P41 on fresh stock (10.0 to 14.5 mm).
+6. S4: the standing wood of the wanaka back or of rivmap100 goes up.
+7. The rounds of one place do not end after `ceil(height / Depth/Pass) + 1` rounds plus the ramp rounds of point 3 in 2.4. Do not add a constant to end them.
+8. A stage needs a change in `CoreZone`, in `emitted_cut_path` or in a segment door.
+
+---
+
+## Evidence (for the lead)
+
+### E1. Question 1: the path of each cause
+
+**Cause 1: the core descent clamp, not the refused entry.**
+
+Code path [C]: `path.rs::emitted_cut_path` drapes the cut, then `clamp_descents_to_limit` calls `CoreZone::clamp_descents` (`tool/body.rs`). The slope limit is protrusion / core = 1.0 / 8.0. The emitter and the stamp use the same function, so the planner stock knows about the wood. No code reads it before the next level cuts.
+
+Numbers [M]: levels are 20.625, 16.5, 12.375 and 8.25. The plateau is at Z 15.75. At level 12.375 the tool must go down 3.375 mm, which needs 27 mm of path. The wood under that slope stays. The last level takes up to 15.75 - 8.25 = 7.5 mm. The measured maximum is 7.50 mm.
+
+Proof 1, `lead/w/base.nc` [M]: lines 21195-21207 go down from Z 15.750 to 12.375 from (381.89, 238.72). Line 28919 then cuts from 14.811 to 8.25 at (387, 240), and line 28914 from 14.393 to 8.25 at (387, 248). This is the first place in the list of the lead.
+
+Proof 2, `ONE/prov.py`: the area cut over 4.7 mm, by the move that left the wood [M].
+
+| Left by | base | cc (centre cutting) | contour_parallel |
+|---|---|---|---|
+| a descent at the clamp slope | 848 mm² (max 7.42) | none | 270 mm² (7.41) |
+| flat at Z 12.4 | 244 (7.26) | - | - |
+| plateau edge, Z 15.8 | 124 (7.50) | 85 | 1262 (7.50) |
+| a climb | 38 | 46 | 51 |
+| other | 42 | 52 | 61 |
+
+I did not find why Contour Parallel leaves the 1262 mm² at the plateau edge. S5 must find it before it changes code.
+
+Refused entries: the short-copy logs hold none [M]. The log of the full job at 3.4 (`lead/w/full34/log.txt`) holds one, for the toolpath at index 14, at X309.28 Y260.09 Z18.30 [M]. The bowl and the skipped box are real in the code (`clearing.rs::entry_bowl`, `skipped_box`, `requeue_without_bowl`), and the front rough leaves 344.7 mm² as `NoCoreEntry` (keepdown report of 2026-12-19). The new rule covers them. They do not explain the back rough.
+
+**Cause 2: the planner stock loses thin strips (D-2).** `adaptive3d/` never calls `begin_toolpath` [C]. The simulation does (`dexel_stock/simulation.rs`). So each planner stamp blends a partly covered cell again, and the strip goes to zero in the planner and stays in the wood. `planning/green_gate_2026-12-23/triage.md` (G1-A) measures this: four parity tests are red, worst cell 8.516 mm; the p43 fixture falls from 8.98 to 3.75 mm when the wall line reads `conservative_top_at`. That the record alone is the full cause is [I]. S1 decides it.
+
+**Cause 3: the boundary clear (D-6).** `path.rs`, block "Boundary clip on the internal stock" [C]. Contour Parallel and By Area clear every cell outside the polygon. Geodesic with Global keeps polygon + radius, but `RegionClip` stops the regions at the polygon. With containment `outside` the centre limit is polygon + radius, so a disc reaches polygon + 2 radii. No level cuts that band. A later contour goes there at full depth: 19.5 mm deep, 2.42 mm wide (`findings_D.md`, `b_outside.nc` lines 2482-2485) [M]. That `waterline_cleanup` writes that contour is [I].
+
+### E2. Question 2: the three options
+
+| | A: go back up each clamped descent | B: hold off and report | C: complete each level (recommended) |
+|---|---|---|---|
+| Depth | Corrects the wedge only | Holds the limit where the read is true | Holds the limit for all causes, after S1 and S2 |
+| Unfinished stock | None from the wedge. Bowl and strip stay | Grows at each lower level: a pillar with a held disc round it | Only what no legal path reaches. It is reported |
+| Time [I] | At most 28 s on this job (2 x 934 mm at 3999 mm/min) | Less than now, plus a second operation | Few entries (46 places), short lines (343 mm). Not measured |
+| Risk | Low. It cuts back also where the next pass clears the wedge | High. P41 on fresh stock: 10.0 to 14.5 mm deep | Medium. A new pass on all roughs. S0 and the stop rules bound it |
+
+C uses the cut of A (from the low end up) and keeps B for the true residue.
+
+The size of the work, `ONE/wedge.py` [M]:
+
+| Program | limit | places over the limit | area | places of 25 mm² or more | sum of extents, places of 5 mm² or more | clamped descents |
+|---|---|---|---|---|---|---|
+| base 4.125 | 4.675 | 46 | 1312 mm² | 8 | 343 mm | 125 |
+| 3.4 | 3.95 | 40 | 270 mm² | 1 | 155 mm | 126 |
+| 3.3 + ramp | 3.85 | 42 | 363 mm² | 4 | 246 mm | 131 |
+| contour_parallel 4.125 | 4.675 | 13 | 1676 mm² | 3 | 372 mm | 111 |
+
+### E3. Question 3: one owner
+
+One rule covers all causes for the CUT. It is not enough alone. The rule reads the planner stock, and causes 2 and 3 are errors of that stock: the wood is not in it. So S1 and S2 correct the input, each at its one owner. After them the rule needs no case for a cause, a strategy or a stock kind.
+
+Fresh and remaining stock still have different cells (fresh: tool radius / 6, 1.5 mm here). The `StripTops` bound is safe on both: a coarse cell can only read too high. The cost is a cut in air along some walls. The P43 wall line already pays this on fresh stock [I]. Stop rule 3 bounds it.
+
+### E4. Question 5: goldens, tests and time
+
+Tests that touch the changed paths (from `rg`; that they move is [I]):
+
+- S1, all roughs: `every_op_keeps_its_toolpath_g_opgolden` (cells `adaptive3d/fresh`, `/rest`, `/ramp_geodesic`, `/by_area_helix_cp`; 52 cells are red now for another reason), `adaptive3d_emission_byte_parity`, `adaptive3d_interior_cell_parity_f029`, `adaptive3d_by_area_matches_global_stock`, `geodesic_adaptive_*`, `a_geodesic_*`, `wanaka_*`.
+- S2: the three boundary tests in section 3, `adaptive3d_planner_stock_xy_f027`.
+- S3 to S5: lib `_p41` to `_p46`. Tests of a deleted function go; their fixtures move to S0. `the_one_pass_dial_off_keeps_the_plan_without_the_rule_p41` goes with the dial. The `_p44` tests of the length dial change, because the dial no longer drops a place over the limit. `air_ladder_emitted_z_levels_g_airladder`, `adaptive3d_commanded_ladder` and `adaptive3d_post_tsp_z_monotonicity` can move, because the pass adds cuts at Z values between levels.
+
+Do S1 and S2 before any re-bless of an `adaptive3d` golden.
+
+Time: I ran no code of this design, so there is no measured effect. The wanaka back rough has room for 125 s before the workaround is better. I did not run rivmap100 or the front rough. Measure both before S1 and after S1, S3 and S4, with one program each.
+
+### E5. Question 7: all runs of the short copy
+
+All runs ended with code 0. Toolpath 0 takes 440 s in each. "Wide" is the length wider than 6 mm and deeper than 4.7 mm. A dash is not recorded here.
+
+| Variant | path > 4.7 mm | wide | tp 1 | total | rapid through stock |
+|---|---|---|---|---|---|
+| 4.125 (base) | 717 mm, max 7.50 | 47 mm | 1795 s | 2236 s | 0 |
+| ramp entry | - | 58 | - | 2151 | 0 |
+| by_area | - | 47 | - | 2158 | 0 |
+| ramp angle 7 | - | 47 | - | 2217 | 0 |
+| contour_parallel | - | 28 | - | 2139 | 0 |
+| 3.5 | about 220 mm, max 6.02 | 9 | 1955 | 2395 | 0 |
+| **3.4** | 0, max 4.60 | 0 | 1920 | 2361 | 0 |
+| 3.3 | 10 mm, max 5.62 | 0 | 1928 | 2368 | 1 |
+| 3.3 + ramp | 0, max 4.20 | 0 | 1894 | 2334 | 0 |
+| 3.3 + stepover 5.0 | 3 mm | 0 | 1982 | 2422 | 0 |
+| 3.2 | 7 mm, max 5.03 | 0 | 2117 | 2557 | 1 |
+| 2.75 | 219 mm, max 6.17 | 11 | - | 2878 | 0 |
+
+3.4 leaves the same stock as the base: the same finding (3 places, 141.8 mm²), and 2644.3 against 2645.5 cm³ over Z 8.25 [M].
+Do not use 3.3 or 3.2 with the helix entry: each has one rapid through stock.
+
+### E6. Not proven
+
+- No code of this design ran. Section 2 is a design from the code and from the measured programs.
+- The front rough and rivmap100 are not measured, and neither is the time of `complete_level`.
+- The measuring grid is 0.5 mm. A cut one cell wide can be an effect of the grid.
+- The effect of S2 on containment `inside` is not known: the regions then end at the inset polygon, not at the outline.
+
+## Lead rulings (2026-12-23)
+
+1. Accepted: the order S0, S1, S2, then one rule `complete_level` that replaces the P42 to P45 passes.
+2. After S2 the lead measures the wanaka back rough, the front rough and rivmap100 again before S3 starts. S3 stays
+   necessary for the wedge of the descent clamp, but its size can change.
+3. S1 also answers one more question: with the helix entry, Depth/Pass 3.2 and 3.3 give one rapid through stock on the
+   short copy. A wrong planner stock can cause that. Run both values before and after S1, and name the place of the rapid.
+   If it stays, it is a finding of its own.
+4. S5 does not start before the cause of the 1262 mm2 at the plateau edge (Contour Parallel) is known.
+5. An expected value changes only in S6, with the commit that moved it and the proof that the new value is correct.
+6. S0 starts after the repair of the dropped offset loops (`fix_ringdrop_report.md`) is committed: the front rough logs
+   55 dropped loops, so its planner regions change with that repair.
