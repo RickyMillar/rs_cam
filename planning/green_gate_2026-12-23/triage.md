@@ -236,3 +236,15 @@ Sentry for both: a bless only from the build that has the named commits, field b
 - `every_op_conforms_w4` check 6: **defect**, small, sure. [C] `compute/operation_configs.rs:1950` `contour_each_level` is absent from the saved file when it is false, but the schema calls it required. Commit `e8072f172`. Change: `#[param(help = HELP_CONTOUR_EACH_LEVEL, optional)]`, as `cut_past_open_sides` has. This test is the sentry; run the MCP schema pins too.
 - `the_envelope_meets_its_time_budget`: **test fixture**, sure. [M] 348 ms in the full run; alone it passes. The load of the parallel tests is the cause, and no commit is. Change: count the evaluations, not the wall time.
 - `fresh_generation_ignores_simulation_b19`: **test fixture**, sure. Since `a21477cbc` a batch run keeps only the stock grids that an entry reads. Both pockets of the fixture are fresh, so no snapshot exists. The panic is the check on the fixture, before the claim. So the claim is not tested today. Change: run the simulation of the fixture with `SimReadsKind::Viewer`.
+
+## Three more red tests (lead check, 2026-12-24)
+
+The agent of repair 6a found three red tests that this list does not hold. The lead ran the job of each test
+through the CLI builds of the repairs (after repair 2, after repair 3, and after repairs 3b, 3f and 4).
+Repair 6a causes none of them.
+
+| Test | Class | Cause and evidence |
+|---|---|---|
+| `a_job_with_each_finding_exports_and_names_it_k6::a_ramp_that_rubs_is_red_in_the_drawer_and_writes_no_export_warning_k6` | old expected value | `ab2d7d13d` moved the top feed from 1342 to 2100 mm/min. Test binaries of 2026-12-23 20:06 and 21:30 pass. The lifted moves are the last ring (2 mm square). An independent replay (cell 0.05 mm) finds 0.0000 mm3 of wood on each move of that ring, so it is air and has no chip limit. The feed climbs from the ramp feed: 500 + 200 mm/min per mm x 2 mm per move = 900, 1300, 1700, 2100. New value: 2100, 3 of 16 moves. |
+| `readiness_shows_the_limits_g_readylimits::readiness_paints_one_row_per_limit_g_readylimits` (viz) | wrong expectation | Red before the repairs of this week: the entry row reads 44 % under the rubbing floor in a build of the same job from each repair. The page shows the worst row per LIMIT (its own doc, V3). The test says "one toolpath, so each row is its own worst". That is false when the body and the entry have a row of the same limit. The test must fold the rows by limit, as the page does. (Inference: no old test binary exists.) |
+| `a_mesh_model_gives_its_part_outline_ra::the_default_mesh_profile_cuts_the_outline_to_the_bottom_ra` (feature `step`) | defect of group E, or a wrong bound | The same nearest distance (2.990 mm for a 3 mm radius) in each build. A chord of the round corner cuts inside its arc: 0.47^2 / (8 x 3) = 0.009 mm. The full gate does not build the feature `step`, so no gate showed it. Decide it with repair 10 (E-1, E-2, E-3): the test bound must be the stated tolerance of the offset. |
