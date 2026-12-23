@@ -547,7 +547,8 @@ impl ProjectSession {
         // modulation does not change it.
         let outside = self
             .safe_envelope_unmodulated(tc)
-            .and_then(Result::ok)
+            .as_deref()
+            .and_then(|held| held.as_ref().ok())
             .and_then(|envelope| match (envelope.stated, envelope.operator) {
                 (Some(point), Some(crate::feeds::envelope::Placement::Outside { binding, .. })) => {
                     Some(crate::feeds::suggest::SuggestWarning::OutsideEnvelope {

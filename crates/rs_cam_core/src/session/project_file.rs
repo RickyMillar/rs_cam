@@ -2046,7 +2046,7 @@ pub(super) fn build_session_from_project(
         placement_memo: super::load_report::PlacementMemo::default(),
         selection_status_memo: crate::session::selection_status::SelectionStatusMemo::default(),
         emitted_feeds_memo: super::emitted_feeds::EmittedFeedsMemo::default(),
-        unmodulated_row_memo: super::limit_rows::UnmodulatedRowMemo::default(),
+        envelope_memo: super::envelope_memo::EnvelopeMemo::default(),
         export_warnings_memo: super::export_memo::ExportWarningsMemo::default(),
         next_toolpath_id,
         next_tool_id,

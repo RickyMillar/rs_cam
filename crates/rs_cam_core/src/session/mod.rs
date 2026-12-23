@@ -22,6 +22,7 @@ mod cycle_time;
 pub mod dependencies;
 mod diagnostics_types;
 mod emitted_feeds;
+mod envelope_memo;
 mod eval_context;
 mod export_memo;
 pub mod generation_plan;
@@ -2063,9 +2064,9 @@ pub struct ProjectSession {
     /// The memo behind [`Self::emitted_feeds`] (P30-1). Derived data: a
     /// clone starts empty, and the key reads the moves and the post.
     pub(crate) emitted_feeds_memo: emitted_feeds::EmittedFeedsMemo,
-    /// The memo behind [`Self::stated_cut_over_a_limit`] (P30-2, review F4).
-    /// Derived data: a clone starts empty, and the key reads the inputs.
-    pub(crate) unmodulated_row_memo: limit_rows::UnmodulatedRowMemo,
+    /// The safe envelope of each toolpath (G-ENVMEMO). Derived data: a
+    /// clone starts empty, and the key is the text of the envelope input.
+    pub(crate) envelope_memo: envelope_memo::EnvelopeMemo,
     /// The memo behind [`Self::export_warnings`] (G-FRAMETIME). Derived
     /// data: a clone starts empty, and the key reads the inputs.
     pub(crate) export_warnings_memo: export_memo::ExportWarningsMemo,
@@ -2119,7 +2120,7 @@ impl ProjectSession {
             placement_memo: load_report::PlacementMemo::default(),
             selection_status_memo: selection_status::SelectionStatusMemo::default(),
             emitted_feeds_memo: emitted_feeds::EmittedFeedsMemo::default(),
-            unmodulated_row_memo: limit_rows::UnmodulatedRowMemo::default(),
+            envelope_memo: envelope_memo::EnvelopeMemo::default(),
             export_warnings_memo: export_memo::ExportWarningsMemo::default(),
             next_toolpath_id: 0,
             next_tool_id: 0,
@@ -2549,7 +2550,8 @@ impl ProjectSession {
         &self,
         tc: &ToolpathConfig,
     ) -> Option<Result<crate::feeds::envelope::SafeEnvelope, crate::feeds::FeedsError>> {
-        self.safe_envelope_with(tc, self.run_modulation_for(tc))
+        self.safe_envelope_held(tc, self.run_modulation_for(tc))
+            .map(|held| Result::clone(&held))
     }
 
     /// [`Self::safe_envelope`] with no modulation caveat
@@ -2559,29 +2561,8 @@ impl ProjectSession {
     pub(crate) fn safe_envelope_unmodulated(
         &self,
         tc: &ToolpathConfig,
-    ) -> Option<Result<crate::feeds::envelope::SafeEnvelope, crate::feeds::FeedsError>> {
-        self.safe_envelope_with(tc, crate::dressup::feed_modulation::RunModulation::Off)
-    }
-
-    fn safe_envelope_with(
-        &self,
-        tc: &ToolpathConfig,
-        modulation: crate::dressup::feed_modulation::RunModulation,
-    ) -> Option<Result<crate::feeds::envelope::SafeEnvelope, crate::feeds::FeedsError>> {
-        let tool = self.toolpath_tool(tc)?;
-        let slots = self.suggest_slots(tc);
-        Some(crate::feeds::envelope::SafeEnvelope::for_cut(
-            crate::feeds::envelope::EnvelopeInput {
-                operation: &tc.operation,
-                tool,
-                machine: self.machine(),
-                material: &self.stock_config().material,
-                lut: crate::feeds::embedded_vendor_lut(),
-                spindle_strategy: self.post_config().spindle_policy(),
-                context: slots.context(&tc.dressups),
-                modulation,
-            },
-        ))
+    ) -> Option<envelope_memo::HeldEnvelope> {
+        self.safe_envelope_held(tc, crate::dressup::feed_modulation::RunModulation::Off)
     }
 
     // ── Mutable accessors ─────────────────────────────────────────

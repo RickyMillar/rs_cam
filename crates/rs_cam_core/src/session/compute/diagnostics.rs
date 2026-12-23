@@ -333,7 +333,7 @@ impl<'a> TriageView<'a> {
     /// setup, the post and the machine. The static diagnostics of the
     /// verdict ([`ProjectSession::verdict_findings`]) read the heights, the
     /// `enabled` flag, the setups, the post and the machine. This is the
-    /// `Debug`-text idiom of `UnmodulatedRowMemo` (`session/limit_rows.rs`):
+    /// `Debug`-text idiom of `EnvelopeInput::memo_key` (`feeds/envelope.rs`):
     /// the text can only over-key, never under-key.
     fn inputs_hash(&self) -> u64 {
         use std::fmt::Write as _;

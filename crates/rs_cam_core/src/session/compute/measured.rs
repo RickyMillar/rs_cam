@@ -188,9 +188,10 @@ impl ProjectSession {
         let tc = self.toolpath_config_at(index)?;
         // P29-10z: the placement reads no limit row, so the run's
         // modulation does not change it.
-        let envelope = self.safe_envelope_unmodulated(tc)?.ok()?;
+        let held = self.safe_envelope_unmodulated(tc)?;
+        let envelope = held.as_ref().as_ref().ok()?;
         let parts = self.load_context_parts(index)?;
-        let place = || crate::compute::simulate::envelope_placement(trace, &parts.ctx(), &envelope);
+        let place = || crate::compute::simulate::envelope_placement(trace, &parts.ctx(), envelope);
         // The memo names the trace by its `Arc`, and the stored run holds
         // it. A trace from another place is placed each time.
         let Some(stored) = self
@@ -208,7 +209,7 @@ impl ProjectSession {
             tool: self.toolpath_tool(tc)?,
             material: &self.stock.material,
             steady_feed: parts.steady_feed,
-            envelope: &envelope,
+            envelope,
         };
         Some(self.placement_memo.get(tc.id, &inputs, place))
     }

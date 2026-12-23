@@ -6,7 +6,7 @@ The one door for project state and compute: `ProjectSession::apply(Command)`.
 - `mod.rs` (`ProjectSession`), `command.rs` (registry), `dependencies.rs`, `generation_plan.rs`, `mutation.rs` + `mutation/{config,entities,stock_change,toolpath}.rs`, `builder.rs`, `project_file.rs` (loader, `RETIRED_KEYS`), `save.rs`, `diagnostics_types.rs` (`mod.rs` re-exports it).
 - `compute.rs` + `compute/`: `generation.rs`, `simulation.rs`, `simulation_preflight.rs`, `export.rs`, `toolpath_diagnostics.rs`, `measured.rs`, `diagnostics.rs`, `params.rs`, `clip_entry.rs` (THE entry after the clips), `max_depth.rs` (`max_depth_state.rs`), `feed_opt.rs`.
 - `run_state.rs`, `heights.rs` (THE rules), `selection_status.rs`, `rule_offers.rs`, `tab_layout.rs`, `op_draft.rs` (`draft_toolpath`), `pick_index.rs`, `run_book.rs`, `undo_snapshot.rs`, `verdict.rs`.
-- `eval_context.rs`, `cycle_time.rs`, `reach.rs`, `multitool.rs`, `pins.rs`, `pin_report.rs`, `shoe.rs`, `rest_fresh.rs`, `rest_stock.rs`, `auto_stock.rs`, `load_report.rs`, `export_memo.rs`, `limit_rows.rs`, `result_provenance.rs` (`run_modulation_of`), `emitted_feeds.rs` (`EmittedFeeds`), `stock_change_report.rs`.
+- `eval_context.rs`, `cycle_time.rs`, `reach.rs`, `multitool.rs`, `pins.rs`, `pin_report.rs`, `shoe.rs`, `rest_fresh.rs`, `rest_stock.rs`, `auto_stock.rs`, `load_report.rs`, `export_memo.rs`, `envelope_memo.rs` (THE `for_cut` door), `limit_rows.rs`, `result_provenance.rs` (`run_modulation_of`), `emitted_feeds.rs` (`EmittedFeeds`), `stock_change_report.rs`.
 
 ## Invariants
 - A command returns `Effects`; `Effects.stale` is the stale set. No setter without a command row. No public `*_mut` hatches.
@@ -27,8 +27,8 @@ The one door for project state and compute: `ProjectSession::apply(Command)`.
 `cargo test -p rs_cam_core -q --test <name>`: `command_registry_completeness`, `one_run_state_for_every_surface_w1`, `mutation_paths_invalidate_alike_p0`, `stale_set_has_one_answer_wp28`, `dependency_edges_are_the_walker_dep1`, `generation_plan_is_the_edge_walk_w0b`, `a_rerun_releases_the_old_simulation_g_simmem`, `one_memory_preflight_for_every_surface_c`, `feed_modulation_has_three_modes_p32`, `one_heights_resolver_for_every_surface_p3_1`, `selection_status_is_memoised_p2_4`, `unset_values_refuse_s11`. Full list: history file.
 
 ## Traps
-- A surface that re-derives heights, the stale set or the run state drifts; read the session query.
+- Read heights, the stale set and the run state from the session query.
 - `Peek` on every read but generation: a `Build` on the frame stalls the GUI.
 - A new stage goes in `session/compute/`, not in `session/compute.rs`.
 
-History and reasons: `planning/folder_notes/rs_cam_core__session.md`.
+History: `planning/folder_notes/rs_cam_core__session.md`.

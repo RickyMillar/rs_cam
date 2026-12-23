@@ -66,7 +66,7 @@ impl ProjectSnapshot {
             placement_memo: _,
             selection_status_memo: _,
             emitted_feeds_memo: _,
-            unmodulated_row_memo: _,
+            envelope_memo: _,
             export_warnings_memo: _,
             // Counters: `restore` keeps the ones of the live session.
             toolpath_revision: _,

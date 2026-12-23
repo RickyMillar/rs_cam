@@ -1023,6 +1023,31 @@ pub struct EnvelopeInput<'a> {
     pub modulation: crate::dressup::feed_modulation::RunModulation,
 }
 
+impl EnvelopeInput<'_> {
+    /// The text of every input of [`SafeEnvelope::for_cut`]: the key of
+    /// `session/envelope_memo.rs`. Two inputs with the same text give the
+    /// same envelope: `for_cut` reads this value and no session, and each
+    /// part prints through a derived `Debug`, which prints each field. No
+    /// `..`: a new field is a compile error here.
+    pub(crate) fn memo_key(&self) -> String {
+        let Self {
+            operation,
+            tool,
+            machine,
+            material,
+            // The one embedded table. Its address names it.
+            lut,
+            spindle_strategy,
+            context,
+            modulation,
+        } = self;
+        let lut: *const VendorLut = *lut;
+        format!(
+            "{operation:?}|{tool:?}|{machine:?}|{material:?}|{lut:p}|{spindle_strategy:?}|{context:?}|{modulation:?}"
+        )
+    }
+}
+
 /// The owned inputs that a pick off the grid needs.
 /// P29-11 11-3: the stated point against one limit where the placement
 /// does not judge it ([`SafeEnvelope::stated_value_check`]).
