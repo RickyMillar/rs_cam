@@ -10,7 +10,8 @@ no tuning of a project.
 | 3 | B-2: an SVG imports with +Y up, everywhere | `refute_B.md` 6, ruling below | ready |
 | 4 | C-8: no rapid below the stock bottom | `refute_C.md` 1 | ready |
 | 5 | 3D Rough: one pass per layer (D-2, D-4, D-6, descent wedge) | `design_one_pass.md` | ready, S0 first |
-| 6 | B-1 rest: a hand tab goes on the nearest ring; the split note and B-7 reach the G-code header | `fix_B1_report.md`, `refute_B.md` 2 | ready |
+| 6a | K6 is not kept: a `warn(..)` finding reaches the G-code header only when its id has its own `Gate` arm (85 ids warn, 17 gates). One general gate walks the current findings of each emitted op; an id that a gate raises already is not repeated. Covers B-7, `geom.profile_loop_split`, `geom.standing_material`, `geom.offset_library_failure`, C-6 | `diagnostics/consequence.rs`, `session/compute/export.rs` | ready, starts after 4 |
+| 6b | B-1 rest: a hand tab goes on the nearest ring | `fix_B1_report.md` | ready |
 | 7 | A-1, A-3, A-8/A-9: helix containment, a far region, dogbone only at a wall corner | `refute_A.md` 1-3 | ready |
 | 8 | A-2, A-4, A-5: the first row, the last strip, the remainder of the ring cascade | `refute_A.md` 4-6 | ready |
 | 9 | C-3, C-1, C-2, C-6/C-9: pins, table datum, run book text, reports near a clamp | `refute_C.md` | ready |
