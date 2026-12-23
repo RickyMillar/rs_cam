@@ -228,6 +228,12 @@ fn unified_finish_op() -> OperationConfig {
 
 fn toolpath(op: OperationConfig, tool_id: usize, model_id: usize) -> ToolpathConfig {
     let op_type = op.op_type();
+    // S11: the fixture states every value that the op leaves unset (the
+    // values before S11, `compute::fixture_values`).
+    let mut op = op;
+    rs_cam_core::compute::fixture_values::fill_unset(&mut op);
+    let mut dressups = DressupConfig::for_op(op_type);
+    rs_cam_core::compute::fixture_values::fill_unset_dressups(&mut dressups);
     ToolpathConfig {
         shoe: Default::default(),
         feeds_lock: Default::default(),
@@ -235,7 +241,7 @@ fn toolpath(op: OperationConfig, tool_id: usize, model_id: usize) -> ToolpathCon
         name: "Unified Finish".to_owned(),
         enabled: true,
         operation: op,
-        dressups: DressupConfig::for_op(op_type),
+        dressups,
         // Pinned, not Auto: `bottom_z` Auto resolves to `top_z -
         // op_depth`, and a surface op carries no depth dial, so the
         // waterline band would get a zero-height Z range. Pinning is also

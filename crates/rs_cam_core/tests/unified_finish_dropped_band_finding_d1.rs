@@ -148,8 +148,13 @@ fn unified_finish_op() -> OperationConfig {
 }
 
 fn toolpath(heights: HeightsConfig, tool_id: usize, model_id: usize) -> ToolpathConfig {
-    let op = unified_finish_op();
+    let mut op = unified_finish_op();
     let op_type = op.op_type();
+    // S11: the fixture states every value that the op leaves unset (the
+    // values before S11, `compute::fixture_values`).
+    rs_cam_core::compute::fixture_values::fill_unset(&mut op);
+    let mut dressups = DressupConfig::for_op(op_type);
+    rs_cam_core::compute::fixture_values::fill_unset_dressups(&mut dressups);
     ToolpathConfig {
         shoe: Default::default(),
         feeds_lock: Default::default(),
@@ -157,7 +162,7 @@ fn toolpath(heights: HeightsConfig, tool_id: usize, model_id: usize) -> Toolpath
         name: "Unified Finish".to_owned(),
         enabled: true,
         operation: op,
-        dressups: DressupConfig::for_op(op_type),
+        dressups,
         heights,
         tool_id: Some(rs_cam_core::ids::ToolId::from_raw(tool_id)),
         model_id: rs_cam_core::ids::ModelId::from_raw(model_id),
@@ -361,7 +366,9 @@ fn an_operation_with_no_bands_reports_not_measured() {
     tc.operation = OperationConfig::Waterline(
         rs_cam_core::compute::operation_configs::WaterlineConfig::default(),
     );
+    rs_cam_core::compute::fixture_values::fill_unset(&mut tc.operation);
     tc.dressups = DressupConfig::for_op(tc.operation.op_type());
+    rs_cam_core::compute::fixture_values::fill_unset_dressups(&mut tc.dressups);
     let _ = builder.add_toolpath(0, tc).expect("add waterline toolpath");
     let mut session = builder.build();
     let cancel = AtomicBool::new(false);

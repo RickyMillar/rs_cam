@@ -213,6 +213,12 @@ fn toolpath_config(
     model_id: usize,
 ) -> ToolpathConfig {
     let op_type = operation.op_type();
+    // S11: the fixture states every value that the op leaves unset (the
+    // values before S11, `compute::fixture_values`).
+    let mut operation = operation;
+    rs_cam_core::compute::fixture_values::fill_unset(&mut operation);
+    let mut dressups = DressupConfig::for_op(op_type);
+    rs_cam_core::compute::fixture_values::fill_unset_dressups(&mut dressups);
     ToolpathConfig {
         shoe: Default::default(),
         feeds_lock: Default::default(),
@@ -220,7 +226,7 @@ fn toolpath_config(
         name: name.to_owned(),
         enabled: true,
         operation,
-        dressups: DressupConfig::for_op(op_type),
+        dressups,
         heights: HeightsConfig::default(),
         tool_id: Some(rs_cam_core::ids::ToolId::from_raw(tool_id)),
         model_id: rs_cam_core::ids::ModelId::from_raw(model_id),

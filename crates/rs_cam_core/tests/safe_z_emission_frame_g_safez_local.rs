@@ -116,14 +116,21 @@ fn build_session(origin_z: f64) -> ProjectSession {
         ..Adaptive3dConfig::default()
     };
 
+    // S11: the fixture states every value that the op leaves unset (the
+    // values before S11, `compute::fixture_values`).
+    let mut operation = OperationConfig::Adaptive3d(adaptive);
+    rs_cam_core::compute::fixture_values::fill_unset(&mut operation);
+    let mut dressups = DressupConfig::for_op(OperationType::Adaptive3d);
+    rs_cam_core::compute::fixture_values::fill_unset_dressups(&mut dressups);
+
     let tc = ToolpathConfig {
         shoe: Default::default(),
         feeds_lock: Default::default(),
         id: ToolpathId::from_raw(0),
         name: "Rough".to_owned(),
         enabled: true,
-        operation: OperationConfig::Adaptive3d(adaptive),
-        dressups: DressupConfig::for_op(OperationType::Adaptive3d),
+        operation,
+        dressups,
         heights: HeightsConfig::default(),
         tool_id: Some(rs_cam_core::ids::ToolId::from_raw(tool_id)),
         model_id,
