@@ -14,7 +14,7 @@ use crate::stock::radial_profile::RadialProfileLUT;
 /// The tops are `f32`; the tolerance is over their rounding and over the
 /// rounding of a printed coordinate (3 decimals), so a floor that the same
 /// depth level cut is not wood.
-const CONTACT_TOLERANCE_MM: f64 = 0.01;
+pub(crate) const CONTACT_TOLERANCE_MM: f64 = 0.01;
 
 /// The half side of the square that a wood cell stands for, for a cell of
 /// `cell_size` mm: `5/8` of a cell.

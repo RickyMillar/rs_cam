@@ -46,6 +46,7 @@ mod tile_mip;
 mod whole_path;
 
 pub use cut_direction::StockCutDirection;
+pub(crate) use front_query::CONTACT_TOLERANCE_MM;
 pub use layer_query::{LayerProbe, unread_rim_mm};
 pub use playback::{PlaybackDispatch, PlaybackDispatchStats};
 pub use simulation::{
@@ -198,6 +199,27 @@ impl TriDexelStock {
     pub(crate) fn with_block_bottom(mut self, z: f64) -> Self {
         self.block_bottom_z = z;
         self
+    }
+
+    /// G-BOARDFEED: the same stock, with board beside the block. The columns
+    /// of the Z grid outside `cols` x `rows` hold no block: they are full up
+    /// to the block bottom `z` and no higher. The space below the bottom is
+    /// unknown until a cut of the op opens it, so it reads as wood.
+    #[must_use]
+    pub(crate) fn with_board_beside(
+        mut self,
+        cols: &std::ops::Range<usize>,
+        rows: &std::ops::Range<usize>,
+        z: f64,
+    ) -> Self {
+        for row in 0..self.z_grid.rows {
+            for col in 0..self.z_grid.cols {
+                if !(rows.contains(&row) && cols.contains(&col)) {
+                    self.clear_above_at(row, col, z as f32);
+                }
+            }
+        }
+        self.with_block_bottom(z)
     }
 
     /// Clone the stock state for checkpointing.

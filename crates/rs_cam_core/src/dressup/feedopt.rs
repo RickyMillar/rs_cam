@@ -65,7 +65,7 @@
 use std::ops::Range;
 
 use crate::budget::GridCapRole;
-use crate::dexel_stock::{StockCutDirection, TriDexelStock};
+use crate::dexel_stock::{CONTACT_TOLERANCE_MM, StockCutDirection, TriDexelStock};
 use crate::feeds::entry_rule::EntryFeedRule;
 use crate::feeds::geometry::{RadialThinning, UnliftedFeed};
 use crate::geo::{BoundingBox3, P3};
@@ -175,13 +175,62 @@ fn above(target: P3, block: &BoundingBox3) -> P3 {
     P3::new(target.x, target.y, target.z.max(block.max.z))
 }
 
-/// The part of `block` that the fed moves of `moves` can touch, as a full
-/// block of wood; `None` when they touch no part of it.
+/// One axis of the grid of [`stock_under`].
+struct GridSpan {
+    lo: f64,
+    hi: f64,
+    /// The cells of the axis that stand over the block.
+    block: Range<usize>,
+}
+
+impl GridSpan {
+    /// The part of the block `block` that `swept` touches, both `(lo, hi)`;
+    /// `None` when they do not meet.
+    fn of_block(block: (f64, f64), swept: (f64, f64)) -> Option<(f64, f64)> {
+        let (lo, hi) = (block.0.max(swept.0), block.1.min(swept.1));
+        (lo < hi).then_some((lo, hi))
+    }
+
+    /// The span over all of `swept`. The cells over `part` (the part of the
+    /// block) keep the places that they have in a grid over `part` alone: the
+    /// board adds whole cells on each side. So a board cut moves no cell of
+    /// the block, and no feed over it.
+    fn with_board(part: Option<(f64, f64)>, swept: (f64, f64), cell: f64) -> Self {
+        let cells = |mm: f64| crate::util::steps::steps(mm, cell).unwrap_or(0);
+        let Some((lo, hi)) = part else {
+            return Self {
+                lo: swept.0,
+                hi: swept.1,
+                block: 0..0,
+            };
+        };
+        let before = cells(lo - swept.0);
+        Self {
+            lo: lo - before as f64 * cell,
+            hi: hi.max(swept.1),
+            // `DexelGrid::from_bounds` puts `ceil(w / cell) + 1` cells on `w`.
+            block: before..before + cells(hi - lo) + 1,
+        }
+    }
+}
+
+/// The stock that the fed moves of `moves` can touch: the part of `block`
+/// under them, as a full block of wood, and the board beside it. `None` when
+/// they touch no part of either.
 ///
 /// The box holds the path points, plus the tool radius, plus one cell (the
 /// bulge of an arc over its chord of one cell is under one cell). The cell
 /// takes the cap of a transient grid ([`GridCapRole::TransientGrid`]); above
 /// it the cell grows, and the margin of the front query grows with it.
+///
+/// The board (G-BOARDFEED). The space below the block bottom is unknown until
+/// this op cuts it: the spoilboard can stand there. The front query finds no
+/// wood where the grid has no column, so a cut beside the block and below its
+/// bottom would read as air and leave at the ceiling. When a fed move goes
+/// below the bottom, the grid covers the whole box, and a column beside the
+/// block is full up to the block bottom. The pass cuts it as it cuts the
+/// block, so a second pass in the same slot gets its true lift. With no such
+/// move the grid is the block part alone: no cut can meet the board.
 fn stock_under(moves: &[Move], block: &BoundingBox3, radius: f64) -> Option<TriDexelStock> {
     let cell = engagement_cell_mm(2.0 * radius);
     let mut swept = BoundingBox3::empty();
@@ -198,20 +247,33 @@ fn stock_under(moves: &[Move], block: &BoundingBox3, radius: f64) -> Option<TriD
         prev = Some(mv.target);
     }
     let reach = radius + cell;
-    let mut part = *block;
-    part.min.x = block.min.x.max(swept.min.x - reach);
-    part.min.y = block.min.y.max(swept.min.y - reach);
-    part.max.x = block.max.x.min(swept.max.x + reach);
-    part.max.y = block.max.y.min(swept.max.y + reach);
-    if part.min.x >= part.max.x || part.min.y >= part.max.y {
-        return None;
+    let swept_x = (swept.min.x - reach, swept.max.x + reach);
+    let swept_y = (swept.min.y - reach, swept.max.y + reach);
+    let part = GridSpan::of_block((block.min.x, block.max.x), swept_x)
+        .zip(GridSpan::of_block((block.min.y, block.max.y), swept_y));
+    // The front query counts wood over the tool by more than the tolerance.
+    if swept.min.z + CONTACT_TOLERANCE_MM >= block.min.z {
+        let ((x0, x1), (y0, y1)) = part?;
+        let cell = GridCapRole::TransientGrid.capped_cell(cell, x1 - x0, y1 - y0);
+        let part = BoundingBox3 {
+            min: P3::new(x0, y0, block.min.z),
+            max: P3::new(x1, y1, block.max.z),
+        };
+        return Some(TriDexelStock::from_bounds(&part, cell));
     }
-    let cell = GridCapRole::TransientGrid.capped_cell(
-        cell,
-        part.max.x - part.min.x,
-        part.max.y - part.min.y,
-    );
-    Some(TriDexelStock::from_bounds(&part, cell))
+    let cell =
+        GridCapRole::TransientGrid.capped_cell(cell, swept_x.1 - swept_x.0, swept_y.1 - swept_y.0);
+    let x = GridSpan::with_board(part.map(|p| p.0), swept_x, cell);
+    let y = GridSpan::with_board(part.map(|p| p.1), swept_y, cell);
+    let whole = BoundingBox3 {
+        min: P3::new(x.lo, y.lo, swept.min.z - cell),
+        max: P3::new(x.hi, y.hi, block.max.z),
+    };
+    Some(TriDexelStock::from_bounds(&whole, cell).with_board_beside(
+        &x.block,
+        &y.block,
+        block.min.z,
+    ))
 }
 
 /// Apply feed rate optimization to an annotated toolpath (Phase 3h / #57).
@@ -221,7 +283,8 @@ fn stock_under(moves: &[Move], block: &BoundingBox3, radius: f64) -> Option<TriD
 /// law of the module documentation, then cuts the stock along the same path.
 /// The stock starts as the full `block`: the pass sees no earlier op, so it
 /// takes wood that an earlier op removed as standing (a lower feed, never a
-/// higher one).
+/// higher one). The board below and beside the block is wood too
+/// ([`stock_under`]).
 ///
 /// This transform rewrites feed rates only — it does NOT change move count,
 /// order, target position, `MoveType` variant (incl. arc i/j offsets), or
