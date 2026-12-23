@@ -14,7 +14,7 @@ no tuning of a project.
 | 7 | A-1, A-3, A-8/A-9: helix containment, a far region, dogbone only at a wall corner | `refute_A.md` 1-3 | ready |
 | 8 | A-2, A-4, A-5: the first row, the last strip, the remainder of the ring cascade | `refute_A.md` 4-6 | ready |
 | 9 | C-3, C-1, C-2, C-6/C-9: pins, table datum, run book text, reports near a clamp | `refute_C.md` | ready |
-| 10 | E-1, E-2, E-3, E-5, E-7: the straight move between two safe points | `refute_E.md` | check in work |
+| 10 | E-7 (a lead that cuts the rim), then E-1, E-2, E-3: `surface/chord_refine.rs` owns each straight move between two surface points; then E-5, E-4, E-8 | `refute_E.md`; the lead repeated it, `lead_check_E.py` | ready |
 | 11 | B-4, B-5, B-6, A-6, C-5, C-7: V-bit fit and small warnings | `refute_*.md` | ready |
 
 | 12 | Core tests, the sure rows of `green_gate_2026-12-23/triage.md` (cause and commit named) | `triage.md` group 4, G2-C, G3-F | ready, a short stage between two repairs |
@@ -22,6 +22,9 @@ no tuning of a project.
 
 Rule for 12 and 13: no expected value changes before its commit is named and the new value is proved. The operator sees
 the Ipe chip (0.049 to 0.082 mm per tooth) and the Waterline depth reading (3.93 to 6.72 mm) before those two change.
+
+Open question to the operator, not urgent (E-6): shall a new Scallop use the iso rings by default? They remove a skin
+beside vertical walls and take more moves. The lead measures the extra time first.
 
 ## Operator ruling on B-2 (2026-12-23): "fix that everywhere"
 
