@@ -9,6 +9,8 @@ no tuning of a project.
 | 2 | A dropped offset loop ends a pocket (since da4ed5efd) | `fix_ringdrop_report.md` | done, 964bf6919 |
 | 3 | B-2: an SVG imports with +Y up, everywhere | `fix_B2_svg_report.md`, ruling below | done, 9ae09188f |
 | 3b | Feed smoothing measures an arc by its chord, so an almost full circle runs at the feed of the plunge before it (541 in place of 1500 mm/min over 107 mm) | `dressup/feedopt.rs`, `move_distance`; the owner of the length is `machine::kinematics::move_length` | in work (`fix-arcfeed`) |
+| 3c | The feed optimisation reads the load only at the END of a move. A 182 mm full slot that ends in an open hole runs at 4000 mm/min, stated 1500 (the lead repeated it with a straight line, on the program before 3b) | read along the path, stamp along the path; same commit as 3b | in work (`fix-arcfeed`) |
+| 3d | The slope of a helix turn comes from its chord, so a full turn counts as a straight plunge and a Bore turn runs at the plunge feed: slow, not unsafe | `feeds/entry_rule.rs`, `dressup/feed_modulation.rs`, `compute/feasibility.rs` | after 3c, saves machine time |
 | 4 | C-8: no rapid below the stock bottom | `refute_C.md` 1 | ready |
 | 5 | 3D Rough: one pass per layer (D-2, D-4, D-6, descent wedge) | `design_one_pass.md` | ready, S0 first |
 | 6a | K6 is not kept: a `warn(..)` finding reaches the G-code header only when its id has its own `Gate` arm (85 ids warn, 17 gates). One general gate walks the current findings of each emitted op; an id that a gate raises already is not repeated. Covers B-7, `geom.profile_loop_split`, `geom.standing_material`, `geom.offset_library_failure`, C-6 | `diagnostics/consequence.rs`, `session/compute/export.rs` | ready, starts after 4 |
