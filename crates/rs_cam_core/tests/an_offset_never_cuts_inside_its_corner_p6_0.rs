@@ -271,12 +271,16 @@ fn assert_clear(arm: &str, cut: &[(P2, P2)], outline: &Polygon2, outside: bool) 
 #[test]
 fn profile_outside_kernel_keeps_the_radius_at_every_convex_corner() {
     let outline = part();
-    let (ring, failures) = profile_contour_reported(&outline, R, ProfileSide::Outside);
+    let (rings, failures) = profile_contour_reported(&outline, R, ProfileSide::Outside);
     assert_eq!(failures, 0);
-    let ring = ring.expect("the outside offset of a rectangle is one ring");
+    assert_eq!(
+        rings.len(),
+        1,
+        "the outside offset of a rectangle is one ring"
+    );
     assert_clear(
         "profile outside (kernel)",
-        &ring_segments(&ring),
+        &ring_segments(&rings[0]),
         &outline,
         true,
     );

@@ -778,9 +778,9 @@ fn the_frame_door_turns_a_face_down_on_a_flipped_setup() {
 /// a ring inside a Profile region gets the role `Island`, whose doc says
 /// "the op cuts round it". A Profile with side Outside or Inside cuts ONE
 /// contour per region: the offset of its exterior
-/// (`ops::profile::profile_contour_reported` keeps `exterior` of the first
-/// result; `dressup::tabs::plan_profile_tabs` calls it once per region). The
-/// inner ring is neither cut nor cut round.
+/// (`ops::profile::profile_contour_reported` keeps `exterior` of each
+/// result, and this region gives one; `dressup::tabs::plan_profile_tabs`
+/// calls it once per region). The inner ring is neither cut nor cut round.
 ///
 /// KNOWN RED (an inverted assertion): the last assertion pins the wrong
 /// role. No existing role states "in the selection, not cut, not cut
@@ -819,8 +819,9 @@ fn a_profile_cuts_its_outer_ring_only_and_its_inner_ring_is_called_an_island_kno
         // The truth: the one contour stays far from the inner ring (the
         // inner ring is 12 mm inside the outer ring; the Inside contour is
         // 3 mm inside it), so the Profile does not cut round the inner ring.
-        let contour = profile_contour(&regions[0], tool_radius, side).unwrap();
-        let nearest = contour
+        let contours = profile_contour(&regions[0], tool_radius, side);
+        assert_eq!(contours.len(), 1, "{side:?}: one contour");
+        let nearest = contours[0]
             .iter()
             .map(|p| inner_ring.distance_to_boundary(p))
             .fold(f64::INFINITY, f64::min);

@@ -1348,7 +1348,7 @@ impl SelectionNoteFinding {
 /// P5 (S12): the loops of a Profile whose automatic tabs did not follow
 /// the side rule. One note per loop, in the order the op cut them. P35 D:
 /// the per-loop notes of the Profile adapter, so it also holds each loop
-/// that the radial stock to leave splits ([`TabNote::SplitLoop`]).
+/// that its offset splits ([`TabNote::SplitLoop`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabPlacementFinding {
     /// The op label (`OperationType::label`).
@@ -1385,9 +1385,10 @@ pub enum TabNote {
         /// The tab count asked (`tab_count`).
         asked: usize,
     },
-    /// P35 D (lead ruling 2026-11-16): the radial stock to leave moves the
-    /// loop to more than one ring (a part of the loop is narrower than the
-    /// offset allows). The op cuts each ring, and it does not cut the
+    /// P35 D (lead ruling 2026-11-16), B-1: the offset of the loop gives
+    /// more than one ring (a part of the loop is narrower than the offset
+    /// allows). The offset is the tool radius, the radial stock to leave or
+    /// the two together. The op cuts each ring, and it does not cut the
     /// narrow parts between them. The hand tabs of the loop go on the
     /// first ring; each ring takes automatic tabs by its own sides. This
     /// note is a warning (`geom.profile_loop_split`, `Caution`), not a tab
@@ -1395,7 +1396,10 @@ pub enum TabNote {
     SplitLoop {
         /// The drawn start of the loop (setup frame).
         start: [f64; 2],
-        /// The radial stock to leave (mm).
+        /// The tool radius in the offset (mm). `0.0` when the offset holds
+        /// none (side `On`, controller compensation).
+        tool_radius: f64,
+        /// The radial stock to leave in the offset (mm). `0.0` for none.
         leave: f64,
         /// The rings the op cuts for this loop. At least 2.
         rings: usize,
@@ -1496,14 +1500,28 @@ impl std::fmt::Display for TabNote {
             ),
             Self::SplitLoop {
                 start: [x, y],
+                tool_radius,
                 leave,
                 rings,
-            } => write!(
-                f,
-                "The loop from X{x:.2} Y{y:.2} splits into {rings} rings with a radial stock \
-                 to leave of {leave:.3} mm: each ring is cut, and the narrow parts of the loop \
-                 between the rings are not cut."
-            ),
+            } => {
+                write!(
+                    f,
+                    "The loop from X{x:.2} Y{y:.2} splits into {rings} rings with a "
+                )?;
+                let radius = tool_radius > 0.0;
+                if radius {
+                    write!(f, "tool radius of {tool_radius:.3} mm")?;
+                }
+                if leave.abs() > 0.0 {
+                    let and = if radius { " and a " } else { "" };
+                    write!(f, "{and}radial stock to leave of {leave:.3} mm")?;
+                }
+                write!(
+                    f,
+                    ": each ring is cut, and the narrow parts of the loop between the rings \
+                     are not cut."
+                )
+            }
             Self::LiftedWithinFlute {
                 lifted,
                 largest_mm,

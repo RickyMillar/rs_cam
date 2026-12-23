@@ -15,7 +15,7 @@ use rs_cam_core::ops::pocket::{
 use rs_cam_core::ops::profile::{ProfileParams, profile_path_reported, profile_path_to_toolpath};
 use rs_cam_core::ops::zigzag::{ZigzagParams, lines_to_toolpath, zigzag_lines_reported};
 use rs_cam_core::polygon::Polygon2;
-use rs_cam_core::toolpath::{MoveIntent, Toolpath};
+use rs_cam_core::toolpath::{MoveIntent, SidedToolpath, Toolpath};
 
 /// One pocket level: the ring cascade, then the stamp at `params.cut_depth`.
 pub fn pocket_level(polygon: &Polygon2, params: &PocketParams) -> Toolpath {
@@ -29,26 +29,22 @@ pub fn pocket_level(polygon: &Polygon2, params: &PocketParams) -> Toolpath {
     pocket_contours_to_sided_toolpath(&rings, params).toolpath
 }
 
-/// One profile level: the side offset, then the stamp. A collapsed offset
-/// gives no contour and an empty toolpath.
+/// One profile level: the side offset, then the stamp of each ring. A
+/// collapsed offset gives no ring and an empty toolpath.
 pub fn profile_level(polygon: &Polygon2, params: &ProfileParams) -> Toolpath {
-    match profile_path_reported(polygon, params)
+    let mut tp = SidedToolpath::new();
+    for contour in profile_path_reported(polygon, params)
         .expect("no radial stock to leave refuses")
         .rings
-        .into_iter()
-        .next()
     {
-        Some(contour) => {
-            profile_path_to_toolpath(
-                &contour,
-                params,
-                params.side.ring_material(),
-                MoveIntent::ClearingCut,
-            )
-            .toolpath
-        }
-        None => Toolpath::new(),
+        tp.append(profile_path_to_toolpath(
+            &contour,
+            params,
+            params.side.ring_material(),
+            MoveIntent::ClearingCut,
+        ));
     }
+    tp.toolpath
 }
 
 /// One zigzag level: the scan rows, then the stamp. The rows sit on the

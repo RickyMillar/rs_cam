@@ -665,9 +665,10 @@ fn selection_note(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnos
 /// - P5, `geom.tab_placement` (`Info`): a loop did not take its tabs on its
 ///   straight sides. The loop still has tabs, but not where the side rule
 ///   puts them, or fewer than asked.
-/// - P35 D, `geom.profile_loop_split` (`Caution`): the radial stock to
-///   leave moves a loop to more than one ring, or the lateral offset of a
-///   Project Curve is not one piece (`NoteKind::Split`).
+/// - P35 D and B-1, `geom.profile_loop_split` (`Caution`): the offset of a
+///   loop (tool radius, radial stock to leave) gives more than one ring, or
+///   the lateral offset of a Project Curve is not one piece
+///   (`NoteKind::Split`).
 /// - P35 G, `geom.lifted_within_flute` (`Caution`): a Project Curve lifted
 ///   samples to stay within the flute length (`NoteKind::FluteLift`).
 ///
