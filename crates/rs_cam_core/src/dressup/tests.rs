@@ -1172,6 +1172,7 @@ fn no_probe(stock_top: f64) -> EntrySafety<'static> {
         own_stock: None,
         ramp_feed: None,
         stock_top_measured: false,
+        rapid_limit_z: f64::NEG_INFINITY,
         contact_clearance: 0.5,
         contact_top: None,
         core_top: None,
@@ -1502,6 +1503,7 @@ fn a_rough_keeps_folding_over_a_short_run_r10() {
         own_stock: None,
         ramp_feed: None,
         stock_top_measured: false,
+        rapid_limit_z: f64::NEG_INFINITY,
         contact_clearance: 0.5,
         contact_top: None,
         core_top: None,
@@ -2691,6 +2693,80 @@ fn a_deep_rest_ladder_of_a_core_tool_keeps_the_core_slope_p22_0c() {
         "a lap steps {} mm, more than the core rule {} mm over the {window} mm window",
         plan.step_mm,
         window * core.max_ramp_slope()
+    );
+}
+
+/// G-BOARDRAPID (SAFETY): the rest arm of `emit_ramp` rapids down the entry
+/// column when no ladder is necessary. Over a column that an earlier op cut
+/// through, the rapid stops the clearance above the stock bottom and the
+/// board part is fed. The later passes of a session (the descent split, the
+/// air filter) hide a fault here, so this test reads the emitter alone.
+#[test]
+fn a_rest_ramp_plunge_feeds_below_the_stock_bottom_g_boardrapid() {
+    const BOTTOM: f64 = -5.0;
+    let mut rest = TriDexelStock::from_stock(0.0, 0.0, 40.0, 40.0, BOTTOM, 5.0, 1.0);
+    for row in 0..rest.z_grid.rows {
+        for col in 0..rest.z_grid.cols {
+            // The earlier op cut 4 mm into the board; the bound keeps that Z.
+            rest.clear_above_at(row, col, -9.0);
+        }
+    }
+    let mesh = crate::mesh::make_test_flat(80.0);
+    let index = crate::mesh::SpatialIndex::build(&mesh, 10.0);
+    let cutter = probe_cutter();
+    let safety = EntrySafety {
+        surface: Some(EntrySurfaceProbe {
+            mesh: &mesh,
+            index: &index,
+            cutter: &cutter,
+            stock_to_leave: 0.0,
+            off_mesh: OffMeshEntry::PlungeFallback,
+            rest_stock: Some(&rest),
+        }),
+        ..no_probe(5.0)
+    };
+    let start = P3::new(20.0, 20.0, 15.0);
+    let lowest_rapid = |end_z: f64| {
+        let end = P3::new(20.0, 20.0, end_z);
+        let mut tp = Toolpath::new();
+        tp.rapid_to(start);
+        let _ = super::entry_descent::emit_ramp(
+            &mut tp,
+            &start,
+            &end,
+            super::entry_descent::RampLegs::along((1.0, 0.0)),
+            3.0,
+            300.0,
+            &safety,
+            None,
+        );
+        let last = tp.moves.last().expect("the plunge");
+        assert!(
+            last.move_type != MoveType::Rapid,
+            "the target is fed: {last:?}"
+        );
+        assert!((last.target.z - end_z).abs() < 1e-9);
+        tp.moves
+            .iter()
+            .filter(|m| m.move_type == MoveType::Rapid)
+            .map(|m| m.target.z)
+            .fold(f64::INFINITY, f64::min)
+    };
+    let clearance = crate::toolpath::PLUNGE_CLEARANCE_MM;
+    assert!(
+        rest.max_conservative_top_z_in_disc(20.0, 20.0, 3.0)
+            .is_some_and(|top| top < BOTTOM),
+        "control: the stored top is below the stock bottom"
+    );
+    let deep = lowest_rapid(BOTTOM - 8.0);
+    assert!(
+        (deep - (BOTTOM + clearance)).abs() < 1e-9,
+        "the rapid stops the clearance above the bottom, not at Z{deep}"
+    );
+    let at_bottom = lowest_rapid(BOTTOM);
+    assert!(
+        (at_bottom - (BOTTOM + clearance)).abs() < 1e-9,
+        "control: a target at the bottom keeps its rapid, Z{at_bottom}"
     );
 }
 

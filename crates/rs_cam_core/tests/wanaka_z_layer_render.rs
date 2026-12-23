@@ -220,6 +220,7 @@ fn wanaka_back_rough_first_and_last_z_layers() {
             depth_per_pass: 1.5,
             stock_to_leave: 0.5,
             stock_top_z,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,

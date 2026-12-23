@@ -168,6 +168,7 @@ impl Adaptive3dRough<'_> {
                 stock_to_leave: adaptive3d_effective_stock_to_leave(cfg),
                 // `HEIGHTS.top = StockBox`: see `TopAnchor::StockBox`.
                 stock_top_z: inputs.top_z,
+                stock_bottom_z: Some(inputs.stock_bottom_z),
                 // A user-pinned `bottom_z` IS honored: it floors the Z-level
                 // plan (raising the floor only removes deep passes — always
                 // safe; it's the lever that stops a rough descending through

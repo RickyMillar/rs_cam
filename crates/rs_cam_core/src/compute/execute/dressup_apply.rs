@@ -840,6 +840,7 @@ impl<'a> PipelineRun<'a> {
             helix_containment: ctx.entry_containment,
             ramp_feed: ctx.ramp_feed_rate_mm_min,
             stock_top_measured: false,
+            rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: ctx.cfg.entry_clearance_mm,
             contact_top: None,
             core_top: None,

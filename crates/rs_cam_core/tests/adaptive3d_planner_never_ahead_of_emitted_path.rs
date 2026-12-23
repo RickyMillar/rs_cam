@@ -107,6 +107,7 @@ fn params(z_floor: Option<f64>) -> Adaptive3dParams {
             depth_per_pass: DPP,
             stock_to_leave: LEAVE,
             stock_top_z: STOCK_TOP_Z,
+            stock_bottom_z: None,
             z_floor,
             detect_flat_areas: false,
             rest_top_z: None,

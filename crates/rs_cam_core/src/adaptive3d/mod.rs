@@ -248,6 +248,10 @@ pub struct Adaptive3dDepth {
     /// `compute::execute::adaptive3d_effective_stock_to_leave`.
     pub stock_to_leave: f64,
     pub stock_top_z: f64,
+    /// G-BOARDRAPID: the bottom (Z) of the fresh stock block. No entry rapid
+    /// goes below it. `None`: the model bottom. `initial_stock` holds its
+    /// own bottom.
+    pub stock_bottom_z: Option<f64>,
     /// User-pinned floor for the Z-level plan (heights audit 2026-06-12,
     /// finding 2). `Some(z)` clamps `z_bottom` — no pass is planned below
     /// it, even where the surface heightmap reads deeper (e.g. through

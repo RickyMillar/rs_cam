@@ -13,10 +13,12 @@ no tuning of a project.
 | 3d | The slope of a helix turn comes from its chord, so a full turn counts as a straight plunge and a Bore turn runs at the plunge feed: slow, not unsafe | `feeds/entry_rule.rs`, `dressup/feed_modulation.rs`, `compute/feasibility.rs` | after 3c, saves machine time |
 | 3e | The feed optimisation runs BEFORE the boundary clip, so it counts rows as cut that the clip removes (rivmap100 Face 5, one row at 2333, chip law 2202) | a feed is written after the last stage that changes a move: `JobPhases::run_stages`, before the entry feed rule | done with 3f (G-FEEDCLIP) |
 | 3f | The feed optimisation lifts the op feed, but the op feed holds the lift for the stepover already (P23d, operator ruling 2026-11-10), so a light cut gets the lift two times. Keeps `a_pocket_feeds_its_slot_first_ring_unlifted_p23d` red until it is in | feed = max(op feed, unlifted feed x lift of the wood) | done with 3e (G-FEEDLIFT) |
-| 3g | The first line of a Zigzag raster is a full slot at the op feed: at a stepover of 0.1 D the chip is 1.67 times the top of the band. A Pocket feeds its first ring at the unlifted feed (P23d); Zigzag has no such rule. Older than this work | the same owner, `UnliftedFeed`, for the first line of a Zigzag | after 4; state the added seconds |
-| 4 | C-8: no rapid below the stock bottom | `refute_C.md` 1 | ready, brief `brief_4_board.md`; the entry code can have the same fault with a ball, V or tapered tool |
+| 3g | The first line of a Zigzag raster is a full slot at the op feed: at a stepover of 0.1 D the chip is 1.67 times the top of the band. A Pocket feeds its first ring at the unlifted feed (P23d); Zigzag has no such rule. Older than this work | the same owner, `UnliftedFeed`, for the first line of a Zigzag | after 6a, with 4b; state the added seconds |
+| 4 | C-8: no rapid enters the space below the stock bottom, except where the same op cut before with the full tool. Five places wrote such a rapid | `brief_4_board.md`, `fix_4_board_report.md` | done, the commit with G-BOARDRAPID |
+| 4b | A cut in the board beside the block runs at 3000 in place of 1000 mm/min when the feed optimisation is on: the board is not in the stock grid, so the optimiser reads air | `fix_4_board_report.md`, open point 1; owner `session/compute/feed_opt.rs`, the same law as row 4 (unknown space is not air) | after 6a, in one stage with 3g: both are a feed that is too fast |
+| 4c | An op on remaining stock gives no proof for its own cut below the bottom, because its grid ends at the block. It feeds down again: 19.7 s over 24 jobs, 0.26 to 1.15 s for each | `fix_4_board_report.md`, open point 2 | small; do it if a deeper grid costs no memory |
 | 5 | 3D Rough: one pass per layer (D-2, D-4, D-6, descent wedge) | `design_one_pass.md` | ready, S0 first |
-| 6a | K6 is not kept: a `warn(..)` finding reaches the G-code header only when its id has its own `Gate` arm (85 ids warn, 17 gates). One general gate walks the current findings of each emitted op; an id that a gate raises already is not repeated. Covers B-7, `geom.profile_loop_split`, `geom.standing_material`, `geom.offset_library_failure`, C-6 | `diagnostics/consequence.rs`, `session/compute/export.rs` | ready, starts after 4 |
+| 6a | K6 is not kept: a `warn(..)` finding reaches the G-code header only when its id has its own `Gate` arm (85 ids warn, 17 gates). One general gate walks the current findings of each emitted op; an id that a gate raises already is not repeated. Covers B-7, `geom.profile_loop_split`, `geom.standing_material`, `geom.offset_library_failure`, C-6 | `brief_6a_header.md` | ready, starts after 4 |
 | 6b | B-1 rest: a hand tab goes on the nearest ring | `fix_B1_report.md` | ready |
 | 7 | A-1, A-3, A-8/A-9: helix containment, a far region, dogbone only at a wall corner | `refute_A.md` 1-3 | ready |
 | 8 | A-2, A-4, A-5: the first row, the last strip, the remainder of the ring cascade | `refute_A.md` 4-6 | ready |
@@ -59,6 +61,10 @@ beside vertical walls and take more moves. The lead measures the extra time firs
   `pocket_dense`), the new ones 0 moves. The 24 SVG jobs go from 3783 to 3691 s.
 - Repair 3e and 3f (feeds): 16267 s to 16273 s against the program before all feed repairs. Only `Face 5` changes
   (+6 s). The lead's own check of `Face 5`: 0 of 77 cuts over the limit; the version of 3c had 76, up to 15.5 % over.
+- Repair 4 (board): 16273 s to 16273 s, all 22 programs byte-equal (the lead ran it). In the 91 jobs that cut the board, 45 are
+  byte-equal and the sum of the 46 changes is +8.2 s; a Pocket past the stock takes 12.7 s more, for cuts that the old
+  filter removed. The first version cost 40 s in a 3D Rough; the lead sent it back, and now that job is byte-equal.
+  The lead's own replay: 0 rapids without proof in 22 flat-tool programs, 11 in 5 of them before.
 - The 3.4 mm workaround of the wanaka back rough costs 94 s. Repair 5 must remove the need for it at a lower cost.
 - Watch: repair 5 (extra passes, only where wood stands), repair 10 (inserted points: `radial_finish` +11 %,
   `ramp_finish` +9 % moves on the rivmap100 terrain, +55 % on `terrain_small`; moves are not time, so measure time).

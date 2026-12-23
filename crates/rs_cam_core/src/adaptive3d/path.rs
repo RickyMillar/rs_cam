@@ -325,6 +325,9 @@ impl<'a> EntryFrame<'a> {
         crate::dressup::EntrySafety {
             stock_top,
             stock_top_measured,
+            // G-BOARDRAPID: the planner's rapid floor holds the limit
+            // (`clearing::plan_entry`).
+            rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: self.entry_clearance_mm,
             contact_top,
             core_top,
@@ -1137,6 +1140,9 @@ fn adaptive_3d_segments_probed(
                 params.depth.stock_top_z,
                 stock_cell,
             )
+            // G-BOARDRAPID: the grid starts at the model bottom, which can be
+            // below the block.
+            .with_block_bottom(params.depth.stock_bottom_z.unwrap_or(bbox.min.z))
         }
     };
 
@@ -2930,6 +2936,7 @@ mod tests {
                 depth_per_pass: 3.0,
                 stock_to_leave: 0.5,
                 stock_top_z: 5.0,
+                stock_bottom_z: None,
                 z_floor: None,
                 detect_flat_areas: false,
                 rest_top_z: None,

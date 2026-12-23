@@ -90,6 +90,8 @@ pub(crate) struct VolumetricInputs<'a> {
     pub seed_stock: Option<&'a TriDexelStock>,
     /// The top Z, from [`HeightsPolicy::top`].
     pub top_z: f64,
+    /// G-BOARDRAPID: the bottom (Z) of the stock block.
+    pub stock_bottom_z: f64,
     /// The floor, from [`HeightsPolicy::pinned_bottom`]. `None`: the
     /// surface sets the floor.
     pub z_floor: Option<f64>,
@@ -162,6 +164,7 @@ pub(crate) fn run_volumetric<O: VolumetricOp>(
         top_z: match O::HEIGHTS.top {
             TopAnchor::StockBox => bbox.max.z,
         },
+        stock_bottom_z: bbox.min.z,
         z_floor: (O::HEIGHTS.pinned_bottom && ctx.heights.bottom_pinned)
             .then_some(ctx.heights.bottom_z),
         rest_top_z: ctx.rest_top_z,

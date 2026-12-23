@@ -65,6 +65,7 @@ fn params(strategy: ClearingStrategy3d) -> Adaptive3dParams {
             depth_per_pass: 4.0,
             stock_to_leave: 0.5,
             stock_top_z: L_AND_BASIN_TOP_Z,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,

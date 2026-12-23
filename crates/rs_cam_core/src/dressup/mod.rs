@@ -219,6 +219,13 @@ pub struct EntrySafety<'a> {
     /// the contact clearance; a nominal top keeps the rapid
     /// `ENTRY_CLEARANCE` above it and feeds the rest through air.
     pub stock_top_measured: bool,
+    /// G-BOARDRAPID: no rapid of the entry goes below this Z plus the
+    /// clearance ([`TriDexelStock::rapid_limit_z`] of the entry target):
+    /// the stock bottom when the entry ends below it in a space that this
+    /// op did not cut. `f64::NEG_INFINITY`: no limit. `apply_entry` reads it
+    /// from the op's replayed stock for each entry; the adaptive3d planner
+    /// holds it in its rapid floor.
+    pub rapid_limit_z: f64,
     /// The height (mm) above the material top where a helix or ramp starts
     /// (the operation's `entry_clearance_mm`). The rapid floor does not move
     /// with it; see `entry_descent::rapid_to_entry_top`.
@@ -405,6 +412,10 @@ impl OwnStockReplay {
                 let cell = (radius / 6.0)
                     .clamp(0.1, 0.25)
                     .max(crate::budget::grid::cell_for_cap(w, h, Self::MAX_CELLS));
+                // G-BOARDRAPID: the prism goes below each move, so it holds
+                // wood in the place of the board, and past each move by more
+                // than the tool. A place that the op did not cut has wood
+                // under the disc, and the material top holds the rapid.
                 TriDexelStock::from_bounds(
                     &crate::geo::BoundingBox3 {
                         min: P3::new(x0 - margin, y0 - margin, z0 - 1.0),
@@ -659,6 +670,10 @@ pub fn apply_entry_at(
             let safety = EntrySafety {
                 stock_top: read.unwrap_or(safety.stock_top),
                 stock_top_measured: read.is_some(),
+                rapid_limit_z: own.as_ref().map_or(safety.rapid_limit_z, |o| {
+                    let at = m.target;
+                    o.stock.rapid_limit_z(at.x, at.y, entry_reach, at.z)
+                }),
                 contact_top: contact.or(safety.contact_top),
                 core_top: own
                     .as_ref()
@@ -1109,9 +1124,16 @@ pub(crate) fn entry_split_z(
     // The split gate stays on the flat answer verbatim, so the
     // pass fires on exactly the entries it always did; only the
     // target moves, and only downward.
+    //
+    // G-BOARDRAPID: a descent that ends below the stock bottom keeps its
+    // rapid above the bottom, in both reads.
+    let limit = stock.map_or(f64::NEG_INFINITY, |s| {
+        s.rapid_limit_z(xy.0, xy.1, tool_radius, plunge_z)
+    });
     let flat_ceiling = stock
         .and_then(|s| s.max_conservative_top_z_in_disc(xy.0, xy.1, tool_radius))
-        .unwrap_or(fresh_stock_top_z);
+        .unwrap_or(fresh_stock_top_z)
+        .max(limit);
     let z_flat = flat_ceiling + crate::toolpath::PLUNGE_CLEARANCE_MM;
     (z_flat <= rapid_z - MIN_SPLIT_MM && z_flat > plunge_z).then(|| {
         // `min(z_flat)` is belt-and-braces: the profile query is
@@ -1122,7 +1144,7 @@ pub(crate) fn entry_split_z(
         let z_profile = stock
             .and_then(|s| s.max_clearance_tip_z_for_profile(xy.0, xy.1, tool_radius, cutter))
             .map_or(z_flat, |c| {
-                (c + crate::toolpath::PLUNGE_CLEARANCE_MM).min(z_flat)
+                (c.max(limit) + crate::toolpath::PLUNGE_CLEARANCE_MM).min(z_flat)
             });
         // Never rapid to or below the plunge's own target: that
         // would emit a zero-length or inverted feed. Near-dead
@@ -2520,6 +2542,14 @@ pub struct AirBridgeTiming<'a> {
 /// B19: a `Fresh` op now gets no prior stock at all, so this filter never
 /// runs on it. The exemption stays for the entries of a rest op.
 ///
+/// # Below the stock bottom (G-BOARDRAPID)
+///
+/// Unknown space below the stock bottom is no air: the board can stand there,
+/// also beside the block and in a through opening
+/// ([`TriDexelStock::rapid_limit_z`]). A straight descent that goes there
+/// through air keeps its feed only from the clearance above the bottom; the
+/// part above it becomes a rapid ([`air_descent_hold`]).
+///
 /// Span behavior: dropped air moves remap to `None`. Each inserted
 /// retract/rapid/plunge that bridges across a dropped run is tagged with
 /// [`SpanKind::LinkBridge`] (these inserts serve the same role as link
@@ -2570,7 +2600,9 @@ pub fn filter_air_cuts(
     }
 
     // Phase 1: classify each move as "in air" or not.
+    // `holds`: where the rapid of a descent below the stock bottom ends.
     let mut air_flags: Vec<bool> = Vec::with_capacity(moves.len());
+    let mut holds: Vec<Option<P3>> = vec![None; moves.len()];
     let airborne_keys = produced.airborne_links.keys();
 
     let mut arc_buf: Vec<P3> = Vec::new();
@@ -2626,6 +2658,9 @@ pub fn filter_air_cuts(
             tolerance,
             &mut arc_buf,
         ));
+        if let (Some(hold), Some(before)) = (holds.get_mut(i), moves.get(i - 1)) {
+            *hold = air_descent_hold(prior_stock, cutter, before, m, tolerance, &mut arc_buf);
+        }
     }
 
     // Phase 1b (operator ruling 2026-10-15): a bridge replaces an air run
@@ -2736,6 +2771,7 @@ pub fn filter_air_cuts(
             old_to_new.push(None);
         } else {
             // This move is NOT in air (or is a rapid).
+            let hold = holds.get(i).copied().flatten();
             if in_air_run {
                 if m.move_type != MoveType::Rapid {
                     let source = if i > 0 { moves[i - 1].target } else { m.target };
@@ -2746,9 +2782,10 @@ pub fn filter_air_cuts(
                         crate::toolpath::MoveIntent::Linking,
                     );
                     if source.z < safe_z - 0.001 {
+                        // A hold is in the column of `source`, below it.
                         push_bridge_rapid(
                             &mut result,
-                            source,
+                            hold.unwrap_or(source),
                             crate::toolpath::MoveIntent::Linking,
                         );
                     }
@@ -2770,6 +2807,16 @@ pub fn filter_air_cuts(
                     continue;
                 }
                 in_air_run = false;
+            }
+            if let Some(hold) = hold {
+                // After a bridge the tool stands at the hold already, and
+                // this pushes nothing.
+                let b_start = result.moves.len();
+                push_bridge_rapid(&mut result, hold, crate::toolpath::MoveIntent::Linking);
+                let b_end = result.moves.len();
+                if b_end > b_start {
+                    bridge_ranges.push(b_start..b_end);
+                }
             }
             let new_idx = result.moves.len();
             result.moves.push(m.clone());
@@ -2803,6 +2850,43 @@ pub fn filter_air_cuts(
 /// B11: the distance (mm) under which [`filter_air_cuts`] reads a rapid as
 /// one that does not move the tool.
 const SAME_POINT_MM: f64 = 1e-9;
+
+/// G-BOARDRAPID: where the rapid of a straight descent `m` from `prev` ends
+/// when `m` goes below the stock bottom: one
+/// [`crate::toolpath::PLUNGE_CLEARANCE_MM`] above the bottom, in the column
+/// of `m`. `None`: `m` is no such descent, its part above the bottom is not
+/// all air for the cutter, or that part is too short to split
+/// ([`MIN_SPLIT_MM`]).
+///
+/// [`optimize_entry_descents`] cannot do this split beside the block: with
+/// no column under the tool it takes the fresh stock top.
+fn air_descent_hold(
+    stock: &TriDexelStock,
+    cutter: &dyn crate::tool::MillingCutter,
+    prev: &Move,
+    m: &Move,
+    tolerance: f64,
+    arc_buf: &mut Vec<P3>,
+) -> Option<P3> {
+    if !is_plunge(prev, m) {
+        return None;
+    }
+    let radius = cutter.envelope_radius_mm();
+    let limit = stock.rapid_limit_z(m.target.x, m.target.y, radius, m.target.z);
+    let hold = P3::new(
+        m.target.x,
+        m.target.y,
+        limit + crate::toolpath::PLUNGE_CLEARANCE_MM,
+    );
+    if !limit.is_finite() || prev.target.z - hold.z < MIN_SPLIT_MM {
+        return None;
+    }
+    let above = Move {
+        target: hold,
+        ..m.clone()
+    };
+    swept_path_is_all_air(stock, cutter, prev.target, &above, tolerance, arc_buf).then_some(hold)
+}
 
 /// B11: push a bridge rapid of [`filter_air_cuts`] with its intent. A
 /// rapid to the point where the tool already stands moves nothing, so it

@@ -1,6 +1,7 @@
 # Brief: repair 4, no rapid goes below the stock bottom (C-8, G-BOARDRAPID)
 
-Status: ready, not started. It starts after the commit of 3e and 3f. Finding: `findings_C.md` C-8. Design: `refute_C.md` 1.
+Status: done, see `fix_4_board_report.md`. The lead changed the law after the first version: a rapid may go below the
+bottom where the same op cut before. The final text of the law is in the report. Finding: `findings_C.md` C-8. Design: `refute_C.md` 1.
 
 ## The fault
 

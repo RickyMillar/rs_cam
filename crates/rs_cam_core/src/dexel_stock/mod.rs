@@ -93,6 +93,10 @@ pub struct TriDexelStock {
     pub x_grid: Option<DexelGrid>,
     pub y_grid: Option<DexelGrid>,
     pub stock_bbox: BoundingBox3,
+    /// G-BOARDRAPID: the bottom (Z) of the stock block. It is the bottom of
+    /// `stock_bbox`, but a planner grid can start at another Z
+    /// ([`Self::with_block_bottom`]). [`Self::rapid_limit_z`] reads it.
+    pub(crate) block_bottom_z: f64,
     /// How the metric simulator schedules its stamp kernel (`PERF_REVIEW.md`
     /// S3). A **schedule only** — every shape produces bit-identical grids,
     /// samples and metrics, so this is safe to set from a bench harness or a
@@ -143,6 +147,7 @@ impl Clone for TriDexelStock {
             x_grid: self.x_grid.clone(),
             y_grid: self.y_grid.clone(),
             stock_bbox: self.stock_bbox,
+            block_bottom_z: self.block_bottom_z,
             stamp_dispatch: self.stamp_dispatch,
             last_stamp_dispatch: self.last_stamp_dispatch,
             playback_dispatch: self.playback_dispatch,
@@ -160,6 +165,7 @@ impl TriDexelStock {
             x_grid: None,
             y_grid: None,
             stock_bbox: *bbox,
+            block_bottom_z: bbox.min.z,
             stamp_dispatch: StampDispatch::default(),
             last_stamp_dispatch: StampDispatchStats::default(),
             playback_dispatch: PlaybackDispatch::default(),
@@ -183,6 +189,15 @@ impl TriDexelStock {
             max: P3::new(x_max, y_max, z_max),
         };
         Self::from_bounds(&bbox, cell_size)
+    }
+
+    /// G-BOARDRAPID: the same stock, for a block that ends at `z`. The 3D
+    /// Rough planner builds its grid from the model, which can go below the
+    /// block; it states the block bottom here.
+    #[must_use]
+    pub(crate) fn with_block_bottom(mut self, z: f64) -> Self {
+        self.block_bottom_z = z;
+        self
     }
 
     /// Clone the stock state for checkpointing.
@@ -353,6 +368,63 @@ impl TriDexelStock {
         stamping::point_holds_cell_core(du, dv, r_sq, cs)
     }
 
+    /// The rounding margin (mm) of [`Self::rapid_limit_z`]: a tip this near
+    /// the stock bottom is at the bottom. The same-plane margin of an entry
+    /// descent (`entry_descent::rapid_to_entry_top`).
+    const BOTTOM_PLANE_MARGIN_MM: f64 = 1e-6;
+
+    /// G-BOARDRAPID: the level that holds the rapid of a descent at
+    /// `(cx, cy)` to `end_z`, for a tool of `radius`: the stock bottom, or
+    /// `f64::NEG_INFINITY` (no limit).
+    ///
+    /// The law: the space below the stock bottom is unknown until THIS op
+    /// cuts it. The board can stand there. No reader calls unknown space air,
+    /// and no stage puts a rapid in it. A tip at the exact bottom is not
+    /// below it.
+    ///
+    /// The proof that the op cut the space is wood of this grid below the
+    /// block ([`Self::own_cut_below_bottom`]): only the grid of a fresh op
+    /// goes there, where it holds wood in the place of the board. With the
+    /// proof there is no limit, and the material top of the reader holds the
+    /// rapid, as at each other place.
+    ///
+    /// This is the one owner of the law. A reader takes the `max` of this
+    /// level and its material top, and adds its own clearance.
+    #[must_use]
+    pub fn rapid_limit_z(&self, cx: f64, cy: f64, radius: f64, end_z: f64) -> f64 {
+        if end_z < self.block_bottom_z - Self::BOTTOM_PLANE_MARGIN_MM
+            && !self.own_cut_below_bottom(cx, cy, radius)
+        {
+            self.block_bottom_z
+        } else {
+            f64::NEG_INFINITY
+        }
+    }
+
+    /// G-BOARDRAPID: did a tool cut every column under the full disc down
+    /// below the block bottom, with wood of the grid left under the cut?
+    ///
+    /// Three things are no proof, and one such cell in the disc is enough
+    /// for `false`:
+    ///
+    /// * a place off the grid;
+    /// * a column that no stamp lowered
+    ///   ([`crate::stock::dexel::DexelGrid::machined`]): a border clear of a
+    ///   planner and an analytic drill hole are no record of a cut;
+    /// * a column with no wood below the block. An empty one is a through
+    ///   opening of a grid that ends at the block (each prior stock). Its
+    ///   stored top can be below the bottom, so the ray is read too.
+    fn own_cut_below_bottom(&self, cx: f64, cy: f64, radius: f64) -> bool {
+        let grid = &self.z_grid;
+        self.every_cell_under_disc(cx, cy, radius, |row, col| {
+            grid.machined_at(row, col)
+                && f64::from(grid.conservative_top_at(row, col)) < self.block_bottom_z
+                && grid
+                    .top_z_at(row, col)
+                    .is_some_and(|top| f64::from(top) < self.block_bottom_z)
+        })
+    }
+
     /// Highest material top over all Z-grid cells intersecting the disc of
     /// `radius` around `(cx, cy)` (world frame). Mirrors the collision
     /// checker's view: a tool descending at this XY can touch material in
@@ -496,6 +568,19 @@ impl TriDexelStock {
     /// record there.
     #[must_use]
     pub fn machined_under_disc(&self, cx: f64, cy: f64, radius: f64) -> bool {
+        self.every_cell_under_disc(cx, cy, radius, |row, col| self.z_grid.machined_at(row, col))
+    }
+
+    /// Does `holds(row, col)` hold for every Z-grid cell whose square
+    /// overlaps the disc of `radius` around `(cx, cy)`? `false` when a part
+    /// of the disc is off the grid.
+    fn every_cell_under_disc(
+        &self,
+        cx: f64,
+        cy: f64,
+        radius: f64,
+        holds: impl Fn(usize, usize) -> bool,
+    ) -> bool {
         let grid = &self.z_grid;
         let cs = grid.cell_size;
         let reach = radius + cs * 0.5;
@@ -520,7 +605,7 @@ impl TriDexelStock {
                 if dx * dx + dy_sq > reach_sq {
                     continue;
                 }
-                if !grid.machined_at(row as usize, col as usize) {
+                if !holds(row as usize, col as usize) {
                     return false;
                 }
             }
@@ -1590,6 +1675,52 @@ mod tests {
             (deep_tall.unwrap_or(0.0) - 10.0).abs() < 1e-6,
             "expected the tall side's top (10.0), got {deep_tall:?}"
         );
+    }
+
+    /// G-BOARDRAPID (SAFETY): the proof of [`TriDexelStock::rapid_limit_z`]
+    /// holds for the full disc. A block of Z0 to Z10 on a planner grid that
+    /// goes down to Z-8; a 6 mm tool cut the slot y 16..24 to Z-3, through
+    /// both grid ends in X.
+    #[test]
+    fn one_cell_with_no_proof_holds_the_rapid_g_boardrapid() {
+        let mut cut =
+            TriDexelStock::from_stock(0.0, 0.0, 40.0, 40.0, -8.0, 10.0, 0.5).with_block_bottom(0.0);
+        let lut = RadialProfileLUT::from_cutter(&FlatEndmill::new(6.0, 25.0), 256);
+        for y in [19.0, 20.0, 21.0] {
+            cut.stamp_linear_segment(
+                &lut,
+                3.0,
+                P3::new(-5.0, y, -3.0),
+                P3::new(45.0, y, -3.0),
+                StockCutDirection::FromTop,
+            );
+        }
+        let limit = |s: &TriDexelStock, x: f64, y: f64| s.rapid_limit_z(x, y, 3.0, -6.0);
+        assert_eq!(limit(&cut, 20.0, 20.0), f64::NEG_INFINITY, "the own cut");
+        assert_eq!(cut.rapid_limit_z(20.0, 35.0, 3.0, 0.0), f64::NEG_INFINITY);
+
+        // The centre is in the own cut, a part of the disc is over the board.
+        assert_eq!(limit(&cut, 20.0, 22.0), 0.0);
+
+        // The disc goes past the grid. The material top does not show it.
+        assert_eq!(limit(&cut, 1.0, 20.0), 0.0);
+        assert!(cut.max_conservative_top_z_in_disc(1.0, 20.0, 3.0).unwrap() < 0.0);
+
+        // Columns that a planner cleared, and that no tool cut.
+        let mut cleared = cut.clone();
+        for row in 0..cleared.z_grid.rows {
+            for col in 0..cleared.z_grid.cols {
+                cleared.clear_above_at(row, col, -3.0);
+            }
+        }
+        assert_eq!(limit(&cleared, 20.0, 20.0), f64::NEG_INFINITY);
+        assert_eq!(limit(&cleared, 20.0, 22.0), 0.0);
+
+        // One empty column in the own cut.
+        let mut open = cut.clone();
+        let (row, col) = open.z_grid.world_to_cell(21.0, 20.0).unwrap();
+        open.z_grid.ray_mut(row, col).clear();
+        assert_eq!(limit(&open, 20.0, 20.0), 0.0);
     }
 
     #[test]

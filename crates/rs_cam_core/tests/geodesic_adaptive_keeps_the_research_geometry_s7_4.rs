@@ -118,6 +118,7 @@ fn params(depth_per_pass: f64) -> Adaptive3dParams {
             depth_per_pass,
             stock_to_leave: STOCK_TO_LEAVE,
             stock_top_z: TOP_Z,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,

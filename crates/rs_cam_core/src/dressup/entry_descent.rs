@@ -530,6 +530,8 @@ pub const ENTRY_CONTACT_CLEARANCE: f64 = 0.5;
 ///   read than the conservative `material_top`, sets the start instead.
 /// - At or below the target there is no material: the same straight moves
 ///   go down to the target. Then it returns `None`: the entry is done.
+/// - G-BOARDRAPID: a target in unknown space below the stock bottom keeps
+///   the rapid above the bottom (`safety.rapid_limit_z`).
 fn rapid_to_entry_top(
     tp: &mut Toolpath,
     start: &P3,
@@ -550,7 +552,9 @@ fn rapid_to_entry_top(
         safety.contact_top
     };
     let air = contact_top.unwrap_or(material_top) <= end.z + 1e-6;
-    let top = material_top.max(end.z);
+    // G-BOARDRAPID: `rapid_limit_z` moves only the rapid. The feed takes the
+    // air between it and the contact start.
+    let top = material_top.max(end.z).max(safety.rapid_limit_z);
     let contact = if air {
         end.z
     } else {
@@ -733,9 +737,13 @@ pub(crate) fn emit_ramp(
                 // floor is held one plunge clearance over the target: a rapid
                 // to the target itself leaves a zero-length feed, and no rapid
                 // at all feeds the whole descent from safe Z through air.
+                // G-BOARDRAPID: nor does the rapid go below the stock bottom.
+                let limit = stock.rapid_limit_z(end.x, end.y, contact, end.z);
                 let air_z = stock
                     .max_conservative_top_z_in_disc(end.x, end.y, contact)
-                    .map_or(start.z, |top| top + crate::toolpath::PLUNGE_CLEARANCE_MM)
+                    .map_or(start.z, |top| {
+                        top.max(limit) + crate::toolpath::PLUNGE_CLEARANCE_MM
+                    })
                     .max(end.z + crate::toolpath::PLUNGE_CLEARANCE_MM);
                 if air_z < start.z - 1e-9 {
                     tp.rapid_to_with_intent(P3::new(start.x, start.y, air_z), MoveIntent::Linking);

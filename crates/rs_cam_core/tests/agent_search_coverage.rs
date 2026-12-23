@@ -235,6 +235,7 @@ fn agent_search_clears_concave_interior_at_every_z_level() {
             depth_per_pass,
             stock_to_leave,
             stock_top_z,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,

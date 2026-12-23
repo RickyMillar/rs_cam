@@ -99,6 +99,7 @@ fn params(
             depth_per_pass: DPP,
             stock_to_leave: 0.0,
             stock_top_z: STOCK_TOP_Z,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,

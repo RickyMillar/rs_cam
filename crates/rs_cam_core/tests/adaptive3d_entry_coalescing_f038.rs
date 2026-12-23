@@ -160,6 +160,7 @@ fn make_params(tool_radius: f64, min_region_cut_length_mm: f64) -> Adaptive3dPar
             depth_per_pass: 2.0,
             stock_to_leave: 0.0,
             stock_top_z: PEAK_Z,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,

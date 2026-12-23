@@ -1163,6 +1163,10 @@ fn plan_entry(
         }
         None => (rapid_floor_z, contact_z),
     };
+    // G-BOARDRAPID: an entry into unknown space below the stock bottom keeps
+    // its rapid above the bottom. The contact start does not move.
+    let rapid_floor_z =
+        rapid_floor_z.max(material_stock.rapid_limit_z(entry.x, entry.y, floor_radius, entry.z));
     // P22-0c-3: the wood under the core disc, for the static plunge check.
     let core_top_z = crate::tool::body::core_of(drape.cutter).and_then(|core| {
         crate::stock::contact::core_material_top(material_stock, &core, entry.x, entry.y)
@@ -5254,6 +5258,83 @@ fn update_level_marker_metrics(
     };
     if let Some(Adaptive3dSegment::Marker(event)) = segments.get_mut(index) {
         event.set_z_level_metrics(metrics);
+    }
+}
+
+/// G-BOARDRAPID (SAFETY): the planner's rapid floor of an entry that ends
+/// below the stock bottom.
+#[cfg(test)]
+mod board_rapid_tests {
+    #![expect(
+        clippy::panic,
+        reason = "test code: a panic is how a test reports a failure"
+    )]
+
+    use super::{StampDrape, plan_entry};
+    use crate::adaptive3d::KeepDownRoute;
+    use crate::adaptive3d::path::Adaptive3dSegment;
+    use crate::dexel_stock::{StockCutDirection, TriDexelStock};
+    use crate::geo::P3;
+    use crate::mesh::{SpatialIndex, make_test_flat};
+    use crate::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
+    use crate::tool::FlatEndmill;
+
+    const BOTTOM: f64 = 0.0;
+    const TOP: f64 = 10.0;
+    /// The floor of the slot that is already cut, in the board.
+    const CUT_Z: f64 = -3.0;
+
+    /// The rapid floor of an entry to Z-6 at `(x, 20)` on `stock`, after a
+    /// 6 mm tool cut the slot y 16..24 along the full grid to [`CUT_Z`].
+    fn rapid_floor(mut stock: TriDexelStock, x: f64) -> f64 {
+        let cutter = FlatEndmill::new(6.0, 25.0);
+        let lut = RadialProfileLUT::from_cutter(&cutter, LUT_SAMPLES);
+        for y in [19.0, 20.0, 21.0] {
+            stock.stamp_linear_segment(
+                &lut,
+                3.0,
+                P3::new(-5.0, y, CUT_Z),
+                P3::new(45.0, y, CUT_Z),
+                StockCutDirection::FromTop,
+            );
+        }
+        let mesh = make_test_flat(100.0);
+        let index = SpatialIndex::build(&mesh, 10.0);
+        let drape = StampDrape {
+            mesh: &mesh,
+            index: &index,
+            cutter: &cutter,
+            probe: None,
+            stock_to_leave: 0.0,
+            entry_floor_radius: 3.0,
+            stay_down_mm: 0.0,
+            centre_clip: None,
+            keep_down_route: KeepDownRoute::Off,
+            stay_down_clearance_mm: 0.0,
+            entry_lut: &lut,
+            bore: None,
+            ramp: None,
+        };
+        let entry = P3::new(x, 20.0, -6.0);
+        let Some(Adaptive3dSegment::RapidWithFloor { rapid_floor_z, .. }) =
+            plan_entry(&stock, 3.0, None, entry, TOP + 5.0, 0.1, &drape)
+        else {
+            panic!("the entry has a rapid floor");
+        };
+        rapid_floor_z
+    }
+
+    #[test]
+    fn an_entry_goes_down_by_rapid_in_the_own_cut_only_g_boardrapid() {
+        let grid = |z_min| TriDexelStock::from_stock(0.0, 0.0, 40.0, 40.0, z_min, TOP, 0.5);
+        // A fresh planner grid goes below the block: the own cut.
+        let fresh = || grid(-8.0).with_block_bottom(BOTTOM);
+        assert!((rapid_floor(fresh(), 20.0) - CUT_Z).abs() < 1e-6);
+        // The disc goes past the grid: unknown space.
+        assert!(rapid_floor(fresh(), 1.0) >= BOTTOM);
+        // A prior stock ends at the block: the slot is an opening of an
+        // earlier op, and its stored top is below the bottom.
+        assert!(rapid_floor(grid(BOTTOM), 20.0) >= BOTTOM);
     }
 }
 

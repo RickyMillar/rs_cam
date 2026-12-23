@@ -128,6 +128,7 @@ fn params(entry_style: EntryStyle3d, radius: f64, z_floor: Option<f64>) -> Adapt
             depth_per_pass: DPP,
             stock_to_leave: LEAVE,
             stock_top_z: STOCK_TOP_Z,
+            stock_bottom_z: None,
             z_floor,
             detect_flat_areas: false,
             rest_top_z: None,

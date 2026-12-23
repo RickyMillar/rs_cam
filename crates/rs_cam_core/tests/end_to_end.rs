@@ -594,6 +594,7 @@ fn test_adaptive3d_rapids_lift_before_xy_traverse() {
             depth_per_pass: 3.0,
             stock_to_leave: 0.5,
             stock_top_z: mesh.bbox.max.z + 5.0,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,

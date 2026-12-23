@@ -1550,6 +1550,7 @@ fn default_adaptive3d_params() -> Adaptive3dParams {
             depth_per_pass: 3.0,
             stock_to_leave: 0.0,
             stock_top_z: 22.0,
+            stock_bottom_z: None,
             z_floor: None,
             detect_flat_areas: false,
             rest_top_z: None,
