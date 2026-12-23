@@ -1,0 +1,171 @@
+format_version = 3
+[job]
+name = "h1_pocket"
+[job.stock]
+x = 80.000000
+y = 60.000000
+z = 12.000000
+origin_x = -10.000000
+origin_y = -10.000000
+origin_z = -12.000000
+padding = 0.0
+auto_from_model = false
+[job.stock.material.SolidWood]
+species = "WhiteOak"
+[job.post]
+format = "grblhal"
+spindle_speed = 10026
+safe_z = 29.5
+high_feedrate_mode = false
+high_feedrate = 5000.0
+spindle_strategy = "match_chart"
+controller_waits_for_spindle = true
+
+[job.machine]
+class = "hobby"
+name = "Shapeoko Pro XXL (Scylla grblHAL, H100 1.5 kW VFD, $$ 2026-10-15)"
+max_feed_mm_min = 15000.0
+max_shank_mm = 7.0
+
+[job.machine.spindle.Variable]
+min_rpm = 6000.0
+max_rpm = 24000.0
+
+[job.machine.power.VfdConstantTorque]
+rated_power_kw = 1.5
+rated_rpm = 24000.0
+
+[job.machine.chip_load]
+k0 = 0.024
+p = 0.61
+q = 1.26
+
+[job.machine.rigidity]
+adaptive_woc_factor = 0.25
+
+[job.machine.kinematics]
+acceleration_mm_s2 = 983.3333333333334
+acceleration_xyz_mm_s2 = [
+    1200.0,
+    1200.0,
+    550.0,
+]
+max_rate_xyz_mm_min = [
+    15000.0,
+    15000.0,
+    2500.0,
+]
+junction_deviation_mm = 0.1
+
+[job.machine.controller]
+firmware = "grbl_hal"
+rpm_max = 1000.0
+rpm_min = 0.0
+mode = 0
+spindle_at_speed_tolerance_pct = 5.0
+tool_change_mode = 3
+tool_change_probing_distance_mm = 40.0
+spindle_on_delay_s = 0.0
+
+[job.machine.controller.spindle_drive]
+plugin = "H-100 VFD"
+
+
+[job.simulation]
+resolution_mm = 0.2
+
+[[tools]]
+id = 0
+name = "T0 end_mill 6"
+type = "end_mill"
+diameter = 6.0
+cutting_length = { stated = 25 }
+helix_deg = 30.0
+corner_radius_mm = 0.0
+corner_radius = 0.0
+included_angle = 0.0
+taper_half_angle = { stated = 0.0 }
+shaft_diameter = 6.0
+shank_diameter = { stated = 6 }
+stickout = { stated = 35 }
+flute_count = { stated = 2 }
+tool_number = 1
+tool_material = "carbide"
+cut_direction = "up_cut"
+vendor = ""
+product_id = ""
+centre_cutting = { stated = "yes" }
+
+[[models]]
+id = 0
+path = "h1_pocket.dxf"
+name = "h1_pocket.dxf"
+kind = "dxf"
+[models.units]
+kind = "millimeters"
+
+[[setups]]
+id = 0
+name = "S1"
+face_up = "top"
+z_rotation = "0"
+z_datum = "stock_top"
+
+[[setups.toolpaths]]
+id = 0
+name = "op0 pocket"
+enabled = true
+tool_id = 0
+model_id = 0
+boundary_inherit = true
+stock_source = "fresh"
+coolant = "off"
+[setups.toolpaths.operation]
+kind = "pocket"
+[setups.toolpaths.operation.params]
+feed_rate = 1500.0
+plunge_rate = 400.0
+ramp_feed_rate = 800.0
+spindle_rpm = 18000
+floor = { from = "top", depth = 5 }
+stepover = 2.4
+depth_per_pass = 2.0
+climb = true
+pattern = "contour"
+angle = 0.0
+finishing_passes = 0
+[setups.toolpaths.dressups]
+entry_style = "helix"
+ramp_angle = 3.0
+helix_pitch = 1.0
+entry_clearance_mm = 0.5
+dogbone = false
+dogbone_angle = 90.0
+lead_in_out = false
+lead_radius = 2.0
+link_moves = false
+link_max_distance = 10.0
+link_feed_rate = 500.0
+arc_fitting = false
+arc_tolerance = 0.05
+segment_merge = false
+segment_merge_tolerance = 0.3
+feed_optimization = false
+feed_max_rate = 3000.0
+feed_ramp_rate = 200.0
+optimize_rapid_order = true
+[setups.toolpaths.heights.clearance_z]
+mode = "auto"
+[setups.toolpaths.heights.retract_z]
+mode = "auto"
+[setups.toolpaths.heights.feed_z]
+mode = "auto"
+[setups.toolpaths.heights.top_z]
+mode = "auto"
+[setups.toolpaths.heights.bottom_z]
+mode = "auto"
+[setups.toolpaths.boundary]
+enabled = false
+source = "stock"
+containment = "center"
+offset = 0.0

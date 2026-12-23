@@ -27,6 +27,23 @@ the Ipe chip (0.049 to 0.082 mm per tooth) and the Waterline depth reading (3.93
 Open question to the operator, not urgent (E-6): shall a new Scallop use the iso rings by default? They remove a skin
 beside vertical walls and take more moves. The lead measures the extra time first.
 
+## Operator condition on speed (2026-12-23)
+
+"the fixes shouldnt really slow down any cut. only if its useful cutting."
+
+- Each repair gives the machine time of the same jobs before and after it, per toolpath, from the same estimator.
+- Added time is accepted only when it removes wood that must go, or when a safe path needs it. The report names the wood
+  or the edge for each toolpath that gets slower.
+- Added time from air moves, extra retracts, slower junctions from inserted points, or a pass over cleared wood is a
+  fault of the repair. The implementer removes it before the lead accepts the stage.
+- A toolpath that does not have the error keeps its time.
+- Instrument: `speed_gate.py` (24 toolpaths, one `nc-time` machine for both sides). First result, before and after
+  repair 1: 16267 s and 16267 s, no toolpath changes. Its dense pocket does not show the ring drop; repair 2 also needs
+  the shapes of the ring-drop sentry.
+- The 3.4 mm workaround of the wanaka back rough costs 94 s. Repair 5 must remove the need for it at a lower cost.
+- Watch: repair 5 (extra passes, only where wood stands), repair 10 (inserted points: `radial_finish` +11 %,
+  `ramp_finish` +9 % moves on the rivmap100 terrain, +55 % on `terrain_small`; moves are not time, so measure time).
+
 ## Operator ruling on B-2 (2026-12-23): "fix that everywhere"
 
 - Each SVG import turns Y, for new imports and for saved projects. No option, no version flag, no old rule.
