@@ -17,6 +17,12 @@ no tuning of a project.
 | 10 | E-1, E-2, E-3, E-5, E-7: the straight move between two safe points | `refute_E.md` | check in work |
 | 11 | B-4, B-5, B-6, A-6, C-5, C-7: V-bit fit and small warnings | `refute_*.md` | ready |
 
+| 12 | Core tests, the sure rows of `green_gate_2026-12-23/triage.md` (cause and commit named) | `triage.md` group 4, G2-C, G3-F | ready, a short stage between two repairs |
+| 13 | Core tests, the rows that wait for repair 2 or 5 | `triage.md` G1-A, G2, G3 | after 2 and 5 |
+
+Rule for 12 and 13: no expected value changes before its commit is named and the new value is proved. The operator sees
+the Ipe chip (0.049 to 0.082 mm per tooth) and the Waterline depth reading (3.93 to 6.72 mm) before those two change.
+
 ## Operator ruling on B-2 (2026-12-23): "fix that everywhere"
 
 - Each SVG import turns Y, for new imports and for saved projects. No option, no version flag, no old rule.
