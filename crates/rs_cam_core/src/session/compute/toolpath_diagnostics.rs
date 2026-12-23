@@ -134,12 +134,22 @@ impl ProjectSession {
         trace: Option<&std::sync::Arc<crate::stock::simulation_cut::SimulationCutTrace>>,
     ) -> Result<Vec<crate::diagnostics::Diagnostic>, SessionError> {
         let report = self.tool_load_report_for(trace);
-        self.diagnose_toolpath_at_depth(
-            index,
-            trace.map(std::sync::Arc::as_ref),
-            DiagnoseDepth::Full,
-            Some(&report),
-        )
+        self.diagnose_toolpath_with_report(index, trace.map(std::sync::Arc::as_ref), &report)
+    }
+
+    /// [`Self::diagnose_toolpath_with_held_trace`] for a caller that holds
+    /// the load report of `sim_trace` already (the export walk). It builds
+    /// no report.
+    ///
+    /// # Errors
+    /// [`SessionError::ToolpathNotFound`] when no toolpath has `index`.
+    pub(in crate::session) fn diagnose_toolpath_with_report(
+        &self,
+        index: usize,
+        sim_trace: Option<&crate::stock::simulation_cut::SimulationCutTrace>,
+        report: &crate::tool_load::ToolLoadReport,
+    ) -> Result<Vec<crate::diagnostics::Diagnostic>, SessionError> {
+        self.diagnose_toolpath_at_depth(index, sim_trace, DiagnoseDepth::Full, Some(report))
     }
 
     /// W2b: the findings of the toolpath at `index` that can refuse

@@ -322,7 +322,7 @@ fn a_model_top_on_an_stl_gives_one_top_and_one_bottom() {
     // The Drop Cutter depth dial: the auto bottom is the top minus it.
     let depth = s.toolpath_configs()[0]
         .operation
-        .default_depth_for_heights();
+        .default_depth_for_heights(None);
     assert!(
         depth > 0.0,
         "the arm reads the depth arm of the auto bottom"

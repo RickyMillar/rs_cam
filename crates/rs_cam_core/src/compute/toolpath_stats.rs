@@ -256,6 +256,10 @@ pub struct ToolpathStats {
     /// ([`TabPlacementFinding`]). `None` = every tabbed loop took its tabs
     /// on its sides, or no loop has tabs. Report-only.
     pub tab_placement: Option<TabPlacementFinding>,
+    /// G-HEADERWARN (C-6): the cut that the obstacle step took out of the
+    /// program ([`ObstacleRemovedCutFinding`]). `None` = the setup has no
+    /// active obstacle, or the step removed no cut. Report-only.
+    pub obstacle_removed_cut: Option<ObstacleRemovedCutFinding>,
     /// Checkpoint C (Q1 / D-2): how many times this generation's 2D offsets
     /// came back with a [`crate::polygon::OffsetFailure`] instead of a
     /// result — a `cavalier_contours` panic the chokepoint contained, or an
@@ -1313,7 +1317,9 @@ impl BuriedCurveFinding {
 ///   face, from the floor step (P3.7);
 /// - a circle that does not fit the tool (`NoteCause::HoleFit`): one note
 ///   per circle, from the hole fit step `selection::fit_holes` (P6.5,
-///   ruling L-18).
+///   ruling L-18);
+/// - a hole with no stock over it (`NoteCause::NoStock`): one note per
+///   hole, from the Drill adapter (G-HEADERWARN).
 ///
 /// Other skipped kinds (a loop in a Drill, a point in a Pocket) are
 /// expected: `OpItems::skipped_by_kind` counts them, and they give no
@@ -1326,7 +1332,7 @@ pub struct SelectionNoteFinding {
     pub op: &'static str,
     /// The notes of the op, in the order of the steps: the open paths and
     /// the misfit circles (the view, then the hole fit), then the faces at
-    /// the top. Never empty on a recorded finding.
+    /// the top, then the holes with no stock. Never empty on a recorded finding.
     pub notes: Vec<crate::selection::SelectionNote>,
 }
 
@@ -1341,6 +1347,86 @@ impl SelectionNoteFinding {
              drawing this operation reads.]",
             self.op,
             notes.join(" ")
+        )
+    }
+}
+
+/// G-HEADERWARN (finding C-6): the cut that the obstacle step (K1) took out
+/// of the program. An obstacle wins over a cut: the step lifts the tool over
+/// it, and the wood under the lift stays. The motion is correct; this
+/// finding states what it leaves.
+///
+/// The measure is `ObstacleToolView::removed_cut`, on the moves that go into
+/// the step. An op that plans around the obstacles before the step (Pocket,
+/// Face, Zigzag, 2D Adaptive, the 3D finishes) has no such move, so its lost
+/// area is not in this finding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObstacleRemovedCutFinding {
+    /// The names of the obstacles, in the order the moves meet them. Never
+    /// empty on a recorded finding.
+    pub obstacles: Vec<String>,
+    /// The length of the milling feeds that are gone (mm). A drill stroke
+    /// is not in it.
+    pub length_mm: f64,
+    /// The first place the program does not cut (setup frame).
+    pub first: [f64; 3],
+    /// The XY of each hole that the drill does not bring to its bottom
+    /// (setup frame), one time each.
+    pub holes: Vec<[f64; 2]>,
+}
+
+impl ObstacleRemovedCutFinding {
+    /// Add a second record of the same op. The obstacle step runs on the
+    /// extra cuts of a finishing op too.
+    pub(crate) fn merge(&mut self, other: &Self) {
+        for name in &other.obstacles {
+            if !self.obstacles.contains(name) {
+                self.obstacles.push(name.clone());
+            }
+        }
+        self.length_mm += other.length_mm;
+        for hole in &other.holes {
+            if !self.holes.contains(hole) {
+                self.holes.push(*hole);
+            }
+        }
+    }
+
+    /// The operator-facing sentence of the finding. The diagnostic adapter
+    /// adds the id and the severity.
+    #[must_use]
+    pub fn message(&self) -> String {
+        let mut lost = Vec::new();
+        if !self.holes.is_empty() {
+            let places: Vec<String> = self
+                .holes
+                .iter()
+                .map(|[x, y]| format!("X{x:.3} Y{y:.3}"))
+                .collect();
+            let (noun, verb) = if self.holes.len() == 1 {
+                ("hole", "is")
+            } else {
+                ("holes", "are")
+            };
+            lost.push(format!(
+                "{} {noun} {verb} not drilled to the bottom: {}.",
+                self.holes.len(),
+                places.join(", ")
+            ));
+        }
+        if self.length_mm > 0.0 {
+            let [x, y, z] = self.first;
+            lost.push(format!(
+                "{:.2} mm of the cut is left out, first at X{x:.3} Y{y:.3} Z{z:.3}.",
+                self.length_mm
+            ));
+        }
+        format!(
+            "The tool would hit the obstacle '{}', so the program does not cut there. {} Move \
+             the obstacle, or cut this place in another setup. [Measured at generation on the \
+             moves that the obstacle step lifts, in the setup frame.]",
+            self.obstacles.join("', '"),
+            lost.join(" ")
         )
     }
 }
@@ -1443,8 +1529,11 @@ pub enum TabNote {
 /// kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteKind {
-    /// A tab placement remark (`geom.tab_placement`, Info).
-    TabRemark,
+    /// A loop with fewer tabs than asked, or an open path with none
+    /// (`geom.tab_placement`): the part can come loose.
+    TabsMissing,
+    /// A loop with all its tabs, spaced evenly (`geom.tab_even_spacing`).
+    TabsEven,
     /// A loop or a curve that an offset split (`geom.profile_loop_split`).
     Split,
     /// Samples lifted to stay within the flute (`geom.lifted_within_flute`).
@@ -1454,15 +1543,14 @@ pub enum NoteKind {
 impl TabNote {
     /// The finding this note is. A split (P35 D, F) and a flute lift
     /// (P35 G) warn of geometry the op does not cut as drawn; the other
-    /// notes are tab remarks.
+    /// notes tell where the tabs are.
     #[must_use]
     pub const fn kind(&self) -> NoteKind {
         match self {
             Self::SplitLoop { .. } | Self::OffsetSplit { .. } => NoteKind::Split,
             Self::LiftedWithinFlute { .. } => NoteKind::FluteLift,
-            Self::EvenSpacing { .. } | Self::FewerThanAsked { .. } | Self::OpenPath { .. } => {
-                NoteKind::TabRemark
-            }
+            Self::FewerThanAsked { .. } | Self::OpenPath { .. } => NoteKind::TabsMissing,
+            Self::EvenSpacing { .. } => NoteKind::TabsEven,
         }
     }
 }

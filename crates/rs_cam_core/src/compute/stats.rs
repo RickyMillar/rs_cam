@@ -79,6 +79,9 @@ pub fn compute_stats_with_spans(tp: &Toolpath, spans: Option<&[Span]>) -> Toolpa
         selection_note: None,
         // P5: same rule — a tab placement note is a generation decision.
         tab_placement: None,
+        // G-HEADERWARN: same rule — the cut that the obstacle step removed
+        // is not in the moves it left.
+        obstacle_removed_cut: None,
         // Checkpoint C: same rule again — whether an offset failed is a
         // generation-time event and leaves no trace on the moves. `None`
         // here means "this helper never watched an offset", never "no
@@ -228,6 +231,7 @@ pub fn stats_with_findings(
         buried_curve: _,
         selection_note: _,
         tab_placement: _,
+        obstacle_removed_cut: _,
         offset_library_failures: _,
         boundary_clip_dropped: _,
         waterline_ladder: _,
@@ -266,6 +270,7 @@ pub fn stats_with_findings(
         buried_curve,
         selection_note,
         tab_placement,
+        obstacle_removed_cut,
         offset_library_failures,
         boundary_clip_dropped,
         waterline_ladder,
@@ -305,6 +310,7 @@ pub fn stats_with_findings(
         buried_curve,
         selection_note,
         tab_placement,
+        obstacle_removed_cut,
         offset_library_failures,
         boundary_clip_dropped,
         waterline_ladder,

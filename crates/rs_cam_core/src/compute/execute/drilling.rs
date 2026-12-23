@@ -15,8 +15,11 @@ use crate::compute::catalog::{OperationConfig, RestUse};
 use crate::compute::config::ResolvedHeights;
 use crate::compute::floor::HoleSpan;
 use crate::compute::tool_config::ToolConfig;
+use crate::compute::toolpath_stats::SelectionNoteFinding;
 use crate::geo::BoundingBox3;
-use crate::selection::{Holes, KEY_MATCH_EPS_MM, ResolvedSelection, SetupFrame};
+use crate::selection::{
+    Holes, ItemRef, KEY_MATCH_EPS_MM, NoteCause, ResolvedSelection, SelectionNote, SetupFrame,
+};
 use crate::tool::{MillingCutter, ToolDefinition};
 
 use super::shared::generated_with_drill_spans;
@@ -127,7 +130,7 @@ pub fn build_drill_op_with_wood_depths(
                 &crate::compute::floor::HoleFloorInputs::new(heights, stock_bbox.min.z),
             )
             .ok()?;
-            let (holes, depths): (Vec<DrillHole>, Vec<f64>) = drill_hole_columns(
+            let columns = drill_hole_columns(
                 cfg,
                 &selected_holes(&fitted, &spans),
                 DrillTops {
@@ -136,16 +139,19 @@ pub fn build_drill_op_with_wood_depths(
                 },
                 column_stock(op, initial_stock),
                 tool_def.radius(),
-            )
-            .into_iter()
-            .map(|(hole, standing_top)| {
-                let depth = standing_top.max(hole.top_z) - hole.bottom_z;
-                (hole, depth)
-            })
-            .unzip();
+            );
+            let (holes, depths): (Vec<DrillHole>, Vec<f64>) = columns
+                .drilled
+                .into_iter()
+                .map(|(hole, standing_top)| {
+                    let depth = standing_top.max(hole.top_z) - hole.bottom_z;
+                    (hole, depth)
+                })
+                .unzip();
             Some((
                 DrillOp {
                     holes,
+                    holes_left_out: columns.no_stock.len(),
                     hole_source: HoleSource::ModelDerived,
                     tool_profile: ToolProfile::Flat,
                     tool_diameter_mm,
@@ -189,6 +195,7 @@ pub fn build_drill_op_with_wood_depths(
             Some((
                 DrillOp {
                     holes,
+                    holes_left_out: 0,
                     hole_source: HoleSource::Snapshot(hole_xys),
                     tool_profile: ToolProfile::Flat,
                     tool_diameter_mm,
@@ -405,7 +412,7 @@ fn unique_holes(holes: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
 ///   `top_z`.
 ///
 /// A hole whose column holds no material down to its bottom has nothing
-/// to cut and is dropped. The stock is read only when the W2.1
+/// to cut: it goes to [`HoleColumns::no_stock`]. The stock is read only when the W2.1
 /// guard (`StockReference::resolve`) finds it in the frame of the holes.
 ///
 /// Each hole comes with its standing top (check 1, 2026-11-24): the top
@@ -418,12 +425,12 @@ fn drill_hole_columns(
     tops: DrillTops,
     initial_stock: Option<&crate::dexel_stock::TriDexelStock>,
     tool_radius: f64,
-) -> Vec<(crate::ops::drill_op::DrillHole, f64)> {
+) -> HoleColumns {
     use super::standing_material::{ColumnTop, column_top};
     use crate::ops::drill_op::DrillHole;
 
     if holes_in.is_empty() {
-        return Vec::new();
+        return HoleColumns::default();
     }
     let top_z = tops.top_z;
     let clearance = crate::compute::config::effective_safe_z(cfg.retract_z, top_z) - top_z;
@@ -456,8 +463,8 @@ fn drill_hole_columns(
     let stock =
         crate::surface::stock_reference::StockReference::resolve(initial_stock, &holes_bbox)
             .stock();
-    let mut dropped = 0_usize;
-    let holes: Vec<(DrillHole, f64)> = holes_in
+    let mut no_stock = Vec::new();
+    let drilled: Vec<(DrillHole, f64)> = holes_in
         .iter()
         .filter_map(|&(xy, span)| {
             let bottom_z = span.floor_z;
@@ -471,7 +478,7 @@ fn drill_hole_columns(
                 Some(ColumnTop::Empty) => (bottom_z, bottom_z),
             };
             if hole_top <= bottom_z {
-                dropped += 1;
+                no_stock.push(xy);
                 return None;
             }
             Some((
@@ -485,14 +492,59 @@ fn drill_hole_columns(
             ))
         })
         .collect();
-    if dropped > 0 {
+    if !no_stock.is_empty() {
         tracing::info!(
-            holes = holes.len(),
-            dropped,
+            holes = drilled.len(),
+            dropped = no_stock.len(),
             "drill: dropped holes with no remaining stock above their bottom"
         );
     }
-    holes
+    HoleColumns { drilled, no_stock }
+}
+
+/// The selected holes of a Drill, split by the stock over them
+/// ([`drill_hole_columns`]).
+#[derive(Debug, Default)]
+struct HoleColumns {
+    /// Each hole that the op drills, with its standing top.
+    drilled: Vec<(crate::ops::drill_op::DrillHole, f64)>,
+    /// The XY of each hole with no stock down to its bottom. The op does
+    /// not drill it ([`record_no_stock_holes`]).
+    no_stock: Vec<[f64; 2]>,
+}
+
+/// G-HEADERWARN (finding C-9): name each selected hole that has nothing to
+/// cut, one [`NoteCause::NoStock`] note for each hole.
+fn record_no_stock_holes(
+    ctx: &ExecutionContext<'_>,
+    holes: &Holes,
+    op: &OperationConfig,
+    no_stock: &[[f64; 2]],
+) {
+    let notes: Vec<SelectionNote> = no_stock
+        .iter()
+        .filter_map(|xy| {
+            let index = holes
+                .as_slice()
+                .iter()
+                .position(|h| [h.xy.x, h.xy.y] == *xy)?;
+            let r = ctx.selection.items().get(holes.item(index)?)?;
+            Some(SelectionNote {
+                kind: r.item().kind(),
+                layer: r.item().layer().map(str::to_owned),
+                count: 1,
+                first: ItemRef::new(r.identity().clone()),
+                item_use: op.capabilities().item_use,
+                cause: NoteCause::NoStock,
+            })
+        })
+        .collect();
+    if !notes.is_empty() {
+        ctx.record(&SelectionNoteFinding {
+            op: op.op_type().label(),
+            notes,
+        });
+    }
 }
 
 /// The two tops a Drill reads (P36 A1): where the cut starts, and where the
@@ -540,7 +592,7 @@ pub(crate) fn generate_drill(
     // D8 (W3.4, `RestUse::StockColumn`): each hole starts at the remaining
     // stock top over it, capped at the Top Z. `build_drill_op_for_config`
     // reads the same columns through the same rule.
-    let holes: Vec<_> = drill_hole_columns(
+    let columns = drill_hole_columns(
         cfg,
         &holes_in,
         DrillTops {
@@ -549,10 +601,13 @@ pub(crate) fn generate_drill(
         },
         column_stock(op, prepared.territory().unguarded_stock()),
         ctx.tool_def.radius(),
-    )
-    .into_iter()
-    .map(|(hole, _standing_top)| hole)
-    .collect();
+    );
+    record_no_stock_holes(ctx, prepared.holes()?, op, &columns.no_stock);
+    let holes: Vec<_> = columns
+        .drilled
+        .into_iter()
+        .map(|(hole, _standing_top)| hole)
+        .collect();
     let generated = generated_with_drill_spans(crate::ops::drill::drill_toolpath_at_holes(
         &holes,
         cfg.cycle.to_core(cfg)?,

@@ -151,7 +151,8 @@ pub fn plunge_feed_envelope(material: &Material) -> (f64, f64) {
 pub fn evaluate(drill_op: &DrillOp, summary: &DrillToolpathSummary) -> DrillGatesVerdict {
     // X-VAC: the population, stated. `contributing` counts holes with a
     // POSITIVE depth — the only holes any of the three observations can
-    // come from — and `offered` is every hole the op carries. A drill op
+    // come from — and `offered` is every hole the op selects: the holes it
+    // drills and the holes it leaves out (G-HEADERWARN). A drill op
     // whose holes all have `top_z == bottom_z` yields `max_dtd = 0.0`,
     // `per_peck_max_dtd = 0.0` and `ChipWeldingRisk::Low`, i.e. two
     // `Within` verdicts computed from nothing at all.
@@ -162,7 +163,7 @@ pub fn evaluate(drill_op: &DrillOp, summary: &DrillToolpathSummary) -> DrillGate
         .count();
     let population = crate::tool_load::verdict::GatePopulation::new(
         contributing,
-        drill_op.holes.len(),
+        drill_op.holes.len() + drill_op.holes_left_out,
         crate::tool_load::verdict::PopulationUnit::Holes,
     );
     DrillGatesVerdict {
@@ -461,6 +462,7 @@ mod tests {
                 bottom_z: -depth,
                 retract_z: 0.0,
             }],
+            holes_left_out: 0,
             hole_source: HoleSource::ModelDerived,
             tool_profile: ToolProfile::StandardTwist,
             tool_diameter_mm: diameter,

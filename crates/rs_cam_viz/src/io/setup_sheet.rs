@@ -18,6 +18,12 @@ fn depth_of(
     match tc.operation.depth_semantics() {
         crate::state::toolpath::DepthSemantics::Explicit(value)
         | crate::state::toolpath::DepthSemantics::DerivedStockTop(value) => Some(value),
+        // The tool gives the depth of a Chamfer. The session holds it.
+        crate::state::toolpath::DepthSemantics::OfTool(_) => session
+            .toolpath_heights(tc)
+            .ok()
+            .map(|answer| answer.context.op_depth)
+            .filter(|depth| *depth > 0.0),
         crate::state::toolpath::DepthSemantics::None
         | crate::state::toolpath::DepthSemantics::Unset => None,
         crate::state::toolpath::DepthSemantics::Resolved => session

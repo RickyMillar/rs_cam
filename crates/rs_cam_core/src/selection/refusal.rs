@@ -259,6 +259,10 @@ pub enum NoteCause {
     /// Chamfer Clearance: the V-bit reaches a higher wall along all of the
     /// edge, so the op does not cut it (`compute::edge_clear`).
     AtAWall,
+    /// G-HEADERWARN (finding C-9): a Drill on the remaining stock finds no
+    /// stock over this hole down to its bottom (an earlier op opened it), so
+    /// the op does not drill it. One note for each hole.
+    NoStock,
     /// "Cut past open sides" (operator ruling 2026-10-23): the setting is
     /// on, and no side of any face of the op is open (a wall stands at
     /// each side), so the pocket stays inside each face
@@ -299,7 +303,8 @@ impl SelectionNote {
             NoteCause::KindNotServed
             | NoteCause::AtTheTop { .. }
             | NoteCause::HoleFit { .. }
-            | NoteCause::AtAWall => {
+            | NoteCause::AtAWall
+            | NoteCause::NoStock => {
                 let layer = self
                     .layer
                     .as_deref()
@@ -370,6 +375,17 @@ impl fmt::Display for SelectionNote {
                 f,
                 "{} {}{} {verb} not cut: the V-bit reaches a wall along all of it. The first: {}. \
                  To bevel it, use a V-bit with a smaller diameter.",
+                self.count,
+                kind_noun(self.kind, self.count),
+                layer_phrase(self.layer.as_deref()),
+                self.first
+            );
+        }
+        if self.cause == NoteCause::NoStock {
+            return write!(
+                f,
+                "{} {}{} {verb} not cut: no stock stands over the hole down to its bottom. The \
+                 first: {}.",
                 self.count,
                 kind_noun(self.kind, self.count),
                 layer_phrase(self.layer.as_deref()),

@@ -96,6 +96,11 @@ impl Default for SelectionInputs<'_> {
 }
 
 impl<'a> SelectionInputs<'a> {
+    /// The items of the selection, in the emission frame.
+    pub(super) fn items(&self) -> &[crate::selection::ResolvedItem] {
+        self.resolved.items()
+    }
+
     /// The selection the session resolved, in the emission frame.
     pub(crate) fn resolved(resolved: &'a ResolvedSelection<SetupFrame>) -> Self {
         Self {
@@ -294,7 +299,8 @@ pub(super) fn check_inputs<'a>(
     let region_ladders = region_ladders(ctx, op, &mut geometry, &mut notes)?;
     let hole_spans = hole_spans(ctx, op, &geometry)?;
     // ONE finding holds every note of the op: the open paths that `view`
-    // left out and the faces at the top (P3.7). The finding overwrites.
+    // left out and the faces at the top (P3.7). The Drill adapter adds the
+    // holes with no stock to it.
     if !notes.is_empty() {
         ctx.record(&SelectionNoteFinding {
             op: op_type.label(),

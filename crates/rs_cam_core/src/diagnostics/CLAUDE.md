@@ -1,6 +1,6 @@
 # `diagnostics/` — the unified diagnostic model
 
-One typed finding model for every upstream source. `diagnostics::diagnose` turns project state into a finding list.
+`diagnostics::diagnose` turns project state into one typed finding list.
 
 ## Files
 - `mod.rs`: the `Diagnostic` model and the facade. `diagnose.rs`: the orchestrator.
@@ -8,18 +8,17 @@ One typed finding model for every upstream source. `diagnostics::diagnose` turns
 - `supersession.rs`: drops a pre-simulation hint for a measured answer.
 - `presentation.rs`: `TABLE`, THE map from an id to its `Anchor` and default `face`.
 - `adapters/`: one adapter per source (feeds, generation, model references, preconditions, project, stale defaults, static checks, tool load).
-- `tests.rs`: the unit tests.
 
 ## Invariants
 
 - `None` and `0.0` differ for a measured finding: `None` = not measured, `Some(0.0)` = measured clean. Keep it on a new field and in every adapter.
 - A new rule needs an id in `ids.rs`, written as a row of `diag_ids!` (it emits the const and its `ALL` entry). No ad-hoc string.
 - Each row ends `=> <column>`: `warn(Danger::X)`, `INFO` or `NOT_READY` (a missing input); a row with none does not compile; the macro writes `CONSEQUENCES`. `Consequence` has no refusing arm: no finding refuses generation or export.
-- `Gate` decides whether an export raises a finding (`ProjectSession::export_warnings` walks `Gate::ALL`). `Gate::StatedCutOverLimit` (`export.stated_cut_over_limit`): one per op, the worst row by `rank_cmp`, never for the rubbing floor of an entry cut (`tool_load::groups::stated_row_warns_at_export`). `Gate::FeedAboveStated` (`session::EmittedFeeds::above_stated_warning`), `Gate::FeedHeldAtFloor` (`EmittedFeeds::held_warning`), `Gate::RoughLeftStock`, `Gate::Feasibility`, `Gate::FluteOverreach`. The `emit.*` ids (`gcode::EmitError::id`) are not rows.
+- An export names each finding that is current, warns and belongs to an emitted op, one time per id and op (`ProjectSession::export_warnings` walks `Gate::ALL`). `Gate::CurrentFindings`, the last, reads the findings of the verdict: a new `warn` id needs no gate. It skips each id that a special gate owns (`Gate::judges`): that gate saw the finding, and its no stands. `Gate::StatedCutOverLimit` (`export.stated_cut_over_limit`): one per op, the worst row by `rank_cmp`, never for the rubbing floor of an entry cut (`tool_load::groups::stated_row_warns_at_export`). `Gate::FeedAboveStated` (`session::EmittedFeeds::above_stated_warning`), `Gate::FeedHeldAtFloor` (`EmittedFeeds::held_warning`), `Gate::RoughLeftStock`. The `emit.*` ids (`gcode::EmitError::id`) are not rows.
 - Supersession: `tool.flute_overreach` / `tool.flute_reach_within` supersede `tool.reach_past_flute` when the trace is fresh; `safety.non_centre_cutting_descent` / `_clear` supersede `safety.non_centre_cutting_plunge`.
 - An adapter converts; it does not compute a verdict (the source layer owns it). The tool-kind finding reads `OperationType::tool_refusal`; `compat.tool_kind_cannot_compute` is `NOT_READY` and generation stops on the row kind alone (`run_state::refuses_generation`). An op with no tool gets only the precondition and model-reference findings: THE list `diagnose_toolpath_with_no_tool`. `height_order_severity` is the one plane-order severity. An `Unmodeled` vendor depth gives no finding.
 - Every `Diagnostic` has a `face` (at most 60 chars, plain words; `message` keeps the detail) and an `anchor` (`Field { key }`, `Tool`, `Operation`, `Note`, `Project`, `View`). A new id needs a `TABLE` row. A site fills both from `presentation::face`/`anchor` or `face_or_default`; `fit_anchor` turns an unpublished field into `Operation`.
-- `TabNote::kind` (`NoteKind`) picks the Profile note id (`geom.tab_placement`, `geom.profile_loop_split`, `geom.lifted_within_flute`). `geom.rough_left_stock` does not claim the stock of a later toolpath; a place with no drop record does not raise it alone (`LeftStock::stands`).
+- `TabNote::kind` (`NoteKind`) picks the Profile note id (`geom.tab_placement` = a tab is missing, `geom.tab_even_spacing` = INFO, `geom.profile_loop_split`, `geom.lifted_within_flute`). `geom.rough_left_stock` does not claim the stock of a later toolpath; a place with no drop record does not raise it alone (`LeftStock::stands`).
 
 ## Sentries
 

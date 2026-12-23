@@ -96,6 +96,11 @@ pub enum UiProcessRole {
 pub enum DepthSemantics {
     Explicit(f64),
     DerivedStockTop(f64),
+    /// The tool gives the depth ([`ToolDepth`]): the Chamfer states a bevel
+    /// width, and the cone of the V-bit gives how deep the tip goes. A
+    /// reader with a tool calls [`ToolDepth::mm`]. The session does it once
+    /// (`HeightContext::op_depth`).
+    OfTool(ToolDepth),
     None,
     /// The floor of the op names a reference other than its Top Z
     /// (`Floor`, geometry selection P3.2). The session resolves it; read
@@ -2293,8 +2298,13 @@ impl OperationConfig {
         self.as_params_mut().set_spindle_rpm(rpm);
     }
 
-    pub fn default_depth_for_heights(&self) -> f64 {
+    /// The depth (mm) of the auto Bottom Z below the depth base, on a tool
+    /// of shape `tool`. `0.0` is "no depth": the op states none, or the tool
+    /// gives none (no tool, or a Chamfer on a tool that is not a V-bit,
+    /// which generation refuses).
+    pub fn default_depth_for_heights(&self, tool: Option<crate::feeds::ToolGeometryHint>) -> f64 {
         match self.depth_semantics() {
+            DepthSemantics::OfTool(rule) => tool.and_then(|hint| rule.mm(hint).ok()).unwrap_or(0.0),
             DepthSemantics::Explicit(value) | DepthSemantics::DerivedStockTop(value) => value.abs(),
             DepthSemantics::None | DepthSemantics::Resolved | DepthSemantics::Unset => 0.0,
         }

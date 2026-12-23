@@ -292,6 +292,21 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         f("feed_rate"),
         "Drill feed outside safe band",
     ),
+    (
+        ids::DRILL_CHIP_WELDING_WITHIN,
+        NOTE,
+        "Hole depth within chip limit",
+    ),
+    (
+        ids::DRILL_PECK_ADEQUACY_WITHIN,
+        NOTE,
+        "Peck depth within limit",
+    ),
+    (
+        ids::DRILL_PLUNGE_FEED_WITHIN,
+        NOTE,
+        "Drill feed within safe band",
+    ),
     // Project findings.
     (
         ids::PROJECT_HOLDER_COLLISION,
@@ -581,7 +596,13 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         OP,
         "Some selected items are not cut",
     ),
+    (
+        ids::GEOM_OBSTACLE_REMOVED_CUT,
+        OP,
+        "An obstacle removes a part of the cut",
+    ),
     (ids::GEOM_TAB_PLACEMENT, NOTE, "Tabs not placed as asked"),
+    (ids::GEOM_TAB_EVEN_SPACING, NOTE, "Tabs spaced evenly"),
     (
         ids::GEOM_PROFILE_LOOP_SPLIT,
         OP,

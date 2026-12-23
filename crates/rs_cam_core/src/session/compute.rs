@@ -770,7 +770,8 @@ impl JobPhases<'_, '_> {
         let mut channels =
             crate::trace::transform_provenance::ReconcileSet::new(Some(semantic_recorder), None);
         let (annotated, entry) = self.apply_dressups(annotated, &mut channels);
-        let annotated = self.clip_and_split_entries(annotated, &entry, &mut channels)?;
+        let annotated =
+            self.clip_and_split_entries(annotated, &entry, &mut findings, &mut channels)?;
         // G-MAXDEPTH (B2b): the extra cuts of a finishing op go before the
         // finish here, after the last stage that moves a finish move and
         // before the feed stages, which then hold them too.
@@ -936,8 +937,14 @@ impl JobPhases<'_, '_> {
     /// (F-016) see the workpiece's actual hardness. `execute_job` builds it
     /// once: the reach rules read the wood depth of each hole (check 1) and
     /// the result stores the view beside the annotated toolpath.
+    ///
+    /// G-HEADERWARN (C-6): the obstacle step keeps the tool above an
+    /// obstacle, so the view does too. A hole whose top is under the
+    /// obstacle ceiling is left out; a hole that the ceiling cuts short ends
+    /// at the ceiling. The simulation and the gates then read no hole that
+    /// the program does not drill.
     fn drill_op(&self) -> Option<(crate::ops::drill_op::DrillOp, Vec<f64>)> {
-        crate::compute::execute::build_drill_op_with_wood_depths(
+        let (mut drill, depths) = crate::compute::execute::build_drill_op_with_wood_depths(
             &self.inputs.operation,
             &self.inputs.selection,
             &self.inputs.alignment_pins,
@@ -947,7 +954,28 @@ impl JobPhases<'_, '_> {
             &self.inputs.heights,
             self.gen_initial_stock,
             self.context.material.clone(),
-        )
+        )?;
+        let view = &self.inputs.obstacle_view;
+        let selected = drill.holes.len();
+        let (holes, depths): (Vec<_>, Vec<f64>) = std::mem::take(&mut drill.holes)
+            .into_iter()
+            .zip(depths)
+            .filter_map(|(mut hole, depth)| {
+                let [x, y] = hole.xy;
+                if view.point_allowed(crate::geo::P3::new(x, y, hole.bottom_z)) {
+                    return Some((hole, depth));
+                }
+                let ceiling = view.required_tip_z_at(x, y);
+                (ceiling < hole.top_z).then(|| {
+                    let lost = ceiling - hole.bottom_z;
+                    hole.bottom_z = ceiling;
+                    (hole, depth - lost)
+                })
+            })
+            .unzip();
+        drill.holes_left_out += selected - holes.len();
+        drill.holes = holes;
+        Some((drill, depths))
     }
 
     /// CONTRACT K5 (feeds contract P7): the feasibility stage. It reads the
@@ -1098,6 +1126,28 @@ impl JobPhases<'_, '_> {
         )
     }
 
+    /// The obstacle step of the job (K1), and THE place that records the cut
+    /// it takes out (G-HEADERWARN, finding C-6). The record reads the moves
+    /// that go in; it changes no move.
+    fn keep_out_of_obstacles(
+        &self,
+        input: crate::geometry::boundary::Reentering,
+        plunge_feed: Option<crate::feeds::entry_rule::EntryPlungeFeed>,
+        findings: &mut crate::compute::execute::GenerationFindings,
+    ) -> crate::geometry::boundary::Clipped {
+        findings.record(&self.inputs.obstacle_view.removed_cut(
+            &input.annotated().toolpath,
+            &self.inputs.emission_stock_bbox,
+            self.inputs.tool_def.radius(),
+        ));
+        crate::compute::obstacle::clip_annotated_to_obstacles(
+            input,
+            &self.inputs.obstacle_view,
+            self.inputs.heights.retract_z,
+            plunge_feed,
+        )
+    }
+
     /// Phase 3 — clip the dressed motion to the machining boundary, then
     /// split its entry descents.
     ///
@@ -1115,6 +1165,7 @@ impl JobPhases<'_, '_> {
         &self,
         annotated: crate::compute::execute::GeneratedToolpath,
         entry: &crate::compute::execute::PipelineEntry,
+        findings: &mut crate::compute::execute::GenerationFindings,
         channels: &mut crate::trace::transform_provenance::ReconcileSet<'_>,
     ) -> Result<crate::compute::execute::GeneratedToolpath, SessionError> {
         // P29-8e: the clips carry their re-entry descents to ONE entry step
@@ -1198,13 +1249,9 @@ impl JobPhases<'_, '_> {
                 self.debug_root
                     .start_span(DebugSpanKind::ObstacleClip, "Keep out of obstacles")
             });
-            clipped = crate::compute::obstacle::clip_annotated_to_obstacles(
-                clipped,
-                &self.inputs.obstacle_view,
-                self.inputs.heights.retract_z,
-                plunge_feed,
-            )
-            .reconcile(channels);
+            clipped = self
+                .keep_out_of_obstacles(clipped, plunge_feed, findings)
+                .reconcile(channels);
         }
 
         // ── P29-8e: the entry step after the clips ────────────
@@ -1277,13 +1324,13 @@ impl JobPhases<'_, '_> {
         if self.inputs.obstacles.is_empty() {
             return Ok(annotated);
         }
-        let clipped = crate::compute::obstacle::clip_annotated_to_obstacles(
-            crate::geometry::boundary::Reentering::none(annotated),
-            &self.inputs.obstacle_view,
-            self.inputs.heights.retract_z,
-            plunge_feed,
-        )
-        .reconcile(channels);
+        let clipped = self
+            .keep_out_of_obstacles(
+                crate::geometry::boundary::Reentering::none(annotated),
+                plunge_feed,
+                findings,
+            )
+            .reconcile(channels);
         channels.record_clip_reentries(clipped.reentries());
         Ok(clipped.stay_plunges(crate::geometry::boundary::PlungesStay::ObstacleBackstop))
     }

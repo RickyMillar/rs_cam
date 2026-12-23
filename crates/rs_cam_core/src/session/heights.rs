@@ -975,7 +975,10 @@ impl ProjectSession {
         // K3: the heights do not read the obstacles. The obstacle step
         // after the dressups lifts only the moves that cross one.
         let mut context = ctx.height_context(
-            tc.operation.default_depth_for_heights(),
+            tc.operation.default_depth_for_heights(
+                self.toolpath_tool(tc)
+                    .map(crate::compute::tool_config::ToolConfig::geometry_hint),
+            ),
             setup_mesh.map(|m| &m.bbox),
         );
         // P3.2: the floor resolves against the stock and the model of this

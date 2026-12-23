@@ -27,24 +27,31 @@
 //!   trace, the store count and the drop epoch. `store_simulation` is the
 //!   one store and `drop_simulation` the one clear, so the two counts move
 //!   on each change of the stored run;
-//! - the feed modulation switch.
+//! - the feed modulation switch;
+//! - each loaded model: its id and the `Weak` identity of its mesh, its
+//!   items and its enriched mesh. `Gate::CurrentFindings` (G-HEADERWARN)
+//!   reads them: the heights, the selection and the pin findings of an op.
 //!
 //! The key is `O(toolpaths)` to build and compare. It reads no move and no
-//! sample. A model edit drops the result of each dependent toolpath, so
-//! the result identity holds the model part of the heights.
+//! sample.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::gcode::ExportWarning;
+use crate::geometry::enriched_mesh::EnrichedMesh;
+use crate::ids::ModelId;
+use crate::mesh::TriangleMesh;
 use crate::ops::drill_op::DrillOp;
+use crate::selection::ItemSet;
 use crate::stock::simulation_cut::SimulationCutTrace;
 use crate::tool_load::ToolLoadReport;
 use crate::trace::toolpath_spans::AnnotatedToolpath;
 
 use super::load_report::same_allocation;
 use super::{
-    FeedModulationSwitch, LoadReportStamp, ProjectSession, ResultProvenance, TriageSessionKey,
+    FeedModulationSwitch, LoadReportStamp, LoadedModel, ProjectSession, ResultProvenance,
+    TriageSessionKey,
 };
 
 /// The key part of one stored result.
@@ -85,6 +92,38 @@ impl ResultKey {
     }
 }
 
+/// The key part of one loaded model.
+struct ModelKey {
+    id: ModelId,
+    mesh: Option<Weak<TriangleMesh>>,
+    items: Weak<ItemSet>,
+    enriched_mesh: Option<Weak<EnrichedMesh>>,
+}
+
+impl ModelKey {
+    fn of(model: &LoadedModel) -> Self {
+        Self {
+            id: model.id,
+            mesh: model.mesh.as_ref().map(Arc::downgrade),
+            items: Arc::downgrade(&model.items),
+            enriched_mesh: model.enriched_mesh.as_ref().map(Arc::downgrade),
+        }
+    }
+
+    fn answers(&self, model: &LoadedModel) -> bool {
+        let Self {
+            id,
+            mesh,
+            items,
+            enriched_mesh,
+        } = self;
+        *id == model.id
+            && same_allocation(mesh.as_ref(), model.mesh.as_ref())
+            && same_allocation(Some(items), Some(&model.items))
+            && same_allocation(enriched_mesh.as_ref(), model.enriched_mesh.as_ref())
+    }
+}
+
 /// The key part of the stored simulation.
 #[derive(PartialEq)]
 struct SimulationKey {
@@ -112,6 +151,7 @@ struct ExportKey {
     stored_trace: Option<Weak<SimulationCutTrace>>,
     session: TriageSessionKey,
     results: Vec<ResultKey>,
+    models: Vec<ModelKey>,
     simulation: SimulationKey,
     feed_modulation: FeedModulationSwitch,
 }
@@ -145,6 +185,7 @@ impl ExportKey {
                 .into_iter()
                 .filter_map(|index| ResultKey::capture(session, index))
                 .collect(),
+            models: session.models.iter().map(ModelKey::of).collect(),
             simulation: SimulationKey::of(session),
             feed_modulation: session.feed_modulation,
         }
@@ -166,6 +207,7 @@ impl ExportKey {
             stored_trace: key_stored_trace,
             session: key_session,
             results,
+            models,
             simulation,
             feed_modulation,
         } = self;
@@ -176,6 +218,11 @@ impl ExportKey {
             && same_allocation(key_stored_trace.as_ref(), stored_trace(session))
             && *simulation == SimulationKey::of(session)
             && *feed_modulation == session.feed_modulation
+            && models.len() == session.models.len()
+            && models
+                .iter()
+                .zip(&session.models)
+                .all(|(key, model)| key.answers(model))
             && results.len() == session.results.len()
             && results.iter().all(|result| result.answers(session))
             && key_session.matches(session)
@@ -470,6 +517,50 @@ mod tests {
             builds + 2,
             "a trace in a new allocation was missed"
         );
+    }
+
+    #[test]
+    fn a_new_model_mesh_walks_again_g_headerwarn() {
+        let mut s = session();
+        let mesh = || {
+            Arc::new(crate::mesh::TriangleMesh::from_raw(
+                vec![
+                    P3::new(0.0, 0.0, 0.0),
+                    P3::new(10.0, 0.0, 0.0),
+                    P3::new(0.0, 10.0, 0.0),
+                ],
+                vec![[0, 1, 2]],
+            ))
+        };
+        let _ = s.add_model_impl(crate::session::LoadedModel {
+            id: crate::ids::ModelId::from_raw(0),
+            name: "part".to_owned(),
+            mesh: None,
+            items: Default::default(),
+            path: std::path::PathBuf::from("part.stl"),
+            kind: None,
+            units: None,
+            enriched_mesh: None,
+            winding_report: None,
+            load_error: None,
+            import_options: Default::default(),
+            import_report: None,
+            drawing: Default::default(),
+        });
+        let _ = rows_with(&s, None);
+        let builds = s.export_warnings_builds();
+        s.models[0].mesh = Some(mesh());
+        let _ = rows_with(&s, None);
+        assert_eq!(s.export_warnings_builds(), builds + 1, "a mesh was missed");
+        s.models[0].mesh = Some(mesh());
+        let _ = rows_with(&s, None);
+        assert_eq!(
+            s.export_warnings_builds(),
+            builds + 2,
+            "a mesh in a new allocation was missed"
+        );
+        let _ = rows_with(&s, None);
+        assert_eq!(s.export_warnings_builds(), builds + 2, "no input moved");
     }
 
     #[test]

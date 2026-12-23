@@ -273,6 +273,7 @@ fn drill(profile: ToolProfile) -> DrillOp {
             bottom_z: 8.0,
             retract_z: TOP,
         }],
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: profile,
         tool_diameter_mm: 6.0,

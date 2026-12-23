@@ -605,6 +605,7 @@ mod tests {
                 bottom_z: 25.5 - 31.8,
                 retract_z: 30.5,
             }],
+            holes_left_out: 0,
             hole_source: HoleSource::ModelDerived,
             tool_profile: ToolProfile::Flat,
             tool_diameter_mm: 6.0,

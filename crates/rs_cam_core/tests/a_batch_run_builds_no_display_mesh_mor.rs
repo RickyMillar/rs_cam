@@ -146,6 +146,7 @@ fn holes() -> (Toolpath, DrillOp) {
                 retract_z: STOCK_Z + 5.0,
             })
             .collect(),
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: ToolProfile::Flat,
         tool_diameter_mm: TOOL_DIAMETER,

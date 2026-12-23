@@ -16,9 +16,9 @@ use super::GenerationFindings;
 use super::dressup_apply::SHALLOW_SLOPE_DERATE_BASIS;
 use crate::compute::toolpath_stats::{
     BoundaryClipDroppedFinding, BuriedCurveFinding, ClaimsReferenceFinding, ClippedBandFinding,
-    DerivedStepoverFinding, DroppedBandFinding, InertClaimsDialFinding, RestLevelsFinding,
-    RoughLeftStockFinding, SelectionNoteFinding, SlopeDerateDetail, TabPlacementFinding,
-    TipFloatFinding, WaterlineLadderFinding, ZeroRemovalFinding,
+    DerivedStepoverFinding, DroppedBandFinding, InertClaimsDialFinding, ObstacleRemovedCutFinding,
+    RestLevelsFinding, RoughLeftStockFinding, SelectionNoteFinding, SlopeDerateDetail,
+    TabPlacementFinding, TipFloatFinding, WaterlineLadderFinding, ZeroRemovalFinding,
 };
 
 /// A report that writes itself into [`GenerationFindings`].
@@ -385,11 +385,25 @@ impl RecordFindings for BuriedCurveFinding {
     }
 }
 
-/// P1: the open paths an op left out. The prologue records it once per
-/// generation; the finding overwrites.
+/// The items an op left out. APPENDS: the prologue records the notes of the
+/// selection once, then the Drill adapter adds the holes with no stock.
 impl RecordFindings for SelectionNoteFinding {
     fn record_into(&self, findings: &mut GenerationFindings) {
-        findings.selection_note = Some(self.clone());
+        match &mut findings.selection_note {
+            Some(f) => f.notes.extend(self.notes.iter().cloned()),
+            None => findings.selection_note = Some(self.clone()),
+        }
+    }
+}
+
+/// The cut that the obstacle step took out of the program. Merges: the step
+/// also runs on the extra cuts of a finishing op.
+impl RecordFindings for ObstacleRemovedCutFinding {
+    fn record_into(&self, findings: &mut GenerationFindings) {
+        match &mut findings.obstacle_removed_cut {
+            Some(f) => f.merge(self),
+            None => findings.obstacle_removed_cut = Some(self.clone()),
+        }
     }
 }
 

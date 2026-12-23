@@ -1171,11 +1171,8 @@ impl OperationConfig {
             }
             Axial::HelixPitch(s) => DeclaredDepth::Stated(s.mm()),
             Axial::Peck(_) => DeclaredDepth::None(NoEngagementModel::DrillCycle),
-            Axial::ChamferWidth(width) => match self {
-                OperationConfig::Chamfer(c) => DeclaredDepth::OfTool(ToolDepth::Chamfer {
-                    width_mm: width.mm(),
-                    tip_offset_mm: c.tip_offset,
-                }),
+            Axial::ChamferWidth(_) => match self {
+                OperationConfig::Chamfer(c) => DeclaredDepth::OfTool(c.tool_depth()),
                 // Not reached: only a Chamfer states a chamfer width.
                 OperationConfig::Pocket(_)
                 | OperationConfig::Profile(_)

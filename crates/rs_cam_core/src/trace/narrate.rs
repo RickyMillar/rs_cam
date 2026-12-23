@@ -325,8 +325,10 @@ impl<'a> ToolpathNarrationContext<'a> {
             buried_curve: _,
             //  - selection_note:    surfaced as a diagnostic (P1, Caution)
             selection_note: _,
-            //  - tab_placement:     surfaced as a diagnostic (P5, Info)
+            //  - tab_placement:     surfaced as a diagnostic (P5)
             tab_placement: _,
+            //  - obstacle_removed_cut: surfaced as a diagnostic (Caution)
+            obstacle_removed_cut: _,
             //  - stock_snapshot:    S-4 provenance, not a part measurement.
             //    It answers "were these two generations handed the same
             //    stock", which is a question about a COMPARISON, not about

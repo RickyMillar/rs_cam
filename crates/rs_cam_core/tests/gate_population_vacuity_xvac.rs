@@ -466,6 +466,7 @@ fn the_shared_renderer_clause_names_the_population() {
 fn drill_op(holes: Vec<DrillHole>) -> DrillOp {
     DrillOp {
         holes,
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: ToolProfile::StandardTwist,
         tool_diameter_mm: 6.0,

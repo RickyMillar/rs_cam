@@ -373,7 +373,7 @@ fn cutting_levels_is_exhaustive_per_op() {
         let heights = crate::compute::config::HeightsConfig::default().resolve(
             &crate::compute::config::HeightContext::simple(
                 10.0,
-                config.default_depth_for_heights(),
+                config.default_depth_for_heights(None),
             ),
         );
         let levels = config.cutting_levels(&heights);
@@ -971,7 +971,7 @@ fn depthless_finishing_ops_resolve_to_none() {
         OperationConfig::HorizontalFinish(HorizontalFinishConfig::default()),
     ] {
         assert!(matches!(op.depth_semantics(), DepthSemantics::None));
-        assert_eq!(op.default_depth_for_heights(), 0.0);
+        assert_eq!(op.default_depth_for_heights(None), 0.0);
     }
 }
 

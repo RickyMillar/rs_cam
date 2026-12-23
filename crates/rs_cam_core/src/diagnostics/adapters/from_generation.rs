@@ -46,6 +46,7 @@ pub fn diagnostics_from_generation(
     out.extend(zero_removal(toolpath_id, stats));
     out.extend(buried_curve(toolpath_id, stats));
     out.extend(selection_note(toolpath_id, stats));
+    out.extend(obstacle_removed_cut(toolpath_id, stats));
     out.extend(tab_placement(toolpath_id, stats));
     out.extend(offset_library_failures(toolpath_id, stats));
     out.extend(boundary_clip_dropped(toolpath_id, stats));
@@ -659,12 +660,40 @@ fn selection_note(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnos
     }]
 }
 
-/// The per-loop notes of a Profile (`ToolpathStats::tab_placement`), as two
-/// findings:
+/// G-HEADERWARN (C-6): the obstacle step took a part of the cut out.
+/// `Caution`: the motion is safe (the obstacle wins), but wood stays or a
+/// hole is not drilled. Silent when the step removed no cut.
+fn obstacle_removed_cut(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic> {
+    let Some(f) = &stats.obstacle_removed_cut else {
+        return Vec::new();
+    };
+    vec![Diagnostic {
+        id: DiagnosticId::from(ids::GEOM_OBSTACLE_REMOVED_CUT),
+        scope: Scope::Toolpath { id: toolpath_id },
+        category: Category::Geometry,
+        severity: Severity::Caution,
+        // Measured at generation on the moves that the step lifts.
+        confidence: Confidence::Verified,
+        state: DiagnosticState::Current,
+        source: Source::StaticValidation,
+        face: crate::diagnostics::presentation::face(ids::GEOM_OBSTACLE_REMOVED_CUT),
+        anchor: crate::diagnostics::presentation::anchor(ids::GEOM_OBSTACLE_REMOVED_CUT),
+        message: f.message(),
+        evidence: None,
+        fix: None,
+        supersedes: vec![],
+        group: None,
+        suppressed_diagnostics: vec![],
+    }]
+}
+
+/// The per-loop notes of a Profile (`ToolpathStats::tab_placement`), one
+/// finding for each [`NoteKind`]:
 ///
-/// - P5, `geom.tab_placement` (`Info`): a loop did not take its tabs on its
-///   straight sides. The loop still has tabs, but not where the side rule
-///   puts them, or fewer than asked.
+/// - P5, `geom.tab_placement` (`NoteKind::TabsMissing`): a loop holds fewer
+///   tabs than asked, or an open path takes none.
+/// - P5, `geom.tab_even_spacing` (`NoteKind::TabsEven`): a loop has all its
+///   tabs, but not where the side rule puts them.
 /// - P35 D and B-1, `geom.profile_loop_split` (`Caution`): the offset of a
 ///   loop (tool radius, radial stock to leave) gives more than one ring, or
 ///   the lateral offset of a Project Curve is not one piece
@@ -704,7 +733,16 @@ fn tab_placement(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnost
         })
     };
     [
-        finding(ids::GEOM_TAB_PLACEMENT, Severity::Info, NoteKind::TabRemark),
+        finding(
+            ids::GEOM_TAB_PLACEMENT,
+            Severity::Info,
+            NoteKind::TabsMissing,
+        ),
+        finding(
+            ids::GEOM_TAB_EVEN_SPACING,
+            Severity::Info,
+            NoteKind::TabsEven,
+        ),
         finding(
             ids::GEOM_PROFILE_LOOP_SPLIT,
             Severity::Caution,

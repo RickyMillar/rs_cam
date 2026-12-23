@@ -3886,6 +3886,7 @@ impl Default for ProjectCurveConfig {
 /// `Option<f64>` depth: `None` is `DepthSemantics::Unset` (S11).
 /// `ExplicitFromOptional(method)` names a
 /// method for a depth that no single field holds (the inlay plug).
+/// `OfTool(method)` names a method that gives the depth rule of the tool.
 /// `Floor(field)` reads a [`Floor`] (P3.2): `Top { depth }` is `Explicit`,
 /// every other reference is `Resolved`.
 macro_rules! depth_semantics_form {
@@ -3912,6 +3913,9 @@ macro_rules! depth_semantics_form {
     };
     ($s:ident, DerivedStockTop($f:ident)) => {
         DepthSemantics::DerivedStockTop($s.$f.abs())
+    };
+    ($s:ident, OfTool($m:ident)) => {
+        DepthSemantics::OfTool($s.$m())
     };
     ($s:ident, None) => {
         DepthSemantics::None
@@ -4210,13 +4214,25 @@ impl_operation_params!(AlignmentPinDrillConfig {
     depth_semantics: Explicit(spoilboard_penetration)
 });
 
+impl ChamferConfig {
+    /// THE depth rule of the Chamfer: the cone of the V-bit gives the depth
+    /// of the tip that cuts the stated width.
+    #[must_use]
+    pub fn tool_depth(&self) -> super::catalog::ToolDepth {
+        super::catalog::ToolDepth::Chamfer {
+            width_mm: self.chamfer_width,
+            tip_offset_mm: self.tip_offset,
+        }
+    }
+}
+
 impl_operation_params!(ChamferConfig {
     plunge_rate: plunge_rate,
     ramp_feed_rate: ramp_feed_rate,
     stepover: none,
     depth_per_pass: none,
     total_depth: none,
-    depth_semantics: Explicit(chamfer_width)
+    depth_semantics: OfTool(tool_depth)
 });
 
 impl_operation_params!(DropCutterConfig {

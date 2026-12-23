@@ -153,6 +153,11 @@ diag_ids! {
     pub const DRILL_CHIP_WELDING: &str = "drill.chip_welding" => warn(Danger::Tool);
     pub const DRILL_PECK_ADEQUACY: &str = "drill.peck_adequacy" => warn(Danger::Tool);
     pub const DRILL_PLUNGE_FEED: &str = "drill.plunge_feed" => warn(Danger::Tool);
+    /// The three drill gates inside their bounds. Each has its own id, as
+    /// [`LOAD_DEPTH_WITHIN`] has: a gate that passes is not a warning.
+    pub const DRILL_CHIP_WELDING_WITHIN: &str = "drill.chip_welding.within" => INFO;
+    pub const DRILL_PECK_ADEQUACY_WITHIN: &str = "drill.peck_adequacy.within" => INFO;
+    pub const DRILL_PLUNGE_FEED_WITHIN: &str = "drill.plunge_feed.within" => INFO;
 
     // ── Project verdicts ─────────────────────────────────────────────────
     pub const PROJECT_HOLDER_COLLISION: &str = "project.holder_collision" => warn(Danger::Machine);
@@ -168,7 +173,10 @@ diag_ids! {
     /// of its setup: a fixture or a keep-out zone.
     pub const PROJECT_OBSTACLE_COLLISION: &str = "project.obstacle_collision" => warn(Danger::Machine);
     pub const PROJECT_PLUNGE_STRESS: &str = "project.plunge_stress" => warn(Danger::Tool);
-    pub const PROJECT_AIR_CUT_HIGH: &str = "project.air_cut_high" => warn(Danger::Part);
+    /// Much of the run time of an op cuts air. It costs time and damages
+    /// nothing, so it informs only (contract K6, `project.air_cut`:
+    /// `planning/feeds_contract_2026-11-03/PLAN.md`).
+    pub const PROJECT_AIR_CUT_HIGH: &str = "project.air_cut_high" => INFO;
     pub const PROJECT_GENERATED_EMPTY: &str = "project.generated_empty" => warn(Danger::Part);
     /// The stock's alignment pins do not key the flip a setup is programmed
     /// for (CMP-27). The judgement lives in
@@ -261,8 +269,10 @@ diag_ids! {
     /// generator emits an untagged vertical descent at the lateral band feed is
     /// invisible to the static rule and visible to this one.
     ///
-    /// NON-BLOCKING by design: `fix: None`, no export gate reads it. It sits in
-    /// the `actions` list beside [`PROJECT_ENTRY_LOAD`], and after the Phase 3
+    /// NON-BLOCKING by design: `fix: None`, and no finding refuses an export.
+    /// Only the simulation triage makes this finding. The export walk reads the
+    /// diagnosis of each op and the project findings, not the triage, so the
+    /// G-code header does not name it. It sits in the `actions` list beside [`PROJECT_ENTRY_LOAD`], and after the Phase 3
     /// generator fix it should be silent on the shipped fixtures — a monitor that
     /// speaks the day a generator regresses.
     pub const PROJECT_PLUNGE_CLASS_LOAD: &str = "project.plunge_class_load" => warn(Danger::Tool);
@@ -407,11 +417,19 @@ diag_ids! {
     /// P1 (geometry selection): a closed-region op left open paths of the
     /// drawing out. It cut the closed loops; the open paths are not cut.
     /// P3.7: also a face at the top under "each picked face" (no material
-    /// to cut); the op cut the other faces.
+    /// to cut); the op cut the other faces. G-HEADERWARN: also a hole of a
+    /// Drill with no stock over it.
     pub const GEOM_SELECTION_NOTE: &str = "geom.selection_note" => warn(Danger::Part);
-    /// P5 (S12): a Profile loop took its tabs by the even-spacing fallback, or
-    /// its sides hold fewer tabs than asked.
+    /// G-HEADERWARN (C-6): the obstacle step lifted the tool over an obstacle
+    /// where the op cuts. The program leaves that wood, or does not drill
+    /// that hole.
+    pub const GEOM_OBSTACLE_REMOVED_CUT: &str = "geom.obstacle_removed_cut" => warn(Danger::Part);
+    /// P5 (S12): the sides of a Profile loop hold fewer tabs than asked, or an
+    /// open path takes none (P6.3). The part can come loose.
     pub const GEOM_TAB_PLACEMENT: &str = "geom.tab_placement" => warn(Danger::Part);
+    /// P5 (S12): a Profile loop with no straight side for a tab (a circle)
+    /// took all its tabs, spaced evenly by length.
+    pub const GEOM_TAB_EVEN_SPACING: &str = "geom.tab_even_spacing" => INFO;
     /// P35 D (lead ruling 2026-11-16), B-1: the offset of a Profile loop (the
     /// tool radius, the radial stock to leave or the two together) gives more
     /// than one ring. The op cuts each ring; the narrow parts of the loop

@@ -2699,6 +2699,7 @@ fn fake_result_with_regions(
             buried_curve: None,
             selection_note: None,
             tab_placement: None,
+            obstacle_removed_cut: None,
             offset_library_failures: None,
             boundary_clip_dropped: None,
             // Nor a waterline ladder (R3 / R4).

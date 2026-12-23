@@ -127,6 +127,7 @@ impl JobPhases<'_, '_> {
             prior,
             area_join_mm,
             plunge_feed,
+            findings,
         );
         Ok(self.put_before_the_finish(extra, annotated, channels))
     }
@@ -174,6 +175,7 @@ impl JobPhases<'_, '_> {
         prior: &crate::dexel_stock::TriDexelStock,
         area_join_mm: f64,
         plunge_feed: Option<crate::feeds::entry_rule::EntryPlungeFeed>,
+        findings: &mut crate::compute::execute::GenerationFindings,
     ) -> AnnotatedToolpath {
         use crate::finish::surface_link::{
             FinishingLinkStage, LinkGeometry, relink_fragments_reading,
@@ -268,11 +270,10 @@ impl JobPhases<'_, '_> {
         if self.inputs.obstacles.is_empty() {
             return split;
         }
-        crate::compute::obstacle::clip_annotated_to_obstacles(
+        self.keep_out_of_obstacles(
             crate::geometry::boundary::Reentering::none(split),
-            &self.inputs.obstacle_view,
-            self.inputs.heights.retract_z,
             plunge_feed,
+            findings,
         )
         .reconcile(&mut empty)
         .stay_plunges(crate::geometry::boundary::PlungesStay::ObstacleBackstop)

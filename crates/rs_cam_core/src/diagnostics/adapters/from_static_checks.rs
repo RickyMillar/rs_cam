@@ -63,6 +63,10 @@ pub struct ResolvedHeights {
     /// pick on Face or Trace it is the face top while `top_z` is the stock
     /// top. Else it is `top_z`.
     pub depth_base_z: f64,
+    /// The depth of the op below [`Self::depth_base_z`]
+    /// (`HeightContext::op_depth`). The session reads the tool for it, so a
+    /// Chamfer gives the depth of its tip and not its width.
+    pub op_depth: f64,
     pub bottom_z: f64,
     pub feed_z: f64,
     pub retract_z: f64,
@@ -106,6 +110,7 @@ impl ResolvedHeights {
         Self {
             top_z: ctx.stock_top_z,
             depth_base_z: ctx.stock_top_z,
+            op_depth: ctx.op_depth,
             bottom_z: ctx.stock_bottom_z,
             feed_z: ctx.stock_top_z,
             retract_z: ctx.safe_z,
@@ -151,6 +156,7 @@ impl ResolvedHeights {
         Self {
             top_z: resolved.top_z,
             depth_base_z: resolved.depth_base_z,
+            op_depth: ctx.op_depth,
             bottom_z: resolved.bottom_z,
             feed_z: resolved.feed_z,
             retract_z: resolved.retract_z,
@@ -724,7 +730,8 @@ pub fn depth_beyond_stock_applies(op: &OperationConfig) -> bool {
         crate::compute::catalog::FloorOwner::OpFloor => return true,
         crate::compute::catalog::FloorOwner::OpDial => {}
     }
-    // `Explicit(_)` and nothing else. `DepthSemantics::None` is the
+    // `Explicit(_)` and `OfTool(_)` (the Chamfer), and nothing else.
+    // `DepthSemantics::None` is the
     // surface-riding family, where the mesh is the floor. `DerivedStockTop`
     // is `DropCutter`, whose `min_z` CLAMPS a surface-riding descent rather
     // than commanding a floor — a `min_z` below the board does not mean the
@@ -734,6 +741,7 @@ pub fn depth_beyond_stock_applies(op: &OperationConfig) -> bool {
     matches!(
         op.depth_semantics(),
         crate::compute::catalog::DepthSemantics::Explicit(_)
+            | crate::compute::catalog::DepthSemantics::OfTool(_)
     )
 }
 
@@ -776,10 +784,9 @@ pub fn depth_beyond_stock(op: &OperationConfig, h: &ResolvedHeights) -> Option<D
         crate::compute::catalog::DepthSemantics::Resolved => h.bottom_z,
         crate::compute::catalog::DepthSemantics::Explicit(_)
         | crate::compute::catalog::DepthSemantics::DerivedStockTop(_)
+        | crate::compute::catalog::DepthSemantics::OfTool(_)
         | crate::compute::catalog::DepthSemantics::None
-        | crate::compute::catalog::DepthSemantics::Unset => {
-            h.depth_base_z - op.default_depth_for_heights().abs()
-        }
+        | crate::compute::catalog::DepthSemantics::Unset => h.depth_base_z - h.op_depth.abs(),
     });
     let excess_mm = stock_bottom_z - cut_floor_z;
     if excess_mm <= DEPTH_BEYOND_STOCK_EPS_MM {

@@ -165,6 +165,7 @@ fn drill_entry() -> SimToolpathEntry {
                 retract_z: STOCK_Z + 5.0,
             },
         ],
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: ToolProfile::Flat,
         tool_diameter_mm: 6.0,

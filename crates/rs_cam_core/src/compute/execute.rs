@@ -242,6 +242,11 @@ pub struct GenerationFindings {
     /// none. Written by the Profile adapter. See
     /// [`crate::compute::toolpath_stats::TabPlacementFinding`].
     pub tab_placement: Option<crate::compute::toolpath_stats::TabPlacementFinding>,
+    /// G-HEADERWARN (C-6): the cut that the obstacle step took out. `None` =
+    /// no active obstacle, or no cut removed. Written by the session, where
+    /// the obstacle step runs. See
+    /// [`crate::compute::toolpath_stats::ObstacleRemovedCutFinding`].
+    pub obstacle_removed_cut: Option<crate::compute::toolpath_stats::ObstacleRemovedCutFinding>,
     /// Checkpoint C (Q1 / D-2): how many of this generation's 2D offset
     /// calls came back with a [`crate::polygon::OffsetFailure`].
     ///

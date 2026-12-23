@@ -313,7 +313,7 @@ fn the_switch_lifts_the_tool_out_of_the_flute_overreach_p35g() {
         !diagnostics
             .iter()
             .any(|d| d.id.as_str() == "geom.profile_loop_split"
-                || d.id.as_str() == "geom.tab_placement"),
+                || d.id.as_str().starts_with("geom.tab_")),
         "a lift is no split and no tab remark"
     );
     // With the switch off the op reports nothing.

@@ -460,9 +460,9 @@ fn tool_load_adapter_drops_milling_na_on_drill_with_drill_gates() {
     let diags = adapters::from_tool_load::diagnostics_from_load_verdict(&verdict);
     assert_eq!(diags.len(), 3, "drill gates only, no milling N/A noise");
     let ids_seen: Vec<&str> = diags.iter().map(|d| d.id.as_str()).collect();
-    assert!(ids_seen.contains(&ids::DRILL_CHIP_WELDING));
-    assert!(ids_seen.contains(&ids::DRILL_PECK_ADEQUACY));
-    assert!(ids_seen.contains(&ids::DRILL_PLUNGE_FEED));
+    assert!(ids_seen.contains(&ids::DRILL_CHIP_WELDING_WITHIN));
+    assert!(ids_seen.contains(&ids::DRILL_PECK_ADEQUACY_WITHIN));
+    assert!(ids_seen.contains(&ids::DRILL_PLUNGE_FEED_WITHIN));
     assert!(!ids_seen.contains(&ids::LOAD_CHIPLOAD_WITHIN));
 }
 

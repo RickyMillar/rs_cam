@@ -192,6 +192,7 @@ fn drill_cylinder_seam_is_gone_where_the_grid_resolves_the_hole() {
             bottom_z: 0.0,
             retract_z: 0.0,
         }],
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: ToolProfile::Flat,
         tool_diameter_mm: 4.0,

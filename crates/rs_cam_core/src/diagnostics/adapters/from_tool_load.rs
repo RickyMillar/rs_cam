@@ -991,7 +991,7 @@ fn deflection_supersedes() -> Vec<DiagnosticId> {
 fn drill_gates_to_diagnostics(drill: &DrillGatesVerdict, scope: &Scope) -> Vec<Diagnostic> {
     vec![
         drill_gate_to_diagnostic(
-            ids::DRILL_CHIP_WELDING,
+            (ids::DRILL_CHIP_WELDING, ids::DRILL_CHIP_WELDING_WITHIN),
             "Chip welding (D/d)",
             &drill.chip_welding,
             scope.clone(),
@@ -1000,7 +1000,7 @@ fn drill_gates_to_diagnostics(drill: &DrillGatesVerdict, scope: &Scope) -> Vec<D
             drill.population,
         ),
         drill_gate_to_diagnostic(
-            ids::DRILL_PECK_ADEQUACY,
+            (ids::DRILL_PECK_ADEQUACY, ids::DRILL_PECK_ADEQUACY_WITHIN),
             "Peck adequacy (peck/D)",
             &drill.peck_adequacy,
             scope.clone(),
@@ -1009,7 +1009,7 @@ fn drill_gates_to_diagnostics(drill: &DrillGatesVerdict, scope: &Scope) -> Vec<D
             drill.population,
         ),
         drill_gate_to_diagnostic(
-            ids::DRILL_PLUNGE_FEED,
+            (ids::DRILL_PLUNGE_FEED, ids::DRILL_PLUNGE_FEED_WITHIN),
             "Plunge feed envelope",
             &drill.plunge_feed,
             scope.clone(),
@@ -1097,8 +1097,10 @@ fn drill_exceedance_message(
     format!("{label} {verb} limit: {observed:.2} of {threshold:.2} {unit}{entered}")
 }
 
+/// The first pair is the id of the finding, and the id when the gate is
+/// inside its bound.
 fn drill_gate_to_diagnostic(
-    id: &str,
+    (id, within_id): (&str, &str),
     label: &str,
     outcome: &DrillGateOutcome,
     scope: Scope,
@@ -1128,15 +1130,15 @@ fn drill_gate_to_diagnostic(
             envelope_lo,
             envelope_hi,
         } => Diagnostic {
-            id: DiagnosticId::from(id),
+            id: DiagnosticId::from(within_id),
             scope,
             category: Category::ToolLoad,
             severity: Severity::Info,
             confidence: Confidence::Approximate,
             state: DiagnosticState::Current,
             source: Source::ToolLoad,
-            face: crate::diagnostics::presentation::face(id),
-            anchor: crate::diagnostics::presentation::anchor(id),
+            face: crate::diagnostics::presentation::face(within_id),
+            anchor: crate::diagnostics::presentation::anchor(within_id),
             message: format!(
                 "{label} within ({observed:.2} of {threshold:.2}{}){vacuity}",
                 band_suffix(*envelope_lo, *envelope_hi, *threshold)

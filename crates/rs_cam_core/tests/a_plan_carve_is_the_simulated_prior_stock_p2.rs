@@ -203,6 +203,7 @@ fn drill(
             bottom_z,
             retract_z: top_z + 5.0,
         }],
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: profile,
         tool_diameter_mm: 6.0,

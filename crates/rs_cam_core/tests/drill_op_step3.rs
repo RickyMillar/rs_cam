@@ -44,6 +44,7 @@ fn flat_drill(diameter_mm: f64, xy: [f64; 2], top_z: f64, bottom_z: f64) -> Dril
             bottom_z,
             retract_z: 0.0,
         }],
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: ToolProfile::Flat,
         tool_diameter_mm: diameter_mm,

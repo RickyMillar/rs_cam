@@ -51,6 +51,7 @@ fn op(cycle: DrillCycle, diameter: f64, depth: f64, feed: f64) -> DrillOp {
             bottom_z: -depth,
             retract_z: R_PLANE_ABOVE_STOCK_MM,
         }],
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: ToolProfile::StandardTwist,
         tool_diameter_mm: diameter,

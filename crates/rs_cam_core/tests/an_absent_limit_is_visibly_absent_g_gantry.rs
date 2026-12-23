@@ -173,6 +173,7 @@ fn drill_op() -> DrillOp {
             bottom_z: -12.0,
             retract_z: 5.0,
         }],
+        holes_left_out: 0,
         hole_source: HoleSource::ModelDerived,
         tool_profile: ToolProfile::StandardTwist,
         tool_diameter_mm: 6.0,

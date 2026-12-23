@@ -10,11 +10,15 @@
 //! arm. Generation and every export door carry the warnings with the
 //! output, and the G-code header names each one.
 
+use super::ids;
+
 /// What a finding does to the job. CONTRACT K6. No arm refuses (ruling Q6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Consequence {
     /// The job goes ahead, and every surface names the finding: the export
-    /// result, the G-code header and the GUI pre-flight chips.
+    /// result, the G-code header and the GUI pre-flight chips. The gate
+    /// [`Gate::CurrentFindings`] holds this for each id that no special gate
+    /// judges ([`Gate::judges`]).
     Warn(Danger),
     /// The finding informs only. No surface prints it in the export.
     Info,
@@ -74,18 +78,6 @@ pub enum Gate {
     /// `ToolpathHeights::buried_face_refusal` or the prologue
     /// `refuse_buried_face` (UX-1c).
     BuriedFace,
-    /// `OperationType::tool_refusal` of a kind the generator can compute
-    /// with (W2.2, decision E1).
-    ToolKind,
-    /// A row of `ToolpathStats::feasibility` (K5, feeds contract P7): a
-    /// physical rule warns on the emitted toolpath.
-    Feasibility,
-    /// K5 ReachFlute, the simulation stage: a fresh simulation measured
-    /// wood above the flute (`compute::simulate::flute_reach`).
-    FluteOverreach,
-    /// K7 (feeds contract P9): a fresh simulation measured a point outside
-    /// the K2b envelope (`compute::simulate::envelope_placement`).
-    SimOutsideEnvelope,
     /// Review 2026-11-15 F4: an emitted op with no current measured verdict
     /// has a stated row that exceeds with a gating tone, whatever the limit
     /// (`ProjectSession::stated_cut_over_a_limit`). Review R8: after a fresh
@@ -104,11 +96,17 @@ pub enum Gate {
     /// stands at the end of its plan
     /// (`ToolpathStats::rough_left_stock`, `LeftStock::stands`).
     RoughLeftStock,
+    /// G-HEADERWARN, the last gate: a finding of an emitted op, or a project
+    /// finding that concerns one, is current and its id warns
+    /// (`session::verdict::danger_to_act_on`), and no special gate judges the
+    /// id ([`Gate::judges`]). A special gate that is silent said no: this
+    /// gate does not overrule it.
+    CurrentFindings,
 }
 
 impl Gate {
     /// Every gate, for the export walk and the tests.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 14] = [
         Self::HeightRefuses,
         Self::GougeWarns,
         Self::CentreCutPlunge,
@@ -118,15 +116,69 @@ impl Gate {
         Self::NoCurrentResult,
         Self::GuiConfirm,
         Self::BuriedFace,
-        Self::ToolKind,
-        Self::Feasibility,
-        Self::FluteOverreach,
-        Self::SimOutsideEnvelope,
         Self::StatedCutOverLimit,
         Self::FeedAboveStated,
         Self::FeedHeldAtFloor,
         Self::RoughLeftStock,
+        Self::CurrentFindings,
     ];
+
+    /// The ids that this gate judges at the export. The gate raises such an
+    /// id, or it is silent because its own rule says no: a cut into the
+    /// leave, a bound that stands in for the frame, a feed plane order that
+    /// is a caution only. [`Self::CurrentFindings`] skips each id of this
+    /// list. It judges none itself, so an id with no owner needs no row here.
+    #[must_use]
+    pub const fn judges(self) -> &'static [&'static str] {
+        match self {
+            // `HeightOrderViolation::id`.
+            Self::HeightRefuses => &[
+                ids::GEOM_CLEARANCE_Z_BELOW_RETRACT_Z,
+                ids::GEOM_RETRACT_Z_BELOW_TOP_Z,
+                ids::GEOM_RETRACT_Z_BELOW_FEED_Z,
+                ids::GEOM_FEED_Z_BELOW_TOP_Z,
+                ids::GEOM_BOTTOM_ABOVE_TOP_Z,
+            ],
+            Self::GougeWarns => &[ids::SAFETY_CUTS_INTO_MODEL],
+            Self::CentreCutPlunge => &[ids::SAFETY_NON_CENTRE_CUTTING_PLUNGE],
+            Self::CentreCutDescent => &[ids::SAFETY_NON_CENTRE_CUTTING_DESCENT],
+            // `CriterionStatus::finding_id`, the rows that exceed.
+            Self::LoadRowRefuses => &[
+                ids::LOAD_CHIPLOAD_LOW,
+                ids::LOAD_CHIPLOAD_HIGH,
+                ids::LOAD_POWER_EXCEEDS,
+                ids::LOAD_DEFLECTION_EXCEEDS,
+                ids::LOAD_DEPTH_EXCEEDS,
+                ids::LOAD_VENDOR_DEPTH_EXCEEDS,
+                ids::DRILL_CHIP_WELDING,
+                ids::DRILL_PECK_ADEQUACY,
+                ids::DRILL_PLUNGE_FEED,
+            ],
+            // `CriterionStatus::finding_id`, the rows with no model.
+            Self::LoadUnmodeled => &[
+                ids::LOAD_CHIPLOAD_UNMODELED,
+                ids::LOAD_POWER_UNMODELED,
+                ids::LOAD_DEFLECTION_UNMODELED,
+                ids::LOAD_DEPTH_UNMODELED,
+            ],
+            Self::NoCurrentResult => &[ids::EXPORT_OP_LEFT_OUT],
+            Self::GuiConfirm => &[ids::PROJECT_RAPID_COLLISION, ids::PROJECT_HOLDER_COLLISION],
+            Self::BuriedFace => &[ids::PRECOND_BURIED_FACE],
+            Self::StatedCutOverLimit => &[ids::EXPORT_STATED_CUT_OVER_LIMIT],
+            Self::FeedAboveStated => &[ids::EXPORT_FEED_ABOVE_STATED],
+            Self::FeedHeldAtFloor => &[ids::EXPORT_FEED_HELD_AT_FLOOR],
+            Self::RoughLeftStock => &[ids::GEOM_ROUGH_LEFT_STOCK],
+            Self::CurrentFindings => &[],
+        }
+    }
+
+    /// The special gate that judges `id` ([`Self::judges`]).
+    #[must_use]
+    pub fn owner_of(id: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|gate| gate.judges().contains(&id))
+    }
 }
 
 /// The column of one `diag_ids!` row.

@@ -74,15 +74,17 @@ use crate::compute::stock_change::{
     ModelGeometryFacts, StockChangeOp, StockChangeRefusal, StockGeometry, is_closed_outline,
     validate_stock_geometry,
 };
+use crate::compute::toolpath_stats::ObstacleRemovedCutFinding;
 use crate::geo::P3;
 use crate::geometry::boundary::{ClipEdges, ClipPermit, maximal_inside_intervals};
 use crate::ids::{ModelId, ObstacleId};
 use crate::polygon::Polygon2;
+use crate::selection::CAD_ROUNDING_MM;
 use crate::stock::collision::{CollisionEvent, CollisionKind};
 use crate::tool::body::{
     ContactKind, ContactRadius, CuttingKind, MountedBody, Zone, ZoneKind, head_zone,
 };
-use crate::toolpath::{Move, MoveType, Toolpath};
+use crate::toolpath::{Move, MoveIntent, MoveType, Toolpath};
 
 /// The geometry of an obstacle. Every value is in the setup frame (the
 /// frame the setup's toolpaths emit in), for all three kinds. The resolver
@@ -1120,6 +1122,107 @@ impl ObstacleToolView {
         }
     }
 
+    /// The cut of `toolpath` that the obstacle step
+    /// ([`clip_annotated_to_obstacles`]) takes out (G-HEADERWARN, finding
+    /// C-6). `None` when it takes out no cut.
+    ///
+    /// It reads the same rule as the step: the intervals on which the tool
+    /// is inside an obstacle, and the whole arc where a chord of an arc is.
+    /// A piece counts only when:
+    ///
+    /// - it is a feed that cuts asked material ([`cuts_asked_material`]). A
+    ///   rapid, an entry, a link or a lead that rises is not a lost cut;
+    /// - its tip is in `stock` grown by `tool_radius` in XY and below the
+    ///   stock top. A piece in air removes no wood.
+    ///
+    /// A feed piece shorter than [`CAD_ROUNDING_MM`] in total is a contact
+    /// at the edge of the obstacle, not a lost cut.
+    #[must_use]
+    pub(crate) fn removed_cut(
+        &self,
+        toolpath: &Toolpath,
+        stock: &crate::geo::BoundingBox3,
+        tool_radius: f64,
+    ) -> Option<ObstacleRemovedCutFinding> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut found = ObstacleRemovedCutFinding {
+            obstacles: Vec::new(),
+            length_mm: 0.0,
+            first: [0.0; 3],
+            holes: Vec::new(),
+        };
+        let mut first = None;
+        for w in toolpath.moves.windows(2) {
+            let [from, m] = w else { continue };
+            if !m.move_type.is_cutting() || !cuts_asked_material(m.intent) {
+                continue;
+            }
+            let points = Self::arc_points(from.target, m);
+            let is_arc = points.len() > 2;
+            let hits: Vec<(P3, P3, Vec<Forbidden>)> = points
+                .windows(2)
+                .filter_map(|p| match *p {
+                    [a, b] => Some((a, b, self.forbidden(a, b))),
+                    _ => None,
+                })
+                .collect();
+            if hits.iter().all(|(_, _, bad)| bad.is_empty()) {
+                continue;
+            }
+            let mut lost_mm = 0.0;
+            for (a, b, bad) in &hits {
+                let Some((s0, s1)) = in_stock_interval(*a, *b, stock, tool_radius) else {
+                    continue;
+                };
+                // The step drops an arc whole, so each chord of it is lost.
+                let mut spans: Vec<(f64, f64)> = if is_arc {
+                    vec![(0.0, 1.0)]
+                } else {
+                    bad.iter().map(|f| (f.t0, f.t1)).collect()
+                };
+                spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+                let length = (b - a).norm();
+                let mut cursor = s0;
+                for (t0, t1) in spans {
+                    let (t0, t1) = (t0.max(cursor), t1.min(s1));
+                    if t1 > t0 {
+                        lost_mm += (t1 - t0) * length;
+                        cursor = t1;
+                        first.get_or_insert_with(|| {
+                            let p = a + (b - a) * t0;
+                            [p.x, p.y, p.z]
+                        });
+                    }
+                }
+            }
+            if lost_mm <= 0.0 {
+                continue;
+            }
+            for f in hits.iter().flat_map(|(_, _, bad)| bad) {
+                if let Some(name) = self.names.get(f.obstacle)
+                    && !found.obstacles.contains(name)
+                {
+                    found.obstacles.push(name.clone());
+                }
+            }
+            if m.intent == MoveIntent::Drilling {
+                let xy = [m.target.x, m.target.y];
+                if !found.holes.contains(&xy) {
+                    found.holes.push(xy);
+                }
+            } else {
+                found.length_mm += lost_mm;
+            }
+        }
+        found.first = first?;
+        if found.length_mm < CAD_ROUNDING_MM {
+            found.length_mm = 0.0;
+        }
+        (found.length_mm > 0.0 || !found.holes.is_empty()).then_some(found)
+    }
+
     /// The highest band ceiling of the view: the highest grown top. A tip
     /// at or above it clears every obstacle at any XY. `None` for an empty
     /// view.
@@ -1404,6 +1507,57 @@ pub struct ObstacleCollision {
 
 /// The chord length (mm) the obstacle tests linearise an arc with.
 const ARC_CHORD_MM: f64 = 0.25;
+
+/// Does a feed of this intent cut material that the op asks for? An entry
+/// goes to the start of a cut, and a link or a lead joins two cuts: where
+/// the obstacle step lifts one of them, no asked wood stays.
+fn cuts_asked_material(intent: MoveIntent) -> bool {
+    match intent {
+        MoveIntent::Drilling
+        | MoveIntent::ClearingCut
+        | MoveIntent::FinishingCut
+        | MoveIntent::Unknown => true,
+        MoveIntent::EntryPlunge
+        | MoveIntent::EntryApproach
+        | MoveIntent::EntryHelix
+        | MoveIntent::EntryRamp
+        | MoveIntent::Linking
+        | MoveIntent::Retract
+        | MoveIntent::LeadIn
+        | MoveIntent::LeadOut
+        | MoveIntent::ObstacleClearance => false,
+    }
+}
+
+/// The parameter interval of the straight piece `a` to `b` on which a tool
+/// of `radius` can touch `stock`: the tip XY is in the box grown by the
+/// radius, and the tip is below the box top. `None` when the piece is in
+/// air.
+fn in_stock_interval(
+    a: P3,
+    b: P3,
+    stock: &crate::geo::BoundingBox3,
+    radius: f64,
+) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for (from, to, lo, hi) in [
+        (a.x, b.x, stock.min.x - radius, stock.max.x + radius),
+        (a.y, b.y, stock.min.y - radius, stock.max.y + radius),
+        (a.z, b.z, f64::NEG_INFINITY, stock.max.z - Z_EPS_MM),
+    ] {
+        let d = to - from;
+        if d == 0.0 {
+            if from < lo || from > hi {
+                return None;
+            }
+            continue;
+        }
+        let (u, v) = ((lo - from) / d, (hi - from) / d);
+        t0 = t0.max(u.min(v));
+        t1 = t1.min(u.max(v));
+    }
+    (t1 > t0).then_some((t0, t1))
+}
 
 /// The obstacles as a [`ClipPermit`]: the per-op step's rule for the
 /// shared clip walk. An arc is kept whole only when no chord of it meets

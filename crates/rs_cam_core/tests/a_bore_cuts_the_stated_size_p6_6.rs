@@ -326,6 +326,7 @@ fn the_default_rule_leaves_out_each_misfit_circle_with_a_note() {
             | NoteCause::AtTheTop { .. }
             | NoteCause::StopsShort { .. }
             | NoteCause::AtAWall
+            | NoteCause::NoStock
             | NoteCause::NoOpenSide
             | NoteCause::FreesThePart => None,
         })

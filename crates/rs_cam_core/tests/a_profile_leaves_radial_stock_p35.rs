@@ -511,7 +511,7 @@ fn a_split_loop_cuts_each_ring_and_warns_p35d() {
         assert!(
             !diagnostics
                 .iter()
-                .any(|d| d.id.as_str() == "geom.tab_placement"),
+                .any(|d| d.id.as_str().starts_with("geom.tab_")),
             "{side:?}: a split is no tab remark"
         );
 

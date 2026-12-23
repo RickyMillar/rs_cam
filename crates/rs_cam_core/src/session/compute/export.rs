@@ -6,6 +6,7 @@
 use tracing::instrument;
 
 use crate::session::ProjectSession;
+use crate::session::verdict::danger_to_act_on;
 use crate::stock::simulation_cut::SimulationCutTrace;
 
 /// K6 (lead decision 4): the toolpaths an export emits and the ones it
@@ -16,6 +17,48 @@ pub struct ExportScope {
     pub emitted: Vec<usize>,
     /// The enabled toolpaths with no current result, and why.
     pub left_out: Vec<(usize, String)>,
+}
+
+/// The label of an export row that concerns no single op.
+const PROJECT_ROW_LABEL: &str = "Project";
+
+/// G-HEADERWARN: the export row of one finding, or `None` when the finding
+/// is not to act on ([`danger_to_act_on`], the class rule of the verdict) or
+/// when a special gate judges its id
+/// ([`Gate::owner_of`](crate::diagnostics::Gate::owner_of)): that gate raised
+/// the finding with its own text, or it said no.
+/// The detail is `Toolpath '<name>': <message>` for the finding of an op,
+/// and the message alone for a project finding.
+fn current_finding_row(
+    finding: &crate::diagnostics::Diagnostic,
+    op: Option<crate::ids::ToolpathId>,
+    label: String,
+) -> Option<crate::gcode::ExportWarning> {
+    danger_to_act_on(finding)?;
+    if crate::diagnostics::Gate::owner_of(finding.id.as_str()).is_some() {
+        return None;
+    }
+    let (id, _) = crate::diagnostics::ids::CONSEQUENCES
+        .iter()
+        .find(|(id, _)| *id == finding.id.as_str())?;
+    let detail = if op.is_some() {
+        format!("Toolpath '{label}': {}", finding.message)
+    } else {
+        finding.message.clone()
+    };
+    crate::gcode::ExportWarning::new(id, label, detail).map(|row| row.of_toolpath(op))
+}
+
+/// Add `row` when `rows` holds no row of the same `(id, op)`: the diagnosis
+/// of one op can hold an id more than one time.
+fn add_once(rows: &mut Vec<crate::gcode::ExportWarning>, row: Option<crate::gcode::ExportWarning>) {
+    if let Some(row) = row
+        && !rows
+            .iter()
+            .any(|held| held.id == row.id && held.toolpath_id == row.toolpath_id)
+    {
+        rows.push(row);
+    }
 }
 
 impl ProjectSession {
@@ -183,18 +226,18 @@ impl ProjectSession {
         };
         let id_at = |idx: usize| self.toolpath_configs.get(idx).map(|tc| tc.id);
         let mut out: Vec<crate::gcode::ExportWarning> = Vec::new();
-        // S1C: each row carries the id of its toolpath, so the verdict door
-        // groups the rows by id, not by name.
-        let mut push = |id: &'static str,
-                        toolpath_id: Option<crate::ids::ToolpathId>,
-                        toolpath: String,
-                        detail: String| {
-            if let Some(warning) = crate::gcode::ExportWarning::new(id, toolpath, detail) {
-                out.push(warning.of_toolpath(toolpath_id));
-            }
-        };
         let load = self.export_load_findings(emitted, report);
         for gate in Gate::ALL {
+            // S1C: each row carries the id of its toolpath, so the verdict door
+            // groups the rows by id, not by name.
+            let mut push = |id: &'static str,
+                            toolpath_id: Option<crate::ids::ToolpathId>,
+                            toolpath: String,
+                            detail: String| {
+                if let Some(warning) = crate::gcode::ExportWarning::new(id, toolpath, detail) {
+                    out.push(warning.of_toolpath(toolpath_id));
+                }
+            };
             match gate {
                 Gate::HeightRefuses => {
                     for tc in emitted.iter().filter_map(|i| self.toolpath_configs.get(*i)) {
@@ -369,68 +412,6 @@ impl ProjectSession {
                         }
                     }
                 }
-                Gate::ToolKind => {
-                    for tc in emitted.iter().filter_map(|i| self.toolpath_configs.get(*i)) {
-                        let Some(tool) = self.toolpath_tool(tc) else {
-                            continue;
-                        };
-                        if let Some(text) = tc
-                            .operation
-                            .op_type()
-                            .tool_refusal(tool.tool_type.cutter_kind())
-                        {
-                            push(
-                                ids::COMPAT_TOOL_KIND_REFUSED,
-                                Some(tc.id),
-                                tc.name.clone(),
-                                text,
-                            );
-                        }
-                    }
-                }
-                Gate::Feasibility => {
-                    for &idx in emitted {
-                        let Some(report) = self
-                            .result_at(idx)
-                            .and_then(|r| r.stats.feasibility.as_ref())
-                        else {
-                            continue;
-                        };
-                        // K5 ReachFlute: a fresh simulation measured the
-                        // flute reach, so its row (`Gate::FluteOverreach`)
-                        // stands for the pre-simulation one.
-                        let measured = self.flute_reach_measured(idx, sim_trace).is_some();
-                        for row in report.rows().iter().filter(|row| {
-                            // The G-CENTRECUT gates print CentreCut.
-                            row.rule() != crate::compute::feasibility::PhysicalRule::CentreCut
-                                && !(measured
-                                    && row.rule()
-                                        == crate::compute::feasibility::PhysicalRule::ReachFlute)
-                        }) {
-                            push(
-                                row.id(),
-                                id_at(idx),
-                                name_at(idx),
-                                format!("Toolpath '{}': {}", name_at(idx), row.text()),
-                            );
-                        }
-                    }
-                }
-                Gate::SimOutsideEnvelope => {
-                    for &idx in emitted {
-                        if let Some(text) = self
-                            .envelope_placement_measured(idx, sim_trace)
-                            .and_then(|p| p.outside_row())
-                        {
-                            push(
-                                ids::PROJECT_SIM_OUTSIDE_ENVELOPE,
-                                id_at(idx),
-                                name_at(idx),
-                                format!("Toolpath '{}': {text}", name_at(idx)),
-                            );
-                        }
-                    }
-                }
                 Gate::StatedCutOverLimit => {
                     // Review 2026-11-15 F4: with no current measured verdict
                     // (no simulation that is fresh for the op), the stated
@@ -495,21 +476,116 @@ impl ProjectSession {
                         }
                     }
                 }
-                Gate::FluteOverreach => {
+                Gate::CurrentFindings => {
+                    // G-HEADERWARN: the last gate. Each finding that the
+                    // verdict counts as "to act on" (`danger_to_act_on`) and
+                    // whose id no special gate judges (`Gate::owner_of`).
+                    // The texts are the messages of the findings.
                     for &idx in emitted {
-                        if let Some(crate::compute::simulate::FluteReach::Over(text)) =
-                            self.flute_reach_measured(idx, sim_trace)
-                        {
-                            push(
-                                ids::TOOL_FLUTE_OVERREACH,
-                                id_at(idx),
-                                name_at(idx),
-                                format!("Toolpath '{}': {text}", name_at(idx)),
-                            );
+                        let Ok(found) = self.diagnose_toolpath_with_report(idx, sim_trace, report)
+                        else {
+                            // A tool id that names no tool: `verdict_findings`
+                            // adds no finding for it either.
+                            continue;
+                        };
+                        for finding in &found {
+                            let row = current_finding_row(finding, id_at(idx), name_at(idx));
+                            add_once(&mut out, row);
                         }
+                    }
+                    for (finding, op, label) in self.project_findings_of(emitted) {
+                        add_once(&mut out, current_finding_row(&finding, op, label));
                     }
                 }
             }
+        }
+        out
+    }
+
+    /// G-HEADERWARN: the project findings that concern the program, each
+    /// with the op and the label of its export row. It reads the evidence
+    /// that the session holds and starts no holder sweep.
+    ///
+    /// - One offender: a row of that op, when the program holds the op.
+    /// - More offenders: one row of no op. An offender outside `emitted`
+    ///   does not count.
+    /// - No offender (a pin finding): one row of no op.
+    /// - A setup or a tool: a row when an emitted op is in the setup or
+    ///   uses the tool.
+    fn project_findings_of(
+        &self,
+        emitted: &[usize],
+    ) -> Vec<(
+        crate::diagnostics::Diagnostic,
+        Option<crate::ids::ToolpathId>,
+        String,
+    )> {
+        use crate::diagnostics::{DiagnosticEvidence, Scope};
+        let ops: Vec<&crate::session::ToolpathConfig> = emitted
+            .iter()
+            .filter_map(|idx| self.toolpath_configs.get(*idx))
+            .collect();
+        if ops.is_empty() {
+            return Vec::new();
+        }
+        let evidence = self.evidence_with_holder_collisions(Vec::new());
+        let mut out = Vec::new();
+        for finding in self.project_findings(&evidence) {
+            let (op, label) = match finding.scope {
+                Scope::Toolpath { id } => {
+                    let Some(tc) = ops.iter().find(|tc| tc.id == id) else {
+                        continue;
+                    };
+                    (Some(id), tc.name.clone())
+                }
+                Scope::Project => {
+                    if let Some(DiagnosticEvidence::Counts {
+                        offender_toolpath_ids,
+                        ..
+                    }) = &finding.evidence
+                    {
+                        let mut left = ops
+                            .iter()
+                            .filter(|tc| offender_toolpath_ids.contains(&tc.id));
+                        let Some(first) = left.next() else {
+                            continue;
+                        };
+                        let more = left.count();
+                        let label = if more == 0 {
+                            first.name.clone()
+                        } else {
+                            format!("{} and {more} more", first.name)
+                        };
+                        (None, label)
+                    } else {
+                        (None, PROJECT_ROW_LABEL.to_owned())
+                    }
+                }
+                Scope::Setup { id } => {
+                    let Some(setup) = self.setups.iter().find(|setup| setup.id == id) else {
+                        continue;
+                    };
+                    if !emitted
+                        .iter()
+                        .any(|idx| setup.toolpath_indices.contains(idx))
+                    {
+                        continue;
+                    }
+                    (None, setup.name.clone())
+                }
+                Scope::Tool { id } => {
+                    if !ops.iter().any(|tc| tc.tool_id == Some(id)) {
+                        continue;
+                    }
+                    let label = self
+                        .tools
+                        .iter()
+                        .find(|tool| tool.id == id)
+                        .map_or_else(|| PROJECT_ROW_LABEL.to_owned(), |tool| tool.name.clone());
+                    (None, label)
+                }
+            };
+            out.push((finding, op, label));
         }
         out
     }
@@ -724,5 +800,131 @@ impl ProjectSession {
                     .then(|| format!("'{}': {}", tc.name, feeds.statement()))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // G-HEADERWARN, part e: each id of `ids::CONSEQUENCES` that warns has a
+    // special gate as its owner, or a made finding of it gives a row of the
+    // general gate. The test walks the table, so a new id is in it with no
+    // edit here.
+
+    #![expect(
+        clippy::expect_used,
+        reason = "test: a panic is how a test reports a failure"
+    )]
+
+    use super::{add_once, current_finding_row};
+    use crate::diagnostics::{
+        Category, Confidence, Diagnostic, DiagnosticId, DiagnosticState, Gate, Scope, Severity,
+        Source, ids,
+    };
+    use crate::ids::ToolpathId;
+
+    fn made(id: &str, state: DiagnosticState) -> Diagnostic {
+        Diagnostic {
+            id: DiagnosticId::from(id),
+            scope: Scope::Project,
+            category: Category::Safety,
+            severity: Severity::Caution,
+            confidence: Confidence::Static,
+            state,
+            source: Source::StaticValidation,
+            message: "the made finding".to_owned(),
+            face: crate::diagnostics::presentation::face(id),
+            anchor: crate::diagnostics::presentation::anchor(id),
+            evidence: None,
+            fix: None,
+            supersedes: vec![],
+            suppressed_diagnostics: vec![],
+            group: None,
+        }
+    }
+
+    #[test]
+    fn each_id_that_warns_has_an_owner_or_passes_the_gate_g_headerwarn() {
+        let op = Some(ToolpathId::from_raw(7));
+        let (mut warns, mut owned) = (0, 0);
+        for (id, kind) in ids::CONSEQUENCES {
+            let row = current_finding_row(
+                &made(id, DiagnosticState::Current),
+                op,
+                "Made op".to_owned(),
+            );
+            match kind.warns() {
+                Some(_) if Gate::owner_of(id).is_some() => {
+                    owned += 1;
+                    assert_eq!(row, None, "{id}: the general gate overrules its gate");
+                }
+                Some(danger) => {
+                    warns += 1;
+                    let row = row.expect("a finding that warns gives a row");
+                    assert_eq!((row.id, row.danger, row.toolpath_id), (*id, danger, op));
+                    assert_eq!(row.detail, "Toolpath 'Made op': the made finding");
+                    let mut rows = Vec::new();
+                    add_once(&mut rows, Some(row.clone()));
+                    add_once(&mut rows, Some(row));
+                    assert_eq!(rows.len(), 1, "{id} comes one time");
+                }
+                None => assert_eq!(row, None, "{id} does not warn"),
+            }
+            // A finding that waits for a simulation is a note.
+            let stale = made(id, DiagnosticState::NeedsSimulation);
+            assert_eq!(
+                current_finding_row(&stale, op, "Made op".to_owned()),
+                None,
+                "{id}"
+            );
+        }
+        assert!(
+            warns > 0 && owned > 0,
+            "non-vacuity: {warns} open, {owned} owned"
+        );
+    }
+
+    /// The owner lists hold the ids that the arms can raise, and no other: an
+    /// `INFO` id in a list would be dead, and an id with two owners would
+    /// hide which rule judged it.
+    #[test]
+    fn the_owner_lists_hold_the_ids_of_their_arms_g_headerwarn() {
+        let mut seen = std::collections::HashSet::new();
+        for gate in Gate::ALL {
+            for id in gate.judges() {
+                assert!(seen.insert(*id), "{id} has two owners");
+                assert!(ids::warn_danger(id).is_some(), "{id} does not warn");
+                assert_eq!(Gate::owner_of(id), Some(gate));
+            }
+        }
+        assert!(Gate::CurrentFindings.judges().is_empty());
+        for violation in crate::compute::config::HeightOrderViolation::EXAMPLES {
+            assert_eq!(Gate::owner_of(violation.id()), Some(Gate::HeightRefuses));
+        }
+        // Each load id that warns has a load gate, but the `load.max_depth.*`
+        // ids: no load row raises them, so the general gate does.
+        for (id, kind) in ids::CONSEQUENCES {
+            if kind.warns().is_none() || !id.starts_with("load.") {
+                continue;
+            }
+            let expected = if id.starts_with("load.max_depth.") {
+                None
+            } else if id.ends_with(".unmodeled") {
+                Some(Gate::LoadUnmodeled)
+            } else {
+                Some(Gate::LoadRowRefuses)
+            };
+            assert_eq!(Gate::owner_of(id), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_project_finding_keeps_its_own_message_g_headerwarn() {
+        let finding = made(
+            ids::PROJECT_ALIGNMENT_PINS_UNKEYED,
+            DiagnosticState::Current,
+        );
+        let row = current_finding_row(&finding, None, "Project".to_owned()).expect("it warns");
+        assert_eq!(row.detail, "the made finding");
+        assert_eq!(row.toolpath_id, None);
     }
 }

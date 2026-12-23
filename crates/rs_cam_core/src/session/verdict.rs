@@ -380,6 +380,16 @@ fn class_of(d: &Diagnostic) -> Option<Class> {
     }
 }
 
+/// The danger of `d` when it is to act on, else `None`. The export door
+/// (`Gate::CurrentFindings`) reads the rule of [`class_of`] here, so the
+/// program names each finding that the verdict counts.
+pub(in crate::session) fn danger_to_act_on(d: &Diagnostic) -> Option<Danger> {
+    match class_of(d)? {
+        Class::ToActOn(danger) => Some(danger),
+        Class::Note => None,
+    }
+}
+
 /// The verdict of one op, from its run state and its findings. Strict:
 /// the first row that matches wins.
 fn op_verdict(run: &RunState, to_act_on: usize, notes: usize) -> OpVerdict {
@@ -684,10 +694,7 @@ impl ProjectSession {
                 set.add_diagnostic(d, Some(tc.id));
             }
         }
-        let project = self.diagnostics_with_evidence(evidence);
-        for d in crate::diagnostics::adapters::from_project_diagnostics::diagnostics_from_project(
-            &project,
-        ) {
+        for d in self.project_findings(evidence) {
             let op = match d.scope {
                 Scope::Toolpath { id } => Some(id),
                 Scope::Project | Scope::Setup { .. } | Scope::Tool { .. } => None,
@@ -695,6 +702,17 @@ impl ProjectSession {
             set.add_diagnostic(&d, op);
         }
         set.split()
+    }
+
+    /// The project findings of `evidence`: the second source of
+    /// [`Self::verdict_findings`]. The export walk reads the same list.
+    pub(in crate::session) fn project_findings(
+        &self,
+        evidence: &ProjectEvidence<'_>,
+    ) -> Vec<Diagnostic> {
+        crate::diagnostics::adapters::from_project_diagnostics::diagnostics_from_project(
+            &self.diagnostics_with_evidence(evidence),
+        )
     }
 
     /// **S1C: the cheap half of the verdict.** Join `findings`
