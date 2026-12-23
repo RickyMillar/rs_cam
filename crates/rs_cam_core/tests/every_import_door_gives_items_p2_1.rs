@@ -27,6 +27,10 @@
 //! flat drawings of `common/op_fixtures.rs`, each at mm and at inches (the
 //! inch arm pins the order of the two scales).
 //!
+//! G-SVGYUP (2026-12-23) moved 6 lines on purpose: the lists of
+//! `demo_pocket.svg`, `demo_star.svg` and `groups.svg` are the lists of the
+//! import before P2.1 under `y' = H - y` (the header of the baseline file).
+//!
 //! One designed change is not in the baseline: a closed DXF polyline of 2
 //! points was dropped in silence; it is now a 2-point path (DESIGN 2.2).
 //! `a_closed_two_point_polyline_is_kept_as_a_path` holds it.

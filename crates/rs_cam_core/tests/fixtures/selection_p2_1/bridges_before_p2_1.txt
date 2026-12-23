@@ -4,6 +4,11 @@
 # pattern of every point, closed flag, holes, order; see
 # `every_import_door_gives_items_p2_1.rs::dump`). Recorded once by a probe
 # on the old import code. Do not re-bless: P2.3 deletes the bridges.
+# One designed change (G-SVGYUP, operator ruling 2026-12-23): an SVG imports
+# with +Y up, y' = H - y. It moves the 6 lines of demo_pocket.svg (H = 80 mm),
+# demo_star.svg (H = 100 mm) and groups.svg (H = 100 mm). Each new list is
+# the old list under that formula, within 1e-12 mm (rounding). A square.svg
+# is symmetric in its page (5..35 of 40 mm), so its lines do not move.
 crates/rs_cam_core/tests/fixtures/rest_cascade_g_restres/square.svg Millimeters | polygons 1 | targets 0 | fnv 4521368eb0d0eb88
 crates/rs_cam_core/tests/fixtures/rest_cascade_g_restres/square.svg Inches | polygons 1 | targets 0 | fnv b200a553a80a6c26
 crates/rs_cam_core/tests/fixtures/rivers_aligned.dxf Millimeters | polygons 141 | targets 0 | fnv 5b12a72e5a5b2e23
@@ -28,10 +33,10 @@ crates/rs_cam_core/tests/fixtures/wanaka100/rivmap_export/rivers.dxf Millimeters
 crates/rs_cam_core/tests/fixtures/wanaka100/rivmap_export/rivers.dxf Inches | polygons 151 | targets 0 | fnv 2a3a632acccaa5c5
 crates/rs_cam_viz/tests/fixtures/square.svg Millimeters | polygons 1 | targets 0 | fnv 4521368eb0d0eb88
 crates/rs_cam_viz/tests/fixtures/square.svg Inches | polygons 1 | targets 0 | fnv b200a553a80a6c26
-fixtures/demo_pocket.svg Millimeters | polygons 1 | targets 1 | fnv 1acf176c5e69dd96
-fixtures/demo_pocket.svg Inches | polygons 1 | targets 1 | fnv 8f1dbea90260c17e
-fixtures/demo_star.svg Millimeters | polygons 1 | targets 0 | fnv b16797e99d834608
-fixtures/demo_star.svg Inches | polygons 1 | targets 0 | fnv 368f243ca1be4150
+fixtures/demo_pocket.svg Millimeters | polygons 1 | targets 1 | fnv e584c771b1fa03db
+fixtures/demo_pocket.svg Inches | polygons 1 | targets 1 | fnv dabaa564b9119676
+fixtures/demo_star.svg Millimeters | polygons 1 | targets 0 | fnv 8470f8937f22d5ba
+fixtures/demo_star.svg Inches | polygons 1 | targets 0 | fnv 44fe8ed5c0e1706d
 fixtures/gui_step/block_40x40x60.step Millimeters | polygons None | targets 0 | fnv 46ad5ae81ef73834
 fixtures/gui_step/block_40x40x60.step Inches | polygons None | targets 0 | fnv 518b3e19eb6388eb
 fixtures/gui_step/l_bracket.step Millimeters | polygons None | targets 0 | fnv f1af49148f993f74
@@ -48,8 +53,8 @@ crates/rs_cam_core/tests/fixtures/selection_p2_1/mix.dxf Millimeters | polygons 
 crates/rs_cam_core/tests/fixtures/selection_p2_1/mix.dxf Inches | polygons 8 | targets 4 | fnv 0fbf8f0ee86e9bd5
 crates/rs_cam_core/tests/fixtures/selection_p2_1/inch.dxf Millimeters | polygons 2 | targets 2 | fnv 4667532c8be5c3c5
 crates/rs_cam_core/tests/fixtures/selection_p2_1/inch.dxf Inches | polygons 2 | targets 2 | fnv d4ae8beca974ee3d
-crates/rs_cam_core/tests/fixtures/selection_p2_1/groups.svg Millimeters | polygons 5 | targets 2 | fnv 22e43428c442d789
-crates/rs_cam_core/tests/fixtures/selection_p2_1/groups.svg Inches | polygons 5 | targets 2 | fnv 6814de66572c7750
+crates/rs_cam_core/tests/fixtures/selection_p2_1/groups.svg Millimeters | polygons 5 | targets 2 | fnv d519019fb8c1a8d9
+crates/rs_cam_core/tests/fixtures/selection_p2_1/groups.svg Inches | polygons 5 | targets 2 | fnv c571b49822d3ed9f
 outline_model | polygons 1 | targets 2 | fnv 101a0574d044250b
 curve_model | polygons 1 | targets 0 | fnv 4c33db4f46c97b2a
 flat_prior_model | polygons 1 | targets 0 | fnv acdc07bf3e6e16f5

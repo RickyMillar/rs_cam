@@ -17,6 +17,9 @@
 //!    in px. With no viewBox, one user unit is 1 px, whatever the declared
 //!    size: the declared size then sets only the viewport.
 //!
+//! 4. The page turns to the model frame: `y' = H - y`, with `H` the page
+//!    height in mm (next section).
+//!
 //! The door computes step 2 and step 3 in f64 from the root attributes
 //! ([`svg_declared_size`]), so a mm viewBox on an equal mm size maps 1:1
 //! with no rounding. usvg gives the transforms in f32; the door divides out
@@ -28,15 +31,38 @@
 //! this. [`SVG_DEFAULT_UNITS`] is 1:1 on the declared size.
 //!
 //! The P4.0 probe (2026-10-19) measured these sizes before O-2. The sentry
-//! `import_reports_joins_and_open_shapes_p4_8` holds the sizes after O-2:
+//! `import_reports_joins_and_open_shapes_p4_8` holds the sizes after O-2
+//! (row 4: y' = 50 - 5 - 100 = -55, the part below the page):
 //!
 //! | Input (a 100 x 50 rect) | Before O-2 (mm) | After O-2 (mm) |
 //! |---|---|---|
 //! | `width="100mm" viewBox="0 0 100 50"` | 100 x 50 | 100 x 50 |
 //! | `width="100"` (no units), no viewBox | 100 x 50 | 26.458 x 13.229 |
 //! | `width="100mm"`, no viewBox | 100 x 50 | 26.458 x 13.229 |
-//! | as row 1, in `<g transform="translate(10,5) scale(2)">` | 100 x 50 at (0, 0) | 200 x 100 at (10, 5) |
+//! | as row 1, in `<g transform="translate(10,5) scale(2)">` | 100 x 50 at (0, 0) | 200 x 100 at (10, -55) |
 //! | `width="100mm"`, viewBox in px (`0 0 377.95 188.98`) | 377.95 x 188.98 | 100 x 50 |
+//!
+//! ### +Y is up (operator ruling, 2026-12-23)
+//! An SVG file measures Y down from the top of the page. The model frame has
+//! +Y up. So `y' = H - y`: the drawing imports as a browser shows it, and the
+//! bottom of the page is y = 0. The rule holds for every SVG file, with no
+//! option. [`PathMap::of`] is the one place that turns the page. The turn
+//! runs on the control points, before the flatten and the join. `H` is, by
+//! the first rule that applies ([`page_height_mm`]):
+//!
+//! 1. With a viewBox: the viewport height in mm, when it is absolute.
+//! 2. With no viewBox: the declared `height`, when it is absolute.
+//! 3. Else the page height that usvg resolves, in px. That is the resolved
+//!    height for a length in `em` or `ex` with a viewBox.
+//!
+//! A file with no viewBox and with a missing (or `%`) `width` or `height`
+//! has no page in usvg: usvg takes the box of the drawing, from (0, 0) to
+//! its right and lowest point. So a file that states no height has `H` = the
+//! lowest point of the drawing, and that point imports at y = 0. When that
+//! box has no positive size, usvg keeps its default page of 100 px.
+//!
+//! A closed ring goes back to CCW after the turn (`ensure_winding`), so its
+//! first point can change. An open path keeps its order of points.
 //!
 //! ### Circles under a transform
 //! The door finds circles after the transform and the user scale
@@ -49,7 +75,8 @@
 //! The open subpaths of one layer join end to end where two ends meet
 //! within the join tolerance, with the DXF rule
 //! ([`crate::selection::join`]). The join runs in the FILE frame: mm after
-//! the declared size and the transforms, before `scale` (the user scale),
+//! the declared size, the transforms and the turn of the page, before
+//! `scale` (the user scale),
 //! as the DXF join runs before the declared units. The P4.9 edit ledger is
 //! in the same frame. A chain that
 //! comes back to its start is a loop. Before P4.8 the door did not join, so
@@ -335,11 +362,18 @@ impl Affine {
         }
     }
 
+    /// This map, then the turn of the page: `y' = h - y`.
+    fn turned(self, h: f64) -> Affine {
+        Affine {
+            ky: -self.ky,
+            sy: -self.sy,
+            ty: h - self.ty,
+            ..self
+        }
+    }
+
     fn apply(&self, x: f32, y: f32) -> P2 {
         let (x, y) = (f64::from(x), f64::from(y));
-        if *self == Affine::IDENTITY {
-            return P2::new(x, y);
-        }
         P2::new(
             self.sx * x + self.kx * y + self.tx,
             self.ky * x + self.sy * y + self.ty,
@@ -351,8 +385,42 @@ impl Affine {
 /// root group of usvg.
 const ROOT_MATCH_REL: f64 = 1e-5;
 
-/// How the door maps the `abs_transform` of a path to mm.
-enum PathMap {
+/// The page height in mm: the `H` of `y' = H - y` (module doc, "+Y is up").
+fn page_height_mm(declared: &SvgDeclaredSize, tree: &usvg::Tree) -> f64 {
+    let stated = if declared.usable_view_box().is_some() {
+        declared.viewport_mm().map(|(_, height)| height)
+    } else {
+        // Not `viewport_mm`: it needs a width too.
+        declared.height.as_ref().and_then(|height| height.mm)
+    };
+    stated.unwrap_or_else(|| f64::from(tree.size().height()) * MM_PER_PX)
+}
+
+/// How the door maps the `abs_transform` of a path to mm, with +Y up: the
+/// map to the page, then the one turn of the page.
+struct PathMap {
+    page: PageMap,
+    /// [`page_height_mm`].
+    page_height_mm: f64,
+}
+
+impl PathMap {
+    fn new(declared: &SvgDeclaredSize, tree: &usvg::Tree) -> PathMap {
+        PathMap {
+            page: PageMap::new(declared, tree),
+            page_height_mm: page_height_mm(declared, tree),
+        }
+    }
+
+    /// The map of one path from its user units to mm, +Y up.
+    fn of(&self, abs: usvg::Transform) -> Affine {
+        self.page.of(abs).turned(self.page_height_mm)
+    }
+}
+
+/// The map of the `abs_transform` of a path to mm on the page, with +Y down
+/// as in the file. [`PathMap`] turns it.
+enum PageMap {
     /// The f64 root map after the group part of `abs_transform`. `wrapper`
     /// is the f32 root group that usvg adds when its root transform is not
     /// the identity; the door divides it out.
@@ -365,10 +433,10 @@ enum PathMap {
     Px,
 }
 
-impl PathMap {
-    fn new(declared: &SvgDeclaredSize, tree: &usvg::Tree) -> PathMap {
+impl PageMap {
+    fn new(declared: &SvgDeclaredSize, tree: &usvg::Tree) -> PageMap {
         let Some(root) = declared.root_to_mm() else {
-            return PathMap::Px;
+            return PageMap::Px;
         };
         // The root map in px, as usvg computes it in f32.
         let px = Affine {
@@ -401,20 +469,20 @@ impl PathMap {
         if wrapper.is_none() && !matches(&Affine::IDENTITY) {
             // usvg must have a root group here, and the door did not find
             // it: keep the f32 map of usvg.
-            return PathMap::Px;
+            return PageMap::Px;
         }
-        PathMap::Exact { root, wrapper }
+        PageMap::Exact { root, wrapper }
     }
 
-    /// The map of one path from its user units to mm.
+    /// The map of one path from its user units to mm, +Y down.
     fn of(&self, abs: usvg::Transform) -> Affine {
         let abs = Affine::from_f32(abs);
         match self {
-            PathMap::Exact { root, wrapper } => {
+            PageMap::Exact { root, wrapper } => {
                 let group = wrapper.map_or(abs, |w| abs.without_diagonal(w));
                 root.after_diagonal(group)
             }
-            PathMap::Px => Affine::scale(MM_PER_PX).after_diagonal(abs),
+            PageMap::Px => Affine::scale(MM_PER_PX).after_diagonal(abs),
         }
     }
 }
@@ -479,8 +547,8 @@ pub fn svg_declared_size_of_file(path: &Path) -> Result<SvgDeclaredSize, SvgErro
 
 /// Load the paths of an SVG file as selection items (P2.1).
 ///
-/// The door maps each path to mm at the declared size (module doc), then
-/// flattens the bezier curves to line segments with the given tolerance
+/// The door maps each path to mm at the declared size, +Y up (module doc),
+/// then flattens the bezier curves to line segments with the given tolerance
 /// (mm). `scale` is the user scale; the door applies it after the
 /// flattening and the join, and before it classifies circles, so the
 /// circle floor is in model mm. See [`load_svg_data`] for the items.
@@ -517,8 +585,8 @@ pub fn load_svg(
 ///   no layer.
 ///
 /// Containment does not run here (P2.1). The coordinates are mm at the
-/// declared size of the file, with every transform, times `scale` (see the
-/// module doc).
+/// declared size of the file, with every transform and +Y up from the
+/// bottom of the page, times `scale` (see the module doc).
 pub fn load_svg_data(
     data: &[u8],
     tolerance: f64,
@@ -1092,7 +1160,8 @@ mod tests {
     /// 100 x 50 mm viewport. `meet` (the default, `xMidYMid`) takes
     /// s = min(100 / 100, 50 / 100) = 0.5: 50 x 50 mm, centred at
     /// x = (100 - 50) / 2 = 25. `none` stretches to 100 x 50 at 0.
-    /// `xMinYMin slice` takes s = max = 1: 100 x 100 at 0.
+    /// `xMinYMin slice` takes s = max = 1: 100 x 100 from the top of the
+    /// page (y = 50) down: y = 50 - 100 = -50 to 50 - 0 = 50.
     #[test]
     fn the_aspect_ratio_maps_the_view_box_o2() {
         let file = |aspect: &str| {
@@ -1108,7 +1177,7 @@ mod tests {
         let none = bbox_of(&file(r#"preserveAspectRatio="none""#));
         assert!(close(none, [0.0, 0.0, 100.0, 50.0]), "{none:?}");
         let slice = bbox_of(&file(r#"preserveAspectRatio="xMinYMin slice""#));
-        assert!(close(slice, [0.0, 0.0, 100.0, 100.0]), "{slice:?}");
+        assert!(close(slice, [0.0, -50.0, 100.0, 50.0]), "{slice:?}");
     }
 
     #[test]
@@ -1126,6 +1195,7 @@ mod tests {
             })
             .collect();
         assert_eq!(centres.len(), 1, "one circle, one item: {centres:?}");
-        assert!((centres[0].x - 40.0).abs() < 0.1 && (centres[0].y - 30.0).abs() < 0.1);
+        // y' = 80 - 30 = 50.
+        assert!((centres[0].x - 40.0).abs() < 0.1 && (centres[0].y - 50.0).abs() < 0.1);
     }
 }

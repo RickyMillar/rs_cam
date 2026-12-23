@@ -7,7 +7,8 @@ no tuning of a project.
 |---|---|---|---|
 | 1 | B-1: a Profile cuts every ring | `refute_B.md` 1 | done, fb7e666e9 |
 | 2 | A dropped offset loop ends a pocket (since da4ed5efd) | `fix_ringdrop_report.md` | done, 964bf6919 |
-| 3 | B-2: an SVG imports with +Y up, everywhere | `refute_B.md` 6, ruling below | in work (`svg-yup`) |
+| 3 | B-2: an SVG imports with +Y up, everywhere | `fix_B2_svg_report.md`, ruling below | done, the commit with G-SVGYUP |
+| 3b | Feed smoothing measures an arc by its chord, so an almost full circle runs at the feed of the plunge before it (541 in place of 1500 mm/min over 107 mm) | `dressup/feedopt.rs`, `move_distance`; the owner of the length is `machine::kinematics::move_length` | next |
 | 4 | C-8: no rapid below the stock bottom | `refute_C.md` 1 | ready |
 | 5 | 3D Rough: one pass per layer (D-2, D-4, D-6, descent wedge) | `design_one_pass.md` | ready, S0 first |
 | 6a | K6 is not kept: a `warn(..)` finding reaches the G-code header only when its id has its own `Gate` arm (85 ids warn, 17 gates). One general gate walks the current findings of each emitted op; an id that a gate raises already is not repeated. Covers B-7, `geom.profile_loop_split`, `geom.standing_material`, `geom.offset_library_failure`, C-6 | `diagnostics/consequence.rs`, `session/compute/export.rs` | ready, starts after 4 |
@@ -45,6 +46,9 @@ beside vertical walls and take more moves. The lead measures the extra time firs
   In the full test job (35769 s), `Finish tier 1 scallop` takes 50 s more (0.45 %) and removes no useful wood. The repair
   is not the cause: the OLD program gives the same longer path (201 rings, 246466 mm) when its start step changes by
   0.00001 mm. The cause is row 14. The operator has this number.
+- Repair 3 (SVG): 16267 s and 16267 s. The turn of an SVG changes the first point of a ring. So Pocket `demo_pocket` goes
+  from 166 to 187 s and Adaptive `demo_star` from 399 to 444 s, and Adaptive on an L goes from 238 to 197 s. The equal DXF
+  gives the same times. The Pocket part comes from the fault in row 3b.
 - The 3.4 mm workaround of the wanaka back rough costs 94 s. Repair 5 must remove the need for it at a lower cost.
 - Watch: repair 5 (extra passes, only where wood stands), repair 10 (inserted points: `radial_finish` +11 %,
   `ramp_finish` +9 % moves on the rivmap100 terrain, +55 % on `terrain_small`; moves are not time, so measure time).

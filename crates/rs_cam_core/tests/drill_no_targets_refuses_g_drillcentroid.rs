@@ -263,12 +263,13 @@ fn an_svg_circle_drills_at_its_centre_and_the_outline_does_not() {
     let cols = drilled_columns(&mut session, 0);
     assert_eq!(cols.len(), 1, "one hole, got columns {cols:?}");
     let (x, y) = (cols[0].0 as f64 / 1000.0, cols[0].1 as f64 / 1000.0);
+    // The file has cy = 30 from the top of an 80 mm page: y = 80 - 30 = 50.
     assert!(
-        (x - 40.0).abs() <= 0.1 && (y - 30.0).abs() <= 0.1,
-        "the hole sits at the circle centre (40, 30) within 0.1 mm, got ({x}, {y})"
+        (x - 40.0).abs() <= 0.1 && (y - 50.0).abs() <= 0.1,
+        "the hole sits at the circle centre (40, 50) within 0.1 mm, got ({x}, {y})"
     );
-    // The rounded rectangle's vertex centroid is near (40, 30) too only by
-    // symmetry of THIS fixture along X; its Y centroid is 30 as well, so
+    // The rounded rectangle's vertex centroid is near (40, 50) too only by
+    // symmetry of THIS fixture along X; its Y centroid is 50 as well, so
     // pin the count (one hole) rather than the position for that half.
     assert!(
         !session

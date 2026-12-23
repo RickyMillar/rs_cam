@@ -413,16 +413,20 @@ fn probe_rows() -> Vec<ProbeRow> {
         ),
         // Row 3: the viewport is 100 x 50 mm, but with no viewBox 1 user
         // unit is still 1 px. The rect is 100 x 50 px = 26.458 x 13.229 mm;
-        // the declared size only sets the viewport (lead ruling C).
+        // the declared size only sets the viewport (lead ruling C). The rect
+        // is at the top of the page (+Y up, G-SVGYUP): its low edge is at
+        // y' = 50 - 13.229 = 36.771.
         row(
             svg(r#"width="100mm" height="50mm""#, RECT),
             (Some(100.0), Some(50.0)),
             None,
             (100.0 * MM_PER_PX, 50.0 * MM_PER_PX),
-            (0.0, 0.0),
+            (0.0, 50.0 - 50.0 * MM_PER_PX),
         ),
         // Row 4: as row 1 (1 user unit = 1 mm), in a group. scale(2) makes
-        // the rect 200 x 100; translate(10,5) moves its corner to (10, 5).
+        // the rect 200 x 100; translate(10,5) moves its corner to (10, 5),
+        // so it goes from 5 to 105 mm below the top of the page. With +Y up
+        // its low edge is at y' = 50 - 105 = -55 (G-SVGYUP).
         row(
             svg(
                 r#"width="100mm" height="50mm" viewBox="0 0 100 50""#,
@@ -431,7 +435,7 @@ fn probe_rows() -> Vec<ProbeRow> {
             (Some(100.0), Some(50.0)),
             Some([0.0, 0.0, 100.0, 50.0]),
             (200.0, 100.0),
-            (10.0, 5.0),
+            (10.0, -55.0),
         ),
         // Row 5: a px viewBox on a mm size (arithmetic above).
         row(
@@ -570,7 +574,8 @@ fn a_circle_under_a_uniform_scale_stays_a_circle_o2() {
     // rotate(30) after scale(2): the diameter is 2 x 2 x 5 = 20. The centre
     // (20, 10) scales to (40, 20) and turns by 30 degrees:
     // x = 40 cos 30 - 20 sin 30 = 34.641 - 10 = 24.641,
-    // y = 40 sin 30 + 20 cos 30 = 20 + 17.321 = 37.321.
+    // y = 40 sin 30 + 20 cos 30 = 20 + 17.321 = 37.321 below the top of the
+    // 100 mm page, so y' = 100 - 37.321 = 62.679 (+Y up, G-SVGYUP).
     let turned = circles(&circle_in_group("rotate(30) scale(2)"));
     assert_eq!(
         turned.len(),
@@ -579,7 +584,7 @@ fn a_circle_under_a_uniform_scale_stays_a_circle_o2() {
     );
     let (centre, diameter) = turned[0];
     let (s, c) = 30_f64.to_radians().sin_cos();
-    let (ex, ey) = (40.0 * c - 20.0 * s, 40.0 * s + 20.0 * c);
+    let (ex, ey) = (40.0 * c - 20.0 * s, 100.0 - (40.0 * s + 20.0 * c));
     assert!((diameter - 20.0).abs() < 0.02, "diameter {diameter}");
     assert!(
         (centre.x - ex).abs() < 0.01 && (centre.y - ey).abs() < 0.01,
