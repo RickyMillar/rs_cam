@@ -1338,6 +1338,16 @@ impl PostFormat {
         }
     }
 
+    /// The largest step (mm) of a printed X, Y or Z word in the shipped
+    /// dialects. A path is generated before its dialect is known, so a stage
+    /// that splits a move reads this step.
+    pub fn coarsest_xyz_step_mm() -> f64 {
+        Self::ALL
+            .iter()
+            .map(|format| format.definition().decimals.xyz_step_mm())
+            .fold(0.0, f64::max)
+    }
+
     /// The canonical token this format is written as in a project /
     /// job file. Every writer must go through here — `to_token` and
     /// [`Self::from_token`] are the only two halves of the on-disk

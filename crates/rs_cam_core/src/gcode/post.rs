@@ -166,6 +166,14 @@ pub struct Decimals {
     pub ijk: usize,
 }
 
+impl Decimals {
+    /// The step (mm) of a printed X, Y or Z word.
+    #[must_use]
+    pub fn xyz_step_mm(self) -> f64 {
+        (0..self.xyz).fold(1.0, |step, _| step / 10.0)
+    }
+}
+
 /// Optional clamps surfaced to the wizard / validator. Enforced by the
 /// emitter in Phase 4b: spindle RPM and feedrate words are clamped to
 /// `max_rpm` / `max_feed` when present, with a warning comment emitted

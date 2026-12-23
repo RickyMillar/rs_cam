@@ -787,6 +787,15 @@ enum FirstSlot {
     MayOccur(MayOccur),
 }
 
+/// The parallel rows of a raster op ([`OperationConfig::raster_rows`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RasterRows {
+    /// The scan angle (degrees) from the X axis.
+    pub angle_deg: f64,
+    /// The distance (mm) between two rows.
+    pub stepover_mm: f64,
+}
+
 /// The builder of one op's list. Every cut of the op takes the op's facts
 /// and the feed rule of its kind.
 struct Declare {
@@ -1112,6 +1121,52 @@ impl OperationConfig {
                 Presence::MayOccur(may),
             ),
         }
+    }
+
+    /// The parallel rows that this op clears an area with, or `None`. The
+    /// slot row stage reads it (G-ZIGZAGSLOT, `session/compute/slot_rows.rs`).
+    /// `None` also where the stepover is not set. The match has no wildcard
+    /// arm: a new op states its rows.
+    #[must_use]
+    pub fn raster_rows(&self) -> Option<RasterRows> {
+        use super::super::operation_configs::PocketPattern;
+        let angle_deg = match self {
+            OperationConfig::Zigzag(c) => c.angle,
+            OperationConfig::Pocket(c) => match c.pattern {
+                PocketPattern::Zigzag => c.angle,
+                PocketPattern::Contour => return None,
+            },
+            OperationConfig::Face(_) => crate::ops::face::FACE_ANGLE,
+            // Not a raster in fresh stock: the rows of a Drop Cutter and of
+            // a Horizontal finish carry no lift (`RadialThinning::FinishPass`).
+            OperationConfig::Drill(_)
+            | OperationConfig::AlignmentPinDrill(_)
+            | OperationConfig::Profile(_)
+            | OperationConfig::Adaptive(_)
+            | OperationConfig::Adaptive3d(_)
+            | OperationConfig::Bore(_)
+            | OperationConfig::VCarve(_)
+            | OperationConfig::Inlay(_)
+            | OperationConfig::InlayPlug(_)
+            | OperationConfig::Trace(_)
+            | OperationConfig::Chamfer(_)
+            | OperationConfig::DropCutter(_)
+            | OperationConfig::Waterline(_)
+            | OperationConfig::Pencil(_)
+            | OperationConfig::Scallop(_)
+            | OperationConfig::UnifiedFinish(_)
+            | OperationConfig::SteepShallow(_)
+            | OperationConfig::RampFinish(_)
+            | OperationConfig::SpiralFinish(_)
+            | OperationConfig::RadialFinish(_)
+            | OperationConfig::HorizontalFinish(_)
+            | OperationConfig::ProjectCurve(_) => return None,
+        };
+        let stepover_mm = self.stepover().filter(|s| s.is_finite() && *s > 0.0)?;
+        Some(RasterRows {
+            angle_deg,
+            stepover_mm,
+        })
     }
 
     /// The row connectors of a raster (Face, Zigzag, a zigzag Pocket): a

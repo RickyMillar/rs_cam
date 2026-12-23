@@ -36,6 +36,7 @@ mod measured;
 mod params;
 mod simulation;
 mod simulation_preflight;
+mod slot_rows;
 mod toolpath_diagnostics;
 
 pub use diagnostics::{HolderCollisionSweepRow, TriageSessionKey};
@@ -743,7 +744,8 @@ impl JobPhases<'_, '_> {
     /// seams `execute_job`'s doc names.
     /// The stages of one generation up to `finish`, in order: the
     /// dispatch (with the generic rest analysis, `generate`), the dressups,
-    /// the boundary clip and the entry split, the depth steps, then the feed
+    /// the boundary clip and the entry split, the depth steps, the slot rows
+    /// of a raster (G-ZIGZAGSLOT), then the feed
     /// stages: the feed optimisation, the entry feed rule and the axis rate
     /// cap. A feed is written after the last stage that moves, adds or
     /// removes a move (G-FEEDCLIP). The ONE call site of
@@ -782,6 +784,9 @@ impl JobPhases<'_, '_> {
             cancel,
             &mut channels,
         )?;
+        // G-ZIGZAGSLOT: the order of the rows is final here. The stage splits
+        // a row at its slot parts, so it adds moves.
+        let annotated = self.cap_slot_rows(annotated, &mut channels);
         // G-FEEDCLIP: every stage above can move, add or remove a move, and
         // no stage below does. So a feed is written from here on, and the
         // feed optimisation reads the path that the machine runs.

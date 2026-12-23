@@ -120,9 +120,9 @@ impl UnliftedFeed {
     /// feeds the ring at it, and Suggest prints it
     /// (`profile::SuggestedSpeeds::slot_ring_feed_mm_min`).
     ///
-    /// Not covered (P23d open items): the first line of a Zigzag raster,
-    /// the opt-in slot lines of a 2D Adaptive, and the first ring round an
-    /// island.
+    /// The slot parts of a raster read [`FeedByWidth`] (G-ZIGZAGSLOT,
+    /// `dressup::slot_rows`). Not covered (P23d open items): the opt-in slot
+    /// lines of a 2D Adaptive, and the first ring round an island.
     #[must_use]
     pub fn of_slot_ring(
         operation: &crate::compute::catalog::OperationConfig,
@@ -139,12 +139,10 @@ impl UnliftedFeed {
             .flatten()
     }
 
-    /// The op feed of `operation` over the lift that Suggest sized it with:
-    /// the thinning rule of the op's feeds style at the lift width of its
-    /// stepover (`CutList::full_feed_width`), on the engaged diameter at its
-    /// depth per pass. It is the feed of a full cut. The value is at or below
-    /// the op feed; it equals the op feed where the lift is 1. `None`: the op
-    /// states no feed.
+    /// The op feed of `operation` over the lift that Suggest sized it with
+    /// ([`FeedByWidth`]). It is the feed of a full cut. The value is at or
+    /// below the op feed; it equals the op feed where the lift is 1. `None`:
+    /// the op states no feed.
     ///
     /// Two readers: [`Self::of_slot_ring`], and the feed optimisation stage
     /// (G-FEEDLIFT, `session/compute/feed_opt.rs`), which lifts this feed by
@@ -156,29 +154,8 @@ impl UnliftedFeed {
         tool_diameter_mm: f64,
         max_cut_diameter_mm: f64,
     ) -> Option<Self> {
-        let cuts =
-            operation.cuts(&crate::feeds::entry_rule::ConfiguredEntry::registry_default(operation));
-        let usable = |v: f64| v.is_finite() && v > 0.0;
-        let feed = operation.feed_rate().filter(|v| usable(*v))?;
-        let Some(ae) = operation.stepover().filter(|v| usable(*v)) else {
-            return Some(Self(feed));
-        };
-        let ap = operation
-            .depth_per_pass()
-            .filter(|v| usable(*v))
-            .unwrap_or(tool_diameter_mm);
-        let width = cuts.full_feed_width(ae, tool_diameter_mm);
-        Some(Self::at_cut(
-            feed,
-            cuts.body_facts().thins_chip(),
-            width,
-            crate::feeds::engagement::EngagedDiameter::of_hint(
-                geometry,
-                tool_diameter_mm,
-                max_cut_diameter_mm,
-                ap,
-            ),
-        ))
+        FeedByWidth::of_op(operation, geometry, tool_diameter_mm, max_cut_diameter_mm)
+            .map(|feed| feed.unlifted)
     }
 
     /// The feed `feed_mm_min` over the lift `lift`. A lift that is not
@@ -196,6 +173,71 @@ impl UnliftedFeed {
     #[must_use]
     pub const fn mm_min(self) -> f64 {
         self.0
+    }
+}
+
+/// The feed of an op as a function of the width of the cut: the feed of a
+/// full cut ([`UnliftedFeed`]) times [`RadialThinning::lift`] at the width.
+/// At the stepover of the op it is the op feed, and at half the engaged
+/// diameter or more it is the unlifted feed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FeedByWidth {
+    unlifted: UnliftedFeed,
+    thinning: RadialThinning,
+    d_eng: crate::feeds::engagement::EngagedDiameter,
+}
+
+impl FeedByWidth {
+    /// The feed rule of `operation`: the thinning rule of the op's feeds
+    /// style, the lift width of its stepover (`CutList::full_feed_width`),
+    /// and the engaged diameter at its depth per pass. An op with no
+    /// stepover has no lift to take away. `None`: the op states no feed.
+    #[must_use]
+    pub fn of_op(
+        operation: &crate::compute::catalog::OperationConfig,
+        geometry: crate::feeds::ToolGeometryHint,
+        tool_diameter_mm: f64,
+        max_cut_diameter_mm: f64,
+    ) -> Option<Self> {
+        let cuts =
+            operation.cuts(&crate::feeds::entry_rule::ConfiguredEntry::registry_default(operation));
+        let usable = |v: f64| v.is_finite() && v > 0.0;
+        let feed = operation.feed_rate().filter(|v| usable(*v))?;
+        let ap = operation
+            .depth_per_pass()
+            .filter(|v| usable(*v))
+            .unwrap_or(tool_diameter_mm);
+        let thinning = cuts.body_facts().thins_chip();
+        let d_eng = crate::feeds::engagement::EngagedDiameter::of_hint(
+            geometry,
+            tool_diameter_mm,
+            max_cut_diameter_mm,
+            ap,
+        );
+        let unlifted = match operation.stepover().filter(|v| usable(*v)) {
+            Some(ae) => {
+                let width = cuts.full_feed_width(ae, tool_diameter_mm);
+                UnliftedFeed::at_cut(feed, thinning, width, d_eng)
+            }
+            None => UnliftedFeed(feed),
+        };
+        Some(Self {
+            unlifted,
+            thinning,
+            d_eng,
+        })
+    }
+
+    /// The feed (mm/min) of a cut that is `width_mm` wide.
+    #[must_use]
+    pub fn at_width(self, width_mm: f64) -> f64 {
+        self.unlifted.mm_min() * self.thinning.lift(width_mm, self.d_eng.mm())
+    }
+
+    /// The engaged diameter (mm) at the depth per pass of the op.
+    #[must_use]
+    pub fn engaged_diameter_mm(self) -> f64 {
+        self.d_eng.mm()
     }
 }
 
@@ -552,6 +594,106 @@ pub fn vbit_width_at_depth(included_angle: f64, tip_d: f64, ap: f64) -> Option<f
 )]
 mod tests {
     use super::*;
+    use crate::compute::catalog::{OperationConfig, OperationType};
+    use crate::feeds::ToolGeometryHint;
+
+    /// `UnliftedFeed::of_op` before `FeedByWidth` took over its body
+    /// (G-ZIGZAGSLOT), as the reference of the test below.
+    fn unlifted_before_3g(
+        operation: &OperationConfig,
+        geometry: ToolGeometryHint,
+        tool_diameter_mm: f64,
+        max_cut_diameter_mm: f64,
+    ) -> Option<UnliftedFeed> {
+        let cuts =
+            operation.cuts(&crate::feeds::entry_rule::ConfiguredEntry::registry_default(operation));
+        let usable = |v: f64| v.is_finite() && v > 0.0;
+        let feed = operation.feed_rate().filter(|v| usable(*v))?;
+        let Some(ae) = operation.stepover().filter(|v| usable(*v)) else {
+            return Some(UnliftedFeed(feed));
+        };
+        let ap = operation
+            .depth_per_pass()
+            .filter(|v| usable(*v))
+            .unwrap_or(tool_diameter_mm);
+        let width = cuts.full_feed_width(ae, tool_diameter_mm);
+        Some(UnliftedFeed::at_cut(
+            feed,
+            cuts.body_facts().thins_chip(),
+            width,
+            crate::feeds::engagement::EngagedDiameter::of_hint(
+                geometry,
+                tool_diameter_mm,
+                max_cut_diameter_mm,
+                ap,
+            ),
+        ))
+    }
+
+    /// The contour Pocket ring and the feed optimisation read
+    /// `UnliftedFeed::of_op`. Its value has the same bits as before for each
+    /// op, with values that are set and values that are not.
+    #[test]
+    fn the_unlifted_feed_of_each_op_keeps_its_value_g_zigzagslot() {
+        const D: f64 = 6.0;
+        let hints = [
+            ToolGeometryHint::Flat,
+            ToolGeometryHint::Ball,
+            ToolGeometryHint::Bull { corner_radius: 1.0 },
+            ToolGeometryHint::VBit {
+                included_angle: 60.0,
+                tip_diameter: 0.0,
+            },
+            ToolGeometryHint::TaperedBall {
+                tip_radius: 0.5,
+                taper_angle_deg: 5.0,
+            },
+        ];
+        let mut lifted = 0;
+        for &op_type in OperationType::ALL {
+            for stepover in [None, Some(0.0), Some(0.6), Some(1.5), Some(3.0), Some(5.0)] {
+                for depth in [None, Some(0.4), Some(3.0)] {
+                    let mut op = OperationConfig::new_default(op_type);
+                    let unset = op.clone();
+                    op.set_feed_rate(1000.0);
+                    // An op with no such field keeps its default.
+                    let _has_field = stepover.map(|v| op.set_stepover(v));
+                    let _has_field = depth.map(|v| op.set_depth_per_pass(v));
+                    for hint in hints {
+                        for op in [&op, &unset] {
+                            let bits = |f: Option<UnliftedFeed>| f.map(|f| f.mm_min().to_bits());
+                            let now = UnliftedFeed::of_op(op, hint, D, D);
+                            assert_eq!(
+                                bits(now),
+                                bits(unlifted_before_3g(op, hint, D, D)),
+                                "{op_type:?}, stepover {stepover:?}, depth {depth:?}, {hint:?}"
+                            );
+                            let feed = op.feed_rate().unwrap_or(0.0);
+                            lifted += usize::from(now.is_some_and(|f| f.mm_min() < 0.9 * feed));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(lifted > 0, "non-vacuity: no op has a lift");
+    }
+
+    /// The one rule gives the op feed at the stepover and the unlifted feed
+    /// at a full cut.
+    #[test]
+    fn the_feed_by_width_meets_the_op_feed_and_the_unlifted_feed_g_zigzagslot() {
+        const D: f64 = 6.0;
+        let mut op = OperationConfig::new_default(OperationType::Zigzag);
+        op.set_feed_rate(1000.0);
+        assert!(op.set_stepover(0.1 * D));
+        let feed = FeedByWidth::of_op(&op, ToolGeometryHint::Flat, D, D).unwrap();
+        let unlifted = UnliftedFeed::of_op(&op, ToolGeometryHint::Flat, D, D).unwrap();
+        assert!((feed.at_width(0.1 * D) - 1000.0).abs() < 1e-9);
+        // sqrt(1 - 0.8^2) = 0.6 at a stepover of 0.1 D.
+        assert!((unlifted.mm_min() - 600.0).abs() < 1e-9);
+        assert_eq!(feed.at_width(0.5 * D), unlifted.mm_min());
+        assert_eq!(feed.at_width(D), unlifted.mm_min());
+    }
 
     // `test_ball_effective_*` and `test_bull_nose_transitions_to_nominal`
     // lived here until P15 deleted the two hint copies. The door is held by

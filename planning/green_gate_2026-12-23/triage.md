@@ -249,3 +249,11 @@ Repair 6a causes none of them.
 | `readiness_shows_the_limits_g_readylimits::readiness_paints_one_row_per_limit_g_readylimits` (viz) | wrong expectation | Red before the repairs of this week: the entry row reads 44 % under the rubbing floor in a build of the same job from each repair. The page shows the worst row per LIMIT (its own doc, V3). The test says "one toolpath, so each row is its own worst". That is false when the body and the entry have a row of the same limit. The test must fold the rows by limit, as the page does. (Inference: no old test binary exists.) |
 | `a_mesh_model_gives_its_part_outline_ra::the_default_mesh_profile_cuts_the_outline_to_the_bottom_ra` (feature `step`) | defect of group E, or a wrong bound | The same nearest distance (2.990 mm for a 3 mm radius) in each build. A chord of the round corner cuts inside its arc: 0.47^2 / (8 x 3) = 0.009 mm. The full gate does not build the feature `step`, so no gate showed it. Decide it with repair 10 (E-1, E-2, E-3): the test bound must be the stated tolerance of the offset. |
 | `no_surface_matches_a_limit_p29_10` (viz) | defect, small, of the browser UI | `ea7b5a6d3` added `crates/rs_cam_viz/src/web/load.rs:34` `metric_word`: it matches the limit kinds and writes its own chart words. The rule: a surface reads the text of the core row. The commit of the browser UI did not run this test. Change: the core gives the short word of a metric, and the page reads it. |
+
+## Expected values that a repair changed (the list for the operator)
+
+| Test | Old claim | New claim | Cause | Why the new claim is correct |
+|---|---|---|---|---|
+| `a_pocket_feeds_its_slot_first_ring_unlifted_p23d`, claim 4, Zigzag arm (now claim 5) | a zigzag Pocket has no feed cap | the first row of each level has the slot feed as its cap; no other row has a cap | G-ZIGZAGSLOT (repair 3g, 2026-12-24) | P23d named this row as an open item. Two independent replays of the G-code find the full tool width on that row (88 mm in the square, at F1000 before and F600 after) |
+
+Golden rows that repair 3g moves, for the bless stage (feed and split points only): `pocket/zigzag`, `zigzag/fresh`, `zigzag/each_face`.

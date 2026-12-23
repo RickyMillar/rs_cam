@@ -21,8 +21,13 @@
 //!    session result), and the G-code prints both feeds;
 //! 3. Suggest prints the same value (`SuggestedSpeeds::slot_ring_feed_mm_min`)
 //!    for the op it suggests, and `None` for an op with no slot-first ring;
-//! 4. a Pocket whose lift is 1 (stepover at half the diameter) and the
-//!    Zigzag pattern carry no cap, and no cut runs below the op feed.
+//! 4. a Pocket whose lift is 1 (stepover at half the diameter) carries no
+//!    cap, and no cut runs below the op feed;
+//! 5. in the Zigzag pattern the first row of each level is a slot: it runs
+//!    at the unlifted feed with the cap. No other row has a cap. Claim 4 said
+//!    "no cap" for this pattern up to 2026-12-24. That was the open gap that
+//!    G-ZIGZAGSLOT closes (`dressup::slot_rows`; its sentry is
+//!    `a_raster_feeds_its_slot_line_unlifted_g_zigzagslot`).
 //!
 //! Red: emit every ring at `params.feed_rate` in
 //! `ops/pocket.rs::pocket_contours_to_sided_toolpath_slot_first`.
@@ -279,7 +284,8 @@ fn suggest_prints_the_slot_ring_feed_that_the_generator_cuts_p23d() {
         "the lift of the same record"
     );
 
-    // An op with no slot-first ring prints none: the Zigzag pattern.
+    // An op with no slot-first ring prints none: the Zigzag pattern. The
+    // slot row of a raster (claim 5) is not in the declaration.
     let zigzag = generated(pocket(STEPOVER, PocketPattern::Zigzag));
     let tc = zigzag.toolpath_configs()[0].clone();
     let speeds = zigzag
@@ -290,28 +296,55 @@ fn suggest_prints_the_slot_ring_feed_that_the_generator_cuts_p23d() {
     assert_eq!(speeds.slot_ring_feed_mm_min, None);
 }
 
-/// Claim 4: no lift, or no contour rings: no cap, every cut at the op feed.
+/// Claim 4: no lift: no cap, every cut at the op feed.
 #[test]
-fn a_pocket_with_no_lift_and_a_zigzag_pocket_carry_no_cap_p23d() {
-    for op in [
-        pocket(TOOL_D / 2.0, PocketPattern::Contour),
-        pocket(STEPOVER, PocketPattern::Zigzag),
-    ] {
-        let op_feed = op.feed_rate().expect("the fixture states a feed");
-        let session = generated(op);
-        let moves = &session.result_at(0).expect("a result").toolpath().moves;
-        let cuts: Vec<&Move> = moves
-            .iter()
-            .filter(|m| m.intent == MoveIntent::ClearingCut)
-            .collect();
-        assert!(!cuts.is_empty(), "non-vacuity: the op cuts");
-        for m in cuts {
-            assert_eq!(m.feed_cap, None);
-            assert!(
-                feed_of(m).is_some_and(|f| f >= op_feed - 1e-9),
-                "no cut runs below the op feed: {:?}",
-                feed_of(m)
-            );
+fn a_pocket_with_no_lift_carries_no_cap_p23d() {
+    let op = pocket(TOOL_D / 2.0, PocketPattern::Contour);
+    let op_feed = op.feed_rate().expect("the fixture states a feed");
+    let session = generated(op);
+    let moves = &session.result_at(0).expect("a result").toolpath().moves;
+    let cuts: Vec<&Move> = moves
+        .iter()
+        .filter(|m| m.intent == MoveIntent::ClearingCut)
+        .collect();
+    assert!(!cuts.is_empty(), "non-vacuity: the op cuts");
+    for m in cuts {
+        assert_eq!(m.feed_cap, None);
+        assert!(
+            feed_of(m).is_some_and(|f| f >= op_feed - 1e-9),
+            "no cut runs below the op feed: {:?}",
+            feed_of(m)
+        );
+    }
+}
+
+/// Claim 5: the rows of a square have one length, so only the first row of
+/// a level is a slot, over its whole length.
+#[test]
+fn a_zigzag_pocket_caps_only_the_slot_row_of_each_level_p23d() {
+    let op = pocket(STEPOVER, PocketPattern::Zigzag);
+    let op_feed = op.feed_rate().expect("the fixture states a feed");
+    let slot = op_feed / garr_lift(STEPOVER, TOOL_D);
+    let session = generated(op);
+    let moves = &session.result_at(0).expect("a result").toolpath().moves;
+    let mut levels: Vec<(f64, usize)> = Vec::new();
+    for m in moves.iter().filter(|m| m.intent == MoveIntent::ClearingCut) {
+        let feed = feed_of(m).expect("a cut has a feed");
+        match levels.last_mut() {
+            Some((z, rows)) if (*z - m.target.z).abs() < 1e-9 => {
+                *rows += 1;
+                assert_eq!(m.feed_cap, None, "row {rows} of z {z} is no slot");
+            }
+            _ => {
+                levels.push((m.target.z, 1));
+                assert!((feed - slot).abs() < 1e-9, "the slot row runs at {feed}");
+                assert_eq!(m.feed_cap, Some(feed), "the slot row holds its cap");
+            }
         }
     }
+    assert!(levels.len() >= 2, "non-vacuity: two levels: {levels:?}");
+    assert!(
+        levels.iter().all(|&(_, rows)| rows > 2),
+        "non-vacuity: more rows than the slot row: {levels:?}"
+    );
 }

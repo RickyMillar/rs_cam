@@ -32,7 +32,8 @@ pub use cut_spec::{
 
 pub use cuts::{
     CutContext, CutList, CutListFull, DeclaredCut, DeclaredDepth, DeclaredFeed, DeclaredWidth,
-    DrillHole, MAX_DECLARED_CUTS, MayOccur, OwnDepth, OwnDepthRule, Presence, TipDepth, ToolDepth,
+    DrillHole, MAX_DECLARED_CUTS, MayOccur, OwnDepth, OwnDepthRule, Presence, RasterRows, TipDepth,
+    ToolDepth,
 };
 
 pub(crate) use entry_contract::entry_records;

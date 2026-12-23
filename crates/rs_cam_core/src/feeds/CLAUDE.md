@@ -1,13 +1,13 @@
 # `feeds/` — feeds and speeds
 
-RPM, feed, plunge, ramp, depth and width for one cut, with sources. Entry: `feeds::suggest`.
+The speeds, depth and width of one cut, with sources. Entry: `feeds::suggest`.
 
 ## Files
 - `mod.rs`; `input.rs` `FeedsInput` (private; `of_operation`); `row_key.rs` `RowKey` (private; only a vendor module opens it).
 - `calculator.rs` `calculate_with`: `calculator/{speed,chip,cut,feed,power,close}.rs`, `calculator/spindle.rs` (`step5c_constant_chip`, the one RPM-choice door).
 - `suggest.rs` + `suggest/{apply,invariants,axial_envelope,adaptive_entry}.rs`. A viz or CLI door never calls `SuggestContext::no_project` (viz scan `no_project_is_not_a_product_door_p29_9`).
 - `sourced.rs`, `envelope.rs` (`SafeEnvelope`), `force_budget.rs`, `planned.rs` (THE pre-sim driver: `DeclaredCuts`, `PlannedLimit`, `judge_declared_cuts`, `BodyDepth`), `plane.rs`.
-- `section.rs`, `engagement.rs` (`Engagement`, `EngagedDiameter`), `cut_load.rs` (`CutLoad`), `operating_point.rs`, `force.rs`, `geometry.rs` (`RadialThinning`, `UnliftedFeed`), `geometry_class.rs`, `cutter_constraints.rs` (`vendor_ap_ceiling_mm`: THE row depth ceiling, at the key diameter), `predict.rs`, `efficiency.rs`.
+- `section.rs`, `engagement.rs` (`Engagement`, `EngagedDiameter`), `cut_load.rs` (`CutLoad`), `operating_point.rs`, `force.rs`, `geometry.rs` (`RadialThinning`, `UnliftedFeed`, `FeedByWidth`), `geometry_class.rs`, `cutter_constraints.rs` (`vendor_ap_ceiling_mm`: THE row depth ceiling, at the key diameter), `predict.rs`, `efficiency.rs`.
 - `vendor_lut.rs`, `vendor_lookup.rs`, `vendor_normalize.rs`, `series.rs`; `extrapolation.rs` + `extrapolation/{size,hardness,family,drill,plunge}.rs`; `ramp.rs`, `entry_rule.rs`, `plunge.rs`, `vertical.rs`.
 - `profile.rs`, `quantities.rs`, `provenance.rs`, `support.rs`, `lock.rs`, `rationale.rs`, `feed_explanation.rs`, `explain_payload.rs`.
 
@@ -28,6 +28,6 @@ RPM, feed, plunge, ramp, depth and width for one cut, with sources. Entry: `feed
 
 ## Traps
 - In one commit: a feeds change re-blesses FM1 (`RS_CAM_UPDATE_FEEDS_MATRIX=1`) and names the moved cells; a new Unsourced constant gets an F201 row and a new pin.
-- `wanaka_suggest_integration` is slow: ask first. `the_envelope_meets_its_time_budget` fails under load; run it alone.
+- `wanaka_suggest_integration` is slow: ask. `the_envelope_meets_its_time_budget` fails under load: run it alone.
 
 History and reasons: `planning/folder_notes/rs_cam_core__feeds.md`.

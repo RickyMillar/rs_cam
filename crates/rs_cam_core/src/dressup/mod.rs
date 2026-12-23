@@ -26,6 +26,7 @@ mod air_cut;
 mod entry_descent;
 mod lead_side;
 mod link;
+pub mod slot_rows;
 pub mod tabs;
 
 pub use entry_descent::ENTRY_CONTACT_CLEARANCE;
