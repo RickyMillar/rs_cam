@@ -149,6 +149,7 @@ struct Case {
     boundary: Option<BoundaryContainment>,
     /// `Some`: the operation reads the remaining stock.
     remaining: Option<Vec<Removal>>,
+    strategies: &'static [ClearingStrategy],
     /// The side of one point square (mm).
     cell: f64,
 }
@@ -248,6 +249,7 @@ fn small_part(name: &'static str, blocks: Vec<Block>, core: Option<(f64, f64)>) 
         entry: Adaptive3dEntryStyle::Plunge,
         boundary: None,
         remaining: None,
+        strategies: &[GeodesicAdaptive, ContourParallel],
         cell: 0.25,
     }
 }
@@ -283,6 +285,7 @@ fn plateau(name: &'static str, core: Option<(f64, f64)>) -> Case {
         entry: Adaptive3dEntryStyle::Ramp,
         boundary: None,
         remaining: None,
+        strategies: &[GeodesicAdaptive, ContourParallel],
         cell: 0.5,
     }
 }
@@ -347,6 +350,46 @@ fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<P2> {
     ]
 }
 
+/// A block turned by 30 degrees on a plate.
+fn island(name: &'static str) -> Case {
+    Case {
+        hi: [49.0, 49.0, 25.0],
+        ..small_part(
+            name,
+            vec![
+                block([0.0, 0.0, 0.0], [44.0, 44.0, 5.0]),
+                Block {
+                    turn_deg: 30.0,
+                    ..block([12.0, 12.0, 0.0], [32.0, 32.0, 20.0])
+                },
+            ],
+            None,
+        )
+    }
+}
+
+/// Two blocks with a slot of the tool diameter between them.
+fn slot_6mm(name: &'static str) -> Case {
+    small_part(
+        name,
+        vec![
+            PLATE,
+            block([0.0, 0.0, 0.0], [27.0, 60.0, 20.0]),
+            block([33.0, 0.0, 0.0], [60.0, 60.0, 20.0]),
+        ],
+        None,
+    )
+}
+
+/// The case on remaining stock with no removal: the stock has the same shape
+/// as fresh stock, and only the path through the code is different.
+fn uncut_remaining(case: Case) -> Case {
+    Case {
+        remaining: Some(Vec::new()),
+        ..case
+    }
+}
+
 fn cases() -> Vec<Case> {
     vec![
         plateau("plateau, core", CORE_18),
@@ -386,29 +429,8 @@ fn cases() -> Vec<Case> {
                 None,
             )
         },
-        Case {
-            hi: [49.0, 49.0, 25.0],
-            ..small_part(
-                "island",
-                vec![
-                    block([0.0, 0.0, 0.0], [44.0, 44.0, 5.0]),
-                    Block {
-                        turn_deg: 30.0,
-                        ..block([12.0, 12.0, 0.0], [32.0, 32.0, 20.0])
-                    },
-                ],
-                None,
-            )
-        },
-        small_part(
-            "slot 6 mm",
-            vec![
-                PLATE,
-                block([0.0, 0.0, 0.0], [27.0, 60.0, 20.0]),
-                block([33.0, 0.0, 0.0], [60.0, 60.0, 20.0]),
-            ],
-            None,
-        ),
+        island("island"),
+        slot_6mm("slot 6 mm"),
         boundary_part("boundary outside", BoundaryContainment::Outside),
         boundary_part("boundary center", BoundaryContainment::Center),
         boundary_part("boundary inside", BoundaryContainment::Inside),
@@ -440,6 +462,16 @@ fn cases() -> Vec<Case> {
                 vec![block([-40.0, -40.0, -10.0], [40.0, 40.0, 0.0])],
                 None,
             )
+        },
+        // Contour Parallel cuts over the limit in the island case. Geodesic
+        // Adaptive holds the tool off: the slot case has the wood it leaves.
+        Case {
+            strategies: &[ContourParallel],
+            ..uncut_remaining(island("island, remaining"))
+        },
+        Case {
+            strategies: &[GeodesicAdaptive],
+            ..uncut_remaining(slot_6mm("slot 6 mm, remaining"))
         },
     ]
 }
@@ -683,7 +715,9 @@ impl Run {
 // ── The table ───────────────────────────────────────────────────────────
 
 /// The stage of `design_one_pass.md` section 3 that turns a red row. S4
-/// turns no row: the cases on remaining stock are green.
+/// turns no row: on remaining stock Geodesic Adaptive holds the tool off, so
+/// its layers are in the limit. S4 cuts the wood that this leaves, and lowers
+/// the standing wood of these rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     /// One boundary for the planner.
@@ -741,25 +775,25 @@ const fn row(
     }
 }
 
-/// The results on commit `afaf2d163`.
+/// The results on commit `8b5b613c1`.
 const EXPECTED: &[Row] = &[
     row(
         "plateau, core",
         GeodesicAdaptive,
         Wide(S3),
-        [6.98, 3.0, 1426.0],
+        [6.98, 3.0, 1425.5],
     ),
     row(
         "plateau, core",
         ContourParallel,
         Narrow(S5),
-        [6.90, 0.0, 1434.0],
+        [6.90, 0.0, 1433.6],
     ),
     row(
         "plateau, centre cutting",
         GeodesicAdaptive,
         Narrow(S3),
-        [7.20, 0.0, 1055.0],
+        [7.20, 0.0, 1054.9],
     ),
     row(
         "plateau, centre cutting",
@@ -767,88 +801,88 @@ const EXPECTED: &[Row] = &[
         Narrow(S5),
         [7.20, 0.0, 1084.0],
     ),
-    row("bowl, core", GeodesicAdaptive, Green, [4.23, 0.0, 4885.0]),
+    row("bowl, core", GeodesicAdaptive, Green, [4.23, 0.0, 4885.5]),
     row(
         "bowl, core",
         ContourParallel,
         Narrow(S5),
-        [8.00, 0.0, 2605.0],
+        [8.00, 0.0, 2605.3],
     ),
     row(
         "small, core",
         GeodesicAdaptive,
         Wide(S3),
-        [4.50, 7.0, 27353.0],
+        [4.50, 7.0, 27352.9],
     ),
     row(
         "small, core",
         ContourParallel,
         Wide(S5),
-        [4.50, 7.0, 26602.0],
+        [4.50, 7.0, 26601.9],
     ),
     row(
         "small, centre cutting",
         GeodesicAdaptive,
         Wide(S3),
-        [13.50, 26.0, 23725.0],
+        [13.50, 26.0, 23725.1],
     ),
     row(
         "small, centre cutting",
         ContourParallel,
         Narrow(S5),
-        [13.50, 0.0, 3924.0],
+        [13.50, 0.0, 3923.8],
     ),
-    row("sweep wall", GeodesicAdaptive, Green, [3.00, 0.0, 14977.0]),
-    row("sweep wall", ContourParallel, Green, [3.00, 0.0, 9949.0]),
+    row("sweep wall", GeodesicAdaptive, Green, [3.00, 0.0, 14977.5]),
+    row("sweep wall", ContourParallel, Green, [3.00, 0.0, 9949.3]),
     row(
         "sweep wall, wide stock",
         GeodesicAdaptive,
         Wide(S3),
-        [12.00, 14.0, 28740.0],
+        [12.00, 14.0, 28739.6],
     ),
     row(
         "sweep wall, wide stock",
         ContourParallel,
         Wide(S5),
-        [12.00, 16.0, 20455.0],
+        [12.00, 16.0, 20454.8],
     ),
     row(
         "slot, remaining stock",
         GeodesicAdaptive,
         Green,
-        [3.00, 0.0, 722.0],
+        [3.00, 0.0, 722.1],
     ),
     row(
         "slot, remaining stock",
         ContourParallel,
         Green,
-        [3.00, 0.0, 612.0],
+        [3.00, 0.0, 612.1],
     ),
-    row("island", GeodesicAdaptive, Wide(S3), [19.50, 2.0, 2912.0]),
-    row("island", ContourParallel, Narrow(S5), [13.06, 0.0, 973.0]),
+    row("island", GeodesicAdaptive, Wide(S3), [19.50, 2.0, 2911.9]),
+    row("island", ContourParallel, Narrow(S5), [13.06, 0.0, 972.6]),
     row(
         "slot 6 mm",
         GeodesicAdaptive,
         Wide(S3),
-        [19.50, 65.0, 19155.0],
+        [19.50, 65.0, 19154.6],
     ),
     row(
         "slot 6 mm",
         ContourParallel,
         Narrow(S5),
-        [19.50, 0.0, 3514.0],
+        [19.50, 0.0, 3513.8],
     ),
     row(
         "boundary outside",
         GeodesicAdaptive,
         Wide(S2),
-        [11.50, 128.0, 3032.0],
+        [11.50, 128.0, 3031.9],
     ),
     row(
         "boundary outside",
         ContourParallel,
         Wide(S2),
-        [11.50, 128.0, 3044.0],
+        [11.50, 128.0, 3043.7],
     ),
     row(
         "boundary center",
@@ -860,25 +894,25 @@ const EXPECTED: &[Row] = &[
         "boundary center",
         ContourParallel,
         Narrow(S5),
-        [4.50, 0.0, 1234.0],
+        [4.50, 0.0, 1233.9],
     ),
     row(
         "boundary inside",
         GeodesicAdaptive,
         Narrow(S3),
-        [9.00, 0.0, 463.0],
+        [9.00, 0.0, 462.8],
     ),
     row(
         "boundary inside",
         ContourParallel,
         Narrow(S5),
-        [4.50, 0.0, 1096.0],
+        [4.50, 0.0, 1095.9],
     ),
     row(
         "rib, remaining stock",
         GeodesicAdaptive,
         Green,
-        [3.00, 0.0, 6.0],
+        [3.00, 0.0, 5.9],
     ),
     row(
         "rib, remaining stock",
@@ -886,11 +920,23 @@ const EXPECTED: &[Row] = &[
         Green,
         [3.00, 0.0, 0.0],
     ),
+    row(
+        "slot 6 mm, remaining",
+        GeodesicAdaptive,
+        Green,
+        [3.00, 0.0, 9754.7],
+    ),
+    row(
+        "island, remaining",
+        ContourParallel,
+        Narrow(S5),
+        [5.00, 0.0, 2046.1],
+    ),
 ];
 
 /// Half of the last digit of a number in the table: 0.01 mm, 1 mm and
-/// 1 mm3.
-const ROUND: [f64; 3] = [0.005, 0.5, 0.5];
+/// 0.1 mm3.
+const ROUND: [f64; 3] = [0.005, 0.5, 0.05];
 
 impl Row {
     fn judge(&self, run: &Run, o: &Outcome) -> Result<(), String> {
@@ -928,12 +974,12 @@ impl Row {
     }
 }
 
-/// Each case with each strategy, all at the same time, in table order.
+/// Each case with its strategies, all at the same time, in table order.
 fn run_all(cases: &[Case]) -> Vec<(&'static str, ClearingStrategy, Run)> {
     std::thread::scope(|scope| {
         let threads: Vec<_> = cases
             .iter()
-            .flat_map(|case| [GeodesicAdaptive, ContourParallel].map(|s| (case, s)))
+            .flat_map(|case| case.strategies.iter().map(move |s| (case, *s)))
             .map(|(case, s)| (case.name, s, scope.spawn(move || run(case, s))))
             .collect();
         threads
@@ -954,7 +1000,7 @@ fn a_rough_takes_one_pass_per_layer() {
         let l = &o.layers;
         eprintln!(
             "{name:<24} {:<16} limit {:.1} deepest {:5.2} at {:?} | over {:3.0} mm, wide {:3.0} mm, \
-             widest {:5.2} mm | stands {:5.0} mm3 | entry {:.2} rapid {:.2} | {}",
+             widest {:5.2} mm | stands {:7.1} mm3 | entry {:.2} rapid {:.2} | {}",
             format!("{strategy:?}"),
             run.limit,
             l.deepest_mm,
@@ -1000,7 +1046,7 @@ fn a_rough_takes_one_pass_per_layer() {
             match green.judge(run, &held) {
                 Err(e) if e.contains("the standing wood") => {}
                 other => wrong.push(format!(
-                    "{name} / {strategy:?}: the tool is held off the deep layers, {:.0} mm3 \
+                    "{name} / {strategy:?}: the tool is held off the deep layers, {:.1} mm3 \
                      stands, and the table says {other:?}",
                     held.stands
                 )),
