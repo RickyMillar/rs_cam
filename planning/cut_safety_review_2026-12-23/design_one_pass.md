@@ -321,3 +321,127 @@ Do not use 3.3 or 3.2 with the helix entry: each has one rapid through stock.
 5. An expected value changes only in S6, with the commit that moved it and the proof that the new value is correct.
 6. S0 starts after the repair of the dropped offset loops (`fix_ringdrop_report.md`) is committed: the front rough logs
    55 dropped loops, so its planner regions change with that repair.
+
+---
+
+## Addition of `fix-onepass` (2026-12-24): the plan for S3, and its price
+
+I wrote this section. It does not change the text above. No code of S3 ran.
+[M] measured, [C] read in the code, [E] estimate: extra visits that I put in a program, on the clock of `cli_3g nc-time`. [I] inferred.
+Scripts: `od.py` (places over the limit), `vis.py` (time of the visits), in `cut/onepass5`.
+"S1 + P1" is `s1_entry.patch`. "Visit" is one extra cut at one place on one level, with its retract and rapid.
+
+### A1. Answer
+
+- **The design on `s1_entry.patch` is too expensive for what it repairs.** I recommend a smaller S3 on HEAD, after row 3k.
+- The wide deep cuts are only in the back rough. rivmap100 has none, and the front rough has none.
+- S1 + P1 does not remove these wide cuts: 841 of 1255 mm2 stay. It adds 97 to 659 s to three board jobs before S3 cuts anything.
+- The smaller S3 costs about 23 to 31 s on the back rough. It needs no S1, P1 or P2, so it does not bring their posts, entries or nut rapid.
+
+### A2. Where the deep cuts are
+
+A place is an area that one fed move lowers by more than the limit. "Width" is the largest circle inside the place. I leave out places under 0.3 mm: many are single grid cells at the tool rim. Limits: back rough 4.625 mm (4.125 + 0.5), board jobs 2.5 mm, rivmap100 8.5 mm. [M]
+
+| Program | HEAD: places, area, widest | S1 + P1: places, area, widest |
+|---|---|---|
+| back rough 4.125, 3 mm and wider | **7, 1255 mm2, 17.4 mm** | 5, 841 mm2, 17.4 mm |
+| back rough 4.125, 0.3 to 3 mm | 16, 80 mm2 | 19, 96 mm2 |
+| rivmap100 | 0 | 0 |
+| `-17.0_center` | 0 | 0 |
+| `-9.3_center` | 5, 8.9 mm2, 0.75 mm | 5, 5.2 mm2, 0.55 mm |
+| `9.3_center` | 4, 40.6 mm2, 1.43 mm | 7, 21.5 mm2, 1.12 mm |
+| `-17.0_inside` | 2, 5.0 mm2, 0.95 mm | 2, 5.1 mm2, 0.95 mm |
+| `-9.3_inside` | 0 | 0 |
+
+- The board strips have the full height, 22 to 24 mm. A strip of 1.43 x 24 mm is about 34 mm2 of section. A normal cut of that job is 2 x 2 = 4 mm2. So a thin strip is not harmless.
+- `m4_adaptive3d_*` also shows one place of 2.90 mm over 1214 mm2. That job has a second op with Depth/Pass 3.0. I did not trace which op cuts the place.
+
+### A3. The full S3 on `s1_entry.patch`
+
+One rule for all: after each level, `complete_level` cuts each place that is over the limit above the cutter of the next level. A visit takes 3.3 to 3.6 s on the board jobs [E].
+
+| Item | Rule that owns it | Level | Expected seconds |
+|---|---|---|---|
+| Posts of 22 and 24 mm | `over_limit` against the next level. At the last level, the rule of `standing_cells` | each level from the first; at most 11 visits per post at Depth/Pass 2.0 | about 37 s per post. `9.3_center`: 4 posts, 150 s. `-17.0_center`: 75 s for the two large posts, 410 s for all 11 |
+| Added entries (+82, +635, +408 s) | No cut. `complete_level` runs before the next level, so the entry read finds one level of wood and not the full strip | each level | at best back to the base: -82, -635, -408 s [I] |
+| `sweep wall` 5.62 mm | `over_limit` on the wall band | the level above the 5.62 mm cut | one visit; not timed |
+| Strip at (6.93, 5.58) | `over_limit` | each level, -2 to -24 | at most 37 s; it is a part of the visits below |
+| `deep_cell` (P2) | P2, the highest covered sample less the cutter. No cut | each hold test | 0 s. `slot 6 mm, remaining` must go from 20496 to 9755 mm3 or less |
+| d55, 3 strokes | Not S3. Remaining stock keeps no samples, so the read can not tell a cell that is 1/16 cut from a full one. Owner: S4 | the first entry | one extra stroke in air. The value of the test stays 1, and the test stays red until S4 |
+| Nut on rapids, 0 to 1 | No rule for the nut. The strip at (6.93, 5.58) goes down with each level, so the rapid at (16.412, 8.713) finds no wood | each level | 0 s |
+
+**Not covered:** the nut on fed moves also goes up with S1 + P1: 1039 to 1105 in `9.3_center`, 953 to 973 in `-9.3_center` and 262 to 266 in `-17.0_center`. I do not know if S3 brings it back to the base. The landing condition needs that.
+
+The posts are all of the wood that S1 leaves. In `-17.0_center`, 20.5 mm2 x 22 mm = 451 mm3, and S1 leaves 448 mm3 more. In `9.3_center`, 21.1 x 24 = 506 mm3 against 494 mm3. So the seconds for the posts have wood.
+
+Balance, with all added entries gone (the best case):
+
+| Program | Base | S1 + P1 | Visits [E] | After S3, best case |
+|---|---|---|---|---|
+| `-9.3_center` | 3591 | 4250 | +162 | about 3780 (+190) |
+| `9.3_center` | 5969 | 6401 | +247, posts +150 | about 6390 (+420) |
+| `-17.0_center` | 1147 | 1244 | posts +75 to +410 | about 1240 to 1570 (+90 to +425) |
+| back rough 4.125 | 2333 | 2283 | +84 or less | 2367 or less; 2315 with row 3k |
+
+A visit at a retract is the expensive case. A visit with a stay-down link costs less; I did not time it.
+
+**The smallest set that can land together: S1, P1, P2, S3, and the stages S4 and S5.**
+- S4: S1 changes roughs on remaining stock too (`slot 6 mm, remaining`, d55).
+- S5: S1 + P1 makes the extra Contour Parallel job with containment `inside` slower, 2372 to 3624 s. That breaks the time rule, and S3 is for Geodesic only.
+- Only S2 and S6 stay out. So this is nearly the full design in one commit, and three board jobs can still be slower.
+
+### A4. The cheaper choice
+
+1. **Row 3k first**, on HEAD (`design_3k_helix_repeat.md`).
+2. **S3-small on HEAD**: `complete_level` for the wide places, for Geodesic, at each level but the last.
+3. The thin strips stay as they are today. They get their own row, with their cost, for a decision of the lead.
+
+**Why S3-small needs no S1.** The planner stock of HEAD has two reads [C]:
+- `stock_top_z_at` is the cell mean. It can only be too low. So a cell that it shows over the limit is really over it, and no visit cuts air.
+- `StripTops` starts from `conservative_top_at`, which only a full cover lowers. It can only be too high. So it is the safe height for the entry and for the depth of the run.
+
+The rule uses the first read to FIND a place and the second read to CUT it.
+
+**What it finds.** A cell that no disc touched is exact on HEAD. A place holds such a cell for sure when its width is 2.8 cells or more. The cell is one sixth of the tool radius (`path.rs:1106`): 4.2 mm for the 18 mm bit and 1.4 mm for a 6 mm bit. A narrower place is found only where a full cell falls inside it.
+
+| Back rough 4.125, short copy, machine clock | Seconds |
+|---|---|
+| HEAD, 4.125 | 2333 |
+| HEAD, 3.4 (the workaround today) | 2458 |
+| 3.4 with row 3k | 2396 |
+| 4.125 with row 3k | 2237 |
+| 4.125 with row 3k and S3-small: 5 places, 1072 mm2 (certain) | about 2260 (+23) [E] |
+| the same with all 7 places of 3 mm and wider, 1255 mm2 | about 2268 (+31) [E] |
+| the same with all 23 places | about 2321 (+84) [E] |
+
+- With row 3k and S3-small, the back rough at 4.125 is about 130 s faster than the workaround with row 3k. It is also faster than the program of today.
+- On the board jobs S3-small finds at most the widest strips: `9.3_center` two places, 39.8 of 40.6 mm2, +103 s [E]; `-9.3_center` one place, +38 s [E]. The other board jobs, rivmap100 and the front rough keep their moves.
+- These seconds have wood: the place that today comes off in one deep cut.
+
+**What S3-small does not repair:**
+- Strips that no full cell shows: in the back rough up to 16 places, 80 mm2 in total, up to 7.50 mm deep.
+- Depth in Contour Parallel, on remaining stock and at the last level.
+- The wrong planner stock (group G1-A of the triage). Its parity tests stay red.
+
+**Until S3-small lands,** the workaround stays the safe setting. I replayed the 3.4 program again: over 4.7 mm it has only single grid cells at the rim, 1.3 mm2 in total.
+
+### A5. S3-small: the stage
+
+| Point | Rule |
+|---|---|
+| Files | new `adaptive3d/complete_level.rs`; `path.rs` (one call at the end of `clear_planned_level`); `level_contour.rs` (`StripTops`, `contour_rounds` and `emit_runs` become shared) |
+| Cells | `over_limit(stock_top_z_at - lowest_cutter_over(cell, next_z))`, and only where a legal centre covers the cell in full |
+| Cut | section 2.4: from the open low end up, one Depth/Pass per round, `StripTops` for the depth |
+| Not now | no deletion of the P42 to P45 passes, no change in `one_pass.rs`, no residue map |
+| Red first | the plateau case with the core tool. Injections 3 and 5 of section 4 |
+| Speed gate | short copy at 4.125 with row 3k: 2321 s or less in total (the estimate for all 23 places). rivmap100, the front rough and the board jobs with no place: equal programs |
+| Safety gate | contacts of the cutter, shank and nut not higher than the base; standing wood not higher |
+| Stop | a place of 4.2 mm or wider stays over the limit; or a visit cuts no wood |
+
+The refused-entry bowl and the band of cause 4 have the same trigger. I did not measure if S3-small cuts them. The sentry decides.
+
+**Risk.** A new cut changes the stock, so the later levels can take another path. The times above do not hold that effect.
+
+**Questions to the lead.**
+1. Is S3-small on HEAD accepted in place of the landing of A3?
+2. Do the thin strips of the board jobs get their own row? They are up to 1.43 mm wide and 24 mm deep.
