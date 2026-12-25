@@ -1221,8 +1221,9 @@ pub(crate) fn emit_helix(
     const STEPS_PER_REV: usize = HELIX_STEPS_PER_REV;
     let step_angle = std::f64::consts::TAU / STEPS_PER_REV as f64;
     let step_dz = pitch / STEPS_PER_REV as f64;
-    // A floor that never lets the helix reach the target (a pit narrower
-    // than the turn) stops the turns; the return to the centre then ends it.
+    // The bound of the loop. A floor that never lets the helix reach the
+    // target (a pit narrower than the turn) stops the turns sooner, at the
+    // turn that goes no deeper.
     let max_steps = crate::util::steps::steps(dz, step_dz)
         .unwrap_or(0)
         .saturating_mul(4)
@@ -1251,6 +1252,21 @@ pub(crate) fn emit_helix(
         turns.push(P3::new(x, y, zq));
         z = zq;
         if z <= end.z + 1e-9 {
+            break;
+        }
+        // Row 3k: this point is not lower than the point one turn before.
+        // The next Z depends only on this Z and on the angle, and a higher
+        // Z never gives a lower next Z. So no later turn goes deeper: it
+        // cuts nothing. Only whole turns go away: the stop keeps the angle
+        // at which the bound ends the loop. The spiral below then stays the
+        // same, and so does the stock that a planner stamps from it.
+        let turn_before = turns
+            .len()
+            .checked_sub(STEPS_PER_REV + 1)
+            .and_then(|i| turns.get(i));
+        if (max_steps - k).is_multiple_of(STEPS_PER_REV)
+            && turn_before.is_some_and(|before| z >= before.z - 1e-9)
+        {
             break;
         }
     }

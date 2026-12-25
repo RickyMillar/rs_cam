@@ -266,3 +266,7 @@ Repair 6a causes none of them.
 `the_sim_subset_is_the_committed_csv_fm1` is still red and not blessed. On the code before row 15, 14 cells (50 fields) differ from the committed file (G3-F names the commits). Row 15 moves 7 cells (41 fields), all 6 mm Profile or Waterline, with no status change and no new finding. The lead ran both sides on 2026-12-25.
 
 Golden rows that repair 3g moves, for the bless stage (feed and split points only): `pocket/zigzag`, `zigzag/fresh`, `zigzag/each_face`.
+
+Golden row that repair 3k moves, for the bless stage: `adaptive3d/by_area_helix_cp` (moves 646 -> 480, arcs 254 -> 102, cutting length on HEAD 2638.811 -> 2257.113 mm). The equal turns of the helix go away; the stock does not change.
+
+`every_op_keeps_its_toolpath` has 164 changes after 3k, 43 at the triage. The bless stage names the commit of each row before it writes a value. Example: `adaptive/each_face` has 1421 -> 2063 mm of cutting length, and no note above names its cause.
