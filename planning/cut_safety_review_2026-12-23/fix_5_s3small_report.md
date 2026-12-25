@@ -1,15 +1,16 @@
 # Row 5, S3-small: `complete_level` (2026-12-26)
 
-Base: the code of `af8ef2bb3` (HEAD is `142e34d0e`; the two later commits are planning only). Nothing is committed.
+Base: the code of `af8ef2bb3`. The code of this report is commit `305a9c1ee`. In the text, HEAD or "base" is the code before that commit. The checks A to F came after the commit and changed no code.
 Work folder N: `/home/ricky/.cache/rs_cam_lead_scratch_2026-12/lead/cut/onepass5/s3s`. The program of this tree is `N/cli_v9`.
 "Limit" is Depth/Pass plus the stay-down clearance. A "place" is wood that one move cuts deeper than the limit.
 
 ## Result
 
 - **The goal is met on the wanaka back rough at 4.125 mm.** 7 places of 3 mm or wider become 0. The time is 2265 s (base 2237 s, bound 2321 s). The contacts stay at 0.
-- **Two stop rules are not met.** Two of the visits in `small_yes` and one in `small_no` cut no wood (point G). The deepest cut goes up in `small, core` and `small, centre cutting` (section 4).
-- **One case is not repaired.** `sweep wall, wide stock` keeps its Wide row (point H).
-- Your points 0, 1, 2, 7 and 8 are done. Points 3 and 4 have their tables and causes, and wait for your decision.
+- **One new stop point (check B).** In `-9.3_inside` the largest width x depth over the limit goes from 6.00 to 13.20 mm2. A full-width cut of that bit has 12.0 mm2. The section that the tool cuts at one time does not go up (9.12 mm2 in both).
+- **Two stop rules are not met.** Two of the visits in `small_yes` and one in `small_no` cut no wood (point G, row 5i). The deepest cut goes up in `small, core` and `small, centre cutting` (section 4, accepted).
+- **One case is not repaired.** `sweep wall, wide stock` keeps its Wide row (point H, row 5j).
+- **Correction.** An earlier form of this report used the limit 6.5 mm for the board jobs. Their Depth/Pass is 2.0 mm and the clearance is 0.5 mm, so the limit is 2.5 mm. Check B uses 2.5 mm.
 
 ## 1. What I built
 
@@ -64,7 +65,14 @@ The sentries are `a_held_helix_end_is_the_planner_position` and `a_held_ramp_end
 - Core in wood at 4.125: 5 moves, 1.01 mm at most, before and after.
 - Planner at 4.125: 14.16 to 14.33 s and 733 to 746 MB. The base has 14.16 to 14.28 s and 726 to 742 MB.
 
-**Point F, open.** At X 492 to 520, Y 138 to 179 the tree leaves 382 mm3 more than the base. The body is 4.10 mm wide and stands to Z 14.53; the base leaves Z 10.07 at most. I did not find the cause. The total wood left is lower than the base.
+**Point F, the body that stands higher.** At X 492 to 520, Y 138 to 188 the tree leaves 386 mm3 more than the base. The body is 4.10 mm wide and stands to Z 14.53.
+
+- **Cause: the last closed wall line starts at another place.** It is the wall line of the last level (Z 8.25). A tool with a core goes down along the line at its core slope, and leaves a wedge below that descent. The line does not go round a second time.
+- The base enters at (234.1, 335.3), at Z 16.25. When it comes to (501.4, 154.3) it is at Z 8.7. Its moves 30671 to 30682 take the body. Move 30682 (511.05, 146.90, 8.52) to (511.00, 341.55, 8.25) takes 307 mm3 of the 386 mm3, up to 7.29 mm deep.
+- The tree enters at (501.4, 154.3), and its line starts at Z 14.75. Its moves 31279 to 31290 go over the same XY and reach Z 8.25 at Y 191.8. The wedge is thus here.
+- The wedge of the base is at its own start. In X 215 to 300, Y 322 to 352.5 the tree leaves 732 mm3 less.
+- **No later move of this rough meets the body.** Move 31290 is the last one there. The next op gets it. In the window, the last cuts over the limit go from 6.0 to 3.7 mm2.
+- The ladder repair does not change it: the program at 4.125 mm is the same before and after that repair.
 
 ### Gate and board
 
@@ -93,7 +101,19 @@ The repair of the repeated ladder takes -17.0 center from +1018 s to +101 s.
 | 8, 6, 4, 2, 0 | 6.0, 6.4, 6.8, 7.2, 8.0 | 3.88 each | 0.89 |
 | -2, -4, -6 | 8.5, 5.1, 5.4 | 3.88 each | 0.89 |
 
-**-17.0 center: 30 visits, 68.5 s, 1456 mm3.** Two at each level, all almost equal. I did not trace the other 33 s of the +101 s.
+**-17.0 center: 30 visits, 1456 mm3.** Two at each level, all almost equal. The table gives the time that the program loses when one visit goes, 68.5 s in total. The tool then still needs a way to its next cut, and that way is not in the 68.5 s.
+
+**Check D, all moves of the +101 s.** The sum of length / feed gives +98.7 s; the machine model adds the other 2 s.
+
+| Kind of move | Change |
+|---|---|
+| level moves inside the visits, 15 levels (Z -2 to -30), 7.1 to 7.2 s each | +107.2 s |
+| ramps down of the cuts that follow (the stock is lower there) | -10.1 s |
+| other level moves | +0.5 s |
+| vertical feeds down | +1.1 s |
+| rapids, feeds up | 0.0 s |
+
+At each level the visits have 101 mm of path: 27.5 mm is cut line, at F490 and F753. The other 73 mm is the way there and back, at Z level, at F1000. No new entry and no new rapid comes in.
 
 | Visit | Seconds | mm3 | Widest, mm |
 |---|---|---|---|
@@ -103,27 +123,100 @@ The repair of the repeated ladder takes -17.0 center from +1018 s to +101 s.
 
 One line for each visit: `N/v5/visits_-17.0_inside.txt` and `N/v5/visits_-17.0_center.txt`.
 
-### Point 4: contacts of the board jobs (limit 6.5 mm)
+### Point 4: contacts of the board jobs
 
-| Program | Flute top, fed | Nut, fed | Nut, rapid | Places over the limit |
-|---|---|---|---|---|
-| -17.0 center | 3 to 0 | 262 to 258 | no change | 2 to 0 |
-| -17.0 inside | 32 to 30 | 210 to 208 | no change | 5.0 to 3.6 mm2 (0.3 mm or wider) |
-| -9.3 center | 33 to 5 | 953 to **958** | 12 to 11 | 8.9 to 3.3 mm2 |
-| -9.3 inside | 9 to **16** (6.5 to 7.0 mm) | 341 to **401** (2.0 to 3.5 mm) | 0 to **2** (1.0 mm) | new narrow ones |
-| 9.3 center | 63 to 0 | 1039 to 0 | no change | 39.7 to 0 mm2 |
+| Program | Flute top, fed | Nut, fed | Nut, rapid |
+|---|---|---|---|
+| -17.0 center | 3 to 0 | 262 to 258 | no change |
+| -17.0 inside | 32 to 30 | 210 to 208 | no change |
+| -9.3 center | 33 to 5 | 953 to **958** | 12 to 11 |
+| -9.3 inside | 9 to **16** (6.5 to 7.0 mm) | 341 to **401** (2.0 to 3.5 mm) | 0 to **2** (1.0 mm) |
+| 9.3 center | 63 to 0 | 1039 to 0 | no change |
 
 - **Fed contacts of the nut are certain in the base.** The stick-out is 30 mm and the nut radius is 10 mm. The nut goes into the uncut block when the tool is below Z -30 beside it. The contact is -30 minus Z.
-- **The two rapid contacts of -9.3 inside** are moves 7692 and 7703. They go down to Z -31.000 at (16.5, 13.0) and (53.5, 17.0), beside the uncut block, so the contact is 1.0 mm. They are the entries of two visits of `complete_level` at the level Z -34. No later link makes them.
-- **Those visits have no use.** They are part of 4 visits (58 cells) that prepare a cut that the last level does not make. `places` reads the legal centres of the next level, not its plan. This is row 5h.
-- The new narrow places, 20.17 mm deep, are slivers of row 5f.
+- **The two rapid contacts of -9.3 inside** are moves 7692 and 7703. They go down to Z -31.000 at (16.5, 13.0) and (53.5, 17.0), beside the uncut block. The nut goes 1.0 mm into it. The cutter touches nothing. They are the entries of two visits of `complete_level`.
+- **Open point: those visits prepare a cut that does not come.** They are part of 4 visits (58 cells) whose piece the last level leaves. `places` reads the legal centres of the next level, not its plan. This is row 5h, and it also removes the two rapid contacts.
+- `-9.3_inside` now goes down to Z -33.5; HEAD stops at Z -32.0. The block is 24 mm high.
+
+### Check A: how the tool gets to the new slivers of -9.3 inside (not a stop point)
+
+Bit radius 3 mm. "Distance" is from the axis to the sliver. Move numbers are those of my replay.
+
+| Sliver | Rapid ends | Fed plunge, F300 | Distance at the plunge | The move that takes the sliver |
+|---|---|---|---|---|
+| (9.7, 31.2), 0.53 mm wide | Z +0.5 | 7509, to Z -27.063 | 5.9 mm | ramp 7510, F600, 25.48 mm high |
+| (9.7, 17.4), 0.55 mm wide | Z +0.5 | 7521, to Z -17.569 | 11.4 mm | ramp 7522, F600, 18.29 mm high |
+| (31.3, 9.7) | Z +0.5 | 7598, to Z -29.5 | 14.5 mm | level cuts 7601 and 7602, F1000, 20.17 mm in the block |
+
+- Each rapid stops 0.5 mm above the block. No rapid goes through or against a sliver.
+- In the five board programs, no rapid descent of the tree has wood in the circle of the cutter. None has a wall higher than 5 mm at less than 0.5 mm from the flutes. HEAD has 3 to 5 such rapids in three programs.
+- One fed plunge (7676, at (17.00, 12.31)) goes through a sliver 0.16 mm wide. HEAD has the same kind of plunge (7485).
+
+### Check B: load of the thin cuts
+
+The limit is Depth/Pass plus 0.5 mm: 2.5 mm for the board jobs, 3.5 mm for the small jobs. Each pair is HEAD to tree. "Swept" is the wood over the limit that a move takes for each mm of travel: the section that the tool has at one time.
+
+| Program | Full width x Depth/Pass, mm2 | Largest width x depth, mm2 | Swept, mm2 | Total area, mm2 | Places |
+|---|---|---|---|---|---|
+| -17.0 center | 12.0 | 1.20 to 0 | 0.84 to 0 | 0.3 to 0 | 2 to 0 |
+| -17.0 inside | 12.0 | 20.90 to 14.46 | 21.12 to 14.08 | 5.4 to 4.5 | 5 to 6 |
+| -9.3 center | 12.0 | 18.00 to 13.20 | 25.56 to 25.56 | 11.2 to 5.7 | 11 to 10 |
+| **-9.3 inside** | 12.0 | **6.00 to 13.20** | 9.12 to 9.12 | 0.9 to 4.5 | 4 to 11 |
+| 9.3 and 17.0 center | 12.0 | 34.24 to 2.48 | 41.10 to 0.38 | 41.2 to 0.2 | 8 to 1 |
+| `small_no` | 18.0 | 18.93 to 4.72 | 19.12 to 3.90 | 55.5 to 11.8 | 3 to 16 |
+| `small_yes` | 18.0 | 66.83 to 10.21 | 285.86 to 12.53 | 153.8 to 18.5 | 2 to 14 |
+| back 4.125 | 74.2 | 114.11 to 14.91 | 92.26 to 31.80 | 1341.4 to 254.6 | 38 to 43 |
+| back 3.4 | 61.2 | 26.25 to 14.55 | 24.65 to 23.90 | 315.9 to 204.9 | 26 to 32 |
+| back 3.3 | 59.4 | 16.01 to 16.01 | 28.57 to 28.57 | 356.1 to 283.8 | 27 to 28 |
+| back 3.2 | 57.6 | 16.40 to 16.40 | 13.74 to 13.74 | 278.4 to 236.2 | 22 to 24 |
+
+- **The stop point** is `-9.3_inside` at (9.7, 17.4): 0.55 x 24.00 mm = 13.20 mm2, above 12.0. The next two are 11.73 mm2 at (9.7, 31.2) and 11.09 mm2 at (31.3, 9.7).
+- The 24.00 mm is the deepest cell of the place, not one front. Ramp 7522 takes 18.29 mm there, about 10 mm2. The largest swept section is at (17.00, 12.31) and is the same in HEAD.
+- `m4_adaptive3d_fresh` is not read.
+
+**One more fact: steep descents in the visits.** For a bit that cuts at its centre, the line of a visit follows the floor with no slope limit. It can then go down one Depth/Pass in 0.25 mm of travel, which is almost a plunge. The largest section of all wood of `-9.3_inside` goes from 11.6 to 43.9 mm2 in such a move (1446). The depth stays at one Depth/Pass (2.00 mm).
+
+| Program | Fed descents in wood steeper than 45 degrees | Their wood, mm3 |
+|---|---|---|
+| -9.3 inside | 0 to 2 | 0 to 85 |
+| -9.3 center | 1 to 54 | 15 to 348 |
+| 9.3 center | 1 to 32 | 6 to 294 |
+| `small_yes` | 16 to 53 | 845 to 1348 |
+| -17.0 center, -17.0 inside, `small_no`, the wanaka back jobs | 0 to 0 | 0 |
+
+All the new ones run at the plunge feed, within 10 %. The faster ones (1, 1 and 2 moves) are in HEAD too. I matched the two moves of `-9.3_inside` to a run of `complete_level`; I did not match those of the other programs. A bit with a core has none: its slope limit is in `glide`.
+
+### Check C: the warnings of -9.3 inside
+
+The app still shows its holder and collet warnings, and two more.
+
+| Diagnostic | HEAD | Tree |
+|---|---|---|
+| `project.holder_collision`, "Holder hits the stock" | 333 fed moves put the holder 'Collet nut' into the stock; worst 2.00 mm, move 7437, Z -32.000 | 392 fed moves; worst 3.50 mm, move 7721, Z -33.500 |
+| `tool.reach_to_holder`, "Holder may reach the stock" | stickout 30 mm, cuts 32 mm below the top | stickout 30 mm, cuts 33.5 mm below the top |
+| `tool.flute_overreach` | 3 moves, 6.50 mm | 10 moves, 6.50 mm |
+| `geom.rough_left_stock` | shown | shown |
+| `project.rapid_collision`, "Rapid move hits stock" | none | 2 rapid moves go through stock |
+| `project.sim_outside_envelope` | none | 4 of 20074 samples; the worst is 20.06 mm deep, 0.20 mm wide (move 7601) |
+| Verdict | 4 to act on | 6 to act on |
+
+- The rapid warning is right. The app counts a body contact on a rapid as a struck rapid (`stock/collision.rs`). It is the nut, at the two moves of point 4.
+- `9.3_center` and `17.0_center` lose their holder, left stock, flute and envelope warnings. `-9.3_center` loses its envelope warning. The back rough at 4.125 loses "Rapid move hits stock".
 
 ### Point G: the two small jobs
 
-| Job | Time | Wood cut in the 70 x 70 stock | Visits |
-|---|---|---|---|
-| `small_no` | 501 to 1053 s | 22389 to 42308 mm3 | 69 visits, 549 s, 26380 mm3 |
-| `small_yes` | 434 to 836 s | 26020 to 42554 mm3 | 67 visits, 393.5 s, 23035 mm3 |
+Stock 70 x 70 x 25 mm. "Stands" is the wood above the lowest cut of the three programs.
+
+| Job | State | Time | Removed, mm3 | Stands, mm3 |
+|---|---|---|---|---|
+| `small_no` | HEAD | 501 s | 22391 | 20800 |
+| `small_no` | before the ladder repair | 1440 s | 41628 | 1563 |
+| `small_no` | now | 1053 s | 42311 | 880 |
+| `small_yes` | HEAD | 434 s | 26021 | 16639 |
+| `small_yes` | before the ladder repair | 923 s | 42578 | 81 |
+| `small_yes` | now | 836 s | 42555 | 104 |
+
+`small_no` has 69 visits (549 s, 26380 mm3). `small_yes` has 67 visits (393.5 s, 23035 mm3).
 
 - The base leaves much of this wood standing. The added time is mostly useful cutting.
 - The narrow visits are not: 19 visits narrower than 1.4 mm in `small_no` take 65.8 s for 164 mm3. 49 in `small_yes` take 134 s for 395 mm3.
@@ -203,10 +296,18 @@ One line for each visit: `N/v5/visits_-17.0_inside.txt` and `N/v5/visits_-17.0_c
 
 A tenth line was red before and has a new value: cutting_length_mm 2293.782 (golden), 2294.528 (HEAD), 2423.152 (tree).
 
-## 7. Decisions for you
+## 7. Decisions
 
-1. **The narrow visits.** Do the 14 visits of -17.0 inside stay (+81 s for 13 mm3)? The narrow visits of the small jobs are the same question. I changed nothing.
-2. **The two rapid contacts of the nut in -9.3 inside.** Row 5h removes their cause. I recommend row 5h before the commit, or in the same commit.
-3. **The visits with no wood** in the small jobs: accept them as an open row, or hold the commit?
-4. **The deeper slivers** of `small, core` (12.00 mm) and `small, centre cutting` (16.50 mm): accept them as row 5f?
-5. **`sweep wall, wide stock`:** accept it as an open row?
+Made by the lead:
+
+1. The 14 visits of -17.0 inside stay. There is no filter and no constant. The way down beside the wall stays a feed.
+2. The contacts of the nut in -9.3 inside are accepted: the job goes deeper than its stick-out. Check C holds.
+3. The visits that prepare a cut that does not come are an open point (row 5h).
+4. The deeper slivers of `small, core` and `small, centre cutting` are accepted as `S5f` (row 5f).
+5. The two changes go in one commit. The two other entry arms are row 3n.
+6. The visits with no wood are row 5i. `sweep wall, wide stock` is row 5j.
+
+Open, for the lead:
+
+1. **The stop point of check B** in `-9.3_inside`. I recommend to accept it as row 5f: the swept section does not go up. The way in that starts beside a sliver is a part of that row.
+2. **The steep descents** for a bit that cuts at its centre. A slope limit in `glide` for this bit also removes them, but it moves programs and costs time. I did not measure it.
