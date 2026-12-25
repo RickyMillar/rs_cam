@@ -46,7 +46,7 @@ no tuning of a project.
 | 7 | A-1, A-3, A-8/A-9: helix containment, a far region, dogbone only at a wall corner | `refute_A.md` 1-3 | ready |
 | 8 | A-2, A-4, A-5: the first row, the last strip, the remainder of the ring cascade | `refute_A.md` 4-6 | ready |
 | 9 | C-3, C-1, C-2, C-6/C-9: pins, table datum, run book text, reports near a clamp | `refute_C.md` ; also: `geom.depth_beyond_stock` comes for an op that cuts nothing; a Bore with no stock over it gives only a log line | ready |
-| 10 | E-7 (a lead that cuts the rim), then E-1, E-2, E-3: `surface/chord_refine.rs` owns each straight move between two surface points; then E-5, E-4, E-8 | `refute_E.md`; the lead repeated it, `lead_check_E.py` | E-7 first, as row 10a: `brief_10a.md`, in work since 2026-12-26 (`fix-10a`); the rest is ready |
+| 10 | E-7 (a lead that cuts the rim), then E-1, E-2, E-3: `surface/chord_refine.rs` owns each straight move between two surface points; then E-5, E-4, E-8 | `refute_E.md`; the lead repeated it, `lead_check_E.py` | E-7 is done as row 10a (G-LEADRIM, `fix_10a_report.md`); the rest is ready. Lead ruling on 10a: with a core tool, some ball-tool passes now start with a plunge of 1.27 mm (limit 1.0) in place of a lead through the rim. The program warned before and warns now; the entry for these passes is part of row 16 |
 | 11 | B-4, B-5, B-6, A-6, C-5, C-7: V-bit fit and small warnings | `refute_*.md` | ready |
 
 | 12 | Core tests, the sure rows of `green_gate_2026-12-23/triage.md` (cause and commit named) | `triage.md` group 4, G2-C, G3-F | ready, a short stage between two repairs |
@@ -72,6 +72,7 @@ no tuning of a project.
 | 16k | Speed: a straight plunge starts about 2 mm over the stock on each pass and feeds down its own groove. Pocket 3 mm: 552 mm fed down, 144 mm of it in wood. All bits, entry none | `design_17_plunge_feeds.md`, 6.2; the same owner as 16e (`rapid_to_entry_top`) | open, saves time; with or before 17 |
 | 17 | Feeds review F4: the straight plunge and the drill feed read the Amana "Ramp Down" cell as a straight plunge: 6 mm drill 2286 mm/min. IDC prints 1016 for 1/4 in; Cadence prints ramp 2286 and straight plunge 838 for one bit | `feeds/plunge.rs`, `feeds/extrapolation/{plunge,drill}.rs`; a lower plunge adds time, so the operator sees the seconds first | the lead repeated the program number, not the IDC and Cadence cells; the lead read the IDC and Sienci cells since. Design ready (`design_17_plunge_feeds.md`); waits for the operator: which chart |
 | 18 | Feeds review F6 to F9: V-bit flute count, old Amana v24 values for 3 mm and 1.5 mm, the 6 mm ball too slow (0.032), labels that say "a vendor row prints this cell" and are wrong | `/home/ricky/rs_cam_reviews/feeds_2026-12-24/work/REPORT.md` | the lead repeated the numbers of the 3 mm bit and the ball; the rest is not repeated |
+| 19 | A full slot in 2D Adaptive with `slot_clearing` on runs at the op feed. Lead, 2026-12-26, 6 mm bit, stepover 0.6, op feed 2000, 70 x 50 square: 192 mm of full width at 2000 mm/min; Pocket and Zigzag cut their slots at 1200. The default Adaptive (option off) has no step wider than half the bit. The simulation stage (`cap-only`) does not lower it, at 2000 or at 4000. The number has one owner (`FeedByWidth`), but each op finds its own slots: `SlotFirstRings` (Pocket), `slot_rows` (Zigzag, Face), `feed_caps` (geodesic) | One owner for the place too: a stage that reads the wood in front of each move, for each op. It must also close 3h (island ring) and 3i (remaining stock), and it replaces the parts for Pocket and Zigzag if the programs stay equal. Test files: `~/.cache/rs_cam_lead_scratch_2026-12/chkslot/` (`t.py`, `rep.py`) | design first; can load a tool too much |
 
 Rule for 12 and 13: no expected value changes before its commit is named and the new value is proved. The operator sees
 the Ipe chip (0.049 to 0.082 mm per tooth) and the Waterline depth reading (3.93 to 6.72 mm) before those two change.
@@ -123,3 +124,12 @@ beside vertical walls and take more moves. The lead measures the extra time firs
   implementer checks each of them again, and also each place that draws an imported drawing (egui, web, run book).
 - Expected values in tests and fixtures change because of this ruling. The report lists each one, with the hand
   calculation `y' = H - y`.
+
+## Operator decisions (2026-12-26)
+
+- Order of the work: (1) finish only the rows that can damage a part or a tool, or that hide a warning; (2) park the rows
+  that only save seconds; (3) core tests green, one full gate, a new app build; (4) browser UI, then multi-tool finishing.
+- Row 17: the Sienci chart sets the straight plunge and the drill feed for bits to 6.35 mm. This replaces Q3, Q4 and B5
+  for straight plunges. Row 16k goes with it.
+- S1 of `design_16_rest.md`: the dwell check also applies to Pocket and Profile. 0.05 to 0.30 s more for some ramp
+  entries (0.60 s in a zigzag) is accepted.

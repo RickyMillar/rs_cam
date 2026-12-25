@@ -1123,8 +1123,17 @@ pub(super) fn hold_chords_over_probe(
     if let Some(core) = core {
         core.clamp_descents(&mut held, &crate::tool::body::FedLead::default());
     }
-    // The seed is the tool position: no move goes to it.
-    held.drain(..1);
+    // The seed is the tool position: no move goes to it. G-LEADRIM: a raised
+    // seed ships. The model stands over the entry column for the cutter of
+    // the probe (the wall of a pocket), and the path holds only from the
+    // raised height: from the tool position the first chord went through the
+    // rim (0.23 mm, Steep and Shallow, ramp entry).
+    let raised = held
+        .first()
+        .is_some_and(|first| first.z > seed.z + lift.tolerance_mm);
+    if !raised {
+        held.drain(..1);
+    }
     held
 }
 

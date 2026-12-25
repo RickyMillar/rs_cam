@@ -295,3 +295,12 @@ Two red tests that the table above does not name (found 2026-12-25, red on HEAD 
   correct. Cause: `b34751fd5` (row 15), a plain 3.175 mm bit now reads the plain Onsrud 52-200 row. Inferred from the
   report of row 15 and the diff; no build of the commit before it ran this test. The report of row 15 says that the
   viz integration tests did not run. Repair: a fixture with a thin chip (row 12), not a new claim.
+
+### Added 2026-12-26, one more red core test (found by `fix-10a`, read by the lead)
+
+`no_rapid_ends_below_the_stock_bottom_g_boardrapid::a_3d_rough_entry_goes_down_in_its_own_cut_only`. Not a safety fault:
+the lead printed both programs, and no rapid goes into uncut space below the bottom (0 bad, Helix and Ramp). The Helix
+case is green. The Ramp case has no rapid below the bottom at all, so the check "a rapid goes down into the own cut" has
+nothing to read. The likely cause is row 5 (`305a9c1ee`), which changed the plan of the 3D Rough (inferred, no older build ran).
+Repair in row 12: a fixture in which the Ramp plan enters a second time below the bottom. No limit value changes.
+

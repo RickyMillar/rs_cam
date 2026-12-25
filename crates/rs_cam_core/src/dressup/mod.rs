@@ -1492,6 +1492,32 @@ fn hold_lead_chords(surface: Option<&EntrySurfaceProbe<'_>>, seed: P3, points: V
     }
 }
 
+/// G-LEADRIM (SAFETY): the points of the lead chord between `from`, a held
+/// lead point, and `cut`, a cut point of the generator: the lifted points,
+/// then `cut` itself. `None` when the chord hold raises `cut` by more than
+/// the chord tolerance: the model stands over the cut point for the cutter
+/// of the probe, as at the wall of a pocket. The lead then comes from over
+/// the rim, and a move from there to the cut point at its depth goes
+/// through the rim (0.6 to 1.6 mm, Steep and Shallow, flat 6 mm). The
+/// caller makes no lead and keeps the plunge or the retract of the
+/// generator. The lead-in and the lead-out both ask here.
+///
+/// `cut` ships at its own height (P48): the arc fit and the boundary clip
+/// need the cut to start at a point of the generator.
+fn lead_chord_to_cut(
+    surface: Option<&EntrySurfaceProbe<'_>>,
+    from: P3,
+    cut: P3,
+) -> Option<Vec<P3>> {
+    let mut held = hold_lead_chords(surface, from, vec![cut]);
+    let raised = held.pop()?;
+    if raised.z > cut.z + ChordLift::SURFACE_OP.tolerance_mm {
+        return None;
+    }
+    held.push(cut);
+    Some(held)
+}
+
 /// Lift arc samples to the probe floor; `false` on lost contact.
 fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
     for q in arc_pts {
@@ -1547,7 +1573,9 @@ fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
 /// and every lead arc sample lift to `max(cut_z, floor)` — the lead
 /// stays tangential in XY and follows the surface in Z. If the probe
 /// loses contact at any lead sample, the insertion for that pass is
-/// SKIPPED and the generator's original plunge / retract stays. When
+/// SKIPPED and the generator's original plunge / retract stays. The same
+/// holds when the chord lift raises the cut start or the last cut point
+/// (`lead_chord_to_cut`, G-LEADRIM). When
 /// no sample lifts, the emitted moves are byte-identical to the
 /// probe-less output.
 ///
@@ -1773,9 +1801,9 @@ pub fn apply_lead_in_out(
                             }
                         };
 
-                    if lead_ok {
-                        // P48: each chord of the lead holds the leave over
-                        // the probe surface, from the plunge end on.
+                    // P48: each chord of the lead holds the leave over the
+                    // probe surface, from the plunge end on.
+                    let planned = lead_ok.then(|| {
                         let arc_pts = hold_lead_chords(surface, plunge_target, arc_pts);
                         // P48: the chord from the lead to the cut start
                         // (`plunge_end`, the point of the generator) is a
@@ -1788,15 +1816,17 @@ pub fn apply_lead_in_out(
                         // drops an arc with one end outside
                         // (`steep_shallow/rest_regions`: the cut became a
                         // straight plunge into the rest stock).
-                        let closing: Vec<P3> = match (surface, arc_pts.last()) {
+                        // G-LEADRIM: `None` when no safe chord reaches the
+                        // cut start.
+                        let closing = match (surface, arc_pts.last()) {
                             (Some(_), Some(&from)) if from != plunge_end => {
-                                let mut held = hold_lead_chords(surface, from, vec![plunge_end]);
-                                held.pop();
-                                held.push(plunge_end);
-                                held
+                                lead_chord_to_cut(surface, from, plunge_end)
                             }
-                            (None | Some(_), None | Some(_)) => Vec::new(),
+                            (None | Some(_), None | Some(_)) => Some(Vec::new()),
                         };
+                        closing.map(|closing| (arc_pts, closing))
+                    });
+                    if let Some((arc_pts, closing)) = planned.flatten() {
                         let entry_start = result.moves.len();
                         // Move 0 (G-ISOCLIPRAPID): LIFT before traversing.
                         // Where the tool is still down in the cut, going
@@ -1859,10 +1889,10 @@ pub fn apply_lead_in_out(
                         i += 1;
                         continue;
                     }
-                    // Probe lost surface contact along the lead, or a
-                    // sample left the air side: keep the generator's
-                    // original plunge (fall through to the plain copy
-                    // below).
+                    // Probe lost surface contact along the lead, a sample
+                    // left the air side, or the lead cannot reach the cut
+                    // start (G-LEADRIM): keep the generator's original
+                    // plunge (fall through to the plain copy below).
                 }
             }
         }
@@ -1928,6 +1958,12 @@ pub fn apply_lead_in_out(
                             None => true,
                             Some(probe) => lift_arc_points(probe, &mut lo_pts),
                         };
+                    // G-LEADRIM: the first chord leaves from the cut end at
+                    // its own height, so that end must not need a lift.
+                    let lead_out_ok = lead_out_ok
+                        && lo_pts
+                            .first()
+                            .is_some_and(|&q| lead_chord_to_cut(surface, q, cut_end).is_some());
                     // P48: each chord of the lead-out holds the leave over
                     // the probe surface.
                     let lo_pts = if lead_out_ok {
@@ -1945,10 +1981,10 @@ pub fn apply_lead_in_out(
                             .is_some_and(|end| end.z < moves[i + 1].target.z);
                     if !lead_out_ok {
                         // Probe lost surface contact along the lead-out, a
-                        // sample left the air side (P6.0c), or the arc ends
-                        // above the retract (P48): keep the generator's
-                        // original retract (fall through to the plain copy
-                        // below).
+                        // sample left the air side (P6.0c), the model stands
+                        // over the cut end (G-LEADRIM), or the arc ends above
+                        // the retract (P48): keep the generator's original
+                        // retract (fall through to the plain copy below).
                         let new_idx = result.moves.len();
                         result.moves.push(moves[i].clone());
                         old_to_new.push(Some(new_idx..new_idx + 1));
