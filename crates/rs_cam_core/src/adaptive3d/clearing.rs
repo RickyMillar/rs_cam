@@ -781,6 +781,9 @@ pub(super) struct PlannerCursor {
     /// sink moves the entry of a cut along the cut to the first point that
     /// it admits (`LevelSink::reenter_cut`).
     pub(super) core_blocked: bool,
+    /// Repair 5: the chords that the cuts of `complete_level` fed, as the
+    /// stamp of each cut records them.
+    pub(super) shipped: super::complete_level::ShippedLines,
 }
 
 impl PlannerCursor {
@@ -864,6 +867,7 @@ fn stamp_emitted_segment(
     tolerance: f64,
     min_cutting_radius: f64,
     drape: &StampDrape<'_>,
+    shipped: &mut super::complete_level::ShippedLines,
 ) -> Option<P3> {
     match segment {
         Adaptive3dSegment::Cut(path) => {
@@ -887,6 +891,7 @@ fn stamp_emitted_segment(
             fed.extend(tool_pos.or_else(|| blended.first().copied()));
             fed.extend(blended.iter().skip(1).copied());
             stamp_along_path(material_stock, lut, tool_radius, &fed);
+            shipped.record(&fed);
             blended.last().copied()
         }
         Adaptive3dSegment::Rapid(entry) => {
@@ -969,7 +974,9 @@ fn stamp_emitted_segment(
                 fed.push(start);
                 fed.extend(helix.moves.iter().map(|m| m.target));
                 stamp_along_path(material_stock, lut, tool_radius, &fed);
-                return Some(emitted_entry_end(*entry, descent_floor));
+                // G-ENTRYEND: the next segment feeds from the last emitted
+                // move, which the core rule can hold above `entry`.
+                return fed.last().copied();
             }
             // P39: a planned ramp stamps the moves the emitter writes for it
             // (`entry_ramp::emit`), as a cut: the stamp is the path that
@@ -993,7 +1000,8 @@ fn stamp_emitted_segment(
                 fed.push(start);
                 fed.extend(legs_tp.moves.iter().map(|m| m.target));
                 stamp_along_path(material_stock, lut, tool_radius, &fed);
-                return Some(emitted_entry_end(*entry, descent_floor));
+                // G-ENTRYEND: as the bore above.
+                return fed.last().copied();
             }
             // G-SIMCORE: as the `Rapid` arm, the envelope.
             material_stock.stamp_linear_segment(
@@ -1049,11 +1057,19 @@ fn planner_entry_frame<'a>(
     }
 }
 
-/// Where `segments_to_toolpath` leaves the tool after an entry: at the
-/// draped `entry` when the style emitter ran (`descent_floor > entry.z +
-/// 1e-6`: the peck, helix and ramp all end with a feed to `entry`), else at
-/// the descent floor over the entry XY, where the rapid (or the keep-down
-/// link) stopped.
+/// Where `segments_to_toolpath` leaves the tool after an entry that the
+/// planner stamps as a vertical descent (`stamp_emitted_segment`, the
+/// `Rapid` arm and the envelope): at the draped `entry` when the style
+/// emitter ran (`descent_floor > entry.z + 1e-6`), else at the descent floor
+/// over the entry XY, where the rapid (or the keep-down link) stopped.
+///
+/// The peck ladder and each plunge end at `entry`. A helix or a ramp ends
+/// there too, unless the chord lift raised one of its points and the tool
+/// has a centre core: the core rule then can hold the last move above
+/// `entry` (`dressup::entry_descent::hold_entry_chords`). So the bore and
+/// the planned ramp read the end of their own stamped path (G-ENTRYEND).
+/// This function does not see such a hold on a helix or a ramp that the
+/// planner stamps as a vertical descent.
 fn emitted_entry_end(entry: P3, descent_floor: f64) -> P3 {
     if descent_floor > entry.z + 1e-6 {
         entry
@@ -1974,6 +1990,7 @@ fn stamp_and_advance(
         tolerance,
         min_cutting_radius,
         drape,
+        &mut cursor.shipped,
     );
     // Move the cursor to the segment's terminal XYZ. G-PHANTOMSTAMP: a cut
     // the emitter skips (fewer than two points) moves neither position.
@@ -5335,6 +5352,259 @@ mod board_rapid_tests {
         // A prior stock ends at the block: the slot is an opening of an
         // earlier op, and its stored top is below the bottom.
         assert!(rapid_floor(grid(BOTTOM), 20.0) >= BOTTOM);
+    }
+}
+
+/// G-ENTRYEND: the planner stands where the emitter stands after an entry,
+/// and its stock stays the stock of the emitted moves over the next link.
+#[cfg(test)]
+mod entry_end_tests {
+    #![expect(
+        clippy::panic,
+        reason = "test code: a panic is how a test reports a failure"
+    )]
+
+    use super::{BoreAt, EntryBoreRule, PlannerCursor, StampDrape, stamp_and_advance};
+    use crate::adaptive3d::entry_ramp::{EntryRamp, RampRule};
+    use crate::adaptive3d::path::tests::minimal_params;
+    use crate::adaptive3d::path::{Adaptive3dSegment, EntryBore, PlannerLuts};
+    use crate::adaptive3d::{ClearingStrategy3d, EntryStyle3d, KeepDownRoute};
+    use crate::dexel_stock::{StockCutDirection, TriDexelStock};
+    use crate::geo::P3;
+    use crate::mesh::{SpatialIndex, TriangleMesh};
+    use crate::tool::{MillingCutter, ToolDefinition};
+    use crate::toolpath::{MoveType, Toolpath};
+
+    const TOP: f64 = 20.0;
+    /// The level of the entry and of the link.
+    const LEVEL: f64 = 5.0;
+    /// The top of the shelf beside the entry.
+    const SHELF: f64 = 8.0;
+    /// The dexel cell of both stocks.
+    const CELL: f64 = 0.5;
+
+    /// An 18 mm end mill with a centre core of 8 mm and blades that reach
+    /// 1 mm past it.
+    fn core_tool() -> ToolDefinition {
+        use crate::compute::tool_config::{
+            CentreCutting, NonCentreCuttingGeometry, ToolConfig, ToolFact, ToolId, ToolType,
+        };
+        let mut tool = ToolConfig::test_default(ToolId::from_raw(0), ToolType::EndMill);
+        tool.diameter = 18.0;
+        tool.set_cutting_length(ToolFact::Stated(30.0));
+        tool.set_stickout(ToolFact::Stated(45.0));
+        tool.set_shank_diameter(ToolFact::Stated(12.0));
+        tool.set_flute_count(ToolFact::Stated(2));
+        tool.set_centre_cutting(ToolFact::Stated(CentreCutting::No(
+            NonCentreCuttingGeometry {
+                centre_core_diameter_mm: 8.0,
+                blade_protrusion_mm: 1.0,
+            },
+        )));
+        crate::compute::cutter::build_cutter(&tool)
+            .unwrap_or_else(|e| panic!("a valid tool: {e:?}"))
+    }
+
+    /// A floor at Z 0 and a flat shelf at [`SHELF`] with a corner that
+    /// points at the +X line through the origin. The tool at the origin
+    /// clears the corner by 0.0015 mm. The tool 0.25 mm along +X touches
+    /// it, and the tool 0.5 mm along +X clears it again: a clip that reads
+    /// the floor each 0.5 mm does not see it, and the chord lift does.
+    fn shelf_beside_the_entry() -> TriangleMesh {
+        TriangleMesh::from_raw(
+            vec![
+                P3::new(-60.0, -60.0, 0.0),
+                P3::new(60.0, -60.0, 0.0),
+                P3::new(60.0, 60.0, 0.0),
+                P3::new(-60.0, 60.0, 0.0),
+                P3::new(0.25, 8.998, SHELF),
+                P3::new(1.25, 20.0, SHELF),
+                P3::new(-0.75, 20.0, SHELF),
+            ],
+            vec![[0, 1, 2], [0, 2, 3], [4, 5, 6]],
+        )
+    }
+
+    fn block() -> TriDexelStock {
+        TriDexelStock::from_stock(-40.0, -40.0, 40.0, 40.0, -1.0, TOP, CELL)
+    }
+
+    /// Plan an entry at the origin and a link from it to X -25, at
+    /// [`LEVEL`]. Emit both. The planner position after the entry must be
+    /// the last emitted move of it, and the planner stock must not be below
+    /// the stock that the emitted feeds cut.
+    fn check(entry_style: EntryStyle3d, bore: Option<EntryBoreRule>, ramp: Option<RampRule>) {
+        let tool = core_tool();
+        let radius = tool.radius();
+        let luts = PlannerLuts::of(&tool);
+        let mesh = shelf_beside_the_entry();
+        let index = SpatialIndex::build(&mesh, 10.0);
+        let mut params = minimal_params();
+        params.safe_z = TOP + 10.0;
+        params.depth.stock_top_z = TOP;
+        params.depth.stock_to_leave = 0.0;
+        params.geometry.tool_radius = radius;
+        params.geometry.envelope_radius = radius;
+        params.geometry.gouge_probe = Some(std::sync::Arc::new(core_tool()));
+        params.entry_style = entry_style;
+        params.clearing_strategy = ClearingStrategy3d::GeodesicAdaptive;
+        let region = [crate::polygon::Polygon2::rectangle(
+            -30.0, -30.0, 30.0, 30.0,
+        )];
+        let drape = StampDrape {
+            mesh: &mesh,
+            index: &index,
+            cutter: &tool,
+            probe: params.geometry.gouge_probe.as_deref(),
+            stock_to_leave: params.depth.stock_to_leave,
+            entry_floor_radius: radius,
+            stay_down_mm: 0.0,
+            centre_clip: None,
+            keep_down_route: KeepDownRoute::Off,
+            stay_down_clearance_mm: 0.0,
+            entry_lut: luts.entry(),
+            bore: bore.as_ref().map(|rule| BoreAt {
+                rule,
+                region: &region,
+            }),
+            ramp,
+        };
+        let mut stock = block();
+        let mut cursor = PlannerCursor::default();
+        let mut push = |stock: &mut TriDexelStock, segment| {
+            let segment = stamp_and_advance(
+                stock,
+                &luts.cut,
+                radius,
+                &mut cursor,
+                segment,
+                params.safe_z,
+                params.emission_chord_tolerance(),
+                params.geometry.min_cutting_radius,
+                &drape,
+            )
+            .unwrap_or_else(|| panic!("the planner admits the segment"));
+            let at = cursor.tool_pos;
+            (
+                segment,
+                at.unwrap_or_else(|| panic!("the tool has a position")),
+            )
+        };
+        let (entry, after_entry) = push(
+            &mut stock,
+            Adaptive3dSegment::Rapid(P3::new(0.0, 0.0, LEVEL)),
+        );
+        let Adaptive3dSegment::RapidWithFloor { bore, ramp, .. } = &entry else {
+            panic!("the entry has a rapid floor");
+        };
+        // The entry is the one that the case names.
+        assert!(
+            if drape.bore.is_some() {
+                matches!(bore, EntryBore::Helix { .. })
+            } else {
+                matches!(ramp, EntryRamp::Legs { .. })
+            },
+            "the planner chose {bore:?} and {ramp:?}"
+        );
+        let emit = |segments: &[Adaptive3dSegment]| -> Toolpath {
+            crate::adaptive3d::path::segments_to_toolpath(segments, &params, &mesh, &index, &tool).0
+        };
+        // The last move of a program is its retract.
+        let end_of = |tp: &Toolpath| {
+            tp.moves
+                .iter()
+                .rev()
+                .nth(1)
+                .map(|m| m.target)
+                .unwrap_or_else(|| panic!("the entry has moves"))
+        };
+        let emitted = end_of(&emit(std::slice::from_ref(&entry)));
+        assert!(
+            emitted.z > LEVEL + 1.0,
+            "fixture: the core rule must hold the last move of the entry above \
+             Z {LEVEL}, it ends at Z {:.3}",
+            emitted.z
+        );
+        let (link, after_link) = push(
+            &mut stock,
+            Adaptive3dSegment::Link(P3::new(-25.0, 0.0, LEVEL)),
+        );
+        let program = emit(&[entry, link]);
+
+        // The stock that the emitted feeds cut.
+        let mut cut = block();
+        let mut at: Option<P3> = None;
+        for m in &program.moves {
+            if let (MoveType::Linear { .. }, Some(from)) = (&m.move_type, at) {
+                cut.stamp_linear_segment(
+                    &luts.cut,
+                    radius,
+                    from,
+                    m.target,
+                    StockCutDirection::FromTop,
+                );
+            }
+            at = Some(m.target);
+        }
+        let mut deepest = 0.0_f64;
+        let mut below = 0_usize;
+        for i in -68..=68 {
+            for j in -36..=36 {
+                let (x, y) = (f64::from(i) * CELL, f64::from(j) * CELL);
+                let read = |s: &TriDexelStock| {
+                    s.max_top_z_in_disc(x, y, CELL)
+                        .unwrap_or_else(|| panic!("({x}, {y}) is on the stock"))
+                };
+                let under = read(&cut) - read(&stock);
+                deepest = deepest.max(under);
+                below += usize::from(under > 1e-6);
+            }
+        }
+        let gap = |a: P3, b: P3| (a - b).norm();
+        assert!(
+            gap(after_entry, emitted) < 1e-9
+                && gap(after_link, end_of(&program)) < 1e-9
+                && below == 0,
+            "after the entry the planner stands at {after_entry:?} and the tool at \
+             {emitted:?}; after the link {after_link:?} and {:?}; the planner stock is \
+             below the emitted cut at {below} reads, by {deepest:.3} mm at most",
+            end_of(&program)
+        );
+    }
+
+    #[test]
+    fn a_held_helix_end_is_the_planner_position() {
+        let (radius, pitch) = (5.0, 1.0);
+        check(
+            EntryStyle3d::Helix {
+                radius,
+                pitch,
+                fallback_ramp_angle_deg: 3.0,
+            },
+            Some(EntryBoreRule {
+                helix_radius: radius,
+                pitch,
+                core_floor_mm: 4.0,
+                entry_clearance_mm: 0.5,
+                fallback_ramp_angle_deg: 3.0,
+            }),
+            None,
+        );
+    }
+
+    #[test]
+    fn a_held_ramp_end_is_the_planner_position() {
+        let angle_deg = 10.0;
+        check(
+            EntryStyle3d::Ramp {
+                max_angle_deg: angle_deg,
+            },
+            None,
+            Some(RampRule {
+                angle_deg,
+                entry_clearance_mm: 0.5,
+            }),
+        );
     }
 }
 

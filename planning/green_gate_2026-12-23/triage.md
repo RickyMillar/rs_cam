@@ -272,3 +272,8 @@ Golden row that repair 3k moves, for the bless stage: `adaptive3d/by_area_helix_
 `every_op_keeps_its_toolpath` has 164 changes after 3k, 43 at the triage. The bless stage names the commit of each row before it writes a value. Example: `adaptive/each_face` has 1421 -> 2063 mm of cutting length, and no note above names its cause.
 
 Two red tests that the table above does not name (found 2026-12-25, red on HEAD before repair 16b too): `the_geodesic_preset_keeps_its_plan_s7_3` (feature `research`, 2266 against 2282) and `every_ignore_states_its_kind_f152` (`a_pocket_clears_its_core_on_a_dense_outline.rs`, line 318). Each one needs a row and a cause.
+
+### Added 2026-12-26, row 5 (S3-small)
+
+- `every_op_keeps_its_toolpath`: 173 changes, 164 before. The 9 new ones are all in `adaptive3d/ramp_geodesic`. Cause: the visits of `complete_level` (with the pass off, the numbers are those of the commit before). `cutting_length_mm` was red before and has a new value: 2293.782 (golden), 2294.528 (before), 2423.152 (now). The table is in `../cut_safety_review_2026-12-23/fix_5_s3small_report.md`, point 9.
+- `a_rough_takes_one_pass_per_layer`: 9 Geodesic rows have new expected values, and one row has only a new stage name. Section 4 of the same report gives old value, new value and cause. No Green or Narrow row became Wide. Two rows have a deeper sliver: `small, core` 4.50 to 12.00 mm and `small, centre cutting` 13.50 to 16.50 mm, less than 1 mm wide.

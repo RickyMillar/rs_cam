@@ -726,6 +726,9 @@ enum Stage {
     S3,
     /// Contour Parallel.
     S5,
+    /// Strips at an outline under 2.8 planner cells wide, which the read of
+    /// `complete_level` does not find for sure.
+    S5f,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -740,7 +743,7 @@ enum State {
     Wide(Stage),
 }
 use ClearingStrategy::{ContourParallel, GeodesicAdaptive};
-use Stage::{S2, S3, S5};
+use Stage::{S2, S3, S5, S5f};
 use State::{Green, Narrow, Wide};
 
 /// The result of one case. The numbers are upper bounds: a stage that lowers
@@ -775,13 +778,15 @@ const fn row(
     }
 }
 
-/// The results on commit `8b5b613c1`.
+/// The Contour Parallel rows are the results on commit `8b5b613c1`. The
+/// Geodesic Adaptive rows are the results with `complete_level`
+/// (`adaptive3d/complete_level.rs`).
 const EXPECTED: &[Row] = &[
     row(
         "plateau, core",
         GeodesicAdaptive,
-        Wide(S3),
-        [6.98, 3.0, 1425.5],
+        Narrow(S5f),
+        [6.98, 0.0, 1411.3],
     ),
     row(
         "plateau, core",
@@ -792,7 +797,7 @@ const EXPECTED: &[Row] = &[
     row(
         "plateau, centre cutting",
         GeodesicAdaptive,
-        Narrow(S3),
+        Narrow(S5f),
         [7.20, 0.0, 1054.9],
     ),
     row(
@@ -801,7 +806,7 @@ const EXPECTED: &[Row] = &[
         Narrow(S5),
         [7.20, 0.0, 1084.0],
     ),
-    row("bowl, core", GeodesicAdaptive, Green, [4.23, 0.0, 4885.5]),
+    row("bowl, core", GeodesicAdaptive, Green, [4.23, 0.0, 4817.8]),
     row(
         "bowl, core",
         ContourParallel,
@@ -811,8 +816,8 @@ const EXPECTED: &[Row] = &[
     row(
         "small, core",
         GeodesicAdaptive,
-        Wide(S3),
-        [4.50, 7.0, 27352.9],
+        Narrow(S5f),
+        [12.00, 0.0, 7435.4],
     ),
     row(
         "small, core",
@@ -823,8 +828,8 @@ const EXPECTED: &[Row] = &[
     row(
         "small, centre cutting",
         GeodesicAdaptive,
-        Wide(S3),
-        [13.50, 26.0, 23725.1],
+        Narrow(S5f),
+        [16.50, 0.0, 7231.5],
     ),
     row(
         "small, centre cutting",
@@ -832,7 +837,7 @@ const EXPECTED: &[Row] = &[
         Narrow(S5),
         [13.50, 0.0, 3923.8],
     ),
-    row("sweep wall", GeodesicAdaptive, Green, [3.00, 0.0, 14977.5]),
+    row("sweep wall", GeodesicAdaptive, Green, [3.00, 0.0, 14599.5]),
     row("sweep wall", ContourParallel, Green, [3.00, 0.0, 9949.3]),
     row(
         "sweep wall, wide stock",
@@ -858,13 +863,18 @@ const EXPECTED: &[Row] = &[
         Green,
         [3.00, 0.0, 612.1],
     ),
-    row("island", GeodesicAdaptive, Wide(S3), [19.50, 2.0, 2911.9]),
+    row(
+        "island",
+        GeodesicAdaptive,
+        Narrow(S5f),
+        [13.50, 0.0, 2520.5],
+    ),
     row("island", ContourParallel, Narrow(S5), [13.06, 0.0, 972.6]),
     row(
         "slot 6 mm",
         GeodesicAdaptive,
-        Wide(S3),
-        [19.50, 65.0, 19154.6],
+        Narrow(S5f),
+        [19.50, 0.0, 5937.4],
     ),
     row(
         "slot 6 mm",
@@ -887,8 +897,8 @@ const EXPECTED: &[Row] = &[
     row(
         "boundary center",
         GeodesicAdaptive,
-        Narrow(S3),
-        [9.00, 0.0, 1166.0],
+        Narrow(S5f),
+        [6.00, 0.0, 1088.2],
     ),
     row(
         "boundary center",
@@ -899,8 +909,8 @@ const EXPECTED: &[Row] = &[
     row(
         "boundary inside",
         GeodesicAdaptive,
-        Narrow(S3),
-        [9.00, 0.0, 462.8],
+        Narrow(S5f),
+        [9.00, 0.0, 459.3],
     ),
     row(
         "boundary inside",

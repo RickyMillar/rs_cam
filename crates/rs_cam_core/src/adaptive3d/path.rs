@@ -871,6 +871,31 @@ fn clear_planned_level(
         segments,
         cursor,
     );
+    // Repair 5: the wood of this level that the next level would take over
+    // the one-pass limit. Geodesic Adaptive on fresh stock.
+    let completed = match ctx.clearing_strategy {
+        ClearingStrategy3d::GeodesicAdaptive => super::complete_level::complete_level(
+            ctx,
+            material_stock,
+            surface_hm,
+            super::complete_level::LevelStep {
+                z_level,
+                next_z: slot.next_z,
+                region,
+            },
+            segments,
+            cursor,
+            cancel,
+        )?,
+        ClearingStrategy3d::ContourParallel => super::level_contour::LevelContourStats::default(),
+    };
+    if let Some(scope) = level_scope.as_ref()
+        && completed.runs > 0
+    {
+        scope.set_counter("complete_level_runs", completed.runs as f64);
+        scope.set_counter("complete_level_peak_load", completed.peak_load);
+        scope.set_counter("complete_level_min_cap_factor", completed.min_factor);
+    }
     if let Some(scope) = level_scope.as_ref()
         && ctx.band_edge.borrow().is_some()
     {
@@ -2849,7 +2874,7 @@ impl crate::compute::spans::RuntimeLabel for Adaptive3dRuntimeAnnotation {
     clippy::indexing_slicing,
     reason = "test code: a panic is how a test reports a failure"
 )]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::toolpath::{Move, MoveIntent, MoveType};
 
@@ -2916,7 +2941,7 @@ mod tests {
             .collect()
     }
 
-    fn minimal_params() -> Adaptive3dParams {
+    pub(in crate::adaptive3d) fn minimal_params() -> Adaptive3dParams {
         Adaptive3dParams {
             entry_clearance_mm: 0.5,
             ramp_feed_rate: None,
