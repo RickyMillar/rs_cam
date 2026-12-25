@@ -304,3 +304,9 @@ case is green. The Ramp case has no rapid below the bottom at all, so the check 
 nothing to read. The likely cause is row 5 (`305a9c1ee`), which changed the plan of the 3D Rough (inferred, no older build ran).
 Repair in row 12: a fixture in which the Ramp plan enters a second time below the bottom. No limit value changes.
 
+
+### Added 2026-12-26, a viz test that crashes at random
+
+`render_pipelines_headless_g_pipesmoke` ends with SIGSEGV in 3 of 7 runs with 2 test threads, and in 0 of 6 runs with one.
+The backtrace is in `libvulkan.so.1`, under `request_device`: two tests make a graphics device at the same time. The app
+makes one device. Repair in row 12: one lock around the device of this test file. Until then run it with `--test-threads 1`.

@@ -238,6 +238,12 @@ pub struct EntrySafety<'a> {
     /// height above the cut, which started entries up to one level high.
     /// `None` uses `stock_top` for both.
     pub contact_top: Option<f64>,
+    /// Row 16e: the highest wood that the straight approach and the ramp or
+    /// helix of a tool with a core can meet, read along the whole entry path
+    /// (`OwnStockReplay::core_contact_top`). It takes the place of
+    /// `contact_top` when `core` is `Some`. `None` uses `stock_top`; the
+    /// adaptive3d door passes `None` (row 16i).
+    pub core_contact_top: Option<f64>,
     /// G-CENTRECUT (P22-0c-3, lead ruling on item 2): the material top
     /// under the core disc at the entry
     /// (`stock::contact::core_material_top`, the kernel's read), when the
@@ -545,6 +551,47 @@ impl OwnStockReplay {
     fn contact_top(&self, x: f64, y: f64, reach: f64) -> Option<f64> {
         self.stock.max_top_z_in_disc(x, y, reach)
     }
+
+    /// Row 16e: the highest wood that a tool with `core` can meet along the
+    /// polyline `path`, read each [`entry_descent::FOLD_ARC_SPACING_MM`]. At
+    /// each point it is the higher of two reads:
+    ///
+    /// - the top of each cell that is whole inside the tool disc of `reach`.
+    ///   A cell that the edge of the disc crosses holds a blend of the floor
+    ///   and the wall of a groove (the coverage blend of the stamp), so along
+    ///   a groove it reads wood where none stands under the tool;
+    /// - the conservative top under the core disc, which keeps a sliver under
+    ///   the core visible.
+    ///
+    /// `None` when `path` is empty or one point has no read.
+    fn core_contact_top(
+        &self,
+        core: &crate::tool::body::CoreZone,
+        path: &[P3],
+        reach: f64,
+    ) -> Option<f64> {
+        let whole_cells = reach - self.stock.z_grid.cell_size * std::f64::consts::FRAC_1_SQRT_2;
+        let read = |p: P3| {
+            let under_core = self.material_top(p.x, p.y, core.radius_mm)?;
+            Some(
+                self.contact_top(p.x, p.y, whole_cells)
+                    .map_or(under_core, |top| top.max(under_core)),
+            )
+        };
+        let mut from = *path.first()?;
+        let mut highest = read(from)?;
+        for &to in path.iter().skip(1) {
+            let run = (to.x - from.x).hypot(to.y - from.y);
+            let pieces = crate::util::steps::steps(run, entry_descent::FOLD_ARC_SPACING_MM)
+                .unwrap_or(1)
+                .max(1);
+            for k in 1..=pieces {
+                highest = highest.max(read(from + (to - from) * (k as f64 / pieces as f64))?);
+            }
+            from = to;
+        }
+        Some(highest)
+    }
 }
 
 /// Replace straight plunges in a toolpath with ramped or helical entries.
@@ -743,6 +790,18 @@ pub fn apply_entry_at(
                 },
                 EntryStyle::Ramp { .. } | EntryStyle::Plunge => style,
             };
+            // Row 16e: `safety` with the wood that a core tool can meet along
+            // the entry path. A surface op keeps the conservative read: its
+            // descent rides the surface and does not follow this path.
+            let read_along = |path: &[P3]| EntrySafety {
+                core_contact_top: own
+                    .as_ref()
+                    .zip(safety.core)
+                    .filter(|_| safety.surface.is_none())
+                    .and_then(|(o, core)| o.core_contact_top(&core, path, entry_reach))
+                    .or(safety.core_contact_top),
+                ..safety
+            };
             let refused = match style {
                 EntryStyle::Ramp { max_angle_deg } => {
                     // Look ahead for the next XY move to determine ramp direction
@@ -769,7 +828,6 @@ pub fn apply_entry_at(
                         min_run_mm: min_run,
                         extent_at_mm,
                         lap_cap: safety.fold_lap_cap,
-                        holds_core_dwell: core_only,
                     };
                     let refused = emit_ramp(
                         &mut result,
@@ -778,7 +836,13 @@ pub fn apply_entry_at(
                         RampLegs::along(ramp_dir),
                         max_angle_deg,
                         feed_rate.min(plunge_rate),
-                        &safety,
+                        // The run starts at the entry column, and a fold does
+                        // not leave it. With no run the entry is a plunge.
+                        &read_along(if follow.is_empty() {
+                            std::slice::from_ref(&m.target)
+                        } else {
+                            &follow
+                        }),
                         Some(&fold),
                     );
                     if let Some(fit_mm) = core_fallback {
@@ -800,7 +864,7 @@ pub fn apply_entry_at(
                     &toolpath.moves[i - 1].target,
                     &m.target,
                     feed_rate.min(plunge_rate),
-                    &safety,
+                    &read_along(std::slice::from_ref(&m.target)),
                 ),
                 EntryStyle::Helix { radius, pitch, .. } => emit_helix(
                     &mut result,
@@ -809,7 +873,7 @@ pub fn apply_entry_at(
                     radius,
                     pitch,
                     feed_rate.min(plunge_rate),
-                    &safety,
+                    &read_along(&entry_descent::helix_path(&m.target, radius)),
                 ),
             };
             if core_only && refused.is_some() {

@@ -776,6 +776,7 @@ fn second_level(offset: f64, prior: Option<&TriDexelStock>) -> Vec<Move> {
             rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: 0.5,
             contact_top: None,
+            core_contact_top: None,
             core_top: None,
             helix_floor_lap: false,
             helix_containment: None,

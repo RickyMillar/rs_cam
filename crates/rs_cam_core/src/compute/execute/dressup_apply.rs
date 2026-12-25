@@ -831,6 +831,7 @@ impl<'a> PipelineRun<'a> {
             rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: ctx.cfg.entry_clearance_mm,
             contact_top: None,
+            core_contact_top: None,
             core_top: None,
             // G-CENTRECUT: the tool owns its limits.
             core: ctx.cutter.and_then(crate::tool::body::core_of),

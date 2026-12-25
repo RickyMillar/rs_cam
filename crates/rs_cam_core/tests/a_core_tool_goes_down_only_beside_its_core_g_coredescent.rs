@@ -1,4 +1,4 @@
-//! G-COREDESCENT (cut safety rows 16a, 16b, 16c and 16f, 2026-12-25): a tool that is
+//! G-COREDESCENT (cut safety rows 16a, 16b, 16c, 16e and 16f, 2026-12-25): a tool that is
 //! stated not to cut at its centre goes down only where the wood under its
 //! core gets cut, or the toolpath carries the warning
 //! `safety.non_centre_cutting_plunge`.
@@ -16,6 +16,10 @@
 //!    only where the helix has room. A narrow arm stayed uncut and a narrow
 //!    strip gave no program, with no warning (row 16f).
 //! 5. Trace plunged onto its line, 3 mm deep, with a warning only (row 16c).
+//! 6. The ramp of each later pass started at the stock top, in the air of the
+//!    pass before (row 16e).
+//! 7. The ramp of a Pocket or a Profile could end with a leg shorter than the
+//!    core. It pressed the core up to 2.8 mm into wood (row 16c).
 //!
 //! # The rules
 //!
@@ -28,6 +32,10 @@
 //! 4. Trace ramps along its line where the plunge goes deeper than the blade
 //!    protrusion. A line with less extent than the core keeps the plunge,
 //!    with one warning. Every other plunge of a Trace stays.
+//! 5. A ramp starts at the entry clearance above the highest wood that the
+//!    tool can meet along the run of the ramp. A tab in the run and the post
+//!    that a plunge left under the core are wood.
+//! 6. Each fold with a core holds the dwell rule of the core.
 //!
 //! A tool that cuts at its centre keeps its moves.
 //!
@@ -40,8 +48,12 @@
 //! `PlannerHelix::plans_the_rest` that reads the stated style. Row 16c: no
 //! `CoreRamp::OnOwnCut` in `dressup_style`, `EntryScope::EachSite` for each
 //! op, a count of the kept plunge in both lists of
-//! `feasibility::centre_cut`, and `RampFold::holds_core_dwell` off (the
-//! 12 mm line: the last leg of the fold is 4 mm, shorter than the core).
+//! `feasibility::centre_cut`, and `emit_ramp` with `fold_at` in place of
+//! `fold_that_holds_the_dwell` (the 12 mm line: the last leg of the fold is
+//! 4 mm, shorter than the core; and the Pocket of one pass).
+//! Row 16e (`OwnStockReplay::core_contact_top`): a read of `None`; a read of
+//! the entry column only (the tab); and a read with no core disc on a replay
+//! that stamps a kept plunge as a full disc (the post).
 
 #![expect(
     clippy::expect_used,
@@ -58,12 +70,15 @@ use common::session::{
 };
 use rs_cam_core::compute::alignment_pins::AlignmentPin;
 use rs_cam_core::compute::catalog::OperationConfig;
-use rs_cam_core::compute::config::{ArcFitParams, DressupEntryStyle, StockSource};
+use rs_cam_core::compute::config::{
+    ArcFitParams, BoundaryConfig, BoundaryContainment, BoundarySource, DressupConfig,
+    DressupEntryStyle, StockSource,
+};
 use rs_cam_core::compute::feasibility::PhysicalRule;
 use rs_cam_core::compute::floor::Floor;
 use rs_cam_core::compute::operation_configs::{
-    AdaptiveConfig, AlignmentPinDrillConfig, DrillConfig, DrillCycleType, ProfileConfig,
-    TraceConfig,
+    AdaptiveConfig, AlignmentPinDrillConfig, DrillConfig, DrillCycleType, PocketConfig,
+    ProfileConfig, TraceConfig,
 };
 use rs_cam_core::compute::stock_config::StockConfig;
 use rs_cam_core::compute::tool_config::{
@@ -417,6 +432,347 @@ fn a_centre_cutting_trace_plunges() {
     assert_eq!(count(&session, MoveIntent::EntryRamp), 0, "no ramp");
     assert_eq!(count(&session, MoveIntent::EntryPlunge), 1, "one plunge");
     assert!(rows(&session, 0).is_empty(), "no warning");
+}
+
+// ── Row 16e, the start of a later pass ──────────────────────────────────
+
+/// The depth (mm) of one pass of the ops below.
+const PASS: f64 = 3.0;
+
+/// The ops of three passes, on a square or a rectangle. The Profile cuts on
+/// `side` of it.
+fn three_pass_ops(side: ProfileSide) -> [(&'static str, OperationConfig, DressupEntryStyle); 3] {
+    [
+        (
+            "profile",
+            profile_op(3.0 * PASS, side, 0, Vec::new()),
+            DressupEntryStyle::Ramp,
+        ),
+        ("pocket", pocket_op(3.0 * PASS), DressupEntryStyle::Ramp),
+        (
+            "trace",
+            OperationConfig::Trace(TraceConfig {
+                depth: Some(3.0 * PASS),
+                depth_per_pass: Some(PASS),
+                ..TraceConfig::default()
+            }),
+            DressupEntryStyle::None,
+        ),
+    ]
+}
+
+fn profile_op(
+    depth: f64,
+    side: ProfileSide,
+    tab_count: usize,
+    tab_points: Vec<[f64; 2]>,
+) -> OperationConfig {
+    OperationConfig::Profile(ProfileConfig {
+        side,
+        floor: Floor::top(depth),
+        depth_per_pass: Some(PASS),
+        tab_count,
+        tab_height: TAB_HEIGHT,
+        tab_points,
+        ..ProfileConfig::default()
+    })
+}
+
+fn pocket_op(depth: f64) -> OperationConfig {
+    OperationConfig::Pocket(PocketConfig {
+        stepover: Some(8.0),
+        floor: Floor::top(depth),
+        depth_per_pass: Some(PASS),
+        ..PocketConfig::default()
+    })
+}
+
+/// The start Z and the end Z of each ramp of the program.
+fn ramps(session: &ProjectSession) -> Vec<(f64, f64)> {
+    let moves = moves(session);
+    let ramp = |m: Option<&Move>| m.is_some_and(|m| m.intent == MoveIntent::EntryRamp);
+    let mut found = Vec::new();
+    let mut start = None;
+    for (i, pair) in moves.windows(2).enumerate() {
+        let [a, b] = pair else { continue };
+        if !ramp(Some(a)) && ramp(Some(b)) {
+            start = Some(a.target.z);
+        }
+        if ramp(Some(b))
+            && !ramp(moves.get(i + 2))
+            && let Some(start) = start.take()
+        {
+            found.push((start, b.target.z));
+        }
+    }
+    found
+}
+
+/// Each ramp to the floor of a pass starts at the entry clearance above the
+/// floor of the pass before. Three passes have a ramp.
+fn assert_each_ramp_starts_at_the_last_floor(session: &ProjectSession, case: &str) {
+    let clearance = DressupConfig::default().entry_clearance_mm;
+    let ramps = ramps(session);
+    for pass in 1..=3_u32 {
+        let floor = -PASS * f64::from(pass);
+        let starts: Vec<f64> = ramps
+            .iter()
+            .filter(|(_, end)| (end - floor).abs() < 1e-6)
+            .map(|(start, _)| *start)
+            .collect();
+        assert!(!starts.is_empty(), "{case}: pass {pass} ramps: {ramps:?}");
+        for start in starts {
+            assert!(
+                start <= floor + PASS + clearance + 1e-6,
+                "{case}: the ramp to Z {floor} starts at Z {start}"
+            );
+        }
+    }
+}
+
+/// No move presses the core into wood.
+fn assert_no_core_contact(session: &mut ProjectSession, case: &str) {
+    assert!(rows(session, 0).is_empty(), "{case}: no warning");
+    simulate(session);
+    let sim = session.simulation_result().expect("a simulation");
+    assert!(
+        sim.non_centre_cutting_descents.is_empty(),
+        "{case}: {} moves press the core into wood",
+        sim.non_centre_cutting_descents.len()
+    );
+}
+
+#[test]
+fn each_later_pass_ramps_from_the_floor_of_the_pass_before() {
+    for (name, op, style) in three_pass_ops(ProfileSide::Outside) {
+        let model = polygon_model(vec![square()], "square");
+        let mut session = cut(model, false, op, style);
+        assert_each_ramp_starts_at_the_last_floor(&session, name);
+        assert_no_core_contact(&mut session, name);
+    }
+}
+
+/// A rectangle from X -20 to X 40. The boundary below ends at X [`EDGE`].
+fn rectangle() -> Polygon2 {
+    Polygon2::new(
+        [(-20.0, -20.0), (40.0, -20.0), (40.0, 20.0), (-20.0, 20.0)]
+            .into_iter()
+            .map(|(x, y)| P2::new(x, y))
+            .collect(),
+    )
+}
+
+/// The boundary of the clipped programs: the square of half width `EDGE`
+/// about the origin (mm).
+const EDGE: f64 = 25.0;
+
+/// The largest X of the cuts.
+fn reach_x(session: &ProjectSession) -> f64 {
+    moves(session)
+        .iter()
+        .filter(|m| m.move_type.is_cutting())
+        .map(|m| m.target.x)
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// The clip cuts the right side of the rectangle off, and it adds entries.
+/// The entry step after the clip reads the clipped path.
+#[test]
+fn each_later_pass_of_a_clipped_path_ramps_from_the_floor_before() {
+    for (name, op, style) in three_pass_ops(ProfileSide::Inside) {
+        let make = |clip: bool| {
+            let model = polygon_model(vec![rectangle()], "rectangle");
+            let mut session =
+                single_op_session_with(stock(), bulk_18(false), model, "op", op.clone(), |tc| {
+                    tc.dressups.entry_style = style;
+                    tc.dressups.arc_fitting = None;
+                    // `stock_under` puts the stock edge 2 mm outside `HALF`.
+                    tc.boundary = BoundaryConfig {
+                        enabled: clip,
+                        source: BoundarySource::Stock,
+                        containment: BoundaryContainment::Center,
+                        offset: EDGE - (HALF + 2.0),
+                    };
+                });
+            generate(&mut session, 0);
+            session
+        };
+        let whole = make(false);
+        let mut clipped = make(true);
+        assert!(
+            reach_x(&whole) > EDGE + 1.0,
+            "{name}: the path goes out of the boundary: X {}",
+            reach_x(&whole)
+        );
+        assert!(
+            (reach_x(&clipped) - EDGE).abs() < 0.01,
+            "{name}: the clip cuts the path at the boundary: X {}",
+            reach_x(&clipped)
+        );
+        assert_each_ramp_starts_at_the_last_floor(&clipped, name);
+        assert_no_core_contact(&mut clipped, name);
+    }
+}
+
+/// The height (mm) of a tab above the floor of the cut.
+const TAB_HEIGHT: f64 = 5.0;
+
+/// The distance (mm) of the tab from the entry column. The tool lifts over
+/// the tab (6 mm wide) from 12 mm before its centre: half the width and the
+/// tool radius. So the column at 22 mm is open, and the tool meets the tab
+/// from 10 mm on. The run of a ramp of 3 degrees is 19 mm.
+const TAB_FROM_ENTRY: f64 = 22.0;
+
+/// The tabs of the op itself. Each pass below the tab top lifts over the tab
+/// and ramps down behind it, beside the wood of the tab.
+#[test]
+fn each_later_pass_of_a_tabbed_profile_ramps_from_the_floor_before() {
+    let mut session = cut(
+        polygon_model(vec![square()], "square"),
+        false,
+        profile_op(3.0 * PASS, ProfileSide::Outside, 4, Vec::new()),
+        DressupEntryStyle::Ramp,
+    );
+    let tab_top = -3.0 * PASS + TAB_HEIGHT;
+    let over = moves(&session)
+        .iter()
+        .filter(|m| m.move_type.is_cutting() && (m.target.z - tab_top).abs() < 1e-6)
+        .count();
+    assert!(over >= 8, "two passes lift over four tabs: {over} moves");
+    assert_each_ramp_starts_at_the_last_floor(&session, "tabs");
+    assert_no_core_contact(&mut session, "tabs");
+}
+
+/// An earlier Profile cut the same line 6 mm deep and left one tab, 5 mm
+/// high. The entry column of this Profile is open to Z -6, and the tab stands
+/// to Z -1 in the run of the first ramp. So the ramp starts above the tab.
+#[test]
+fn a_ramp_starts_above_a_tab_that_stands_in_its_run() {
+    // The path starts at the first corner of the square and goes along its
+    // first side, or back along its last side.
+    let clearance = DressupConfig::default().entry_clearance_mm;
+    let depth = 2.0 * PASS;
+    let plain = cut(
+        polygon_model(vec![square()], "square"),
+        false,
+        profile_op(depth, ProfileSide::On, 0, Vec::new()),
+        DressupEntryStyle::Ramp,
+    );
+    let ramp: Vec<_> = moves(&plain)
+        .iter()
+        .filter(|m| m.intent == MoveIntent::EntryRamp)
+        .map(|m| m.target)
+        .collect();
+    let [out, ..] = ramp.as_slice() else {
+        unreachable!("a ramp")
+    };
+    let column = moves(&plain)
+        .iter()
+        .take_while(|m| m.intent != MoveIntent::EntryRamp)
+        .last()
+        .expect("a move before the ramp")
+        .target;
+    let run = (out.x - column.x).hypot(out.y - column.y);
+    let tab = [
+        column.x + (out.x - column.x) / run * TAB_FROM_ENTRY,
+        column.y + (out.y - column.y) / run * TAB_FROM_ENTRY,
+    ];
+
+    let mut builder = ProjectSessionBuilder::new().stock(stock());
+    let tool = add_bulk_18(&mut builder, false);
+    let model = builder.add_model(polygon_model(vec![square()], "square"));
+    for (name, op, source) in [
+        (
+            "tabbed",
+            profile_op(depth, ProfileSide::On, 0, vec![tab]),
+            StockSource::Fresh,
+        ),
+        (
+            "deeper",
+            profile_op(3.0 * PASS, ProfileSide::On, 0, Vec::new()),
+            StockSource::FromRemainingStock,
+        ),
+    ] {
+        let mut config = toolpath_config(name, op, tool, model);
+        config.dressups.entry_style = DressupEntryStyle::Ramp;
+        config.dressups.arc_fitting = None;
+        config.stock_source = source;
+        let _ = builder.add_toolpath(0, config).expect("add the profile");
+    }
+    let mut session = builder.build();
+    generate(&mut session, 0);
+    simulate(&mut session);
+    generate(&mut session, 1);
+    let later = &session.result_at(1).expect("a result").toolpath().moves;
+    let first = later
+        .iter()
+        .position(|m| m.intent == MoveIntent::EntryRamp)
+        .expect("a ramp");
+    let start = later
+        .get(first.wrapping_sub(1))
+        .expect("the move before the ramp")
+        .target;
+    assert!(
+        (start.x - column.x).hypot(start.y - column.y) < 1e-6,
+        "the entry column is not at the tab"
+    );
+    let tab_top = -depth + TAB_HEIGHT;
+    assert!(
+        (start.z - (tab_top + clearance)).abs() < 1e-6,
+        "the tab stands to Z {tab_top}, and the ramp starts at Z {}",
+        start.z
+    );
+    simulate(&mut session);
+    let sim = session.simulation_result().expect("a simulation");
+    assert!(
+        sim.non_centre_cutting_descents.is_empty(),
+        "{} moves press the core into wood",
+        sim.non_centre_cutting_descents.len()
+    );
+}
+
+/// The first pass keeps its plunge: the ring is smaller than the core. The
+/// core stands no less than [`PROTRUSION`] above the floor of that pass, and
+/// so does the wood under it. (The replay keeps all the wood under the core.)
+/// The straight feed of the next pass stops above that wood.
+#[test]
+fn a_straight_feed_stops_above_the_post_of_a_kept_plunge() {
+    let clearance = DressupConfig::default().entry_clearance_mm;
+    let session = cut(
+        polygon_model(vec![circle(2.0)], "ring"),
+        false,
+        profile_op(2.0 * PASS, ProfileSide::On, 0, Vec::new()),
+        DressupEntryStyle::Ramp,
+    );
+    let plunges: Vec<f64> = moves(&session)
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [a, b] if b.intent == MoveIntent::EntryPlunge => Some(a.target.z),
+            _ => None,
+        })
+        .collect();
+    let [_, second] = plunges.as_slice() else {
+        unreachable!("two plunges: {plunges:?}")
+    };
+    let post = -PASS + PROTRUSION;
+    assert!(
+        *second >= post + clearance - 1e-6,
+        "the post stands to Z {post} or more, and the feed stops at Z {second}"
+    );
+}
+
+/// A Pocket of one pass, 3 mm deep. A fold that ended with a leg shorter than
+/// the core pressed the core 1.57 mm into wood.
+#[test]
+fn a_pocket_of_one_pass_holds_the_dwell_rule() {
+    let mut session = cut(
+        polygon_model(vec![square()], "square"),
+        false,
+        pocket_op(PASS),
+        DressupEntryStyle::Ramp,
+    );
+    assert!(count(&session, MoveIntent::EntryRamp) > 0, "it ramps");
+    assert_no_core_contact(&mut session, "pocket");
 }
 
 // ── Row 16b, 2D Adaptive ────────────────────────────────────────────────

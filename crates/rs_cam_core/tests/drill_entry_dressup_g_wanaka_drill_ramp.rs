@@ -285,6 +285,7 @@ fn the_ramp_transform_itself_is_alive() {
             rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: 0.5,
             contact_top: None,
+            core_contact_top: None,
             core_top: None,
             helix_floor_lap: false,
             helix_containment: None,

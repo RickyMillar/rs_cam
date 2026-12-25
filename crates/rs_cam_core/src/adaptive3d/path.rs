@@ -330,6 +330,8 @@ impl<'a> EntryFrame<'a> {
             rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: self.entry_clearance_mm,
             contact_top,
+            // Row 16i: a core tool starts at the planner floor (`stock_top`).
+            core_contact_top: None,
             core_top,
             surface: Some(crate::dressup::EntrySurfaceProbe {
                 mesh: self.mesh,

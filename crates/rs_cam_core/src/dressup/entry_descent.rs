@@ -266,8 +266,9 @@ impl ExtentWalk {
     }
 }
 
-/// Sample spacing (mm) used to linearise an arc in the following cut.
-const FOLD_ARC_SPACING_MM: f64 = 0.5;
+/// Sample spacing (mm) used to linearise an arc in the following cut, and
+/// to read the wood along an entry path.
+pub(super) const FOLD_ARC_SPACING_MM: f64 = 0.5;
 
 /// The Z rise (mm) over which a move of the following cut ends the fold
 /// run: the tolerance of [`fold_ramp_points`] on the walked length, so a
@@ -401,11 +402,6 @@ pub(crate) struct RampFold<'a> {
     /// The most laps the fold may lay over the run, or `None` for no cap.
     /// See [`RAMP_FOLD_MAX_LAPS`] and [`EntrySafety::fold_lap_cap`].
     pub lap_cap: Option<u32>,
-    /// Row 16c: the walk out may go up to one core diameter farther, to the
-    /// first length at which the ramp holds the dwell rule of the core
-    /// ([`fold_that_holds_the_dwell`]). `false` keeps the length of the
-    /// angle.
-    pub holds_core_dwell: bool,
 }
 
 /// Guard on the lap / bounce loop in [`extend_fold_path`]. A run of any
@@ -678,8 +674,9 @@ pub const ENTRY_CONTACT_CLEARANCE: f64 = 0.5;
 ///   down to `material_top + contact_clearance` (the operation's
 ///   `entry_clearance_mm`), where the helix or ramp starts and takes
 ///   everything below. A clearance above the rapid floor starts the helix
-///   where the rapid stopped. `contact_top`, when the caller has a closer
-///   read than the conservative `material_top`, sets the start instead.
+///   where the rapid stopped. `contact_top` (`core_contact_top` for a tool
+///   with a core), when the caller has a closer read than the conservative
+///   `material_top`, sets the start instead.
 /// - At or below the target there is no material: the same straight moves
 ///   go down to the target. Then it returns `None`: the entry is done.
 /// - G-BOARDRAPID: a target in unknown space below the stock bottom keeps
@@ -695,11 +692,13 @@ fn rapid_to_entry_top(
     let material_top = safety.stock_top;
     let measured = safety.stock_top_measured;
     let contact_clearance = safety.contact_clearance;
-    // G-CENTRECUT: a non-centre-cutting tool trusts only the conservative
-    // (sliver-safe) material top. The closer cell-centre read can call a
-    // column open where wood stands under the core.
+    // G-CENTRECUT: the cell-centre read alone can call a column open where
+    // wood stands under the core. A tool with a core trusts only the read
+    // that keeps such a sliver visible (row 16e), else the conservative
+    // `material_top`. Wood that stands higher farther along the run does not
+    // lift the start: the ramp goes through it, and no straight feed does.
     let contact_top = if safety.core.is_some() {
-        None
+        safety.core_contact_top.map(|top| top.min(material_top))
     } else {
         safety.contact_top
     };
@@ -1038,14 +1037,19 @@ pub(crate) fn emit_ramp(
                 };
                 let half_len = half_len.max(extent_at);
                 match safety.core {
-                    Some(core) if fold.holds_core_dwell => fold_that_holds_the_dwell(
+                    Some(core) => fold_that_holds_the_dwell(
                         &core,
                         P3::new(start.x, start.y, ramp_start_z),
-                        safety.core_top.unwrap_or(safety.stock_top),
+                        // The highest wood along the run, not only at the
+                        // entry column.
+                        safety
+                            .core_contact_top
+                            .or(safety.core_top)
+                            .unwrap_or(safety.stock_top),
                         half_len,
                         fold_at,
                     ),
-                    Some(_) | None => fold_at(half_len),
+                    None => fold_at(half_len),
                 }
             }
             Some(_) | None => Vec::new(),
@@ -1521,3 +1525,17 @@ pub(crate) fn emit_helix(
 
 /// The turn steps of one helix revolution: one step is 10 degrees.
 const HELIX_STEPS_PER_REV: usize = 36;
+
+/// Row 16e: the XY path of a helix entry about `end`: the entry column, then
+/// one turn of the circle of `radius`. The Z is the Z of `end`.
+pub(super) fn helix_path(end: &P3, radius: f64) -> Vec<P3> {
+    let turn = (0..=HELIX_STEPS_PER_REV).map(|k| {
+        let angle = std::f64::consts::TAU * k as f64 / HELIX_STEPS_PER_REV as f64;
+        P3::new(
+            end.x + radius * angle.cos(),
+            end.y + radius * angle.sin(),
+            end.z,
+        )
+    });
+    std::iter::once(*end).chain(turn).collect()
+}
