@@ -372,21 +372,23 @@ pub fn adaptive_toolpath_structured_annotated_traced_with_cancel(
 }
 
 /// Row 16b: [`adaptive_toolpath_structured_annotated_traced_with_cancel`]
-/// for a tool that does not cut at its centre, when the job states no helix.
+/// for a tool that does not cut at its centre, whatever entry style the job
+/// states (row 16f).
 ///
 /// The plan with the helix of `params` enters only where the helix has room,
-/// so it leaves a narrow arm or a narrow part uncut. The fallback must not
-/// take that wood from the job: more plans, with the entry the job states,
-/// cut the wood that is left in reach. They end when the region is cut or
-/// when a plan cuts no wood. Where the helix has no room at all, the plan
-/// with the stated entry is the full plan of the job.
+/// so it leaves a narrow arm or a narrow part uncut. More plans cut the wood
+/// that is left in reach. They keep no room for a helix; the entry pass
+/// then cuts the helix where it has room, else the ramp, else the plunge
+/// with its warning. They end when the region is cut or when a plan cuts no
+/// wood. Where the helix has no room at all, such a plan is the full plan
+/// of the job.
 pub(crate) fn adaptive_toolpath_with_helix_fallback(
     polygon: &Polygon2,
     params: &AdaptiveParams,
     cancel: &dyn CancelCheck,
     debug: Option<&ToolpathDebugContext>,
 ) -> Result<(Toolpath, Vec<AdaptiveRuntimeAnnotation>), Cancelled> {
-    let mut stated = AdaptiveParams {
+    let mut no_room = AdaptiveParams {
         entry_helix_radius: 0.0,
         ..params.clone()
     };
@@ -395,15 +397,15 @@ pub(crate) fn adaptive_toolpath_with_helix_fallback(
         .iter()
         .any(|segment| matches!(segment, AdaptiveSegment::Cut(_)));
     if !cuts {
-        let segments = planned_segments(polygon, &stated, cancel, debug)?;
-        return Ok(emit_planned(polygon, &stated, &segments, debug));
+        let segments = planned_segments(polygon, &no_room, cancel, debug)?;
+        return Ok(emit_planned(polygon, &no_room, &segments, debug));
     }
     let mut left = path::material_left(polygon, params, &segments);
     while let Some(wood) = left {
         let cells = wood.standing_count();
-        stated.standing_material = Some(std::sync::Arc::new(wood));
-        let more = planned_segments(polygon, &stated, cancel, debug)?;
-        left = path::material_left(polygon, &stated, &more);
+        no_room.standing_material = Some(std::sync::Arc::new(wood));
+        let more = planned_segments(polygon, &no_room, cancel, debug)?;
+        left = path::material_left(polygon, &no_room, &more);
         if left
             .as_ref()
             .is_some_and(|wood| wood.standing_count() >= cells)

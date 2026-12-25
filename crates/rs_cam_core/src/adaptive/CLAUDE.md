@@ -23,6 +23,10 @@
   keeps the historical rule (byte parity). Run order is part of the plan
   (no rapid reorder); a `Rapid` retracts Z-only before XY travel.
 - The planner plans one inset piece; both adapters split (D2, `mod.rs`).
+- A tool that does not cut at its centre (`PlannerHelix::plans_the_rest`; rows 16b, 16f): each stated entry style gives
+  one plan. `adaptive_toolpath_with_helix_fallback` plans with the helix, then cuts the wood that is left (`path::material_left`)
+  with more plans that keep no room for a helix. The dressup then cuts the helix, else the ramp, else the plunge with its
+  warning. The stated style is read in one place, `EntryContract::dressup_style`.
 
 ## Sentries
 
@@ -30,7 +34,7 @@
   `a_clearing_cut_holds_the_pass_load_g_adaptpassload`, `a_link_feeds_only_within_the_pass_load_g_adaptlinkload`,
   `a_rapid_leaves_cut_depth_straight_up_g_adaptrapidlift`, `adaptive_keeps_its_planner_order_g_adaptorder`,
   `adaptive_property_harness`, `contour_spiral_gcode_validity_phase0`, `adaptive3d_emission_byte_parity`,
-  `adaptive_plans_every_inset_piece_g_adaptpieces`. Research: `--features research --lib adaptive::research_geodesic`. Geodesic: `geodesic/CLAUDE.md`.
+  `adaptive_plans_every_inset_piece_g_adaptpieces`, `a_core_tool_goes_down_only_beside_its_core_g_coredescent`. Research: `--features research --lib adaptive::research_geodesic`. Geodesic: `geodesic/CLAUDE.md`.
 
 ## Do not
 

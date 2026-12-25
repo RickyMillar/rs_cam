@@ -1050,7 +1050,7 @@ pub(crate) fn generate_adaptive(
                     ctx.tool_def.body().core(),
                 ),
             };
-            let plan = if ctx.entry_helix.is_some_and(|helix| helix.is_fallback) {
+            let plan = if ctx.entry_helix.is_some_and(|helix| helix.plans_the_rest) {
                 crate::adaptive::adaptive_toolpath_with_helix_fallback
             } else {
                 crate::adaptive::adaptive_toolpath_structured_annotated_traced_with_cancel

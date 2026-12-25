@@ -1,4 +1,4 @@
-//! G-COREDESCENT (cut safety rows 16a and 16b, 2026-12-25): a tool that is
+//! G-COREDESCENT (cut safety rows 16a, 16b and 16f, 2026-12-25): a tool that is
 //! stated not to cut at its centre goes down only where the wood under its
 //! core gets cut, or the toolpath carries the warning
 //! `safety.non_centre_cutting_plunge`.
@@ -12,6 +12,9 @@
 //! 2. 2D Adaptive starts with a small spiral. A ramp along it has the same
 //!    post, 10 mm deep on this fixture.
 //! 3. Drill and Pin Drill plunge at each hole. No stage told it.
+//! 4. 2D Adaptive with a STATED helix (the style of a new toolpath) entered
+//!    only where the helix has room. A narrow arm stayed uncut and a narrow
+//!    strip gave no program, with no warning (row 16f).
 //!
 //! # The rules
 //!
@@ -29,7 +32,8 @@
 //!
 //! Red: the length in place of the extent (`dressup::entry_descent`), no
 //! `drill_refusal` record (`session::compute`), and
-//! `EntryContract::dressup_style` that does not read the core.
+//! `EntryContract::dressup_style` that does not read the core, and
+//! `PlannerHelix::plans_the_rest` that reads the stated style.
 
 #![expect(
     clippy::expect_used,
@@ -285,17 +289,53 @@ fn an_adaptive_entry_keeps_wood_off_the_core() {
     }
 }
 
-/// The helix plan alone leaves the arm. The fallback cuts it.
+/// A strip of 24 mm by 60 mm: the centre of the tool has 6 mm of room
+/// across it, so no helix fits anywhere.
+fn strip() -> Polygon2 {
+    Polygon2::new(
+        [(-30.0, -12.0), (30.0, -12.0), (30.0, 12.0), (-30.0, 12.0)]
+            .into_iter()
+            .map(|(x, y)| P2::new(x, y))
+            .collect(),
+    )
+}
+
+/// 2D Adaptive cuts `region` to the end at X `reach`, with equal moves for
+/// each stated style: the style is not a part of the plan of a core tool.
+fn assert_each_style_cuts_to(region: &Polygon2, reach: f64) {
+    let none = adaptive(region.clone(), false, DressupEntryStyle::None);
+    for style in [DressupEntryStyle::Helix, DressupEntryStyle::Ramp] {
+        let stated = adaptive(region.clone(), false, style);
+        let end = moves(&stated)
+            .iter()
+            .filter(|m| m.move_type.is_cutting() && m.target.z < -9.9)
+            .map(|m| m.target.x)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(end > reach - 1.0, "{style:?}: the cut ends at X {end}");
+        assert_eq!(
+            moves(&stated).len(),
+            moves(&none).len(),
+            "{style:?}: the count of moves against the entry None"
+        );
+        let first = moves(&stated).iter().zip(moves(&none)).position(|(a, b)| {
+            a.target != b.target || a.move_type != b.move_type || a.intent != b.intent
+        });
+        assert_eq!(first, None, "{style:?}: this move differs");
+    }
+}
+
+/// The helix plan alone leaves the arm. The later plans cut it. The tool
+/// centre reaches X 20 there (29 less the radius).
 #[test]
-fn the_helix_fallback_leaves_no_arm_uncut() {
-    let session = adaptive(keyhole(), false, DressupEntryStyle::None);
-    // The tool centre reaches X 20 in the arm (29 less the radius).
-    let reach = moves(&session)
-        .iter()
-        .filter(|m| m.move_type.is_cutting() && m.target.z < -9.9)
-        .map(|m| m.target.x)
-        .fold(f64::NEG_INFINITY, f64::max);
-    assert!(reach > 19.0, "the cut in the arm ends at X {reach}");
+fn each_stated_style_leaves_no_arm_uncut() {
+    assert_each_style_cuts_to(&keyhole(), 20.0);
+}
+
+/// The helix plan alone gives no program here. The tool centre reaches X 21
+/// (30 less the radius).
+#[test]
+fn each_stated_style_cuts_a_strip_with_no_room_for_a_helix() {
+    assert_each_style_cuts_to(&strip(), 21.0);
 }
 
 #[test]

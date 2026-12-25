@@ -1665,7 +1665,8 @@ pub fn execute_generation(
 /// cuts no helix.
 ///
 /// Row 16b: the style is the one the dressup pipeline reads
-/// ([`EntryContract::dressup_style`]).
+/// ([`EntryContract::dressup_style`]). Row 16f: `plans_the_rest` reads the
+/// tool only, so a stated helix leaves no narrow part uncut.
 ///
 /// [`EntryContract::dressup_style`]: crate::compute::catalog::EntryContract::dressup_style
 fn planner_helix(
@@ -1674,9 +1675,10 @@ fn planner_helix(
 ) -> Option<crate::compute::execute::PlannerHelix> {
     use crate::compute::config::DressupEntryStyle;
     use crate::tool::MillingCutter;
-    let stated = context.dressups.entry_style;
     let centre_core = inputs.tool_def.body().core().is_some();
-    let style = context.entry_contract.dressup_style(stated, centre_core);
+    let style = context
+        .entry_contract
+        .dressup_style(context.dressups.entry_style, centre_core);
     (style == DressupEntryStyle::Helix).then(|| crate::compute::execute::PlannerHelix {
         radius_mm: crate::feeds::entry_rule::ResolvedEntry::of_dressup(
             &context.dressups,
@@ -1687,7 +1689,7 @@ fn planner_helix(
         )
         .helix_radius()
         .emitted_mm,
-        is_fallback: stated != DressupEntryStyle::Helix,
+        plans_the_rest: centre_core,
     })
 }
 

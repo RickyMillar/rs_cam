@@ -411,11 +411,12 @@ impl From<crate::tool::ToolGeometryError> for OperationError {
 pub struct PlannerHelix {
     /// The radius the entry dressup emits where the helix has room (mm).
     pub radius_mm: f64,
-    /// Row 16b: the operator states another style, and the helix is the
-    /// fallback of a tool that does not cut at its centre
-    /// (`EntryContract::dressup_style`). The planner then also cuts the wood
-    /// that a helix entry cannot reach.
-    pub is_fallback: bool,
+    /// True for a tool that does not cut at its centre (rows 16b and 16f).
+    /// Its helix goes round the core, so it needs room that a narrow part
+    /// does not have. The planner then makes more plans, which cut the wood
+    /// that a helix entry cannot reach. The stated entry style has no
+    /// effect here: each style of such a tool gives the same plan.
+    pub plans_the_rest: bool,
 }
 
 /// Bundled inputs for one operation execution — everything
