@@ -363,13 +363,16 @@ fn unbounded_budget(mut machine: MachineProfile) -> MachineProfile {
 
 #[test]
 fn the_spindle_power_binds_and_names_the_curve_k2b() {
+    // Row 15 (2026-12-24): the plain 12 mm bit reads the plain 1/2 in row,
+    // not a hogger row. Its chip is lower, so the cell states a larger cut
+    // (18 x 10 mm, before 15 x 8 mm) to reach the power curve.
     let env = envelope(&Cell {
         op: OperationType::Adaptive,
         tool: end_mill(12.0, 30.0),
         machine: unbounded_budget(MachineProfile::default()),
         material: oak(),
-        dpp: 15.0,
-        stepover: 8.0,
+        dpp: 18.0,
+        stepover: 10.0,
         bbox: None,
     });
     assert_binds(&env, LimitKind::Power);

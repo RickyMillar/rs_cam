@@ -263,6 +263,13 @@ pub struct VendorBand {
     /// passes the size rule). `None` when the shipped row is of the query
     /// family.
     pub cross_family: Option<CrossFamily>,
+    /// Row 15: the series of the shipped row, when the row is a specialty
+    /// row of another series than the tool. The operator ruling of
+    /// 2026-10-31 lets such a row serve only when no standard row does, so
+    /// the surfaces name the bit type. `None` for a row of the tool's own
+    /// series, for a standard row, and outside the scope of the rule (a flat
+    /// end mill in a wood material).
+    pub series_fallback: Option<super::series::ToolSeries>,
 }
 
 /// P18 (review D16): a shipped row of another tool family than the tool.
@@ -371,6 +378,7 @@ impl VendorBand {
             rule: BandRule::NoMember,
             winner_outside: None,
             cross_family: None,
+            series_fallback: None,
         }
     }
 
@@ -413,6 +421,7 @@ impl VendorBand {
                 "shipped": c.shipped.label(),
                 "tool": c.tool.label(),
             })),
+            "series_fallback": self.series_fallback.map(super::series::ToolSeries::key),
         })
     }
 
@@ -429,8 +438,16 @@ impl VendorBand {
                 c.tool.label()
             )
         });
+        // Row 15: a specialty row that serves another bit names its bit type.
+        let series = self.series_fallback.map(|s| {
+            format!(
+                "; no plain row serves this size; a {} row serves",
+                s.bit_name()
+            )
+        });
+        let notes = [family, series].into_iter().flatten().collect::<String>();
         if self.members.len() < 2 {
-            return family.map(|f| format!("Vendor row{f}"));
+            return (!notes.is_empty()).then(|| format!("Vendor row{notes}"));
         }
         let names: Vec<String> = self
             .members
@@ -444,9 +461,8 @@ impl VendorBand {
             BandRule::NoMember => "ships the score winner",
         };
         Some(format!(
-            "Vendors: {} mm/tooth ({tail}){}",
+            "Vendors: {} mm/tooth ({tail}){notes}",
             names.join(", "),
-            family.unwrap_or_default()
         ))
     }
 }
@@ -612,8 +628,7 @@ fn find_best_vbit_row_in(
         // (`best_by_score`).
         candidates.push((i, base_score + angle_bonus, diam_score, transferred));
     }
-    let best = best_by_score(lut, criteria, candidates.iter().copied())?;
-    let chosen = prefer_series(lut, criteria, &candidates, best);
+    let chosen = series_first(lut, criteria, &candidates)?;
     Some(with_band(lut, criteria, &candidates, chosen))
 }
 
@@ -1141,6 +1156,203 @@ fn prefer_series(
     .unwrap_or(best)
 }
 
+/// The row that the lookup ships before the band rules (operator ruling
+/// 2026-10-31, `feeds::series`; row 15).
+///
+/// The score picks the winner. When the winner is a specialty row of another
+/// series than the tool (`series::OTHER_SPECIALTY_RANK`), the best row that
+/// is not one takes its place, if that row is printed for the material family
+/// of the job and gives a chip. So a plain bit reads a plain row of its
+/// material wherever one serves, also at another printed size, and a
+/// specialty row serves only when no plain row does. The tool's own series
+/// and the standard rows compete by score. A plain row of another material
+/// does not displace a specialty row of the job's material, and a refusal
+/// stays a refusal. [`prefer_series`] then breaks a tie.
+///
+/// The rule holds in the scope of [`is_flat_end_in_wood`] only. For every
+/// other query the score winner ships and [`prefer_series`] breaks a tie.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every candidate index was taken from an iteration over `lut.observations`"
+)]
+fn series_first(
+    lut: &VendorLut,
+    query: &LookupQuery,
+    candidates: &[Candidate],
+) -> Option<Candidate> {
+    let key = query.tool_subfamily.as_deref();
+    let foreign = |i: usize| {
+        super::series::series_rank(key, &lut.observations[i]) == super::series::OTHER_SPECIALTY_RANK
+    };
+    let mut best = best_by_score(lut, query, candidates.iter().copied())?;
+    if !is_flat_end_in_wood(query) {
+        return Some(prefer_series(lut, query, candidates, best));
+    }
+    if foreign(best.0) {
+        let plain = candidates.iter().copied().filter(|c| {
+            !foreign(c.0)
+                && lut.observations[c.0].material_family == query.material_family
+                && gives_a_chip(lut, query, *c)
+        });
+        best = best_by_score(lut, query, plain).unwrap_or(best);
+    }
+    let chosen = prefer_series(lut, query, candidates, best);
+    if !super::series::is_standard(&lut.observations[chosen.0]) {
+        return Some(chosen);
+    }
+    Some(lower_chip_below_the_printed_sizes(
+        lut, query, candidates, chosen,
+    ))
+}
+
+/// Lead ruling 2026-12-24 (row 15): a plain row does not raise the chip of
+/// a tool that is smaller than the sizes of its chart.
+///
+/// The tool is smaller than the chart when the size law has only its generic
+/// form C for it (`extrapolation::size`): it lies more than one printed step
+/// under the smallest printed size, so no printed cell is near. A 3 mm tool
+/// is inside one step of the 1/8 in cell of Onsrud 52-200, and a 2 mm tool is
+/// not. Then the row that the lookup gives without this chart series serves,
+/// if its chip is lower. So a 2 mm bit in oak keeps
+/// `amana-flat-hardwood-contour-3175-2f`. That row is a compression row of
+/// evidence grade c, not a plain row: it serves because its chip is lower.
+/// In pine, plywood and MDF the plain row still serves, because the
+/// compression row gives a higher chip. The rule displaces a plain row only:
+/// a row of the tool's own series keeps its place.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every candidate index was taken from an iteration over `lut.observations`"
+)]
+fn lower_chip_below_the_printed_sizes(
+    lut: &VendorLut,
+    query: &LookupQuery,
+    candidates: &[Candidate],
+    chosen: Candidate,
+) -> Candidate {
+    let row = &lut.observations[chosen.0];
+    let own = build_result(lut, row, query, chosen.1, chosen.2);
+    let under_the_chart = row.diameter_mm.is_some_and(|d| query.diameter_mm < d)
+        && own.size_basis.claim().is_some_and(|claim| {
+            matches!(
+                claim.form,
+                super::extrapolation::SizeForm::GenericFallback { .. }
+            )
+        });
+    if !under_the_chart {
+        return chosen;
+    }
+    let others: Vec<Candidate> = candidates
+        .iter()
+        .copied()
+        .filter(|c| {
+            let obs = &lut.observations[c.0];
+            (&obs.source_id, &obs.tool_subfamily) != (&row.source_id, &row.tool_subfamily)
+                && obs.material_family == query.material_family
+                && gives_a_chip(lut, query, *c)
+        })
+        .collect();
+    best_by_score(lut, query, others.iter().copied())
+        .map(|best| prefer_series(lut, query, &others, best))
+        .filter(|other| {
+            let obs = &lut.observations[other.0];
+            build_result(lut, obs, query, other.1, other.2).chip_load_mm < own.chip_load_mm
+        })
+        .unwrap_or(chosen)
+}
+
+/// The scope of row 15 and of row 15b (lead ruling 2026-12-24): a flat end
+/// mill in a wood material. Here the series decides before the score
+/// ([`series_first`]), and the RPM of a row that prints none rises at the
+/// held chip (`calculator::spindle`). In a
+/// plastic the rule would put a plain row of another size before a specialty
+/// row that is printed for the size of the tool, at a higher chip
+/// (`freud-solid-carbide-quarter-hard-plastic` for a 6 mm bit in acrylic).
+pub(crate) fn is_flat_end_in_wood(query: &LookupQuery) -> bool {
+    query.tool_family == ToolFamily::FlatEnd && query.material_family.is_wood()
+}
+
+/// True when the row of `c` gives a chip for the query: it prints one, and
+/// its size basis is not refused.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every candidate index was taken from an iteration over `lut.observations`"
+)]
+fn gives_a_chip(lut: &VendorLut, query: &LookupQuery, c: Candidate) -> bool {
+    let obs = &lut.observations[c.0];
+    printed_chip(obs).is_some() && build_result(lut, obs, query, c.1, c.2).chip_load_mm > 0.0
+}
+
+/// The RPM that a stored row prints for the neighbours of a row that prints
+/// none ([`highest_printed_rpm`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrintedRpm {
+    /// The RPM: the higher of the row's nominal and maximum RPM.
+    pub rpm: f64,
+    /// The row that prints it.
+    pub observation_id: String,
+}
+
+/// The highest RPM that a stored row prints for the material family and the
+/// tool family of the row `observation_id`, at a size inside the size window
+/// of that row (`extrapolation::size::in_window`, the form C window) and not
+/// smaller than the tool of `query`. `None` when no row prints one, or when
+/// the row has no diameter and thus no size window.
+///
+/// A smaller bit turns faster on every chart, so its RPM is not a limit for
+/// a larger one (lead ruling 2026-12-24). The equal size takes the tolerance
+/// of the size law (`EXACT_DIAMETER_TOLERANCE`). A grade c or fallback row
+/// does not count (the evidence test of band rule 7): its RPM is not printed
+/// on the cited chart. A row of another specialty series than the tool does
+/// not count: a rougher RPM is not a value for a plain bit.
+#[must_use]
+pub fn highest_printed_rpm(
+    lut: &VendorLut,
+    observation_id: &str,
+    query: &LookupQuery,
+) -> Option<PrintedRpm> {
+    let row = lut
+        .observations
+        .iter()
+        .find(|o| o.observation_id == observation_id)?;
+    let size = row.diameter_mm.filter(|d| *d > 0.0)?;
+    // On a tie the row nearest in size is the one that the text names.
+    let size_step = |o: &VendorObservation| {
+        o.diameter_mm
+            .map_or(f64::INFINITY, |d| (d / size).ln().abs())
+    };
+    let key = query.tool_subfamily.as_deref();
+    let smallest = query.diameter_mm * (1.0 - super::extrapolation::size::EXACT_DIAMETER_TOLERANCE);
+    lut.observations
+        .iter()
+        .filter(|o| {
+            o.material_family == row.material_family
+                && o.tool_family == row.tool_family
+                && !is_weak_evidence(o)
+                && super::series::series_rank(key, o) != super::series::OTHER_SPECIALTY_RANK
+                && o.diameter_mm.is_some_and(|d| {
+                    d >= smallest && d > 0.0 && super::extrapolation::size::in_window(d / size)
+                })
+        })
+        .filter_map(|o| {
+            let rpm = o
+                .rpm_max
+                .into_iter()
+                .chain(o.rpm_nominal)
+                .fold(0.0, f64::max);
+            (rpm.is_finite() && rpm > 0.0).then_some((o, rpm))
+        })
+        .min_by(|(a, a_rpm), (b, b_rpm)| {
+            b_rpm
+                .total_cmp(a_rpm)
+                .then_with(|| size_step(a).total_cmp(&size_step(b)))
+                .then_with(|| a.observation_id.cmp(&b.observation_id))
+        })
+        .map(|(o, rpm)| PrintedRpm {
+            rpm,
+            observation_id: o.observation_id.clone(),
+        })
+}
+
 fn lookup_best_in(
     lut: &VendorLut,
     query: &LookupQuery,
@@ -1155,8 +1367,7 @@ fn lookup_best_in(
         let (score, diam_score) = score_observation(query, obs, transferred);
         candidates.push((i, score, diam_score, transferred));
     }
-    let best = best_by_score(lut, query, candidates.iter().copied())?;
-    let chosen = prefer_series(lut, query, &candidates, best);
+    let chosen = series_first(lut, query, &candidates)?;
     Some(with_band(lut, query, &candidates, chosen))
 }
 
@@ -1243,7 +1454,7 @@ fn series_key(basis: &SizeBasis) -> Option<(String, Vec<String>)> {
 }
 
 /// Feeds contract P16 item 8: build the [`VendorBand`] of `chosen` (the
-/// score winner after the series rule) over `candidates`, and return the
+/// winner after the series rule) over `candidates`, and return the
 /// shipped row with the band set. The rules are in the [`VendorBand`] doc.
 #[expect(
     clippy::indexing_slicing,
@@ -1416,6 +1627,12 @@ fn with_band(
         .iter()
         .find(|o| o.observation_id == shipped.observation_id)
         .map_or(winner_obs.tool_family, |o| o.tool_family);
+    let series_fallback = lut
+        .observations
+        .iter()
+        .find(|o| is_flat_end_in_wood(query) && o.observation_id == shipped.observation_id)
+        .filter(|o| super::series::series_rank(key, o) == super::series::OTHER_SPECIALTY_RANK)
+        .and_then(super::series::row_series);
     let cross_family = (shipped_family != query.tool_family).then_some(CrossFamily {
         shipped: shipped_family,
         tool: query.tool_family,
@@ -1428,6 +1645,7 @@ fn with_band(
             rule,
             winner_outside,
             cross_family,
+            series_fallback,
         },
         ..shipped
     }

@@ -298,27 +298,6 @@ const fn edge_mm(edge: &Edge) -> Option<f64> {
     }
 }
 
-/// The basis of a limit in a few words, for the hover.
-fn basis_text(basis: &rs_cam_core::feeds::Basis) -> String {
-    use rs_cam_core::feeds::Basis;
-    match basis {
-        Basis::Operator { law } | Basis::Derived { law, .. } => (*law).to_owned(),
-        Basis::Printed(row) => format!("vendor row {}", row.id()),
-        Basis::Claim(claim) => claim.rule.clone(),
-        Basis::Rule(rule) => rule.name.to_string(),
-        Basis::Machine(field) => field.name().to_owned(),
-        Basis::ToolFact(fact) => match fact.legacy_row() {
-            Some(row) => format!(
-                "{} ({}, plans at {})",
-                fact.fact().name(),
-                fact.kind().label(),
-                row.name
-            ),
-            None => format!("{} ({})", fact.fact().name(), fact.kind().label()),
-        },
-    }
-}
-
 /// The hover line of one limit: its name, its law, its mm and its basis.
 fn limit_hover(env: &SafeEnvelope, l: &Limit) -> String {
     let mm = edge_mm(&l.edge).map_or(String::new(), |mm| format!(" \u{00B7} {mm:.2} mm"));
@@ -326,7 +305,7 @@ fn limit_hover(env: &SafeEnvelope, l: &Limit) -> String {
         "{} \u{00B7} {}{mm} \u{00B7} {}",
         limit_name(env, l.kind),
         l.law,
-        basis_text(&l.basis)
+        l.basis.text()
     )
 }
 

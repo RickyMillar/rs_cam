@@ -255,5 +255,14 @@ Repair 6a causes none of them.
 | Test | Old claim | New claim | Cause | Why the new claim is correct |
 |---|---|---|---|---|
 | `a_pocket_feeds_its_slot_first_ring_unlifted_p23d`, claim 4, Zigzag arm (now claim 5) | a zigzag Pocket has no feed cap | the first row of each level has the slot feed as its cap; no other row has a cap | G-ZIGZAGSLOT (repair 3g, 2026-12-24) | P23d named this row as an open item. Two independent replays of the G-code find the full tool width on that row (88 mm in the square, at F1000 before and F600 after) |
+| `test_embedded_loads_all_observations` | 567 rows | 651 rows | row 15 (2026-12-25) | 84 printed Onsrud 52-200 rows; the lead compared each one with an independent copy of the chart: 0 differences |
+| `a_tie_takes_the_lower_chip_and_names_both_rows_q3` | the tie is in the store | the test makes the tie in a copy of the store; all old assertions stay. A new test holds the row of the real store | row 15 | the old tie came from a stored flute count of 2 for 60-200; the catalogue prints three |
+| `a_winner_outside_the_band_still_ships_under_an_exact_member_p23c` | cell: Profile, 3.175 mm, white oak | cell: Pocket, 3.0 mm, ipe | row 15 | the old cell now has an exact row as winner; the assertions stay |
+| `the_spindle_power_binds_and_names_the_curve_k2b` | 15 mm deep, 8 mm wide | 18 mm deep, 10 mm wide | row 15 | the plain row has a lower chip than the rougher row, so a larger cut is necessary to reach the power limit |
+| `the_size_law_stays_inside_the_measured_band_on_the_industrial_rows_p13` | 33 groups, slope 0.5701, band 1.103 to 1.752 | 38 groups, slope 0.5067, band 1.123 to 1.831 | row 15 | the lead calculated it again in Python: without the 52-200 rows the old figures come back. Each ratio stays above 1. The product does not use the slope |
+| `matrix_2026-09-23.csv` | - | 47 of 1000 cells change, no status change | row 15 | 41 cells read a 52-200 row; 6 change text only |
+| `mcp_wire_surface.json` | - | the texts of `match_chart` and `rpm_ceiling` | rows 15 and 15b | the old texts are wrong after 15b |
+
+`the_sim_subset_is_the_committed_csv_fm1` is still red and not blessed. On the code before row 15, 14 cells (50 fields) differ from the committed file (G3-F names the commits). Row 15 moves 7 cells (41 fields), all 6 mm Profile or Waterline, with no status change and no new finding. The lead ran both sides on 2026-12-25.
 
 Golden rows that repair 3g moves, for the bless stage (feed and split points only): `pocket/zigzag`, `zigzag/fresh`, `zigzag/each_face`.

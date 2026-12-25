@@ -321,7 +321,7 @@ fn generic_claim(
 }
 
 /// The ratio `r` lies in the form C window, edges included.
-fn in_window(r: f64) -> bool {
+pub(crate) fn in_window(r: f64) -> bool {
     (SIZE_WINDOW_MIN - SIZE_WINDOW_EDGE_TOLERANCE..=SIZE_WINDOW_MAX + SIZE_WINDOW_EDGE_TOLERANCE)
         .contains(&r)
 }

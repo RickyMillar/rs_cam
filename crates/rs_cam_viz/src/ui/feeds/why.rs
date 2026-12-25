@@ -184,7 +184,7 @@ fn explain_rpm(out: &mut String, explain: &FeedsExplain, applied: &AppliedRecipe
                     "Vendor row {} publishes {nom:.0} RPM nominal.\n",
                     row.observation_id
                 )),
-                None => out.push_str("The vendor row publishes no RPM; this is the formula's.\n"),
+                None => out.push_str("The vendor row publishes no RPM.\n"),
             },
         },
         None => out.push_str("No vendor row matched. This is the empirical formula's RPM.\n"),
@@ -208,6 +208,12 @@ fn explain_rpm(out: &mut String, explain: &FeedsExplain, applied: &AppliedRecipe
                  holds.\n"
             ));
         }
+        SpindleScaleReason::RowPrintsNoRpm => out.push_str(&format!(
+            "The vendor row prints no RPM, so the RPM moved \u{00D7}{scale:.3} from the \
+             formula's to the first limit, and the feed moved with it. The advance per \
+             tooth holds. {}\n",
+            explain.recommended.bases.rpm.text_with_inputs()
+        )),
         SpindleScaleReason::PowerLimit => out.push_str(&format!(
             "The cut was over the spindle's power budget, so the RPM came DOWN \
              ×{scale:.3} and the feed came down with it. The advance per tooth \
@@ -225,6 +231,14 @@ fn explain_rpm(out: &mut String, explain: &FeedsExplain, applied: &AppliedRecipe
                 out.push_str(&format!(
                     "The RPM was scaled ×{scale:.3} and the engine did not \
                      record why. Treat this recommendation as unexplained.\n"
+                ));
+            } else if explain.matched_row.as_ref().is_some_and(|row| {
+                row.rpm_nominal.is_none() && row.rpm_min.is_none() && row.rpm_max.is_none()
+            }) {
+                // Row 15b: the basis says why the RPM did not rise.
+                out.push_str(&format!(
+                    "The RPM is the formula's. {}\n",
+                    explain.recommended.bases.rpm.text_with_inputs()
                 ));
             } else {
                 out.push_str("Spindle policy is Match chart, so the RPM follows the vendor row.\n");

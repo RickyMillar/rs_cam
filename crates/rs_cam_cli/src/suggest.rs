@@ -112,6 +112,10 @@ fn profile_json(profile: &CutterOpProfile<'_>) -> Value {
                 .rpm_choice
                 .as_ref()
                 .map(rs_cam_core::feeds::RpmChoice::to_json),
+            // Row 15b: where the RPM comes from, with the row or the limit
+            // that sets it; MCP `get_suggest_rationale` `basis.rpm` prints
+            // the same text.
+            "rpm_basis": feeds.bases.rpm.text_with_inputs(),
             "chip_load_mm": feeds.chip_load_mm,
             "feed_rate_mm_min": feeds.feed_rate_mm_min,
             "plunge_rate_mm_min": feeds.plunge_rate_mm_min,

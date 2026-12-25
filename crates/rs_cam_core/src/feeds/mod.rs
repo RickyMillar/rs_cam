@@ -346,8 +346,22 @@ pub struct SetupContext {
 pub enum SpindleStrategy {
     /// The RPM of the chart row, or the surface-speed RPM when the row
     /// prints none.
+    ///
+    /// Row 15b (lead rule 2026-12-24): when the row prints a chip and no RPM,
+    /// the surface-speed RPM is only the start for a flat end mill in wood.
+    /// The RPM rises at the held chip to the first limit, and the highest RPM
+    /// that a stored row prints for the same material and tool shape, at the
+    /// size of the tool or a larger one, is one of the limits (`calculator/spindle.rs::raise_row_without_rpm`).
     #[default]
     MatchChart,
+    /// [`Self::MatchChart`] with an operator RPM ceiling stated in the
+    /// project (`[job.post] spindle_rpm_ceiling`). The ceiling holds the RPM
+    /// of a row that prints none (a flat end mill in wood). An RPM that the row prints ships as
+    /// printed.
+    MatchChartUnder {
+        /// The operator's RPM ceiling.
+        rpm_ceiling: u32,
+    },
     /// Hold the chip; raise the RPM to the first named limit. The machine
     /// must state its axis rates and accelerations
     /// ([`ConstantChipGap`]).
@@ -366,17 +380,17 @@ impl SpindleStrategy {
     #[must_use]
     pub const fn kind(self) -> SpindleStrategyKind {
         match self {
-            Self::MatchChart => SpindleStrategyKind::MatchChart,
+            Self::MatchChart | Self::MatchChartUnder { .. } => SpindleStrategyKind::MatchChart,
             Self::ConstantChip { .. } => SpindleStrategyKind::ConstantChip,
         }
     }
 
-    /// The operator's RPM ceiling, or `None` (always `None` under
-    /// `MatchChart`).
+    /// The operator's RPM ceiling, or `None`.
     #[must_use]
     pub const fn rpm_ceiling(self) -> Option<u32> {
         match self {
             Self::MatchChart => None,
+            Self::MatchChartUnder { rpm_ceiling } => Some(rpm_ceiling),
             Self::ConstantChip { rpm_ceiling } => rpm_ceiling,
         }
     }
@@ -434,11 +448,14 @@ impl SpindleStrategyKind {
     }
 
     /// The engine strategy of this kind with the operator ceiling
-    /// `rpm_ceiling` (`MatchChart` holds no ceiling).
+    /// `rpm_ceiling`.
     #[must_use]
     pub const fn with_ceiling(self, rpm_ceiling: Option<u32>) -> SpindleStrategy {
         match self {
-            Self::MatchChart => SpindleStrategy::MatchChart,
+            Self::MatchChart => match rpm_ceiling {
+                Some(rpm_ceiling) => SpindleStrategy::MatchChartUnder { rpm_ceiling },
+                None => SpindleStrategy::MatchChart,
+            },
             Self::ConstantChip => SpindleStrategy::ConstantChip { rpm_ceiling },
         }
     }
@@ -1008,6 +1025,10 @@ pub enum SpindleScaleReason {
     /// [`SpindleStrategy::ConstantChip`] set the RPM at the first named
     /// limit and scaled the feed with it (Step 5c, P21c).
     ConstantChip,
+    /// Row 15b: the row prints a chip and no RPM, so the RPM rose at the held
+    /// chip to the first limit under `MatchChart`. The speed basis names the
+    /// limit and the row that prints the RPM limit.
+    RowPrintsNoRpm,
     /// The cut was over the spindle's power budget and the spindle is one
     /// where a slower RPM genuinely reduces the load. See the power ladder
     /// in [`calculate`].
@@ -1235,7 +1256,7 @@ impl ConstantChipGap {
 #[must_use]
 pub fn constant_chip_gap(input: &FeedsInput) -> Option<ConstantChipGap> {
     let rpm_ceiling = match input.spindle_strategy {
-        SpindleStrategy::MatchChart => return None,
+        SpindleStrategy::MatchChart | SpindleStrategy::MatchChartUnder { .. } => return None,
         SpindleStrategy::ConstantChip { rpm_ceiling } => rpm_ceiling,
     };
     if !input.machine.states_axis_rates() {

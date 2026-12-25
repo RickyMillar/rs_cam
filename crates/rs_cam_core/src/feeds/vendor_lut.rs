@@ -170,6 +170,25 @@ impl ToolFamily {
 }
 
 impl MaterialFamily {
+    /// True for solid wood and for the wood sheet goods.
+    pub const fn is_wood(self) -> bool {
+        match self {
+            Self::Softwood
+            | Self::Hardwood
+            | Self::PlywoodSoftwood
+            | Self::PlywoodHardwood
+            | Self::Mdf
+            | Self::Hdf
+            | Self::Particleboard => true,
+            Self::Acrylic
+            | Self::Hdpe
+            | Self::Polycarbonate
+            | Self::Delrin
+            | Self::Aluminum
+            | Self::Fiberglass => false,
+        }
+    }
+
     /// The name a refusal text prints for the family.
     pub const fn label(self) -> &'static str {
         match self {
@@ -466,6 +485,13 @@ const EMBEDDED_FILES: &[(&str, &str)] = &[
     (
         "amana_vgroove_aluminum_acrylic.json",
         include_str!("../../data/vendor_lut/observations/amana_vgroove_aluminum_acrylic.json"),
+    ),
+    // Row 15 (2026-12-24): the plain up-cut spiral series 52-200 of the five
+    // stored Onsrud wood sheets. Before it the store held only the specialty
+    // Onsrud series, so a plain bit read a compression or a rougher chip.
+    (
+        "onsrud_spiral_52.json",
+        include_str!("../../data/vendor_lut/observations/onsrud_spiral_52.json"),
     ),
     (
         "onsrud_plastic.json",
@@ -868,8 +894,8 @@ mod tests {
         let lut = VendorLut::embedded();
         assert_eq!(
             lut.observations.len(),
-            567,
-            "expected 567 embedded observations: 252 before feeds matrix R5 \
+            651,
+            "expected 651 embedded observations: 252 before feeds matrix R5 \
              (2026-09-23), + 12 printed Amana ball v7 rows (1/8 and 1/4 in, \
              hardwood / softwood / MDF, pocket and adaptive), + 60 printed \
              Amana Spektra v24 rows (2F and 3F at 1/8 in, 6 mm and 1/4 in; \
@@ -897,7 +923,8 @@ mod tests {
              then 2026-10-01 (operator: 'yes to loading the rows'): + 14 printed Onsrud 37-50 and 37-60 V-bit rows of the Soft Wood and Hard Wood sheets (90 deg, 2 flutes, 7 per sheet; unparked), - 6 amana-vbit-* rows that cite the Amana insert V-groove v16 chart and are not on it (finding G5 D1) = 506; \
              then feeds contract P13 item 5 (2026-11-05): - 4 Freud 1/2 in rows (they live only in industrial_only/: evidence, not a shipped lookup) = 502; \
              then feeds contract P16 item 3 (2026-11-06, review D10): + 12 Spektra rows (1/32, 1/16, 3/32 and 3/16 in x hardwood, soft and hard plywood; the chart prints one wood column) = 514; \
-             then feeds contract P24a (2026-11-10, straight-flute tools): + 30 printed Onsrud 48-000 straight rows (hard wood, MDF, hard and soft plywood; 1/4 to 1 in; the MDF 7/8 and 1 in cells stay out) and + 23 printed Freud carbide tipped straight rows (6 sizes x 4 wood columns, less the 1/8 in plywood cell) = 567"
+             then feeds contract P24a (2026-11-10, straight-flute tools): + 30 printed Onsrud 48-000 straight rows (hard wood, MDF, hard and soft plywood; 1/4 to 1 in; the MDF 7/8 and 1 in cells stay out) and + 23 printed Freud carbide tipped straight rows (6 sizes x 4 wood columns, less the 1/8 in plywood cell) = 567; \
+             then row 15 (2026-12-24): + 84 printed Onsrud 52-200 plain up-cut spiral rows (hard wood, soft wood, MDF, hard and soft plywood) = 651"
         );
     }
 

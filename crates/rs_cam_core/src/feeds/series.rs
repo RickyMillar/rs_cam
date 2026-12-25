@@ -5,9 +5,10 @@
 //! back to a specialty row only when no standard row exists." The lead's
 //! rulings of the same day name the specialty series: compression,
 //! downcut, the ZrN carving rows, O-flute, single flute and the chipbreaker
-//! roughing spirals. A standard row is a plain (upcut) spiral row. The
-//! facing-bit `2_wing` rows stay unclassified: only a facing tool reads them.
-//! The Onsrud series whose geometry no stored text states stay standard.
+//! spirals (row 15 adds the Onsrud chipbreaker finishers). A standard row is a
+//! plain (upcut) spiral row. The facing-bit `2_wing` rows stay unclassified:
+//! only a facing tool reads them. An Onsrud series whose geometry no stored
+//! text states stays standard.
 //!
 //! # The row's series ([`row_series`])
 //!
@@ -16,13 +17,16 @@
 //!    table holds the ZrN rows (no subfamily states the coating in a
 //!    form the rule below can read) and the rows whose subfamily does not
 //!    state a geometry that the same vendor states elsewhere.
-//! 2. Else the subfamily states the geometry, in this order:
+//! 2. Else an entry of [`ONSRUD_CATALOGUE_SERIES`] names the Onsrud series
+//!    number that the subfamily starts with: the stored catalogue text
+//!    states the geometry of the series.
+//! 3. Else the subfamily states the geometry, in this order:
 //!    `straight_flute` is [`ToolSeries::Straight`] (P24a); `compression`
 //!    is [`ToolSeries::Compression`]; `roughing_` with `spiral` is
 //!    [`ToolSeries::Rougher`]; `o_flute` or `o-flute` is
 //!    [`ToolSeries::OFlute`]; `single_flute` is [`ToolSeries::SingleFlute`];
 //!    `downcut` or `down_spiral` is [`ToolSeries::Downcut`].
-//! 3. Else the row is standard (`None`).
+//! 4. Else the row is standard (`None`).
 //!
 //! # The tool's series ([`ToolSeries::for_cut_direction`])
 //!
@@ -36,15 +40,24 @@
 //!
 //! # The rank ([`series_rank`])
 //!
-//! The score picks the best row as before. The series decides only between
-//! rows that tie on material and size (lead ruling 2026-10-31,
-//! `vendor_lookup::prefer_series`): when another row is printed for the
-//! same material family at the same size and ranks better (the tool's own
-//! series, then the standard rows, then the other specialty rows), that row
-//! takes the place of the best row. A specialty row still ships where no
-//! better-ranked row prints its material and size.
+//! The rank is 0 for the tool's own series, 1 for a standard row and 2 for
+//! the other specialty rows. The score selects the row, and the rank
+//! decides a tie on material and size (`vendor_lookup::prefer_series`).
+//!
+//! Row 15 adds one rule, a lead rule of 2026-12-24 that adds a detail to
+//! the operator ruling of 2026-10-31 (`vendor_lookup::series_first`): when
+//! the score selects a row of rank 2, the best row of rank 0 or 1 takes its
+//! place. Limits of the rule:
+//!
+//! - it applies to flat end mills in the wood materials
+//!   (`vendor_lookup::is_flat_end_in_wood`); other shapes and materials keep
+//!   the score and the tie rule;
+//! - a row that gives no chip at the tool's size (no printed chip, a
+//!   refused size) takes no place, so the specialty row still serves and
+//!   the rule refuses no operation. The shipped row then names the bit type
+//!   that it belongs to (`vendor_lookup::VendorBand::series_fallback`).
 
-use super::vendor_lut::VendorObservation;
+use super::vendor_lut::{Vendor, VendorObservation};
 use crate::compute::tool_config::BitCutDirection;
 
 /// A cutter series that a generic (plain upcut spiral) end mill does not
@@ -63,6 +76,8 @@ pub enum ToolSeries {
     SingleFlute,
     /// A chipbreaker roughing spiral.
     Rougher,
+    /// A chipbreaker finishing spiral (Onsrud 60-300 and 60-350).
+    ChipbreakerFinisher,
     /// A straight-flute bit (P24a): the edge is parallel to the axis
     /// (helix 0). The one exclusive series: a straight row serves only a
     /// straight tool ([`serves_only_its_own_series`], lead ruling
@@ -72,13 +87,14 @@ pub enum ToolSeries {
 
 impl ToolSeries {
     /// Every series.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Compression,
         Self::Downcut,
         Self::ZrnCarving,
         Self::OFlute,
         Self::SingleFlute,
         Self::Rougher,
+        Self::ChipbreakerFinisher,
         Self::Straight,
     ];
 
@@ -92,7 +108,23 @@ impl ToolSeries {
             Self::OFlute => "o_flute",
             Self::SingleFlute => "single_flute",
             Self::Rougher => "rougher",
+            Self::ChipbreakerFinisher => "chipbreaker_finisher",
             Self::Straight => "straight",
+        }
+    }
+
+    /// The bit type in words, for a surface that names the series of a row.
+    #[must_use]
+    pub const fn bit_name(self) -> &'static str {
+        match self {
+            Self::Compression => "compression bit",
+            Self::Downcut => "down-cut bit",
+            Self::ZrnCarving => "ZrN carving bit",
+            Self::OFlute => "O-flute bit",
+            Self::SingleFlute => "single-flute bit",
+            Self::Rougher => "chipbreaker roughing bit",
+            Self::ChipbreakerFinisher => "chipbreaker finishing bit",
+            Self::Straight => "straight bit",
         }
     }
 
@@ -194,12 +226,51 @@ pub const SERIES_RULES: &[SeriesRule] = &[
                  (`sources/freud_router_bit_feed_and_speed_for_cnc_20170822.txt`): a second \
                  table of the sheet, apart from the solid carbide (spiral) table",
     },
-    SeriesRule {
-        source_id: "onsrud_hard_plastic_cutting_data",
-        tool_subfamily: "60_200_series",
-        series: Some(ToolSeries::Downcut),
-        reason: "Onsrud 60-200 is the downcut series: the Onsrud wood rows of the same \
-                 series carry the subfamily `60_200_downcut`",
+];
+
+/// One entry of [`ONSRUD_CATALOGUE_SERIES`].
+#[derive(Debug, Clone, Copy)]
+pub struct CatalogueSeries {
+    /// The start of the row's `tool_subfamily` (the Onsrud series number).
+    pub subfamily_prefix: &'static str,
+    /// The series of the rows.
+    pub series: ToolSeries,
+    /// What the stored catalogue text prints.
+    pub reason: &'static str,
+}
+
+/// The Onsrud series whose geometry `sources/onsrud_pct19_catalog.txt`
+/// prints (row 15). An Onsrud row whose subfamily starts with the series
+/// number has the series, on every sheet.
+pub const ONSRUD_CATALOGUE_SERIES: &[CatalogueSeries] = &[
+    CatalogueSeries {
+        subfamily_prefix: "60_000",
+        series: ToolSeries::Rougher,
+        reason: "page 49: \"High Helix Hogger\" and \"Low Helix Hogger\", three flute, \
+                 \"unique scalloped cutting edge design for extremely fast machining and \
+                 roughing\"",
+    },
+    CatalogueSeries {
+        subfamily_prefix: "60_800",
+        series: ToolSeries::Rougher,
+        reason: "page 57: the two flute \"Rougher\"",
+    },
+    CatalogueSeries {
+        subfamily_prefix: "60_300",
+        series: ToolSeries::ChipbreakerFinisher,
+        reason: "page 55: the two flute \"Chipbreaker Finisher\"",
+    },
+    CatalogueSeries {
+        subfamily_prefix: "60_350",
+        series: ToolSeries::ChipbreakerFinisher,
+        reason: "page 55: the three flute \"Chipbreaker Finisher\"",
+    },
+    CatalogueSeries {
+        subfamily_prefix: "60_200",
+        series: ToolSeries::Downcut,
+        reason: "page 54: the three flute \"Low Helix Finisher\", made as an upcut and as a \
+                 downcut tool; the store files the series with the downcut rows \
+                 (`60_200_downcut`)",
     },
 ];
 
@@ -208,13 +279,7 @@ pub const SERIES_RULES: &[SeriesRule] = &[
 /// flute is the one such series: a straight edge shears the whole depth at
 /// once and a spiral edge slices it, so a straight-bit chip is not a value
 /// for a spiral tool. Every other specialty series stays a fallback for a
-/// generic tool (the rank rule of [`series_rank`]).
-///
-/// Open item (`P24a.md`): the operator ruling of 2026-10-31 reads "a
-/// generic tool ... falls back to a specialty row only when no standard row
-/// exists"; the rank rule in code decides only between rows that tie on
-/// material and size. A series-first rule for every series is its own
-/// phase.
+/// generic tool: it serves when no standard row gives a chip ([`series_rank`]).
 #[must_use]
 pub const fn serves_only_its_own_series(series: ToolSeries) -> bool {
     match series {
@@ -224,7 +289,8 @@ pub const fn serves_only_its_own_series(series: ToolSeries) -> bool {
         | ToolSeries::ZrnCarving
         | ToolSeries::OFlute
         | ToolSeries::SingleFlute
-        | ToolSeries::Rougher => false,
+        | ToolSeries::Rougher
+        | ToolSeries::ChipbreakerFinisher => false,
     }
 }
 
@@ -249,12 +315,25 @@ pub fn series_rule(obs: &VendorObservation) -> Option<&'static SeriesRule> {
     })
 }
 
-/// The series of `obs`: its [`SERIES_RULES`] entry, else the geometry that
-/// its subfamily states, else `None` (a standard row).
+/// The entry of [`ONSRUD_CATALOGUE_SERIES`] that names `obs`, if any.
+#[must_use]
+pub fn catalogue_series(obs: &VendorObservation) -> Option<&'static CatalogueSeries> {
+    let subfamily = obs.tool_subfamily.as_deref()?;
+    ONSRUD_CATALOGUE_SERIES.iter().find(|entry| {
+        obs.source_vendor == Vendor::Onsrud && subfamily.starts_with(entry.subfamily_prefix)
+    })
+}
+
+/// The series of `obs`: its [`SERIES_RULES`] entry, else its
+/// [`ONSRUD_CATALOGUE_SERIES`] entry, else the geometry that its subfamily
+/// states, else `None` (a standard row).
 #[must_use]
 pub fn row_series(obs: &VendorObservation) -> Option<ToolSeries> {
     if let Some(rule) = series_rule(obs) {
         return rule.series;
+    }
+    if let Some(entry) = catalogue_series(obs) {
+        return Some(entry.series);
     }
     let subfamily = obs.tool_subfamily.as_deref()?;
     if subfamily.contains("straight_flute") {
@@ -280,10 +359,14 @@ pub fn is_standard(obs: &VendorObservation) -> bool {
     row_series(obs).is_none()
 }
 
+/// The rank of a specialty row of another series than the tool's
+/// ([`series_rank`]).
+pub const OTHER_SPECIALTY_RANK: u8 = 2;
+
 /// The series rank of `obs` for a query whose series key is `query_key`
 /// (`LookupQuery::tool_subfamily`): 0 for a row of the tool's own series
 /// (or a row whose subfamily is the key), 1 for a standard row, 2 for any
-/// other specialty row. A lower rank wins a tie on material and size.
+/// other specialty row. The head of this file states how a lookup reads it.
 #[must_use]
 pub fn series_rank(query_key: Option<&str>, obs: &VendorObservation) -> u8 {
     if query_key.is_some_and(|key| row_matches_key(key, obs)) {
@@ -291,7 +374,7 @@ pub fn series_rank(query_key: Option<&str>, obs: &VendorObservation) -> u8 {
     } else if is_standard(obs) {
         1
     } else {
-        2
+        OTHER_SPECIALTY_RANK
     }
 }
 
@@ -357,6 +440,37 @@ mod tests {
                 rule.tool_subfamily
             );
             assert!(!rule.reason.is_empty());
+        }
+    }
+
+    /// Every catalogue entry names a row, and every Onsrud 60-series row has
+    /// a series, so a new row of these series cannot become standard.
+    #[test]
+    fn the_onsrud_60_series_rows_have_the_class_of_the_catalogue() {
+        let lut = VendorLut::embedded();
+        for entry in ONSRUD_CATALOGUE_SERIES {
+            assert!(
+                lut.observations.iter().any(|o| {
+                    catalogue_series(o)
+                        .is_some_and(|e| e.subfamily_prefix == entry.subfamily_prefix)
+                }),
+                "no row for {}",
+                entry.subfamily_prefix
+            );
+            assert!(!entry.reason.is_empty());
+        }
+        for o in &lut.observations {
+            let sub = o.tool_subfamily.as_deref().unwrap_or("");
+            if o.source_vendor == Vendor::Onsrud && sub.starts_with("60_") {
+                assert!(
+                    row_series(o).is_some(),
+                    "{} ({sub}) reads as a standard row",
+                    o.observation_id
+                );
+            }
+            if sub == "52_200_upcut_spiral" {
+                assert_eq!(row_series(o), None, "{}", o.observation_id);
+            }
         }
     }
 

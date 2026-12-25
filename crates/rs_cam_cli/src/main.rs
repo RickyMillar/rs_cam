@@ -433,7 +433,9 @@ enum Commands {
 
         /// Override the project's spindle policy for this run.
         /// "match_chart" (default in code; preserved when unset) uses
-        /// the vendor LUT row's chart RPM verbatim. "constant_chip" holds
+        /// the vendor LUT row's chart RPM; a row that prints none (flat
+        /// end mill in wood) holds its chip and rises to the first limit.
+        /// "constant_chip" holds
         /// the chip and raises the RPM to the first named limit; the
         /// feed scales with it. When unset, the strategy from
         /// the loaded project's post config is used.
@@ -442,8 +444,10 @@ enum Commands {
 
         /// Override the project's spindle RPM ceiling for this run
         /// (`[job.post] spindle_rpm_ceiling`, feeds contract P21b). Zero
-        /// refuses; a value above the spindle maximum warns. Unset and no
-        /// project value: the RPM does not rise above the chart RPM.
+        /// refuses; a value above the spindle maximum warns. It limits the
+        /// RPM of "constant_chip", and the RPM of a row that prints none
+        /// under "match_chart". Unset and no project value: the
+        /// "constant_chip" RPM does not rise above the chart RPM.
         #[arg(long)]
         spindle_rpm_ceiling: Option<u32>,
 

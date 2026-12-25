@@ -17,6 +17,8 @@
 //!   (k = 0.5224 over 33 groups; ratios 1.119, 1.361, 1.160, 1.810). The
 //!   law is low on every row: Freud's own size slope (1.16) is about twice
 //!   the in-series slope, so the series term also carries a size term.
+//!   The pinned slope and band are those of the shipped rows, row 15
+//!   included (the test states each step).
 //!
 //! Red before P13 items 4-5: the four rows are in the shipped lookup, and
 //! the Freud wood rows carry the role `finish`.
@@ -210,14 +212,19 @@ fn the_size_law_stays_inside_the_measured_band_on_the_industrial_rows_p13() {
     // at 0.794, 1.587, 2.381 and 4.763 mm, 2F). They join 3 existing series
     // groups, so the group count stays 33. The same estimator over the
     // shipped JSON gives k 0.5701 (0.5224 without the 12 rows).
-    assert_eq!(groups, 33, "the group count of the step 0 estimator");
-    assert!((k - 0.5701).abs() < 5e-4, "k is the P16 value: {k}");
+    // Row 15 (lead ruling 2026-12-25) added the 84 plain up-cut rows of
+    // Onsrud 52-200. Their wood cells are 5 new groups (33 -> 38), and k goes
+    // from 0.5701 to 0.5067. Without 52-200 the estimator still gives 33 and
+    // 0.5701.
+    assert_eq!(groups, 38, "the group count with the 52-200 series");
+    assert!((k - 0.5067).abs() < 5e-4, "k is the row 15 value: {k}");
     // The band of printed / law: the min and max of the 4 industrial
     // ratios at k 0.5701. Each step 0 ratio (results.json) times
     // (d / anchor d)^(0.5224 - 0.5701): half hardwood 1.1186 -> 1.1033,
     // half softwood 1.3608 -> 1.3165, half MDF 1.1603 -> 1.1226, half
-    // plywood hardwood 1.8101 -> 1.7512.
-    const BAND: (f64, f64) = (1.103, 1.752);
+    // plywood hardwood 1.8101 -> 1.7512. Row 15, at k 0.5067: 1.1237,
+    // 1.3757, 1.1730 and 1.8300.
+    const BAND: (f64, f64) = (1.123, 1.831);
     for row in industrial_rows() {
         let d = row
             .diameter_mm

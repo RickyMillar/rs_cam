@@ -1264,8 +1264,9 @@ const RPM_DRAG_SPEED: f64 = 100.0;
 /// `PostConfig::spindle_strategy` (MCP: `set_spindle_strategy`).
 ///
 /// Feeds contract P21b: one "RPM ceiling" row under it, drawn under
-/// Constant chip or while a ceiling is set. Empty is no ceiling (the RPM
-/// stays at the chart RPM, P21c); a ceiling
+/// Constant chip or while a ceiling is set. Empty is no ceiling (the
+/// constant-chip RPM stays at the chart RPM, P21c). Row 15b: under Match
+/// chart the ceiling limits the RPM of a row that prints none. A ceiling
 /// above the spindle maximum takes the Caution state, the sentence on
 /// hover. The row never writes zero (core refuses it): its range starts
 /// at one RPM.
@@ -1283,7 +1284,9 @@ fn draw_spindle_policy_row(
         SpindleStrategyKind::ConstantChip => "Constant chip",
     };
     let hover = format!(
-        "Match chart: use the RPM that the vendor row prints. Constant chip: hold the \
+        "Match chart: use the RPM that the vendor row prints; a row that prints none \
+         (flat end mill in wood) holds its chip and rises to the first limit. \
+         Constant chip: hold the \
          chip per tooth and raise the RPM to the first limit: the RPM ceiling, the \
          spindle maximum ({max_rpm:.0} RPM), the cutting feed limit, the Z axis rate \
          (a drill), the spindle power, or the vendor RPM maximum. The feed rises with \
@@ -1309,8 +1312,9 @@ fn draw_spindle_policy_row(
         let warning =
             rpm_ceiling.and_then(|c| rs_cam_core::gcode::rpm_ceiling_above_spindle(c, machine));
         let ceiling_hover = warning.clone().unwrap_or_else(|| {
-            "The operator RPM limit of the constant-chip strategy. Suggest never \
-             gives an RPM above it. Empty: the RPM stays at the chart RPM."
+            "The operator RPM limit. Constant chip never gives an RPM above it; Match \
+             chart obeys it where the vendor row prints no RPM. Empty: Constant chip \
+             stays at the chart RPM."
                 .to_owned()
         });
         let row = PropRow::new("RPM ceiling")

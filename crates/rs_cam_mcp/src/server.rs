@@ -348,7 +348,8 @@ impl From<BoundaryContainment> for BoundaryContainmentParam {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(inline)]
 pub enum SpindleStrategyParam {
-    /// Use the chart RPM of the vendor row as written.
+    /// Use the chart RPM of the vendor row; a row that prints none (flat end mill
+    /// in wood) holds its chip and rises to the first limit.
     #[default]
     MatchChart,
     /// Hold the chip and raise the RPM to the first named limit (the RPM
@@ -3357,11 +3358,12 @@ pub struct SetSpindleStrategyParam {
     /// The project-level spindle policy. It affects every Suggest call
     /// across the project. See `rs_cam_core::feeds::SpindleStrategy`.
     pub strategy: SpindleStrategyParam,
-    /// Feeds contract P21b: the operator's RPM ceiling of the constant-chip
-    /// strategy (`[job.post] spindle_rpm_ceiling`). `null` or omitted: no
-    /// ceiling: the RPM does not rise above the chart RPM, and a row that
-    /// prints no RPM refuses. Zero refuses; a value above the spindle
-    /// maximum warns.
+    /// Feeds contract P21b: the operator's RPM ceiling
+    /// (`[job.post] spindle_rpm_ceiling`). It limits the RPM of
+    /// `constant_chip`, and the RPM of a row that prints none under
+    /// `match_chart`. `null` or omitted: no ceiling; then `constant_chip`
+    /// does not rise above the chart RPM and refuses a row that prints no
+    /// RPM. Zero refuses; a value above the spindle maximum warns.
     #[serde(default)]
     pub rpm_ceiling: Option<u32>,
 }

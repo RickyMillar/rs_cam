@@ -7146,7 +7146,7 @@
       "properties": {
         "rpm_ceiling": {
           "default": null,
-          "description": "Feeds contract P21b: the operator's RPM ceiling of the constant-chip\nstrategy (`[job.post] spindle_rpm_ceiling`). `null` or omitted: no\nceiling: the RPM does not rise above the chart RPM, and a row that\nprints no RPM refuses. Zero refuses; a value above the spindle\nmaximum warns.",
+          "description": "Feeds contract P21b: the operator's RPM ceiling\n(`[job.post] spindle_rpm_ceiling`). It limits the RPM of\n`constant_chip`, and the RPM of a row that prints none under\n`match_chart`. `null` or omitted: no ceiling; then `constant_chip`\ndoes not rise above the chart RPM and refuses a row that prints no\nRPM. Zero refuses; a value above the spindle maximum warns.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -7159,7 +7159,7 @@
           "oneOf": [
             {
               "const": "match_chart",
-              "description": "Use the chart RPM of the vendor row as written.",
+              "description": "Use the chart RPM of the vendor row; a row that prints none (flat end mill\nin wood) holds its chip and rises to the first limit.",
               "type": "string"
             },
             {

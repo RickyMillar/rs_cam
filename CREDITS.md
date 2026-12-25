@@ -295,6 +295,11 @@ All were accessed 2026-09-23. Rows transcribed from them on that date:
   MDF and Hard Plywood sheets (`onsrud_tapered_ball.json`). The Soft Plywood
   sheet prints no 77-100 row.
 - Onsrud Hard Plywood and Soft Plywood flat-end series (`onsrud_plywood.json`).
+- Added 2026-12-24 (cut safety row 15): the Onsrud 52-200 plain upcut spiral
+  rows of the Hard Wood, Soft Wood, MDF, Hard Plywood and Soft Plywood sheets
+  (`onsrud_spiral_52.json`, 84 rows). The bit types and the flute counts of the
+  52 and 60 series come from the PCT-19 catalogue
+  (`sources/onsrud_pct19_catalog.txt`, pages 38, 49, 52 to 55 and 57).
 
 Added 2026-09-24 (extrapolation A3 step 4, G3):
 

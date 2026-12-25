@@ -1413,8 +1413,10 @@ pub struct PostConfig {
     #[serde(default = "default_high_feedrate")]
     pub high_feedrate: f64,
     /// Project-level spindle policy used by Suggest: the token
-    /// `match_chart` (default, the chart RPM) or `constant_chip` (hold
-    /// the chip, raise the RPM to the first named limit). The old token `max_speed` refuses at load
+    /// `match_chart` (default, the chart RPM; for a row that prints no RPM,
+    /// the chip holds and the RPM rises to the first named limit) or
+    /// `constant_chip` (hold the chip, raise the RPM to the first named
+    /// limit). The old token `max_speed` refuses at load
     /// (feeds contract P21b, ruling Q16). Read the engine value with
     /// [`Self::spindle_policy`]; see [`crate::feeds::SpindleStrategy`].
     #[serde(default)]
@@ -1425,7 +1427,9 @@ pub struct PostConfig {
     /// ([`Self::validate`]); a value above the spindle maximum warns
     /// ([`Self::rpm_ceiling_above_spindle`]). P21c: one of the named limits
     /// of the constant-chip RPM ([`crate::feeds::RpmLimit::OperatorCeiling`]);
-    /// empty, the RPM does not rise above the chart RPM.
+    /// empty, the constant-chip RPM does not rise above the chart RPM.
+    /// Row 15b: under `match_chart` it also limits the RPM of a row that
+    /// prints no RPM.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spindle_rpm_ceiling: Option<u32>,
     /// G5: the controller waits for the spindle after M3, so the export

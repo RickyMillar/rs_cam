@@ -13,10 +13,10 @@ use super::feed::{feed_cap_basis, power_curve};
 use super::{CalcState, StepLog};
 use crate::feeds::sourced::{self, Basis};
 use crate::feeds::{
-    FeedsInput, RpmChoice, RpmLimit, RpmLimitValue, SpindleScaleReason, SpindleStrategy,
-    cap_arm_demand_kw, constant_chip_gap,
+    ChiploadSource, FeedsInput, RpmChoice, RpmLimit, RpmLimitValue, SpindleScaleReason,
+    SpindleStrategy, cap_arm_demand_kw, constant_chip_gap, vendor_lookup, vendor_normalize,
 };
-use crate::machine::CuttingCeilingMmMin;
+use crate::machine::{CuttingCeilingMmMin, PowerModel};
 
 /// THE cutting ceiling of the op (ruling Q11): Step 5c, Step 7 and the
 /// drill envelope clamp of Step 9c read this one value.
@@ -42,7 +42,11 @@ pub(super) fn op_ceiling(input: &FeedsInput) -> CuttingCeilingMmMin {
 pub(super) fn step5c_constant_chip(s: &mut CalcState, log: &mut StepLog) -> Option<RpmChoice> {
     let input = s.input;
     let rpm_ceiling = match input.spindle_strategy {
-        SpindleStrategy::MatchChart => return None,
+        SpindleStrategy::MatchChart | SpindleStrategy::MatchChartUnder { .. } => {
+            raise_row_without_rpm(s, input.spindle_strategy.rpm_ceiling());
+            log.state("step5c_constant_chip", s);
+            return None;
+        }
         SpindleStrategy::ConstantChip { rpm_ceiling } => rpm_ceiling,
     };
     if constant_chip_gap(input).is_some() {
@@ -56,7 +60,13 @@ pub(super) fn step5c_constant_chip(s: &mut CalcState, log: &mut StepLog) -> Opti
     let chip_per_rev = s.feed.raw_feed / before;
     // The RPM that the row prints, after the machine range (Step 2).
     let chart_rpm = s.chip.vendor_rpm.map(|_| before);
-    let limits = named_limits(s, rpm_ceiling, chip_per_rev, chart_rpm);
+    let limits = named_limits(
+        s,
+        rpm_ceiling,
+        chip_per_rev,
+        chart_rpm,
+        chart_rpm.unwrap_or(input.machine.rpm_range().0),
+    );
     let lowest_of = |always_binds: Option<bool>| {
         limits
             .iter()
@@ -108,6 +118,151 @@ pub(super) fn step5c_constant_chip(s: &mut CalcState, log: &mut StepLog) -> Opti
     })
 }
 
+/// Row 15b (lead rule 2026-12-24): the RPM of a row that prints a chip and
+/// no RPM, under `MatchChart`, for a flat end mill in a wood material
+/// (`vendor_lookup::is_flat_end_in_wood`). Every other query keeps the
+/// surface-speed RPM of Step 1.
+///
+/// The surface-speed RPM of Step 1 is the start value. The chip holds, and
+/// the RPM rises to the first of: the feed ceiling, the Z axis rate of a
+/// drill cycle, the spindle maximum, the spindle power, the operator's
+/// ceiling, and the highest RPM that a stored row prints for the same
+/// material and tool shape at the size of the tool or a larger one
+/// (`vendor_lookup::highest_printed_rpm`). When no stored row prints one, the
+/// RPM does not rise, and the speed basis says so. The operator's ceiling
+/// also lowers a start value above it; the other limits only stop the rise.
+/// A row that prints any RPM keeps its Step 2 RPM.
+///
+/// When the power of the cut has no figure before the simulation
+/// ([`power_limit_rpm`] is `None`), the RPM rises only on a constant-torque
+/// spindle, and at most to its rated RPM ([`UnmeasuredPower`]).
+fn raise_row_without_rpm(s: &mut CalcState, rpm_ceiling: Option<u32>) {
+    let input = s.input;
+    let before = s.speed.rpm;
+    if s.chip.vendor_rpm.is_some()
+        || s.chip.vendor_rpm_max.is_some()
+        || before <= 0.0
+        || s.feed.raw_feed <= 0.0
+    {
+        return;
+    }
+    let ChiploadSource::VendorLut { observation_id } = &s.chip.chipload_source else {
+        return;
+    };
+    let Some(query) =
+        vendor_normalize::to_lookup_query(input).filter(vendor_lookup::is_flat_end_in_wood)
+    else {
+        return;
+    };
+    let printed = input
+        .vendor_lut
+        .and_then(|lut| vendor_lookup::highest_printed_rpm(lut, observation_id, &query));
+    let chip_per_rev = s.feed.raw_feed / before;
+    let ceiling_rpm = rpm_ceiling.map_or(f64::INFINITY, f64::from);
+    let limits = named_limits(s, rpm_ceiling, chip_per_rev, None, before);
+    let unmeasured = (!limits.iter().any(|l| l.limit == RpmLimit::PowerAtRpm))
+        .then(|| UnmeasuredPower::of(input.machine.power));
+    let (limit_rpm, law, limit) = match &printed {
+        Some(printed) => {
+            let printed_basis = Basis::Printed(sourced::RowRef(printed.observation_id.clone()));
+            limits
+                .iter()
+                .map(|l| (l.rpm, ROW_WITHOUT_RPM_LAW, limit_basis(s, l.limit)))
+                .chain([(printed.rpm, ROW_WITHOUT_RPM_PRINTED_LAW, printed_basis)])
+                .chain(unmeasured.map(|u| (u.limit_rpm(before), ROW_WITHOUT_RPM_LAW, u.basis())))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap_or((before, ROW_WITHOUT_RPM_LAW, s.speed.basis.clone()))
+        }
+        None if ceiling_rpm < before => (ceiling_rpm, ROW_WITHOUT_RPM_LAW, Basis::stated()),
+        None => (before, NO_PRINTED_RPM_LAW, s.speed.basis.clone()),
+    };
+    // Only the operator's ceiling lowers the start value.
+    let target = input
+        .machine
+        .next_rpm_at_or_below(limit_rpm.max(before).min(ceiling_rpm).floor());
+    // The input that decides comes first. A printed RPM that does not decide
+    // comes last, so the text always names its row.
+    let mut from = vec![limit];
+    if let Some(printed) = printed {
+        from.push(s.speed.basis.clone());
+        let row = Basis::Printed(sourced::RowRef(printed.observation_id));
+        if from.first() != Some(&row) {
+            from.push(row);
+        }
+        // A power with no figure is always in the text.
+        if let Some(power) = unmeasured.map(UnmeasuredPower::basis)
+            && from.first() != Some(&power)
+        {
+            from.push(power);
+        }
+    }
+    s.speed.basis = Basis::derived(law, from);
+    if target <= 0.0 || (target > before - 1.0 && target <= before) {
+        return;
+    }
+    s.speed.rpm = target;
+    s.speed.spindle_scale *= target / before;
+    s.speed.spindle_scale_reason = SpindleScaleReason::RowPrintsNoRpm;
+    s.feed.raw_feed = chip_per_rev * target;
+    s.feed.feed = s.feed.raw_feed;
+    s.feed.basis = super::feed::feed_basis_now(s);
+}
+
+/// The spindle of a cut whose power has no figure before the simulation
+/// (lead ruling 2026-12-24, row 15b).
+///
+/// At a held chip the torque of the cut does not change with the RPM. A
+/// constant-torque drive also gives the same torque up to its rated RPM, so
+/// a rise to that RPM does not make the load worse. On a constant-power
+/// drive the torque falls as the RPM rises, so the RPM does not rise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum UnmeasuredPower {
+    ConstantTorque { rated_rpm: f64 },
+    ConstantPower,
+}
+
+impl UnmeasuredPower {
+    const fn of(power: PowerModel) -> Self {
+        match power {
+            PowerModel::VfdConstantTorque { rated_rpm, .. } => Self::ConstantTorque { rated_rpm },
+            PowerModel::ConstantPower { .. } => Self::ConstantPower,
+        }
+    }
+
+    /// The highest RPM that the rise may reach from `before`.
+    const fn limit_rpm(self, before: f64) -> f64 {
+        match self {
+            Self::ConstantTorque { rated_rpm } => rated_rpm,
+            Self::ConstantPower => before,
+        }
+    }
+
+    fn basis(self) -> Basis {
+        let law = match self {
+            Self::ConstantTorque { .. } => {
+                "the power of this cut is not measured: the spindle torque is constant up to \
+                 the rated rpm"
+            }
+            Self::ConstantPower => {
+                "the power of this cut is not measured, and the spindle torque falls with the \
+                 rpm: the rpm does not rise"
+            }
+        };
+        Basis::derived(law, vec![power_curve()])
+    }
+}
+
+/// The law of a row without an RPM whose rise stops at a limit of the
+/// machine or of the operator.
+const ROW_WITHOUT_RPM_LAW: &str = "the row prints no rpm: constant chip to the first limit";
+/// The law of a row without an RPM whose rise stops at the RPM that another
+/// stored row prints.
+const ROW_WITHOUT_RPM_PRINTED_LAW: &str =
+    "the row prints no rpm: constant chip to the highest rpm a stored row prints";
+/// The law of a row without an RPM that finds no printed RPM.
+const NO_PRINTED_RPM_LAW: &str = "the row prints no rpm, and no stored row prints one for its \
+                                  material, tool shape and size: the rpm does not rise";
+
 /// `true` for a limit that lowers a chart RPM above it (lead ruling
 /// 2026-11-10); `false` for a limit that only stops the rise.
 const fn always_binds_limit(limit: RpmLimit) -> bool {
@@ -135,16 +290,18 @@ fn limit_basis(s: &CalcState, limit: RpmLimit) -> Basis {
 }
 
 /// Every limit that applies, with the highest RPM it admits
-/// (`P21_DESIGN.md` sections 2.1 to 2.6).
+/// (`P21_DESIGN.md` sections 2.1 to 2.6). `power_from_rpm`: the RPM from
+/// which the power check admits a rise ([`power_limit_rpm`]).
 fn named_limits(
     s: &CalcState,
     rpm_ceiling: Option<u32>,
     chip_per_rev: f64,
     chart_rpm: Option<f64>,
+    power_from_rpm: f64,
 ) -> Vec<RpmLimitValue> {
     let input = s.input;
     let machine = input.machine;
-    let (machine_min_rpm, machine_max_rpm) = machine.rpm_range();
+    let (_, machine_max_rpm) = machine.rpm_range();
     // 2.1: the spindle maximum.
     let mut limits = vec![RpmLimitValue {
         limit: RpmLimit::SpindleMax,
@@ -169,12 +326,7 @@ fn named_limits(
         });
     }
     // 2.5: the power at the RPM.
-    if let Some(rpm) = power_limit_rpm(
-        s,
-        chip_per_rev,
-        chart_rpm.unwrap_or(machine_min_rpm),
-        machine_max_rpm,
-    ) {
+    if let Some(rpm) = power_limit_rpm(s, chip_per_rev, power_from_rpm, machine_max_rpm) {
         limits.push(RpmLimitValue {
             limit: RpmLimit::PowerAtRpm,
             rpm,

@@ -169,6 +169,13 @@ pub fn suggest_basis_json(
         || serde_json::json!({ "value": feeds.rpm }),
         rs_cam_core::feeds::RpmChoice::to_json,
     );
+    if let Some(fields) = rpm.as_object_mut() {
+        // Row 15b: where the RPM comes from (the CLI `rpm_basis`).
+        let _ = fields.insert(
+            "basis".to_owned(),
+            serde_json::json!(feeds.bases.rpm.text_with_inputs()),
+        );
+    }
     if let (Some(fields), Some(speeds)) = (rpm.as_object_mut(), profile.suggested_speeds()) {
         let _ = fields.insert("rpm".to_owned(), serde_json::json!(speeds.rpm));
         let _ = fields.insert(

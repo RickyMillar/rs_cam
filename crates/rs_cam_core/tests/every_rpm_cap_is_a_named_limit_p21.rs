@@ -73,7 +73,9 @@ fn always_binds(limit: RpmLimit) -> bool {
 fn lowered_after_the_choice(reason: SpindleScaleReason) -> bool {
     match reason {
         SpindleScaleReason::PowerLimit | SpindleScaleReason::FeedCeiling => true,
-        SpindleScaleReason::Unchanged | SpindleScaleReason::ConstantChip => false,
+        SpindleScaleReason::Unchanged
+        | SpindleScaleReason::ConstantChip
+        | SpindleScaleReason::RowPrintsNoRpm => false,
     }
 }
 

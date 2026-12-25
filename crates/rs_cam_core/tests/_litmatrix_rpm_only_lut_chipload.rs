@@ -39,7 +39,9 @@ fn calc_oak_12mm(strategy: SpindleStrategy) -> rs_cam_core::feeds::FeedsResult {
     // `calculate` keeps the chart values). The values are the ones that
     // `planning/rivmap_block_job/nz_wanaka_21_operator.toml` prints.
     let machine = match strategy {
-        SpindleStrategy::MatchChart => MachineProfile::generic_wood_router(),
+        SpindleStrategy::MatchChart | SpindleStrategy::MatchChartUnder { .. } => {
+            MachineProfile::generic_wood_router()
+        }
         SpindleStrategy::ConstantChip { .. } => MachineProfile {
             max_feed_mm_min: 15_000.0,
             ..MachineProfile::generic_wood_router()

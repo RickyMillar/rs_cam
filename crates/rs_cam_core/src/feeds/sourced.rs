@@ -341,6 +341,47 @@ impl Basis {
         Self::Derived { law, from }
     }
 
+    /// The basis in a few words: the law, the row, the rule or the field.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self {
+            Self::Operator { law } | Self::Derived { law, .. } => (*law).to_owned(),
+            Self::Printed(row) => format!("vendor row {}", row.id()),
+            Self::Claim(claim) => claim.rule.clone(),
+            Self::Rule(rule) => rule.name.to_string(),
+            Self::Machine(field) => field.name().to_owned(),
+            Self::ToolFact(fact) => match fact.legacy_row() {
+                Some(row) => format!(
+                    "{} ({}, plans at {})",
+                    fact.fact().name(),
+                    fact.kind().label(),
+                    row.name
+                ),
+                None => format!("{} ({})", fact.fact().name(), fact.kind().label()),
+            },
+        }
+    }
+
+    /// [`Self::text`] with the text of each input of a derived value, the
+    /// input that decides first. An input that is itself derived prints its
+    /// own inputs, so a later step does not hide the row of an earlier one.
+    #[must_use]
+    pub fn text_with_inputs(&self) -> String {
+        match self {
+            Self::Derived { law, from } if !from.is_empty() => {
+                let inputs: Vec<String> = from.iter().map(Self::text_with_inputs).collect();
+                format!("{law} ({})", inputs.join("; "))
+            }
+            Self::Derived { .. }
+            | Self::Operator { .. }
+            | Self::Printed(_)
+            | Self::Claim(_)
+            | Self::Rule(_)
+            | Self::Machine(_)
+            | Self::ToolFact(_) => self.text(),
+        }
+    }
+
     /// The Unsourced rules that this basis reads, in tree order, with no
     /// repeat. A `Recommendation` is `Partial` while one of its written
     /// fields reads an Unsourced rule.

@@ -185,14 +185,16 @@ fn rows_of_one_class_keep_the_lowest_p23c() {
 }
 
 /// (d) A score winner outside the band is untouched: an exact member above
-/// it does not ship.
+/// it does not ship. Row 15 (2026-12-24): the 3.175 mm oak Profile now reads
+/// the plain 1/8 in row, which is exact and a member, so the cell is a 3 mm
+/// Pocket in ipe.
 #[test]
 fn a_winner_outside_the_band_still_ships_under_an_exact_member_p23c() {
     let r = fm1_cell(
-        OperationType::Profile,
+        OperationType::Pocket,
         ToolType::EndMill,
-        3.175,
-        WoodSpecies::WhiteOak,
+        3.0,
+        WoodSpecies::Ipe,
     );
     let band = r.vendor_band().expect("the cell has a band");
     assert!(band.winner_outside.is_some(), "the winner is not a member");
