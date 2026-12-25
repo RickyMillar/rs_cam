@@ -56,14 +56,27 @@ The sentries are `a_held_helix_end_is_the_planner_position` and `a_held_ramp_end
 | back 3.3 (3.8) | 2399 s | 2412 s | 2 to 1 (3.29 mm wide, 4.86 deep) |
 | back 3.2 (3.7) | 2592 s | 2608 s | 2 to 1 (3.40 mm wide, 4.83 deep) |
 | front (4.5) | 2035 s | 2038 s | 0 to 0 |
-| ring | 2465 s | 2481 s | not read |
+| ring, Depth/Pass 3.4 (3.9) | 2465 s | 2481 s | 1 to 0 |
 
 - No place of 4.2 mm or wider stays. 4.2 mm is 2.8 planner cells, the width that the pass finds for certain.
 - At 4.125, 17 places of 1 to 3 mm width stay (213 mm2, 7.50 mm deep at most), and 26 narrower ones. They are row 5f.
 - The tree cuts 1066 mm3 more wood than the base at 4.125.
-- The cutter, flute top, shank and nut have 0 contacts at 4.125, 3.4, 3.3, 3.2 and front, on rapids and fed moves. I did not read the ring.
+- The cutter, flute top, shank and nut have 0 contacts at 4.125, 3.4, 3.3, 3.2, front and ring, on rapids and fed moves.
 - Core in wood at 4.125: 5 moves, 1.01 mm at most, before and after.
 - Planner at 4.125: 14.16 to 14.33 s and 733 to 746 MB. The base has 14.16 to 14.28 s and 726 to 742 MB.
+
+**Point G, the ring.** Its job file has Depth/Pass 3.4 mm and stay-down clearance 0.5 mm, so the limit is 3.9 mm. Its rough has the same moves as the back job at 3.4. The other two ops are face cuts at Z 24.75, which is the top of the stock in the job file.
+
+| Width of the place | Base: places, mm2, deepest | Tree: places, mm2, deepest |
+|---|---|---|
+| 3 mm or wider | 1, 188.7, 7.50 mm | 0 |
+| 1 to 3 mm | 8, 109.5, 4.60 mm | 8, 175.4, 7.50 mm |
+| 0.3 to 1 mm | 10, 16.9, 6.90 mm | 13, 28.2, 7.50 mm |
+| less than 0.3 mm | 7, 0.6, 4.60 mm | 11, 0.7, 6.30 mm |
+
+- The base has one place of 3.50 mm width along the wall line at Y 348.3 to 352.0, X 227 to 502. The tree leaves three slivers in that band: X 221 to 232, 238 to 291 and 313 to 502, 1.94 mm wide at most, 7.50 mm deep. They are row 5f.
+- The largest width x depth goes from 26.25 to 14.55 mm2. A full-width cut has 61.2 mm2.
+- Contacts are 0 for the cutter, flute top, shank and nut, on rapids and fed moves. They are also 0 with the stock top at Z 26.0, which is the top that the face ops use. The replay has no clamps.
 
 **Point F, the body that stands higher.** At X 492 to 520, Y 138 to 188 the tree leaves 386 mm3 more than the base. The body is 4.10 mm wide and stands to Z 14.53.
 
