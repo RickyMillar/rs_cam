@@ -38,8 +38,8 @@ pub use cuts::{
 
 pub(crate) use entry_contract::entry_records;
 pub use entry_contract::{
-    EntryContract, EntryKind, EntryRecord, EntrySet, NoneEntry, PlungeFeedRule, RoleDefault,
-    entry_contract_refusals,
+    CoreRamp, EntryContract, EntryKind, EntryRecord, EntrySet, NoneEntry, PlungeFeedRule,
+    RoleDefault, entry_contract_refusals,
 };
 
 pub use schema::{

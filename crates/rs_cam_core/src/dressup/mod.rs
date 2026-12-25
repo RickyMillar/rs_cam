@@ -575,6 +575,7 @@ pub fn apply_entry(
         safety,
         tool_radius_mm,
         EntrySites::EveryVerticalDescent,
+        EntryScope::EachSite,
     )
 }
 
@@ -599,9 +600,21 @@ impl EntrySites<'_> {
     }
 }
 
+/// Which of its sites an entry pass converts (cut safety row 16c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryScope {
+    /// Each site.
+    EachSite,
+    /// Only a site whose straight plunge the core of the tool refuses
+    /// (deeper into wood than the blade protrusion). Each other descent, and
+    /// a descent for which no ramp has room, keeps its move
+    /// (`EntryContract::ramps_only_for_the_core`).
+    CoreRefusals,
+}
+
 /// THE entry pass: [`apply_entry`] on the vertical descents that `sites`
-/// names. The dressup pipeline and the entry step after the clips share
-/// it (P29-8e).
+/// and `scope` name. The dressup pipeline and the entry step after the clips
+/// share it (P29-8e).
 #[expect(
     clippy::indexing_slicing,
     reason = "bounded indexing in algorithmic code"
@@ -613,6 +626,7 @@ pub fn apply_entry_at(
     safety: EntrySafety<'_>,
     tool_radius_mm: f64,
     sites: EntrySites<'_>,
+    scope: EntryScope,
 ) -> Transformed {
     let AnnotatedToolpath {
         toolpath,
@@ -684,6 +698,13 @@ pub fn apply_entry_at(
                 ..safety
             };
             let entry_start = result.moves.len();
+            let core_only = scope == EntryScope::CoreRefusals;
+            if core_only && entry_descent::plunge_refusal(&safety, &m.target).is_none() {
+                result.moves.push(m.clone());
+                old_to_new.push(Some(entry_start..entry_start + 1));
+                i += 1;
+                continue;
+            }
             // G-ADAPTPASSLOAD round 3: a contained helix shrinks to the
             // largest radius that keeps its circle inside the machinable
             // region (`contained_helix_radius`); where none fits it becomes
@@ -722,7 +743,7 @@ pub fn apply_entry_at(
                 },
                 EntryStyle::Ramp { .. } | EntryStyle::Plunge => style,
             };
-            match style {
+            let refused = match style {
                 EntryStyle::Ramp { max_angle_deg } => {
                     // Look ahead for the next XY move to determine ramp direction
                     let ramp_dir = find_next_xy_direction(&toolpath.moves, i);
@@ -748,6 +769,7 @@ pub fn apply_entry_at(
                         min_run_mm: min_run,
                         extent_at_mm,
                         lap_cap: safety.fold_lap_cap,
+                        holds_core_dwell: core_only,
                     };
                     let refused = emit_ramp(
                         &mut result,
@@ -759,7 +781,6 @@ pub fn apply_entry_at(
                         &safety,
                         Some(&fold),
                     );
-                    refusal = refusal.or(refused);
                     if let Some(fit_mm) = core_fallback {
                         helix_core_fallbacks.push(crate::compute::tool_config::HelixCoreFallback {
                             at: m.target,
@@ -772,30 +793,31 @@ pub fn apply_entry_at(
                             },
                         });
                     }
+                    refused
                 }
-                EntryStyle::Plunge => {
-                    let refused = emit_stock_aware_plunge(
-                        &mut result,
-                        &toolpath.moves[i - 1].target,
-                        &m.target,
-                        feed_rate.min(plunge_rate),
-                        &safety,
-                    );
-                    refusal = refusal.or(refused);
-                }
-                EntryStyle::Helix { radius, pitch, .. } => {
-                    let refused = emit_helix(
-                        &mut result,
-                        &toolpath.moves[i - 1].target,
-                        &m.target,
-                        radius,
-                        pitch,
-                        feed_rate.min(plunge_rate),
-                        &safety,
-                    );
-                    refusal = refusal.or(refused);
-                }
+                EntryStyle::Plunge => emit_stock_aware_plunge(
+                    &mut result,
+                    &toolpath.moves[i - 1].target,
+                    &m.target,
+                    feed_rate.min(plunge_rate),
+                    &safety,
+                ),
+                EntryStyle::Helix { radius, pitch, .. } => emit_helix(
+                    &mut result,
+                    &toolpath.moves[i - 1].target,
+                    &m.target,
+                    radius,
+                    pitch,
+                    feed_rate.min(plunge_rate),
+                    &safety,
+                ),
+            };
+            if core_only && refused.is_some() {
+                // No room for the core: the plunge of the generator stays.
+                result.moves.truncate(entry_start);
+                result.moves.push(m.clone());
             }
+            refusal = refusal.or(refused);
             let entry_end = result.moves.len();
             // Defensive: if entry emitted no moves, skip the tagging step.
             if entry_end > entry_start {

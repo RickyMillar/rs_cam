@@ -4,8 +4,9 @@
 //! Split out of `dressup/mod.rs` (P4). The section's public entry points
 //! (`apply_entry`, `optimize_entry_descents*`) stay in the parent.
 
-use crate::compute::tool_config::NonCentreCuttingRefusal;
+use crate::compute::tool_config::{NON_CENTRE_CUTTING_TOL_MM, NonCentreCuttingRefusal};
 use crate::geo::P3;
+use crate::tool::body::CoreZone;
 use crate::toolpath::{Move, MoveType, Toolpath};
 
 use super::{ChordLift, EntrySafety, EntrySurfaceProbe, OffMeshEntry, is_plunge};
@@ -400,6 +401,11 @@ pub(crate) struct RampFold<'a> {
     /// The most laps the fold may lay over the run, or `None` for no cap.
     /// See [`RAMP_FOLD_MAX_LAPS`] and [`EntrySafety::fold_lap_cap`].
     pub lap_cap: Option<u32>,
+    /// Row 16c: the walk out may go up to one core diameter farther, to the
+    /// first length at which the ramp holds the dwell rule of the core
+    /// ([`fold_that_holds_the_dwell`]). `false` keeps the length of the
+    /// angle.
+    pub holds_core_dwell: bool,
 }
 
 /// Guard on the lap / bounce loop in [`extend_fold_path`]. A run of any
@@ -595,6 +601,64 @@ fn fold_ramp_points(
     points
 }
 
+/// How far `points` (from `start`) break the dwell rule of `core` in wood
+/// that stands to `top_z`: the largest rise (mm) that
+/// [`CoreZone::clamp_descents`](crate::tool::body::CoreZone::clamp_descents)
+/// asks for. That rule reads each vertex, so the straight pieces are split
+/// at [`FOLD_ARC_SPACING_MM`]. The descent above `top_z` is in air.
+fn dwell_excess_mm(core: &CoreZone, start: P3, points: &[P3], top_z: f64) -> f64 {
+    let in_wood = |p: P3| P3::new(p.x, p.y, p.z.min(top_z));
+    let mut path = vec![in_wood(start)];
+    let mut from = start;
+    for &to in points {
+        let xy = (to.x - from.x).hypot(to.y - from.y);
+        let pieces = crate::util::steps::steps(xy, FOLD_ARC_SPACING_MM)
+            .unwrap_or(1)
+            .max(1);
+        for k in 1..=pieces {
+            path.push(in_wood(from + (to - from) * (k as f64 / pieces as f64)));
+        }
+        from = to;
+    }
+    let mut held = path.clone();
+    core.clamp_descents(&mut held, &crate::tool::body::FedLead::default());
+    held.iter()
+        .zip(&path)
+        .map(|(h, p)| h.z - p.z)
+        .fold(0.0, f64::max)
+}
+
+/// Row 16c: the shortest fold from `fold_at(half_len)` on that holds the
+/// dwell rule of the core. A turn-around close to an end or a corner of the
+/// line leaves a leg shorter than the core, and the core then goes down over
+/// wood that no blade cut. One core diameter more walk moves the turn-around
+/// a full leg away. Where no length in that range holds the rule (a ring
+/// little wider than the core), the fold with the least excess stays, and
+/// the core check of the simulation judges it.
+fn fold_that_holds_the_dwell(
+    core: &CoreZone,
+    start: P3,
+    top_z: f64,
+    half_len: f64,
+    fold_at: impl Fn(f64) -> Vec<P3>,
+) -> Vec<P3> {
+    let steps = crate::util::steps::steps(core.min_ramp_leg_mm(), FOLD_ARC_SPACING_MM).unwrap_or(0);
+    let mut best = fold_at(half_len);
+    let mut least = dwell_excess_mm(core, start, &best, top_z);
+    for k in 1..=steps {
+        if best.is_empty() || least <= NON_CENTRE_CUTTING_TOL_MM {
+            break;
+        }
+        let longer = fold_at(half_len + k as f64 * FOLD_ARC_SPACING_MM);
+        let excess = dwell_excess_mm(core, start, &longer, top_z);
+        if !longer.is_empty() && excess < least {
+            best = longer;
+            least = excess;
+        }
+    }
+    best
+}
+
 /// How far above a measured material top the rapid stops, and the default
 /// `entry_clearance_mm` (operator ruling 2026-09-25: never helix or ramp
 /// air). The same 0.5 mm the adaptive3d planner's rapid floor keeps over
@@ -703,7 +767,10 @@ pub(crate) fn emit_stock_aware_plunge(
 /// (`EntrySafety::core_top`, the kernel's read), else from the material
 /// top the caller gives (`stock_top`); never from the entry start, whose
 /// clearance is air. The blade ring cuts the wood outside the core.
-fn plunge_refusal(safety: &EntrySafety<'_>, end: &P3) -> Option<NonCentreCuttingRefusal> {
+pub(super) fn plunge_refusal(
+    safety: &EntrySafety<'_>,
+    end: &P3,
+) -> Option<NonCentreCuttingRefusal> {
     let top = safety.core_top.unwrap_or(safety.stock_top);
     safety.core.and_then(|core| core.plunge_refusal(top, *end))
 }
@@ -959,14 +1026,27 @@ pub(crate) fn emit_ramp(
         // walk out must reach it. The slope then only decreases.
         let folded = match fold.extent_at_mm {
             Some(extent_at) if fold.follow.len() >= 2 && run >= fold.min_run_mm.max(min_leg) => {
-                fold_ramp_points(
-                    fold.follow,
-                    fold.closed,
-                    half_len.max(extent_at),
-                    ramp_start_z,
-                    end.z,
-                    fold.lap_cap,
-                )
+                let fold_at = |half_len: f64| {
+                    fold_ramp_points(
+                        fold.follow,
+                        fold.closed,
+                        half_len,
+                        ramp_start_z,
+                        end.z,
+                        fold.lap_cap,
+                    )
+                };
+                let half_len = half_len.max(extent_at);
+                match safety.core {
+                    Some(core) if fold.holds_core_dwell => fold_that_holds_the_dwell(
+                        &core,
+                        P3::new(start.x, start.y, ramp_start_z),
+                        safety.core_top.unwrap_or(safety.stock_top),
+                        half_len,
+                        fold_at,
+                    ),
+                    Some(_) | None => fold_at(half_len),
+                }
             }
             Some(_) | None => Vec::new(),
         };

@@ -11,7 +11,8 @@
 //! - `PipelineRun::effective_entry_style` (the dressup pipeline) and
 //!   `session::compute::planner_helix` read
 //!   [`EntryContract::dressup_style`]: an op whose contract is not
-//!   [`EntryContract::Dressup`] gets no dressup entry.
+//!   [`EntryContract::Dressup`] gets no dressup entry. The one exception is
+//!   [`CoreRamp::OnOwnCut`] with a tool that does not cut at its centre.
 //! - `JobPhases::run_stages` builds one [`EntryRecord`] per entry
 //!   ([`entry_records`]) into `Produced::entries`. No stage that writes
 //!   moves reads a record.
@@ -51,19 +52,35 @@ pub enum EntryContract {
     /// entry move before its first cutting move. The dressup entry style
     /// is None.
     DescentIsCut,
-    /// A straight plunge is the only entry. The dressup entry style is
-    /// None. `reason` is the text of the row.
+    /// The op enters with a straight plunge. The dressup entry style in
+    /// the config is None. `reason` is the text of the row.
     ///
-    /// G-CENTRECUT (K5, P7 C; ruling Q8): the dressup fallback ramp does
-    /// not fire on this contract. A `No(..)` tool keeps its plunges and
-    /// warns on each one deeper than the blade protrusion; an `Unknown`
-    /// tool stops generation with the D12 reason.
+    /// G-CENTRECUT (K5, P7 C; ruling Q8): a `No(..)` tool warns on each
+    /// plunge deeper than the blade protrusion; an `Unknown` tool stops
+    /// generation with the D12 reason. `core_ramp` says if a ramp replaces
+    /// such a plunge (cut safety row 16c).
     StraightPlunge {
         /// Why the op takes no dressup entry.
         reason: &'static str,
         /// The feed of the plunge.
         feed: PlungeFeedRule,
+        /// What the op does with a plunge that the core of the tool refuses.
+        core_ramp: CoreRamp,
     },
+}
+
+/// Cut safety row 16c: what a [`EntryContract::StraightPlunge`] op does with
+/// a plunge that a tool with no centre cut cannot make: one that goes deeper
+/// into wood than the blade protrusion. No `Default`: each row states it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreRamp {
+    /// The shared ramp replaces the plunge. Its legs lie on the cut that the
+    /// op makes next, so they cut no wood outside the design (Trace). Where
+    /// that cut is too short for the core, the plunge stays and warns.
+    OnOwnCut,
+    /// No ramp: the plunge stays and warns. The next cut of the op is not at
+    /// the depth of the entry, or a leg along it cuts outside the design.
+    No,
 }
 
 impl EntryContract {
@@ -72,8 +89,10 @@ impl EntryContract {
     /// hole of the 2D Adaptive planner both read it.
     ///
     /// K4: a contract that is not [`Self::Dressup`] gives None. K5 (P7 C):
-    /// it takes no fallback either; its plunges stay, and the feasibility
-    /// stage warns on each one deeper than the protrusion.
+    /// its plunges stay, and the feasibility stage warns on each one deeper
+    /// than the protrusion. Row 16c: [`CoreRamp::OnOwnCut`] gives the ramp
+    /// for a tool with `centre_core`; the entry pass then converts only the
+    /// plunges that the core refuses ([`Self::ramps_only_for_the_core`]).
     ///
     /// G-CENTRECUT: `centre_core` says that the tool does not cut at its
     /// centre, so it takes no straight plunge.
@@ -86,8 +105,14 @@ impl EntryContract {
     ///   the helix has no room, the entry pass ramps or plunges.
     #[must_use]
     pub fn dressup_style(self, stated: DressupEntryStyle, centre_core: bool) -> DressupEntryStyle {
-        let Self::Dressup { default, .. } = self else {
-            return DressupEntryStyle::None;
+        let default = match self {
+            Self::Dressup { default, .. } => default,
+            Self::StraightPlunge { .. } if centre_core && self.ramps_only_for_the_core() => {
+                return DressupEntryStyle::Ramp;
+            }
+            Self::StraightPlunge { .. } | Self::Planner { .. } | Self::DescentIsCut => {
+                return DressupEntryStyle::None;
+            }
         };
         if !centre_core {
             return stated;
@@ -96,6 +121,17 @@ impl EntryContract {
             (RoleDefault::Helix, _) => DressupEntryStyle::Helix,
             (RoleDefault::FromRole, DressupEntryStyle::None) => DressupEntryStyle::Ramp,
             (RoleDefault::FromRole, DressupEntryStyle::Ramp | DressupEntryStyle::Helix) => stated,
+        }
+    }
+
+    /// Row 16c: true when a ramp of this op replaces only a plunge that the
+    /// core of the tool refuses ([`CoreRamp::OnOwnCut`]). Every other plunge
+    /// of the op stays as the generator wrote it.
+    #[must_use]
+    pub const fn ramps_only_for_the_core(self) -> bool {
+        match self {
+            Self::StraightPlunge { core_ramp, .. } => matches!(core_ramp, CoreRamp::OnOwnCut),
+            Self::Dressup { .. } | Self::Planner { .. } | Self::DescentIsCut => false,
         }
     }
 
@@ -123,7 +159,7 @@ impl EntryContract {
     /// - `Dressup`: `allowed`, `own`, and the kind of `none_is` (a plunge).
     /// - `Planner`: `kinds`.
     /// - `DescentIsCut`: none ([`entry_records`] gives no record).
-    /// - `StraightPlunge`: `Plunge`.
+    /// - `StraightPlunge`: `Plunge`, and `Ramp` with [`CoreRamp::OnOwnCut`].
     ///
     /// G-ISOCLIPENTRY is a session stage, not a kind of the contract: on a
     /// remaining-stock pass of an op with a surface probe, the session can
@@ -141,7 +177,10 @@ impl EntryContract {
             }
             Self::Planner { kinds } => kinds,
             Self::DescentIsCut => EntrySet::EMPTY,
-            Self::StraightPlunge { .. } => EntrySet::of(&[EntryKind::Plunge]),
+            Self::StraightPlunge { core_ramp, .. } => match core_ramp {
+                CoreRamp::OnOwnCut => EntrySet::of(&[EntryKind::Plunge, EntryKind::Ramp]),
+                CoreRamp::No => EntrySet::of(&[EntryKind::Plunge]),
+            },
         }
     }
 }
@@ -495,17 +534,31 @@ pub(crate) fn entry_records(toolpath: &Toolpath, contract: EntryContract) -> Vec
 /// A straight plunge states its reason:
 ///
 /// ```compile_fail
-/// use rs_cam_core::compute::catalog::{EntryContract, PlungeFeedRule};
-/// let _ = EntryContract::StraightPlunge { feed: PlungeFeedRule::OpPlungeRate };
+/// use rs_cam_core::compute::catalog::{CoreRamp, EntryContract, PlungeFeedRule};
+/// let _ = EntryContract::StraightPlunge {
+///     feed: PlungeFeedRule::OpPlungeRate,
+///     core_ramp: CoreRamp::No,
+/// };
 /// ```
 ///
-/// The sibling: with the reason it compiles.
+/// It states what it does with a plunge that the core refuses:
 ///
-/// ```
+/// ```compile_fail
 /// use rs_cam_core::compute::catalog::{EntryContract, PlungeFeedRule};
 /// let _ = EntryContract::StraightPlunge {
 ///     reason: "the op starts on the line at zero depth",
 ///     feed: PlungeFeedRule::OpPlungeRate,
+/// };
+/// ```
+///
+/// The sibling: with the two fields it compiles.
+///
+/// ```
+/// use rs_cam_core::compute::catalog::{CoreRamp, EntryContract, PlungeFeedRule};
+/// let _ = EntryContract::StraightPlunge {
+///     reason: "the op starts on the line at zero depth",
+///     feed: PlungeFeedRule::OpPlungeRate,
+///     core_ramp: CoreRamp::No,
 /// };
 /// ```
 ///

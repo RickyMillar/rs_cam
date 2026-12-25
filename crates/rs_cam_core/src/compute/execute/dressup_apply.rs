@@ -539,7 +539,8 @@ pub struct DressupContext<'a> {
     pub transform_capabilities: OperationTransformCapabilities,
     /// CONTRACT K4 (feeds contract P3): the entry contract of the op's
     /// registry row (`OpRegistryEntry::entry`). The pipeline gives a
-    /// dressup entry only under `EntryContract::Dressup`.
+    /// dressup entry only under `EntryContract::Dressup`, and a core ramp
+    /// under `CoreRamp::OnOwnCut`.
     pub entry: EntryContract,
     pub debug_ctx: Option<&'a ToolpathDebugContext>,
     pub semantic_ctx: Option<&'a ToolpathSemanticContext>,
@@ -815,7 +816,14 @@ impl<'a> PipelineRun<'a> {
             chord_lift: ctx
                 .entry_surface
                 .map(|_| crate::dressup::ChordLift::SURFACE_OP),
-            fold_lap_cap: ctx.transform_capabilities.ramp_fold_lap_cap,
+            // Row 16c: where every ramp is one that the core needs, the other
+            // entry is a plunge into fresh wood. So no lap cap, as for a rough
+            // (operator ruling 2026-09-18, `OperationType::ramp_fold_lap_cap`).
+            fold_lap_cap: if ctx.entry.ramps_only_for_the_core() {
+                None
+            } else {
+                ctx.transform_capabilities.ramp_fold_lap_cap
+            },
             helix_floor_lap: ctx.transform_capabilities.helix_floor_lap,
             helix_containment: ctx.entry_containment,
             ramp_feed: ctx.ramp_feed_rate_mm_min,
@@ -853,6 +861,15 @@ impl<'a> PipelineRun<'a> {
         match self.sites {
             Some(list) => crate::dressup::EntrySites::ClipReentries(list),
             None => crate::dressup::EntrySites::EveryVerticalDescent,
+        }
+    }
+
+    /// Row 16c: a straight-plunge op ramps only where the core refuses.
+    fn entry_scope(&self) -> crate::dressup::EntryScope {
+        if self.ctx.entry.ramps_only_for_the_core() {
+            crate::dressup::EntryScope::CoreRefusals
+        } else {
+            crate::dressup::EntryScope::EachSite
         }
     }
 
@@ -898,6 +915,7 @@ impl<'a> PipelineRun<'a> {
         let ramp_angle = self.entry.ramp_angle_deg();
         let plunge_rate = self.entry_plunge_rate();
         let sites = self.entry_sites();
+        let scope = self.entry_scope();
         let entry_safety = self.entry_safety();
         let tool_radius = self.tool_radius;
         self.traced(
@@ -916,6 +934,7 @@ impl<'a> PipelineRun<'a> {
                     entry_safety,
                     tool_radius,
                     sites,
+                    scope,
                 )
             },
         )
@@ -934,6 +953,7 @@ impl<'a> PipelineRun<'a> {
         };
         let plunge_rate = self.entry_plunge_rate();
         let sites = self.entry_sites();
+        let scope = self.entry_scope();
         let entry_safety = self.entry_safety();
         let tool_radius = self.tool_radius;
         self.traced(
@@ -952,6 +972,7 @@ impl<'a> PipelineRun<'a> {
                     entry_safety,
                     tool_radius,
                     sites,
+                    scope,
                 )
             },
         )
@@ -975,6 +996,7 @@ impl<'a> PipelineRun<'a> {
         let helix_pitch = self.entry.helix_pitch_mm();
         let plunge_rate = self.entry_plunge_rate();
         let sites = self.entry_sites();
+        let scope = self.entry_scope();
         let entry_safety = self.entry_safety();
         let tool_radius = self.tool_radius;
         self.traced(
@@ -994,6 +1016,7 @@ impl<'a> PipelineRun<'a> {
                     entry_safety,
                     tool_radius,
                     sites,
+                    scope,
                 )
             },
         )

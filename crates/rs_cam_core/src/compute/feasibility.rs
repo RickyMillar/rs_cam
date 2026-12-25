@@ -447,6 +447,10 @@ impl FeasibilityInputs<'_> {
     /// (`CoreZone::plunge_refusal`) from the reference top. A
     /// descent is a fed move steeper than the limit
     /// (`is_steeper_than_limit`). Empty for every other op and tool.
+    ///
+    /// Row 16c: the air lead above a core ramp (`EntryApproach`) goes into no
+    /// wood, so it is not one, also where it ends below the stock top (the
+    /// second pass, in the groove of the first).
     pub(crate) fn straight_plunge_refusals(
         &self,
     ) -> Vec<crate::compute::tool_config::NonCentreCuttingRefusal> {
@@ -467,6 +471,8 @@ impl FeasibilityInputs<'_> {
                     return None;
                 };
                 if current.move_type == MoveType::Rapid
+                    || (self.entry_contract.ramps_only_for_the_core()
+                        && current.intent == crate::toolpath::MoveIntent::EntryApproach)
                     || !core.is_steeper_than_limit(prev.target, current.target)
                     || !self.in_footprint(current.target.x, current.target.y)
                 {
@@ -531,7 +537,10 @@ impl FeasibilityInputs<'_> {
             crate::compute::tool_config::CoreDescent::Entry => 1,
             crate::compute::tool_config::CoreDescent::DrillHoles { count } => count,
         });
-        let count = straight.len() + usize::from(self.entry_plunge.is_some()) + holes;
+        // Row 16c: the entry pass of a `StraightPlunge` op keeps the plunge
+        // that it refuses, so the scan above counts that plunge already.
+        let entry = usize::from(straight.is_empty() && self.entry_plunge.is_some());
+        let count = straight.len() + entry + holes;
         Some(RuleResult {
             rule: PhysicalRule::CentreCut,
             fact: self.tool.centre_cutting_fact().kind(),

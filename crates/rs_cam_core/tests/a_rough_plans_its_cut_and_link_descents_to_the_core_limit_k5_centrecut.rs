@@ -21,10 +21,11 @@
 //! strikes. The plate of the G-CENTRECUT sentry and a smooth bump are the
 //! no-regression cases.
 //!
-//! A `StraightPlunge` op (Trace) with the same tool takes no ramp (K4: the
-//! contract forbids it; before commit C the dressup fallback ramp added
-//! one and hid the plunges). Each descent deeper than the protrusion gives
-//! the G-CENTRECUT warning at generation (`safety.non_centre_cutting_plunge`)
+//! A `StraightPlunge` op with the same tool and `CoreRamp::OnOwnCut` (Trace)
+//! ramps along its line where the plunge goes deeper than the protrusion
+//! (cut safety row 16c; before it, plan rule K4 kept the plunge). Where the
+//! line is too short for the core, the plunge stays. It gives the
+//! G-CENTRECUT warning at generation (`safety.non_centre_cutting_plunge`)
 //! and a CentreCut row in the lineage.
 //!
 //! "The clamp changes nothing for a centre-cutting tool" is held by
@@ -257,23 +258,27 @@ fn the_bump_rough_keeps_its_limit() {
     assert_inside_the_limit(&session, "bump");
 }
 
-/// K5 CentreCut on a `StraightPlunge` op: a Trace with the 18 mm `No` tool
-/// keeps its plunges (no fallback ramp), generates and exports (Q6), and
-/// names each plunge deeper than the protrusion.
+/// K5 CentreCut on a `StraightPlunge` op: a Trace with the 18 mm `No` tool,
+/// 3 mm deep, ramps along its line. No plunge goes deeper than the protrusion,
+/// so no record, no lineage row and no warning is left. (Before row 16c the
+/// plunge stayed: one record, one row, one warning. The sentry
+/// `a_core_tool_goes_down_only_beside_its_core_g_coredescent` holds the short
+/// line, which keeps the plunge.)
 #[test]
-fn a_straight_plunge_op_with_a_no_tool_warns_on_each_deep_plunge() {
+fn a_trace_with_a_no_tool_ramps_each_deep_plunge() {
     use rs_cam_core::compute::catalog::OperationType;
     use rs_cam_core::compute::config::StockSource;
     use rs_cam_core::compute::feasibility::PhysicalRule;
     use rs_cam_core::toolpath::MoveIntent;
     let (mut session, index) = common::op_fixtures::case_session(common::op_fixtures::CaseSpec {
         name: "trace",
-        // A trace 3 mm deep: deeper than the 1 mm protrusion (the fixture
-        // depth, 1 mm, is not).
+        // A trace 3 mm deep in one pass: deeper than the 1 mm protrusion (the
+        // fixture depth, 1 mm, and the default pass, 0.5 mm, are not).
         op: {
             let mut op = OperationConfig::new_default(OperationType::Trace);
             if let OperationConfig::Trace(cfg) = &mut op {
                 cfg.depth = Some(3.0);
+                cfg.depth_per_pass = Some(3.0);
             }
             op
         },
@@ -288,38 +293,28 @@ fn a_straight_plunge_op_with_a_no_tool_warns_on_each_deep_plunge() {
     let moves = &result.toolpath().moves;
     assert!(!moves.is_empty(), "the trace generates (Q6)");
     assert!(
-        !moves
-            .iter()
-            .any(|m| matches!(m.intent, MoveIntent::EntryRamp | MoveIntent::EntryHelix)),
-        "a StraightPlunge op takes no ramp (K4)"
+        moves.iter().any(|m| m.intent == MoveIntent::EntryRamp),
+        "the entry ramps along the line"
     );
-    let plunge = result
-        .stats
-        .non_centre_cutting_plunge
-        .expect("the G-CENTRECUT record of the deep plunge");
-    assert!(plunge.depth_mm > plunge.max_plunge_depth_mm);
-    let row = result
-        .lineage
-        .rules
-        .iter()
-        .find(|r| r.rule() == PhysicalRule::CentreCut)
-        .expect("the CentreCut row in the lineage");
+    let plunge = result.stats.non_centre_cutting_plunge;
+    assert!(plunge.is_none(), "no plunge is left: {plunge:?}");
     assert!(
-        row.text().contains("deeper than the 1 mm"),
-        "{}",
-        row.text()
+        !result
+            .lineage
+            .rules
+            .iter()
+            .any(|r| r.rule() == PhysicalRule::CentreCut),
+        "no CentreCut row in the lineage"
     );
     let exported = session
         .export_gcode_checked(None)
         .expect("the export writes the program (Q6)");
-    assert_eq!(
-        exported
+    assert!(
+        !exported
             .warnings
             .iter()
-            .filter(|w| w.id == ids::SAFETY_NON_CENTRE_CUTTING_PLUNGE)
-            .count(),
-        1,
-        "one G-CENTRECUT row, not doubled by the rule row: {:?}",
+            .any(|w| w.id == ids::SAFETY_NON_CENTRE_CUTTING_PLUNGE),
+        "no warning: {:?}",
         exported.warnings
     );
 }

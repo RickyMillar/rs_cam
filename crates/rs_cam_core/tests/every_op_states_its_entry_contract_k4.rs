@@ -13,7 +13,7 @@
 //! - `Planner`: `kinds`.
 //! - `DescentIsCut`: no record. Drill and Pin Drill emit `Drilling` moves;
 //!   Bore emits its cut helix (`ClearingCut`).
-//! - `StraightPlunge`: `Plunge` only.
+//! - `StraightPlunge`: `Plunge`, and `Ramp` with `CoreRamp::OnOwnCut`.
 //!
 //! G-ISOCLIPENTRY is a session stage, not a contract kind (P3 Appendix A,
 //! "+ G-ISO"): on a remaining-stock pass of an op with a surface probe

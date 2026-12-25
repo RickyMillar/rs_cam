@@ -2249,7 +2249,7 @@ mod tests {
     #[test]
     fn entry_contract_table_is_pinned() {
         use super::super::catalog::{
-            EntryContract, EntryKind, EntrySet, NoneEntry, OperationType, PlungeFeedRule,
+            CoreRamp, EntryContract, EntryKind, EntrySet, NoneEntry, OperationType, PlungeFeedRule,
             RoleDefault,
         };
         let from_role = EntryContract::Dressup {
@@ -2321,15 +2321,18 @@ mod tests {
                     EntryContract::StraightPlunge {
                         reason: row.lead_link_policy.strip_reason.unwrap_or_default(),
                         feed: PlungeFeedRule::OpPlungeRate,
+                        core_ramp: CoreRamp::No,
                     },
                     true,
                 ),
                 // Trace keeps its leads and links; only the entry is a
-                // straight plunge, with its own reason text.
+                // straight plunge, with its own reason text. Row 16c: a
+                // plunge that the core of the tool refuses ramps on the line.
                 OperationType::Trace => (
                     EntryContract::StraightPlunge {
                         reason: reason_of(row.entry),
                         feed: PlungeFeedRule::OpPlungeRate,
+                        core_ramp: CoreRamp::OnOwnCut,
                     },
                     false,
                 ),

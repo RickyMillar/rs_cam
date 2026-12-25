@@ -1,4 +1,4 @@
-//! G-COREDESCENT (cut safety rows 16a, 16b and 16f, 2026-12-25): a tool that is
+//! G-COREDESCENT (cut safety rows 16a, 16b, 16c and 16f, 2026-12-25): a tool that is
 //! stated not to cut at its centre goes down only where the wood under its
 //! core gets cut, or the toolpath carries the warning
 //! `safety.non_centre_cutting_plunge`.
@@ -15,6 +15,7 @@
 //! 4. 2D Adaptive with a STATED helix (the style of a new toolpath) entered
 //!    only where the helix has room. A narrow arm stayed uncut and a narrow
 //!    strip gave no program, with no warning (row 16f).
+//! 5. Trace plunged onto its line, 3 mm deep, with a warning only (row 16c).
 //!
 //! # The rules
 //!
@@ -24,6 +25,9 @@
 //!    wood that a helix cannot reach with more plans.
 //! 3. A drill op gives one warning for each toolpath: the deepest hole and
 //!    the count of the holes. A peck is not a hole.
+//! 4. Trace ramps along its line where the plunge goes deeper than the blade
+//!    protrusion. A line with less extent than the core keeps the plunge,
+//!    with one warning. Every other plunge of a Trace stays.
 //!
 //! A tool that cuts at its centre keeps its moves.
 //!
@@ -33,7 +37,11 @@
 //! Red: the length in place of the extent (`dressup::entry_descent`), no
 //! `drill_refusal` record (`session::compute`), and
 //! `EntryContract::dressup_style` that does not read the core, and
-//! `PlannerHelix::plans_the_rest` that reads the stated style.
+//! `PlannerHelix::plans_the_rest` that reads the stated style. Row 16c: no
+//! `CoreRamp::OnOwnCut` in `dressup_style`, `EntryScope::EachSite` for each
+//! op, a count of the kept plunge in both lists of
+//! `feasibility::centre_cut`, and `RampFold::holds_core_dwell` off (the
+//! 12 mm line: the last leg of the fold is 4 mm, shorter than the core).
 
 #![expect(
     clippy::expect_used,
@@ -50,10 +58,12 @@ use common::session::{
 };
 use rs_cam_core::compute::alignment_pins::AlignmentPin;
 use rs_cam_core::compute::catalog::OperationConfig;
-use rs_cam_core::compute::config::{DressupEntryStyle, StockSource};
+use rs_cam_core::compute::config::{ArcFitParams, DressupEntryStyle, StockSource};
+use rs_cam_core::compute::feasibility::PhysicalRule;
 use rs_cam_core::compute::floor::Floor;
 use rs_cam_core::compute::operation_configs::{
     AdaptiveConfig, AlignmentPinDrillConfig, DrillConfig, DrillCycleType, ProfileConfig,
+    TraceConfig,
 };
 use rs_cam_core::compute::stock_config::StockConfig;
 use rs_cam_core::compute::tool_config::{
@@ -72,6 +82,8 @@ use rs_cam_core::toolpath::{Move, MoveIntent};
 const HALF: f64 = 60.0;
 /// The stock thickness (mm). Its top is at Z 0.
 const STOCK_Z: f64 = 25.0;
+/// The arc tolerance (mm) of the case with arcs.
+const ARC_TOLERANCE: f64 = 0.01;
 /// The blade protrusion of the tool (mm): a plunge of this depth is fine.
 const PROTRUSION: f64 = 1.0;
 
@@ -233,6 +245,180 @@ fn a_centre_cutting_tool_ramps_on_the_small_circle() {
     assert!(rows(&session, 0).is_empty(), "no warning");
 }
 
+// ── Row 16c, Trace ──────────────────────────────────────────────────────
+
+fn open(points: &[(f64, f64)]) -> Polygon2 {
+    Polygon2::open_path(points.iter().map(|&(x, y)| P2::new(x, y)).collect())
+}
+
+/// The trace of `line`, `depth` deep in passes of `pass`.
+fn trace(line: &Polygon2, depth: f64, pass: f64, centre: bool) -> ProjectSession {
+    let op = OperationConfig::Trace(TraceConfig {
+        depth: Some(depth),
+        depth_per_pass: Some(pass),
+        ..TraceConfig::default()
+    });
+    let model = polygon_model(vec![line.clone()], "line");
+    cut(model, centre, op, DressupEntryStyle::None)
+}
+
+/// The distance (mm) from `(x, y)` to `line`.
+fn distance_to(line: &Polygon2, x: f64, y: f64) -> f64 {
+    let points = &line.exterior;
+    let next = points.iter().skip(1).chain(points.first());
+    let segments = if line.closed {
+        points.len()
+    } else {
+        points.len() - 1
+    };
+    points
+        .iter()
+        .zip(next)
+        .take(segments)
+        .map(|(a, b)| {
+            let (ux, uy) = (b.x - a.x, b.y - a.y);
+            let t = ((x - a.x) * ux + (y - a.y) * uy) / (ux * ux + uy * uy).max(1e-12);
+            let t = t.clamp(0.0, 1.0);
+            (a.x + t * ux - x).hypot(a.y + t * uy - y)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The fed descents to more than the protrusion under the stock top that are
+/// steeper than the straight-line limit of the core: 1 mm of protrusion over
+/// the core diameter of 8 mm.
+fn steep_descents(session: &ProjectSession) -> usize {
+    moves(session)
+        .windows(2)
+        .filter(|pair| {
+            let [a, b] = pair else { return false };
+            let run = (b.target.x - a.target.x).hypot(b.target.y - a.target.y);
+            b.move_type.is_cutting()
+                && b.target.z < -PROTRUSION - 1e-6
+                && a.target.z - b.target.z > run * PROTRUSION / 8.0 + 1e-6
+        })
+        .count()
+}
+
+/// The two programs have the same path. The feeds are not compared: the feed
+/// plan reads the load of the blades, and that load differs between a tool
+/// with a core and a tool with none.
+fn assert_same_path(a: &ProjectSession, b: &ProjectSession, case: &str) {
+    assert_eq!(moves(a).len(), moves(b).len(), "{case}: the count of moves");
+    let first = moves(a).iter().zip(moves(b)).position(|(a, b)| {
+        a.target != b.target
+            || a.move_type.is_cutting() != b.move_type.is_cutting()
+            || a.intent != b.intent
+    });
+    assert_eq!(first, None, "{case}: this move differs");
+}
+
+#[test]
+fn a_trace_ramps_along_its_line() {
+    for (name, line, arcs) in [
+        ("square 60 mm", square(), false),
+        ("circle 20 mm", circle(20.0), false),
+        ("circle 20 mm, arcs", circle(20.0), true),
+        ("line 40 mm", open(&[(-20.0, 0.0), (20.0, 0.0)]), false),
+        // The ramp laps this line more often than `RAMP_FOLD_MAX_LAPS`.
+        ("line 12 mm", open(&[(-6.0, 0.0), (6.0, 0.0)]), false),
+        (
+            "corner",
+            open(&[(-15.0, 0.0), (0.0, 0.0), (0.0, 15.0)]),
+            false,
+        ),
+    ] {
+        let op = OperationConfig::Trace(TraceConfig {
+            depth: Some(3.0),
+            depth_per_pass: Some(3.0),
+            ..TraceConfig::default()
+        });
+        let model = polygon_model(vec![line.clone()], "line");
+        let mut session =
+            single_op_session_with(stock(), bulk_18(false), model, "trace", op, |tc| {
+                tc.dressups.arc_fitting = arcs.then_some(ArcFitParams {
+                    tolerance: ARC_TOLERANCE,
+                });
+            });
+        generate(&mut session, 0);
+        let ramps: Vec<_> = moves(&session)
+            .iter()
+            .filter(|m| m.intent == MoveIntent::EntryRamp)
+            .collect();
+        assert!(!ramps.is_empty(), "{name}: the entry is a ramp");
+        for ramp in ramps {
+            let off = distance_to(&line, ramp.target.x, ramp.target.y);
+            assert!(off < 1e-6, "{name}: a ramp point is {off} mm off the line");
+        }
+        assert_eq!(count(&session, MoveIntent::EntryPlunge), 0, "{name}");
+        assert_eq!(steep_descents(&session), 0, "{name}: steep descents");
+        assert!(rows(&session, 0).is_empty(), "{name}: no warning");
+        simulate(&mut session);
+        let sim = session.simulation_result().expect("a simulation");
+        assert!(
+            sim.non_centre_cutting_descents.is_empty(),
+            "{name}: {} moves press the core into wood",
+            sim.non_centre_cutting_descents.len()
+        );
+    }
+}
+
+/// The air lead of the second ramp ends in the groove of the first pass, below
+/// the stock top. It is not a plunge into wood.
+#[test]
+fn each_deep_pass_of_a_trace_ramps_and_gives_no_warning() {
+    let session = trace(&square(), 6.0, 3.0, false);
+    assert!(count(&session, MoveIntent::EntryRamp) > 0, "it ramps");
+    assert_eq!(count(&session, MoveIntent::EntryPlunge), 0, "no plunge");
+    let rows = rows(&session, 0);
+    assert!(rows.is_empty(), "no warning: {rows:?}");
+}
+
+/// No leg on a 5 mm line leaves the 8 mm core.
+#[test]
+fn a_trace_line_shorter_than_the_core_keeps_its_plunge_with_one_warning() {
+    for (name, line) in [
+        ("line 5 mm", open(&[(-2.5, 0.0), (2.5, 0.0)])),
+        ("circle 6 mm", circle(6.0)),
+    ] {
+        let session = trace(&line, 3.0, 3.0, false);
+        assert_same_path(&session, &trace(&line, 3.0, 3.0, true), name);
+        assert_eq!(count(&session, MoveIntent::EntryPlunge), 1, "{name}");
+        let rows = rows(&session, 0);
+        assert_eq!(rows.len(), 1, "{name}: one warning: {rows:?}");
+        assert!(rows.iter().all(|r| r.contains("3.00 mm")), "{rows:?}");
+        let result = session.result_at(0).expect("a result");
+        let row = result
+            .lineage
+            .rules
+            .iter()
+            .find(|r| r.rule() == PhysicalRule::CentreCut)
+            .expect("the CentreCut row in the lineage");
+        assert!(
+            row.text().contains(": 1 descent(s)"),
+            "{name}: the plunge counts once: {}",
+            row.text()
+        );
+    }
+}
+
+#[test]
+fn a_trace_no_deeper_than_the_blades_keeps_its_plunge() {
+    let session = trace(&square(), PROTRUSION, PROTRUSION, false);
+    let twin = trace(&square(), PROTRUSION, PROTRUSION, true);
+    assert_same_path(&session, &twin, "1 mm");
+    assert_eq!(count(&session, MoveIntent::EntryPlunge), 1, "the plunge");
+    assert!(rows(&session, 0).is_empty(), "no warning");
+}
+
+#[test]
+fn a_centre_cutting_trace_plunges() {
+    let session = trace(&square(), 3.0, 3.0, true);
+    assert_eq!(count(&session, MoveIntent::EntryRamp), 0, "no ramp");
+    assert_eq!(count(&session, MoveIntent::EntryPlunge), 1, "one plunge");
+    assert!(rows(&session, 0).is_empty(), "no warning");
+}
+
 // ── Row 16b, 2D Adaptive ────────────────────────────────────────────────
 
 /// 2D Adaptive, 10 mm deep in one level, on `region`.
@@ -253,14 +439,19 @@ fn square() -> Polygon2 {
 /// A body of 29 mm by 58 mm with an arm of 20 mm by 29 mm: the centre of
 /// the 18 mm tool has 2 mm of room across the arm, so no helix fits there.
 fn keyhole() -> Polygon2 {
+    keyhole_with_arm(10.0)
+}
+
+/// [`keyhole`] with an arm of half width `half`.
+fn keyhole_with_arm(half: f64) -> Polygon2 {
     Polygon2::new(
         [
             (-29.0, -29.0),
             (0.0, -29.0),
-            (0.0, -10.0),
-            (29.0, -10.0),
-            (29.0, 10.0),
-            (0.0, 10.0),
+            (0.0, -half),
+            (29.0, -half),
+            (29.0, half),
+            (0.0, half),
             (0.0, 29.0),
             (-29.0, 29.0),
         ]
@@ -346,6 +537,26 @@ fn a_centre_cutting_tool_keeps_the_stated_adaptive_entry() {
     let ramp = adaptive(square(), true, DressupEntryStyle::Ramp);
     assert_eq!(count(&ramp, MoveIntent::EntryHelix), 0, "Ramp: no helix");
     assert!(count(&ramp, MoveIntent::EntryRamp) > 0, "Ramp: it ramps");
+}
+
+/// Row 16f: the later plans run for a tool with a core only. The arm here is
+/// 19 mm wide, and the helix plan of a tool that cuts at its centre leaves
+/// it. So a cut in the arm (X more than 0) is a cut of a later plan.
+#[test]
+fn a_centre_cutting_tool_gets_no_later_plan() {
+    let region = keyhole_with_arm(9.5);
+    let end = |centre: bool| {
+        let session = adaptive(region.clone(), centre, DressupEntryStyle::Helix);
+        moves(&session)
+            .iter()
+            .filter(|m| m.move_type.is_cutting() && m.target.z < -9.9)
+            .map(|m| m.target.x)
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let core = end(false);
+    assert!(core > 19.0, "a core tool cuts the arm: X {core}");
+    let centre = end(true);
+    assert!(centre < 0.0, "no later plan cuts the arm: X {centre}");
 }
 
 // ── Row 16a, the drill ops ──────────────────────────────────────────────

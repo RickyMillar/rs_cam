@@ -277,3 +277,21 @@ Two red tests that the table above does not name (found 2026-12-25, red on HEAD 
 
 - `every_op_keeps_its_toolpath`: 173 changes, 164 before. The 9 new ones are all in `adaptive3d/ramp_geodesic`. Cause: the visits of `complete_level` (with the pass off, the numbers are those of the commit before). `cutting_length_mm` was red before and has a new value: 2293.782 (golden), 2294.528 (before), 2423.152 (now). The table is in `../cut_safety_review_2026-12-23/fix_5_s3small_report.md`, point 9.
 - `a_rough_takes_one_pass_per_layer`: 9 Geodesic rows have new expected values, and one row has only a new stage name. Section 4 of the same report gives old value, new value and cause. No Green or Narrow row became Wide. Two rows have a deeper sliver: `small, core` 4.50 to 12.00 mm and `small, centre cutting` 13.50 to 16.50 mm, less than 1 mm wide.
+
+### Added 2026-12-26, row 16c (Trace ramps on its own line)
+
+- `a_rough_plans_its_cut_and_link_descents_to_the_core_limit_k5_centrecut`: the test
+  `a_straight_plunge_op_with_a_no_tool_warns_on_each_deep_plunge` is now `a_trace_with_a_no_tool_ramps_each_deep_plunge`.
+  Old: no ramp, a plunge record, a `CentreCut` row, 1 warning. New: `EntryRamp` moves, no record, no row, 0 warnings.
+  `b9bf55844` set the old value from plan rule K4. The new value is correct: the core of the bit stays out of the wood
+  (lead replay, 3.00 mm before, 0 after). The fixture pass goes from 0.5 to 3 mm, because a pass of 0.5 mm needs no ramp.
+- `entry_contract_table_is_pinned`: the new field `core_ramp`, `OnOwnCut` for Trace and `No` for the other five rows.
+- `every_op_keeps_its_toolpath`: the same 173 changes as after row 5, line for line.
+
+### Added 2026-12-26, one more red test (lead, the full viz run)
+
+- `the_power_row_names_its_force_line_b6::a_thin_chip_paints_the_extrapolation_line_b6` (viz): the fixture no longer has
+  a thin chip. The door gives 0.0647 mm, inside the measured range of 0.04 to 0.10 mm, so no extrapolation line is
+  correct. Cause: `b34751fd5` (row 15), a plain 3.175 mm bit now reads the plain Onsrud 52-200 row. Inferred from the
+  report of row 15 and the diff; no build of the commit before it ran this test. The report of row 15 says that the
+  viz integration tests did not run. Repair: a fixture with a thin chip (row 12), not a new claim.

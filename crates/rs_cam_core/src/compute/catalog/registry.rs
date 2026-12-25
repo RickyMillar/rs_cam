@@ -32,9 +32,9 @@ use super::schema::{
     Kinematics, LeadLinkPolicy, OpParams as _, OpPolicy, OpRegistryEntry, ToolConstraintsDef,
 };
 use super::{
-    AxialRule, CutRule, EntryContract, EntryKind, EntrySet, GeometryRequirement, NoneEntry,
-    OperationFamily, OperationSpec, OperationType, PlungeFeedRule, RadialRule, RoleDefault,
-    UiOperationFamily, UiProcessRole,
+    AxialRule, CoreRamp, CutRule, EntryContract, EntryKind, EntrySet, GeometryRequirement,
+    NoneEntry, OperationFamily, OperationSpec, OperationType, PlungeFeedRule, RadialRule,
+    RoleDefault, UiOperationFamily, UiProcessRole,
 };
 
 /// K4 (feeds contract P3): the reason text of each `StraightPlunge` row.
@@ -51,8 +51,10 @@ const PROJECT_CURVE_NO_ENTRY: &str =
     "Incompatible with Project Curve: each ring would get a phantom diagonal cut.";
 /// Trace strips no lead and no link. Its entry is the straight plunge of
 /// the generator onto the line (`Toolpath::emit_path_segment_with_intent`).
-const TRACE_NO_ENTRY: &str =
-    "No entry dressup on Trace: the op plunges straight onto the traced line.";
+/// Row 16c: for a tool that does not cut at its centre, a ramp along the
+/// line replaces a plunge that the core refuses (`CoreRamp::OnOwnCut`).
+const TRACE_NO_ENTRY: &str = "No entry dressup on Trace: the op plunges straight onto the traced \
+         line. A bit that does not cut at its centre ramps along the line.";
 
 /// UX-7b: the fix sentence of the model gouge guard on a floor op that
 /// clears areas (Pocket, Zigzag, Adaptive 2D).
@@ -341,6 +343,7 @@ pub(super) static REG_VCARVE: OpRegistryEntry = OpRegistryEntry {
     entry: EntryContract::StraightPlunge {
         reason: VCARVE_NO_ENTRY,
         feed: PlungeFeedRule::OpPlungeRate,
+        core_ramp: CoreRamp::No,
     },
     geometry: crate::compute::geometry_default::STEPOVER_ONLY,
     policy: OpPolicy::MILLING,
@@ -406,6 +409,7 @@ pub(super) static REG_INLAY: OpRegistryEntry = OpRegistryEntry {
     entry: EntryContract::StraightPlunge {
         reason: INLAY_NO_ENTRY,
         feed: PlungeFeedRule::OpPlungeRate,
+        core_ramp: CoreRamp::No,
     },
     geometry: crate::compute::geometry_default::STEPOVER_ONLY,
     policy: OpPolicy::MILLING,
@@ -471,6 +475,7 @@ pub(super) static REG_INLAY_PLUG: OpRegistryEntry = OpRegistryEntry {
     entry: EntryContract::StraightPlunge {
         reason: INLAY_PLUG_NO_ENTRY,
         feed: PlungeFeedRule::OpPlungeRate,
+        core_ramp: CoreRamp::No,
     },
     geometry: crate::compute::geometry_default::INLAY_PLUG,
     policy: OpPolicy::MILLING,
@@ -587,6 +592,7 @@ pub(super) static REG_TRACE: OpRegistryEntry = OpRegistryEntry {
     entry: EntryContract::StraightPlunge {
         reason: TRACE_NO_ENTRY,
         feed: PlungeFeedRule::OpPlungeRate,
+        core_ramp: CoreRamp::OnOwnCut,
     },
     geometry: crate::compute::geometry_default::TRACE,
     policy: OpPolicy::MILLING,
@@ -856,6 +862,7 @@ pub(super) static REG_DROP_CUTTER: OpRegistryEntry = OpRegistryEntry {
     entry: EntryContract::StraightPlunge {
         reason: DROP_CUTTER_NO_ENTRY,
         feed: PlungeFeedRule::OpPlungeRate,
+        core_ramp: CoreRamp::No,
     },
     geometry: crate::compute::geometry_default::FINISH,
     policy: OpPolicy::LATERAL_RASTER,
@@ -1532,6 +1539,7 @@ pub(super) static REG_PROJECT_CURVE: OpRegistryEntry = OpRegistryEntry {
     entry: EntryContract::StraightPlunge {
         reason: PROJECT_CURVE_NO_ENTRY,
         feed: PlungeFeedRule::OpPlungeRate,
+        core_ramp: CoreRamp::No,
     },
     geometry: crate::compute::geometry_default::NONE,
     policy: OpPolicy::MILLING,
