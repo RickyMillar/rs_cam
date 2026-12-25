@@ -1770,8 +1770,9 @@ impl DressupConfig {
         // K4 (feeds contract P3): the row's entry contract is the one entry
         // source. G10 D3 (operator decision 2026-09-25): a `Dressup` op
         // with `RoleDefault::Helix` starts a NEW toolpath with Helix. This
-        // is the only reader of `RoleDefault`; `normalize_for_op` never
-        // rewrites the operator's style afterwards.
+        // reader sets the config; `EntryContract::dressup_style` reads the
+        // row for a tool that does not cut at its centre. `normalize_for_op`
+        // never rewrites the operator's style afterwards.
         match op.registry_entry().entry {
             EntryContract::Dressup {
                 default: RoleDefault::Helix,

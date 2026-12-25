@@ -1,0 +1,429 @@
+//! G-COREDESCENT (cut safety rows 16a and 16b, 2026-12-25): a tool that is
+//! stated not to cut at its centre goes down only where the wood under its
+//! core gets cut, or the toolpath carries the warning
+//! `safety.non_centre_cutting_plunge`.
+//!
+//! # The defects
+//!
+//! 1. The ramp emitter folded its legs over the first cuts until their
+//!    LENGTH held the ramp. On a small circle the length is there, but the
+//!    core never leaves the wood under it: the legs go round a post. The
+//!    program pressed the core 3 mm into wood with no warning.
+//! 2. 2D Adaptive starts with a small spiral. A ramp along it has the same
+//!    post, 10 mm deep on this fixture.
+//! 3. Drill and Pin Drill plunge at each hole. No stage told it.
+//!
+//! # The rules
+//!
+//! 1. The ramp needs cuts that reach at least one core diameter away. With
+//!    less, the entry is the plunge, with its warning.
+//! 2. 2D Adaptive takes the helix, whatever style is stated, and cuts the
+//!    wood that a helix cannot reach with more plans.
+//! 3. A drill op gives one warning for each toolpath: the deepest hole and
+//!    the count of the holes. A peck is not a hole.
+//!
+//! A tool that cuts at its centre keeps its moves.
+//!
+//! The tool is tool 6 of nz-wanaka-21 (18 mm, core 8 mm, protrusion 1 mm),
+//! as in the K5 sentry.
+//!
+//! Red: the length in place of the extent (`dressup::entry_descent`), no
+//! `drill_refusal` record (`session::compute`), and
+//! `EntryContract::dressup_style` that does not read the core.
+
+#![expect(
+    clippy::expect_used,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+
+mod common;
+
+use std::sync::atomic::AtomicBool;
+
+use common::session::{
+    generate, polygon_model, polygon_model_with_points, single_op_session_with, stock_under,
+    toolpath_config,
+};
+use rs_cam_core::compute::alignment_pins::AlignmentPin;
+use rs_cam_core::compute::catalog::OperationConfig;
+use rs_cam_core::compute::config::{DressupEntryStyle, StockSource};
+use rs_cam_core::compute::floor::Floor;
+use rs_cam_core::compute::operation_configs::{
+    AdaptiveConfig, AlignmentPinDrillConfig, DrillConfig, DrillCycleType, ProfileConfig,
+};
+use rs_cam_core::compute::stock_config::StockConfig;
+use rs_cam_core::compute::tool_config::{
+    CentreCutting, NonCentreCuttingGeometry, ToolConfig, ToolFact, ToolId, ToolType,
+};
+use rs_cam_core::diagnostics::ids;
+use rs_cam_core::geo::P2;
+use rs_cam_core::ops::profile::ProfileSide;
+use rs_cam_core::polygon::Polygon2;
+use rs_cam_core::session::{
+    LoadedModel, ProjectSession, ProjectSessionBuilder, SimulationOptions, SimulationResolution,
+};
+use rs_cam_core::toolpath::{Move, MoveIntent};
+
+/// Half the stock width (mm).
+const HALF: f64 = 60.0;
+/// The stock thickness (mm). Its top is at Z 0.
+const STOCK_Z: f64 = 25.0;
+/// The blade protrusion of the tool (mm): a plunge of this depth is fine.
+const PROTRUSION: f64 = 1.0;
+
+/// Tool 6 of nz-wanaka-21 (the K5 sentry cites its lines).
+fn bulk_18(centre: bool) -> ToolConfig {
+    let basis = "bare number before K3 (2026-11)";
+    let mut tool = ToolConfig::test_default(ToolId::from_raw(0), ToolType::EndMill);
+    tool.name = "18 mm 2F".to_owned();
+    tool.diameter = 18.0;
+    tool.set_cutting_length(ToolFact::estimated(20.0, basis));
+    tool.set_shank_diameter(ToolFact::estimated(6.0, basis));
+    tool.set_stickout(ToolFact::estimated(25.0, basis));
+    tool.set_flute_count(ToolFact::estimated(2, basis));
+    tool.set_centre_cutting(ToolFact::Stated(if centre {
+        CentreCutting::Yes
+    } else {
+        CentreCutting::No(NonCentreCuttingGeometry {
+            centre_core_diameter_mm: 8.0,
+            blade_protrusion_mm: PROTRUSION,
+        })
+    }));
+    tool
+}
+
+/// Add the tool to `builder`, and give its id.
+fn add_bulk_18(builder: &mut ProjectSessionBuilder, centre: bool) -> ToolId {
+    let index = builder.add_tool(bulk_18(centre));
+    let added = builder.tools().get(index).expect("the added tool");
+    added.id
+}
+
+fn stock() -> StockConfig {
+    stock_under(HALF, STOCK_Z)
+}
+
+/// One generated op with the entry style `style`.
+fn cut(
+    model: LoadedModel,
+    centre: bool,
+    op: OperationConfig,
+    style: DressupEntryStyle,
+) -> ProjectSession {
+    let mut session = single_op_session_with(stock(), bulk_18(centre), model, "op", op, |tc| {
+        tc.dressups.entry_style = style;
+        tc.dressups.arc_fitting = None;
+    });
+    generate(&mut session, 0);
+    session
+}
+
+fn moves(session: &ProjectSession) -> &[Move] {
+    &session.result_at(0).expect("a result").toolpath().moves
+}
+
+fn count(session: &ProjectSession, intent: MoveIntent) -> usize {
+    moves(session).iter().filter(|m| m.intent == intent).count()
+}
+
+/// The rows of the finding on toolpath `index`: in the export and in the
+/// diagnostics. Both surfaces give the same count.
+fn rows(session: &ProjectSession, index: usize) -> Vec<String> {
+    let trace = session
+        .simulation_result()
+        .and_then(|sim| sim.cut_trace.clone());
+    let shown: Vec<String> = session
+        .diagnose_toolpath_with_trace(index, trace.as_deref())
+        .expect("the diagnostics")
+        .into_iter()
+        .filter(|d| d.id.0 == ids::SAFETY_NON_CENTRE_CUTTING_PLUNGE)
+        .map(|d| d.message)
+        .collect();
+    let exported = session
+        .export_gcode_checked(trace.as_deref())
+        .expect("the export writes the program (Q6)")
+        .warnings
+        .iter()
+        .filter(|w| w.id == ids::SAFETY_NON_CENTRE_CUTTING_PLUNGE)
+        .count();
+    if session.toolpath_count() == 1 {
+        assert_eq!(exported, shown.len(), "the export and the diagnostics");
+    }
+    shown
+}
+
+fn simulate(session: &mut ProjectSession) {
+    let opts = SimulationOptions {
+        resolution: SimulationResolution::Fixed(0.5),
+        adaptive_feed_modulation: false,
+        ..SimulationOptions::default()
+    };
+    let _ = session
+        .run_simulation(
+            &opts,
+            &AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
+        .expect("the simulation runs");
+}
+
+// ── Row 16b, the ramp along a small cut ─────────────────────────────────
+
+/// A closed ring that looks like a circle of `diameter` about the origin.
+fn circle(diameter: f64) -> Polygon2 {
+    let n = 72_u32;
+    Polygon2::new(
+        (0..n)
+            .map(|i| {
+                let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                P2::new(diameter / 2.0 * a.cos(), diameter / 2.0 * a.sin())
+            })
+            .collect(),
+    )
+}
+
+/// Profile On, 3 mm deep in one pass, on `line`, with the entry Ramp.
+fn profile_on(line: Polygon2, centre: bool) -> ProjectSession {
+    let op = OperationConfig::Profile(ProfileConfig {
+        side: ProfileSide::On,
+        floor: Floor::top(3.0),
+        depth_per_pass: Some(3.0),
+        ..ProfileConfig::default()
+    });
+    cut(
+        polygon_model(vec![line], "line"),
+        centre,
+        op,
+        DressupEntryStyle::Ramp,
+    )
+}
+
+#[test]
+fn a_circle_smaller_than_the_core_plunges_with_its_warning() {
+    let session = profile_on(circle(6.0), false);
+    assert_eq!(count(&session, MoveIntent::EntryRamp), 0, "no ramp");
+    let rows = rows(&session, 0);
+    assert_eq!(rows.len(), 1, "one warning: {rows:?}");
+    assert!(rows.iter().all(|r| r.contains("3.00 mm")), "{rows:?}");
+}
+
+#[test]
+fn a_cut_wider_than_the_core_still_ramps() {
+    for (name, line) in [
+        ("circle 10 mm", circle(10.0)),
+        (
+            "line 12 mm",
+            Polygon2::open_path(vec![P2::new(-6.0, 0.0), P2::new(6.0, 0.0)]),
+        ),
+    ] {
+        let session = profile_on(line, false);
+        assert!(count(&session, MoveIntent::EntryRamp) > 0, "{name} ramps");
+        assert!(rows(&session, 0).is_empty(), "{name}: no warning");
+    }
+}
+
+#[test]
+fn a_centre_cutting_tool_ramps_on_the_small_circle() {
+    let session = profile_on(circle(6.0), true);
+    assert!(count(&session, MoveIntent::EntryRamp) > 0, "it ramps");
+    assert!(rows(&session, 0).is_empty(), "no warning");
+}
+
+// ── Row 16b, 2D Adaptive ────────────────────────────────────────────────
+
+/// 2D Adaptive, 10 mm deep in one level, on `region`.
+fn adaptive(region: Polygon2, centre: bool, style: DressupEntryStyle) -> ProjectSession {
+    let op = OperationConfig::Adaptive(AdaptiveConfig {
+        stepover: Some(5.5),
+        floor: Floor::top(10.0),
+        depth_per_pass: Some(10.0),
+        ..AdaptiveConfig::default()
+    });
+    cut(polygon_model(vec![region], "region"), centre, op, style)
+}
+
+fn square() -> Polygon2 {
+    common::session::square_polygon(30.0)
+}
+
+/// A body of 29 mm by 58 mm with an arm of 20 mm by 29 mm: the centre of
+/// the 18 mm tool has 2 mm of room across the arm, so no helix fits there.
+fn keyhole() -> Polygon2 {
+    Polygon2::new(
+        [
+            (-29.0, -29.0),
+            (0.0, -29.0),
+            (0.0, -10.0),
+            (29.0, -10.0),
+            (29.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 29.0),
+            (-29.0, 29.0),
+        ]
+        .into_iter()
+        .map(|(x, y)| P2::new(x, y))
+        .collect(),
+    )
+}
+
+#[test]
+fn an_adaptive_entry_keeps_wood_off_the_core() {
+    for style in [DressupEntryStyle::None, DressupEntryStyle::Ramp] {
+        let mut session = adaptive(square(), false, style);
+        assert!(
+            count(&session, MoveIntent::EntryHelix) > 0,
+            "{style:?}: the entry is a helix"
+        );
+        assert!(rows(&session, 0).is_empty(), "{style:?}: no warning");
+        simulate(&mut session);
+        let sim = session.simulation_result().expect("a simulation");
+        assert!(
+            sim.non_centre_cutting_descents.is_empty(),
+            "{style:?}: {} moves press the core into wood",
+            sim.non_centre_cutting_descents.len()
+        );
+    }
+}
+
+/// The helix plan alone leaves the arm. The fallback cuts it.
+#[test]
+fn the_helix_fallback_leaves_no_arm_uncut() {
+    let session = adaptive(keyhole(), false, DressupEntryStyle::None);
+    // The tool centre reaches X 20 in the arm (29 less the radius).
+    let reach = moves(&session)
+        .iter()
+        .filter(|m| m.move_type.is_cutting() && m.target.z < -9.9)
+        .map(|m| m.target.x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(reach > 19.0, "the cut in the arm ends at X {reach}");
+}
+
+#[test]
+fn a_centre_cutting_tool_keeps_the_stated_adaptive_entry() {
+    let plunge = adaptive(square(), true, DressupEntryStyle::None);
+    assert_eq!(count(&plunge, MoveIntent::EntryHelix), 0, "None: no helix");
+    assert_eq!(count(&plunge, MoveIntent::EntryRamp), 0, "None: no ramp");
+    let ramp = adaptive(square(), true, DressupEntryStyle::Ramp);
+    assert_eq!(count(&ramp, MoveIntent::EntryHelix), 0, "Ramp: no helix");
+    assert!(count(&ramp, MoveIntent::EntryRamp) > 0, "Ramp: it ramps");
+}
+
+// ── Row 16a, the drill ops ──────────────────────────────────────────────
+
+/// A hole each, 40 mm apart.
+const HOLES: [[f64; 2]; 2] = [[-20.0, 0.0], [20.0, 0.0]];
+
+fn drill_op(depth: f64, cycle: DrillCycleType) -> OperationConfig {
+    OperationConfig::Drill(DrillConfig {
+        floor: Floor::top(depth),
+        cycle,
+        peck_depth: Some(2.0),
+        ..DrillConfig::default()
+    })
+}
+
+fn holes_model() -> LoadedModel {
+    polygon_model_with_points(vec![square()], &HOLES, "holes")
+}
+
+fn drill(depth: f64, cycle: DrillCycleType, centre: bool) -> ProjectSession {
+    cut(
+        holes_model(),
+        centre,
+        drill_op(depth, cycle),
+        DressupEntryStyle::None,
+    )
+}
+
+fn assert_one_drill_row(rows: &[String], holes: usize, depth: &str) {
+    assert_eq!(rows.len(), 1, "one row for the toolpath: {rows:?}");
+    assert!(
+        rows.iter().all(|r| r.starts_with("Drill plunge")
+            && r.contains(&format!("{holes} drill hole(s)"))
+            && r.contains(depth)),
+        "{holes} holes, {depth}: {rows:?}"
+    );
+}
+
+#[test]
+fn a_drill_gives_one_warning_and_counts_each_hole_once() {
+    for cycle in [DrillCycleType::Simple, DrillCycleType::Peck] {
+        let mut session = drill(10.0, cycle, false);
+        assert_one_drill_row(&rows(&session, 0), 2, "10.00 mm");
+        // The simulation measures no core on a drill hole, so it does not
+        // take the row away.
+        simulate(&mut session);
+        assert_one_drill_row(&rows(&session, 0), 2, "10.00 mm");
+    }
+}
+
+#[test]
+fn a_shallow_drill_and_a_centre_cutting_drill_give_no_warning() {
+    let shallow = drill(PROTRUSION, DrillCycleType::Simple, false);
+    assert!(rows(&shallow, 0).is_empty(), "no deeper than the blades");
+    let centre = drill(10.0, DrillCycleType::Simple, true);
+    assert!(rows(&centre, 0).is_empty(), "the tool cuts at its centre");
+}
+
+/// A hole that an earlier op opened has no wood under the core.
+#[test]
+fn a_drill_into_an_open_hole_gives_no_warning() {
+    let mut builder = ProjectSessionBuilder::new().stock(stock());
+    let opener = add_bulk_18(&mut builder, true);
+    let core = add_bulk_18(&mut builder, false);
+    let model = builder.add_model(holes_model());
+    let first = toolpath_config(
+        "open",
+        drill_op(10.0, DrillCycleType::Simple),
+        opener,
+        model,
+    );
+    let _ = builder.add_toolpath(0, first).expect("add the first drill");
+    let mut again = toolpath_config("again", drill_op(10.0, DrillCycleType::Simple), core, model);
+    again.stock_source = StockSource::FromRemainingStock;
+    let _ = builder
+        .add_toolpath(0, again)
+        .expect("add the second drill");
+    let mut session = builder.build();
+    generate(&mut session, 0);
+    simulate(&mut session);
+    generate(&mut session, 1);
+    assert!(
+        rows(&session, 1).is_empty(),
+        "the hole is open: {:?}",
+        rows(&session, 1)
+    );
+}
+
+#[test]
+fn a_pin_drill_gives_the_same_warning() {
+    for centre in [false, true] {
+        // A pin position counts from the stock corner.
+        let pins = [20.0, 100.0].map(|x| AlignmentPin::new(x, 60.0, 18.0));
+        let mut builder = ProjectSessionBuilder::new().stock(StockConfig {
+            alignment_pins: pins.to_vec(),
+            ..stock()
+        });
+        let tool = add_bulk_18(&mut builder, centre);
+        let op = OperationConfig::AlignmentPinDrill(AlignmentPinDrillConfig {
+            diameter: 18.0,
+            cycle: DrillCycleType::Simple,
+            spoilboard_penetration: 2.0,
+            ..AlignmentPinDrillConfig::default()
+        });
+        let model = builder.add_model(polygon_model(vec![square()], "plate"));
+        let _ = builder
+            .add_toolpath(0, toolpath_config("pins", op, tool, model))
+            .expect("add the pin drill");
+        let mut session = builder.build();
+        generate(&mut session, 0);
+        let rows = rows(&session, 0);
+        if centre {
+            assert!(rows.is_empty(), "the tool cuts at its centre: {rows:?}");
+        } else {
+            // The pin hole goes through the stock and 2 mm into the
+            // spoilboard.
+            assert_one_drill_row(&rows, 2, "27.00 mm");
+        }
+    }
+}

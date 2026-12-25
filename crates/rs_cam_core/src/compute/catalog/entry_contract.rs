@@ -8,9 +8,10 @@
 //! The readers:
 //! - `DressupConfig::for_op` and `DressupConfig::normalize_for_op` set the
 //!   dressup entry style from the contract.
-//! - `PipelineRun::effective_entry_style` (the dressup pipeline) gives no
-//!   dressup entry to an op whose contract is not
-//!   [`EntryContract::Dressup`].
+//! - `PipelineRun::effective_entry_style` (the dressup pipeline) and
+//!   `session::compute::planner_helix` read
+//!   [`EntryContract::dressup_style`]: an op whose contract is not
+//!   [`EntryContract::Dressup`] gets no dressup entry.
 //! - `JobPhases::run_stages` builds one [`EntryRecord`] per entry
 //!   ([`entry_records`]) into `Produced::entries`. No stage that writes
 //!   moves reads a record.
@@ -18,6 +19,7 @@
 //! No type in this file has `Default`. The refusals are `compile_fail`
 //! doctests on [`entry_contract_refusals`].
 
+use crate::compute::config::DressupEntryStyle;
 use crate::geo::P3;
 use crate::toolpath::{MoveIntent, MoveType, Toolpath};
 
@@ -65,6 +67,38 @@ pub enum EntryContract {
 }
 
 impl EntryContract {
+    /// THE dressup entry style that an op with this contract cuts, for the
+    /// style `stated` in its config. The dressup pipeline and the helix
+    /// hole of the 2D Adaptive planner both read it.
+    ///
+    /// K4: a contract that is not [`Self::Dressup`] gives None. K5 (P7 C):
+    /// it takes no fallback either; its plunges stay, and the feasibility
+    /// stage warns on each one deeper than the protrusion.
+    ///
+    /// G-CENTRECUT: `centre_core` says that the tool does not cut at its
+    /// centre, so it takes no straight plunge.
+    /// - A `FromRole` row: the style None becomes the shared ramp, which
+    ///   clamps the angle to the limit of the tool.
+    /// - A `Helix` row (2D Adaptive; row 16b, lead ruling 2026-12-25): None
+    ///   and Ramp become the helix. The first cut of its spiral curls inside
+    ///   the core, so a ramp along it leaves wood under the core. This is
+    ///   the one exception to G10 D3 (an operator Ramp stays a ramp). Where
+    ///   the helix has no room, the entry pass ramps or plunges.
+    #[must_use]
+    pub fn dressup_style(self, stated: DressupEntryStyle, centre_core: bool) -> DressupEntryStyle {
+        let Self::Dressup { default, .. } = self else {
+            return DressupEntryStyle::None;
+        };
+        if !centre_core {
+            return stated;
+        }
+        match (default, stated) {
+            (RoleDefault::Helix, _) => DressupEntryStyle::Helix,
+            (RoleDefault::FromRole, DressupEntryStyle::None) => DressupEntryStyle::Ramp,
+            (RoleDefault::FromRole, DressupEntryStyle::Ramp | DressupEntryStyle::Helix) => stated,
+        }
+    }
+
     /// The contract of an op that takes any dressup entry: the role sets
     /// the style of a new toolpath, None is the plunge of the generator,
     /// and the op builds no entry of its own.
@@ -182,9 +216,10 @@ pub enum RoleDefault {
     /// The style of `DressupConfig::for_role` (Roughing: Ramp; SemiFinish
     /// and Finish: None).
     FromRole,
-    /// Helix (G10 D3, operator decision 2026-09-25). Only
-    /// `DressupConfig::for_op` reads it; `normalize_for_op` never changes
-    /// the style of the operator.
+    /// Helix (G10 D3, operator decision 2026-09-25). `DressupConfig::for_op`
+    /// reads it for a new toolpath, and [`EntryContract::dressup_style`] for
+    /// a tool that does not cut at its centre. `normalize_for_op` never
+    /// changes the style of the operator.
     Helix,
 }
 

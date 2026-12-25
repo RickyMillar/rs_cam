@@ -464,6 +464,41 @@ impl MaterialGrid {
         }
     }
 
+    /// The cells that hold material and that a cutter of `radius` can touch
+    /// from a centre in `machinable`, as a mask for
+    /// [`Self::seed_from_material_mask`]. `None` when they are fewer than
+    /// `done_fraction` of the part.
+    pub(super) fn reachable_material(
+        &self,
+        machinable: &[bool],
+        radius: f64,
+        done_fraction: f64,
+    ) -> Option<MaterialMask> {
+        let material: Vec<bool> = self
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(idx, &cell)| {
+                let x = self.origin_x + (idx % self.cols) as f64 * self.cell_size;
+                let y = self.origin_y + (idx / self.cols) as f64 * self.cell_size;
+                cell == CELL_MATERIAL
+                    && self
+                        .nearest_machinable_within(machinable, x, y, radius)
+                        .is_some()
+            })
+            .collect();
+        let count = material.iter().filter(|m| **m).count();
+        (count as f64 >= done_fraction * self.total_solid as f64 && count > 0).then(|| {
+            MaterialMask::from_lattice(
+                self.origin_x,
+                self.origin_y,
+                self.cell_size,
+                self.cols,
+                material,
+            )
+        })
+    }
+
     /// Count the fraction of total material cells that remain uncut. O(1).
     pub fn material_fraction(&self) -> f64 {
         if self.total_solid == 0 {

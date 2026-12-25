@@ -119,7 +119,9 @@ use plan::{cleaned, params_with, plan_piece};
 #[cfg(feature = "research")]
 pub(crate) use plan::params_with as research_params_with;
 #[cfg(feature = "research")]
-pub(crate) use plan::{PieceSetup, ResearchPlan, planner_cell, research_plan_piece};
+pub(crate) use plan::{ResearchPlan, planner_cell, research_plan_piece};
+// The set-up of one piece, also read by `path::material_left`.
+pub(crate) use plan::PieceSetup;
 
 /// The Geodesic Adaptive toolpath of `outline` with `params`: each inset
 /// piece (`inset_piece_outlines`, as the 2D adapter splits it) planned by

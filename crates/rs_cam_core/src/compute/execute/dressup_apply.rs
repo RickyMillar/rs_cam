@@ -766,22 +766,15 @@ impl<'a> PipelineRun<'a> {
     /// strip (module doc). The first entry step reads it from `current`
     /// and logs the strip once.
     ///
-    /// K4 (feeds contract P3): a contract that is not
-    /// [`EntryContract::Dressup`] gives None before the two overrides. K5
-    /// (P7 C): the G-CENTRECUT fallback ramp fires only on a `Dressup`
-    /// contract; a `StraightPlunge` op keeps its plunges, and the
-    /// feasibility stage warns on each one deeper than the protrusion.
+    /// [`EntryContract::dressup_style`] gives the style for the contract
+    /// (K4) and for a tool that does not cut at its centre (G-CENTRECUT). A
+    /// planner that made its own entries (a 3D Rough: ramp or helix moves)
+    /// already took the shared emitters with the limits of the tool.
     fn effective_entry_style(&mut self, current: &AnnotatedToolpath) -> DressupEntryStyle {
         if let Some(style) = self.entry_style {
             return style;
         }
         let cfg = self.ctx.cfg;
-        let contract_style = match self.ctx.entry {
-            EntryContract::Dressup { .. } => cfg.entry_style,
-            EntryContract::Planner { .. }
-            | EntryContract::DescentIsCut
-            | EntryContract::StraightPlunge { .. } => DressupEntryStyle::None,
-        };
         let is_drill_cycle = toolpath_is_drill_cycle(current);
         if is_drill_cycle && cfg.entry_style != DressupEntryStyle::None {
             tracing::warn!(
@@ -790,11 +783,6 @@ impl<'a> PipelineRun<'a> {
                  ramping it would cut an oval slot instead of a round hole"
             );
         }
-        // G-CENTRECUT: a tool that does not cut at its centre takes no
-        // straight plunge. With no entry style its entries go through the
-        // shared ramp, which clamps the angle to the tool's limit. A planner
-        // that made its own entries (a 3D Rough: ramp or helix moves) already
-        // took the same shared emitters with the tool's limits.
         let planner_made_entries = current.toolpath.moves.iter().any(|m| {
             matches!(
                 m.intent,
@@ -806,20 +794,12 @@ impl<'a> PipelineRun<'a> {
                 .ctx
                 .cutter
                 .is_some_and(|cutter| crate::tool::body::core_of(cutter).is_some());
-        // K5 CentreCut (P7 C): only a `Dressup` contract takes the fallback
-        // ramp. A `StraightPlunge` contract forbids a ramp (K4); its
-        // descents keep the plunge, and the feasibility stage records each
-        // one deeper than the protrusion as the G-CENTRECUT warning.
-        let dressup_contract = matches!(self.ctx.entry, EntryContract::Dressup { .. });
         let style = if is_drill_cycle {
             DressupEntryStyle::None
-        } else if non_centre_cutting
-            && dressup_contract
-            && contract_style == DressupEntryStyle::None
-        {
-            DressupEntryStyle::Ramp
         } else {
-            contract_style
+            self.ctx
+                .entry
+                .dressup_style(cfg.entry_style, non_centre_cutting)
         };
         self.entry_style = Some(style);
         style

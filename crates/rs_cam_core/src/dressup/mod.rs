@@ -54,8 +54,8 @@ use crate::trace::transform_provenance::{ReconcileSet, Transformed};
 use air_cut::{material_above_cutter, sample_is_air_for_tool, swept_path_is_all_air};
 pub use entry_descent::RAMP_FOLD_MAX_LAPS;
 use entry_descent::{
-    RampFold, collect_following_cut, find_next_xy_direction, fold_min_run_mm, fold_walk_length,
-    upcoming_run,
+    RampFold, collect_following_cut, find_next_xy_direction, fold_min_extent_mm, fold_min_run_mm,
+    fold_walk_length, upcoming_run,
 };
 use link::{LINK_Z_MATCH_TOL, bridge_corridor_is_swept};
 
@@ -732,7 +732,10 @@ pub fn apply_entry_at(
                     // P29-8e (Q8): never less than the run the gate asks for.
                     let min_run = fold_min_run_mm(tool_radius_mm, &safety);
                     let want = fold_walk_length(max_angle_deg, min_run);
-                    let follow = collect_following_cut(&toolpath.moves, i, want);
+                    // Row 16b: a core tool also needs the extent of its core.
+                    let min_extent = fold_min_extent_mm(&safety, &m.target);
+                    let (follow, extent_at_mm) =
+                        collect_following_cut(&toolpath.moves, i, want, min_extent);
                     let closed = follow.len() >= 3
                         && follow.last().is_some_and(|p| {
                             let dx = p.x - m.target.x;
@@ -743,6 +746,7 @@ pub fn apply_entry_at(
                         follow: &follow,
                         closed,
                         min_run_mm: min_run,
+                        extent_at_mm,
                         lap_cap: safety.fold_lap_cap,
                     };
                     let refused = emit_ramp(

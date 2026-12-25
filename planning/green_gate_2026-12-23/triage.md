@@ -270,3 +270,5 @@ Golden rows that repair 3g moves, for the bless stage (feed and split points onl
 Golden row that repair 3k moves, for the bless stage: `adaptive3d/by_area_helix_cp` (moves 646 -> 480, arcs 254 -> 102, cutting length on HEAD 2638.811 -> 2257.113 mm). The equal turns of the helix go away; the stock does not change.
 
 `every_op_keeps_its_toolpath` has 164 changes after 3k, 43 at the triage. The bless stage names the commit of each row before it writes a value. Example: `adaptive/each_face` has 1421 -> 2063 mm of cutting length, and no note above names its cause.
+
+Two red tests that the table above does not name (found 2026-12-25, red on HEAD before repair 16b too): `the_geodesic_preset_keeps_its_plan_s7_3` (feature `research`, 2266 against 2282) and `every_ignore_states_its_kind_f152` (`a_pocket_clears_its_core_on_a_dense_outline.rs`, line 318). Each one needs a row and a cause.

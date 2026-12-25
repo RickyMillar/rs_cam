@@ -402,13 +402,40 @@ pub struct NonCentreCuttingGeometry {
     pub blade_protrusion_mm: f64,
 }
 
+/// What goes straight down in a [`NonCentreCuttingRefusal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreDescent {
+    /// One entry of a cut.
+    Entry,
+    /// The holes of a drill op (row 16a). The record names the deepest one.
+    DrillHoles {
+        /// How many holes go deeper than the blade protrusion. A hole counts
+        /// once, whatever number of pecks it takes.
+        count: usize,
+    },
+}
+
+impl CoreDescent {
+    /// The heading of the warning row.
+    #[must_use]
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Entry => "Entry plunge",
+            Self::DrillHoles { .. } => "Drill plunge",
+        }
+    }
+}
+
 /// G-CENTRECUT: an entry builder could not keep a non-centre-cutting tool
 /// inside its limits. It had to plunge straight into stock deeper than the
-/// blade protrusion. K6 (ruling Q6): a warning, not a refusal; the job
-/// records it (`ToolpathStats::non_centre_cutting_plunge`,
+/// blade protrusion. A drill op always plunges at its holes (row 16a). K6
+/// (ruling Q6): a warning, not a refusal; the job records it
+/// (`ToolpathStats::non_centre_cutting_plunge`,
 /// `safety.non_centre_cutting_plunge`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NonCentreCuttingRefusal {
+    /// What goes down: an entry, or the holes of a drill op.
+    pub descent: CoreDescent,
     /// The plunge target, in the emission frame.
     pub at: crate::geo::P3,
     /// How far the plunge goes into stock (mm).
@@ -419,13 +446,22 @@ pub struct NonCentreCuttingRefusal {
 
 impl std::fmt::Display for NonCentreCuttingRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "the tool does not cut at its centre, and an entry at X{:.3} Y{:.3} Z{:.3} \
-             must plunge {:.2} mm straight into stock (the blades stand {:.2} mm below \
-             the centre). Use a ramp or helix entry that has room, or a centre-cutting tool",
-            self.at.x, self.at.y, self.at.z, self.depth_mm, self.max_plunge_depth_mm
-        )
+        match self.descent {
+            CoreDescent::Entry => write!(
+                f,
+                "the tool does not cut at its centre, and an entry at X{:.3} Y{:.3} Z{:.3} \
+                 must plunge {:.2} mm straight into stock (the blades stand {:.2} mm below \
+                 the centre). Use a ramp or helix entry that has room, or a centre-cutting tool",
+                self.at.x, self.at.y, self.at.z, self.depth_mm, self.max_plunge_depth_mm
+            ),
+            CoreDescent::DrillHoles { count } => write!(
+                f,
+                "the tool does not cut at its centre, and {count} drill hole(s) go straight into \
+                 stock, the deepest {:.2} mm at X{:.3} Y{:.3} Z{:.3} (the blades stand {:.2} mm \
+                 below the centre). Use a drill or a centre-cutting tool",
+                self.depth_mm, self.at.x, self.at.y, self.at.z, self.max_plunge_depth_mm
+            ),
+        }
     }
 }
 

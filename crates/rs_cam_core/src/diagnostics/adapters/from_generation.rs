@@ -119,7 +119,8 @@ fn feasibility(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic
 /// K6 (G-CENTRECUT, SAFETY): an entry had to plunge a tool that does not
 /// cut at its centre straight into stock deeper than its blade protrusion.
 /// Before ruling Q6 generation refused; now the toolpath keeps the plunge
-/// and this `Critical` finding names it. Silent when no entry plunged.
+/// and this `Critical` finding names it. Row 16a: the holes of a drill op
+/// give the same finding. Silent when nothing plunged.
 fn non_centre_cutting_plunge(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic> {
     let Some(plunge) = stats.non_centre_cutting_plunge else {
         return Vec::new();
@@ -136,7 +137,7 @@ fn non_centre_cutting_plunge(toolpath_id: ToolpathId, stats: &ToolpathStats) -> 
         source: Source::StaticValidation,
         face: crate::diagnostics::presentation::face(id),
         anchor: crate::diagnostics::presentation::anchor(id),
-        message: format!("Entry plunge: {plunge}."),
+        message: format!("{}: {plunge}.", plunge.descent.heading()),
         evidence: None,
         fix: None,
         supersedes: vec![],

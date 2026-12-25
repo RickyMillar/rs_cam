@@ -145,9 +145,11 @@ impl ProjectSession {
     /// simulation measured on the core of the toolpath at `index`, when
     /// `trace` is fresh for it and its tool has a core zone (a
     /// `CentreCutting::No` fact). `None`: no fresh run measured it, or the
-    /// tool cuts at its centre; then the static
-    /// `safety.non_centre_cutting_plunge` stands. `Some` supersedes it on
-    /// every surface: the diagnostics, the GUI inspector and the export.
+    /// tool cuts at its centre, or the op drills (row 16a: the simulation
+    /// removes a drill hole by its volume and measures no core on it); then
+    /// the static `safety.non_centre_cutting_plunge` stands. `Some`
+    /// supersedes it on every surface: the diagnostics, the GUI inspector
+    /// and the export.
     #[must_use]
     pub fn core_contact_measured(
         &self,
@@ -160,6 +162,9 @@ impl ProjectSession {
         }
         let tc = self.toolpath_config_at(index)?;
         self.toolpath_tool(tc)?.non_centre_cutting_geometry()?;
+        if self.result_at(index)?.drill_op().is_some() {
+            return None;
+        }
         let simulation = self.simulation.as_ref()?;
         Some(crate::compute::simulate::core_contact(
             simulation,

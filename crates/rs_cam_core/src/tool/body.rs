@@ -660,6 +660,7 @@ impl CoreZone {
     pub fn plunge_refusal(&self, material_top_z: f64, end: P3) -> Option<NonCentreCuttingRefusal> {
         let depth_mm = material_top_z - end.z;
         (!self.allows_plunge(depth_mm)).then_some(NonCentreCuttingRefusal {
+            descent: crate::compute::tool_config::CoreDescent::Entry,
             at: end,
             depth_mm,
             max_plunge_depth_mm: self.protrusion_mm,

@@ -369,6 +369,12 @@ pub(crate) struct FeasibilityInputs<'a> {
     /// of the wood over the hole minus the hole bottom. Empty for every
     /// other op. With holes, the reach rules measure each hole (check 1).
     pub drill_hole_depths: &'a [f64],
+    /// The holes of `drill_hole_depths`, in the same order. The CentreCut
+    /// rule judges each one (row 16a).
+    pub drill_holes: &'a [crate::ops::drill_op::DrillHole],
+    /// The stock that stands when the op starts, when it cuts the remaining
+    /// stock; `None` on fresh stock.
+    pub standing_stock: Option<&'a crate::dexel_stock::TriDexelStock>,
     /// The entry contract of the registry row (K4). A `StraightPlunge` op
     /// keeps its plunges; the CentreCut rule judges each one.
     pub entry_contract: crate::compute::catalog::EntryContract,
@@ -472,18 +478,60 @@ impl FeasibilityInputs<'_> {
             .collect()
     }
 
+    /// Row 16a: the holes of a drill op that go into wood deeper than the
+    /// blade protrusion of a tool that does not cut at its centre, as one
+    /// record: the deepest hole and the count of the holes. `None` for every
+    /// other op and tool.
+    ///
+    /// The wood of a hole starts at the top of the material under the core
+    /// on the standing stock, else at the top of its wood depth
+    /// (`drill_hole_depths`). So a hole that is open already is not one.
+    pub(crate) fn drill_refusal(
+        &self,
+    ) -> Option<crate::compute::tool_config::NonCentreCuttingRefusal> {
+        let core = self.body.core()?;
+        let deep: Vec<_> = self
+            .drill_holes
+            .iter()
+            .zip(self.drill_hole_depths)
+            .filter_map(|(hole, depth)| {
+                let [x, y] = hole.xy;
+                let top = self
+                    .standing_stock
+                    .and_then(|stock| crate::stock::contact::core_material_top(stock, &core, x, y))
+                    .unwrap_or(hole.bottom_z + depth);
+                core.plunge_refusal(top, crate::geo::P3::new(x, y, hole.bottom_z))
+            })
+            .collect();
+        let count = deep.len();
+        deep.into_iter()
+            .reduce(|a, b| if b.depth_mm > a.depth_mm { b } else { a })
+            .map(
+                |deepest| crate::compute::tool_config::NonCentreCuttingRefusal {
+                    descent: crate::compute::tool_config::CoreDescent::DrillHoles { count },
+                    ..deepest
+                },
+            )
+    }
+
     /// K5 CentreCut (P7 C): the row of the G-CENTRECUT records, so the
     /// lineage lists the rule where it fires. The entry plunge of an entry
-    /// emitter, and each `StraightPlunge` descent deeper than the
-    /// protrusion. The surfaces print the G-CENTRECUT row
+    /// emitter, each `StraightPlunge` descent and each drill hole deeper
+    /// than the protrusion. The surfaces print the G-CENTRECUT row
     /// (`safety.non_centre_cutting_plunge`), not this one.
     fn centre_cut(&self) -> Option<RuleResult> {
         let straight = self.straight_plunge_refusals();
+        let drill = self.drill_refusal();
         let deepest = straight
             .iter()
             .chain(self.entry_plunge.as_ref())
+            .chain(drill.as_ref())
             .max_by(|a, b| a.depth_mm.total_cmp(&b.depth_mm))?;
-        let count = straight.len() + usize::from(self.entry_plunge.is_some());
+        let holes = drill.map_or(0, |d| match d.descent {
+            crate::compute::tool_config::CoreDescent::Entry => 1,
+            crate::compute::tool_config::CoreDescent::DrillHoles { count } => count,
+        });
+        let count = straight.len() + usize::from(self.entry_plunge.is_some()) + holes;
         Some(RuleResult {
             rule: PhysicalRule::CentreCut,
             fact: self.tool.centre_cutting_fact().kind(),
@@ -808,6 +856,8 @@ mod tests {
             stock_bbox: &stock_bbox,
             depth_bases: &[],
             drill_hole_depths: &[],
+            drill_holes: &[],
+            standing_stock: None,
             entry_contract: crate::compute::catalog::EntryContract::DescentIsCut,
             entry_plunge: None,
             helix_fallbacks,

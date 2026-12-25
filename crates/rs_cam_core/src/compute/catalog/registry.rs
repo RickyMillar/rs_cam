@@ -264,7 +264,8 @@ pub(super) static REG_ADAPTIVE: OpRegistryEntry = OpRegistryEntry {
     tool_constraints: ToolConstraintsDef::ANY_TOOL,
     // Roadmap B.5 — 2D adaptive pocketing has natural circular
     // boundaries, so a new toolpath starts with Helix. G10 D3: an
-    // operator Ramp is never upgraded afterwards.
+    // operator Ramp is never upgraded afterwards, but for a tool that does
+    // not cut at its centre (row 16b, `EntryContract::dressup_style`).
     lead_link_policy: LeadLinkPolicy::AS_CONFIGURED,
     entry: EntryContract::Dressup {
         allowed: EntrySet::ALL_DRESSUP,

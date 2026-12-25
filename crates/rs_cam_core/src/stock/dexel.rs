@@ -821,6 +821,30 @@ pub struct MaterialMask {
 }
 
 impl MaterialMask {
+    /// A mask read from another lattice than a [`DexelGrid`]: cell `(0, 0)`
+    /// of `material` is centred on (`origin_u`, `origin_v`), and `cols`
+    /// cells make a row.
+    pub(crate) fn from_lattice(
+        origin_u: f64,
+        origin_v: f64,
+        cell_size: f64,
+        cols: usize,
+        material: Vec<bool>,
+    ) -> Self {
+        Self {
+            window: LatticeWindow {
+                row0: 0,
+                col0: 0,
+                rows: material.len().checked_div(cols).unwrap_or(0),
+                cols,
+            },
+            origin_u,
+            origin_v,
+            cell_size,
+            material,
+        }
+    }
+
     /// Does material stand at the planar point (`u`, `v`)? The point reads
     /// the cell that contains it: a grid cell is centred on its ray, so the
     /// cell index is `round((u - origin_u) / cell_size)`, the rule of
@@ -841,6 +865,11 @@ impl MaterialMask {
             .get(row * self.window.cols + col)
             .copied()
             .unwrap_or(true)
+    }
+
+    /// The number of cells where material stands.
+    pub(crate) fn standing_count(&self) -> usize {
+        self.material.iter().filter(|stands| **stands).count()
     }
 
     /// The window cells, row-major: `true` where material stands.

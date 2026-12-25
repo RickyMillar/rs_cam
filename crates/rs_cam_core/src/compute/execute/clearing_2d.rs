@@ -1044,19 +1044,18 @@ pub(crate) fn generate_adaptive(
                 trochoid_cap_mult: 1.2,
                 keep_down_links: crate::adaptive::KeepDownLinks::WithinPassLoad,
                 // G-ADAPTPASSLOAD: the hole the entry dressup's helix cuts.
-                entry_helix_radius: ctx.entry_helix_radius.unwrap_or(0.0),
+                entry_helix_radius: ctx.entry_helix.map_or(0.0, |helix| helix.radius_mm),
                 // G-SIMCORE: the dressup ramps where the room is under it.
                 entry_helix_core_floor: crate::dressup::helix_core_floor_mm(
                     ctx.tool_def.body().core(),
                 ),
             };
-            let (level_tp, mut annotations) =
-                crate::adaptive::adaptive_toolpath_structured_annotated_traced_with_cancel(
-                    poly,
-                    &params,
-                    &cancel_fn,
-                    ctx.debug_ctx,
-                )?;
+            let plan = if ctx.entry_helix.is_some_and(|helix| helix.is_fallback) {
+                crate::adaptive::adaptive_toolpath_with_helix_fallback
+            } else {
+                crate::adaptive::adaptive_toolpath_structured_annotated_traced_with_cancel
+            };
+            let (level_tp, mut annotations) = plan(poly, &params, &cancel_fn, ctx.debug_ctx)?;
             if level_tp.moves.is_empty() {
                 continue;
             }

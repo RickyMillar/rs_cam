@@ -187,6 +187,7 @@ pub fn pass_engagement_limit(stepover: f64, tool_radius: f64) -> f64 {
 }
 
 /// Parameters for adaptive clearing.
+#[derive(Clone)]
 pub struct AdaptiveParams {
     pub tool_radius: f64,
     pub stepover: f64,
@@ -366,8 +367,63 @@ pub fn adaptive_toolpath_structured_annotated_traced_with_cancel(
     cancel: &dyn CancelCheck,
     debug: Option<&ToolpathDebugContext>,
 ) -> Result<(Toolpath, Vec<AdaptiveRuntimeAnnotation>), Cancelled> {
+    let segments = planned_segments(polygon, params, cancel, debug)?;
+    Ok(emit_planned(polygon, params, &segments, debug))
+}
+
+/// Row 16b: [`adaptive_toolpath_structured_annotated_traced_with_cancel`]
+/// for a tool that does not cut at its centre, when the job states no helix.
+///
+/// The plan with the helix of `params` enters only where the helix has room,
+/// so it leaves a narrow arm or a narrow part uncut. The fallback must not
+/// take that wood from the job: more plans, with the entry the job states,
+/// cut the wood that is left in reach. They end when the region is cut or
+/// when a plan cuts no wood. Where the helix has no room at all, the plan
+/// with the stated entry is the full plan of the job.
+pub(crate) fn adaptive_toolpath_with_helix_fallback(
+    polygon: &Polygon2,
+    params: &AdaptiveParams,
+    cancel: &dyn CancelCheck,
+    debug: Option<&ToolpathDebugContext>,
+) -> Result<(Toolpath, Vec<AdaptiveRuntimeAnnotation>), Cancelled> {
+    let mut stated = AdaptiveParams {
+        entry_helix_radius: 0.0,
+        ..params.clone()
+    };
+    let mut segments = planned_segments(polygon, params, cancel, debug)?;
+    let cuts = segments
+        .iter()
+        .any(|segment| matches!(segment, AdaptiveSegment::Cut(_)));
+    if !cuts {
+        let segments = planned_segments(polygon, &stated, cancel, debug)?;
+        return Ok(emit_planned(polygon, &stated, &segments, debug));
+    }
+    let mut left = path::material_left(polygon, params, &segments);
+    while let Some(wood) = left {
+        let cells = wood.standing_count();
+        stated.standing_material = Some(std::sync::Arc::new(wood));
+        let more = planned_segments(polygon, &stated, cancel, debug)?;
+        left = path::material_left(polygon, &stated, &more);
+        if left
+            .as_ref()
+            .is_some_and(|wood| wood.standing_count() >= cells)
+        {
+            break;
+        }
+        segments.extend(more);
+    }
+    Ok(emit_planned(polygon, params, &segments, debug))
+}
+
+/// The plan of one piece: the passes, then the cleanup of `params`.
+fn planned_segments(
+    polygon: &Polygon2,
+    params: &AdaptiveParams,
+    cancel: &dyn CancelCheck,
+    debug: Option<&ToolpathDebugContext>,
+) -> Result<Vec<AdaptiveSegment>, Cancelled> {
     let segments = adaptive_segments_with_debug(polygon, params, cancel, debug, None)?;
-    let segments = match params.cleanup_strategy {
+    Ok(match params.cleanup_strategy {
         CleanupStrategy::Legacy => segments,
         CleanupStrategy::ResidueMop | CleanupStrategy::ContourParallelNarrow => {
             apply_residue_mop_cleanup(polygon, params, &segments)
@@ -375,18 +431,27 @@ pub fn adaptive_toolpath_structured_annotated_traced_with_cancel(
         CleanupStrategy::ContourParallelHybrid => {
             path::apply_contour_parallel_residue_cleanup(polygon, params, &segments)
         }
-    };
+    })
+}
+
+/// The moves of a plan, with its annotations.
+fn emit_planned(
+    polygon: &Polygon2,
+    params: &AdaptiveParams,
+    segments: &[AdaptiveSegment],
+    debug: Option<&ToolpathDebugContext>,
+) -> (Toolpath, Vec<AdaptiveRuntimeAnnotation>) {
     // Under the 2D rule a simplified chord stays inside the region the
     // planner read.
     let region = (params.keep_down_links == KeepDownLinks::WithinPassLoad)
         .then(|| search::ToolCentreRegion::new(polygon, params.tool_radius));
-    let (tp, annotations) = segments_to_toolpath(&segments, params, region.as_ref());
+    let (tp, annotations) = segments_to_toolpath(segments, params, region.as_ref());
     if let Some(debug_ctx) = debug {
         for annotation in &annotations {
             debug_ctx.add_annotation(annotation.move_index, annotation.event.label());
         }
     }
-    Ok((tp, annotations))
+    (tp, annotations)
 }
 
 /// The outline of each piece of the machinable region of `outline`

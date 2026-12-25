@@ -195,6 +195,76 @@ pub(super) fn fold_walk_length(max_angle_deg: f64, min_run_mm: f64) -> f64 {
     fold_walk_budget(max_angle_deg).max(min_run_mm)
 }
 
+/// The XY extent (mm) that the fold run of an entry must have (row 16b): the
+/// core diameter, for a tool that does not cut at its centre and an entry
+/// that goes deeper into wood than its blades reach past the core. 0 for
+/// each other entry, which keeps its moves.
+///
+/// The extent is the largest XY distance between two points of the run. A
+/// run of any length with a smaller extent (a small circle, the first curl
+/// of a spiral) keeps the core over the same cells, and no blade cuts them.
+/// With this extent, each cell is at least one core radius from one of the
+/// two points, so a blade goes over each cell.
+pub(super) fn fold_min_extent_mm(safety: &EntrySafety<'_>, end: &P3) -> f64 {
+    match (safety.core, plunge_refusal(safety, end)) {
+        (Some(core), Some(_)) => core.diameter_mm(),
+        (Some(_) | None, _) => 0.0,
+    }
+}
+
+/// The XY extent of a run that grows point by point: it finds the path
+/// length at which the extent reaches `want_mm`.
+struct ExtentWalk {
+    want_mm: f64,
+    seen: Vec<(f64, f64)>,
+    length_mm: f64,
+    reached_at_mm: Option<f64>,
+}
+
+impl ExtentWalk {
+    fn new(want_mm: f64, start: &P3) -> Self {
+        Self {
+            want_mm,
+            seen: vec![(start.x, start.y)],
+            length_mm: 0.0,
+            reached_at_mm: (want_mm <= 0.0).then_some(0.0),
+        }
+    }
+
+    /// Add the segment from the last point to `to`. The extent grows inside
+    /// the segment, so the length is read at the first point of the segment
+    /// that is `want_mm` from a point before it.
+    fn push(&mut self, to: &P3) {
+        if self.reached_at_mm.is_some() {
+            return;
+        }
+        let Some(&(ax, ay)) = self.seen.last() else {
+            return;
+        };
+        let (dx, dy) = (to.x - ax, to.y - ay);
+        let seg = dx.hypot(dy);
+        if seg <= 1e-12 {
+            return;
+        }
+        let first = self
+            .seen
+            .iter()
+            .filter_map(|&(px, py)| {
+                // |a + s u - p| = want, for the unit direction u: the far
+                // root, because the point `a` is inside the distance.
+                let (rx, ry) = (ax - px, ay - py);
+                let along = (rx * dx + ry * dy) / seg;
+                let inside = self.want_mm * self.want_mm - (rx * rx + ry * ry);
+                let s = (along * along + inside.max(0.0)).sqrt() - along;
+                (s <= seg).then_some(s)
+            })
+            .min_by(f64::total_cmp);
+        self.reached_at_mm = first.map(|s| self.length_mm + s);
+        self.length_mm += seg;
+        self.seen.push((to.x, to.y));
+    }
+}
+
 /// Sample spacing (mm) used to linearise an arc in the following cut.
 const FOLD_ARC_SPACING_MM: f64 = 0.5;
 
@@ -207,7 +277,11 @@ const FOLD_RISE_EPS_MM: f64 = 1e-6;
 ///
 /// The walk starts AT the plunge target and stops at the first rapid, the
 /// first following plunge, the first rise, or once it has `want` mm of XY
-/// in hand — the most a fold can consume. Arc moves are linearised.
+/// in hand — the most a fold can consume — and an XY extent of
+/// `min_extent_mm` ([`fold_min_extent_mm`]). Arc moves are linearised.
+///
+/// The second value is the path length at which the run has that extent
+/// (0 for an extent of 0), or `None` when the cut ends before.
 ///
 /// Review 2026-11-15 F1: a rise is any move of the cut whose end is higher
 /// than its start (a tab lift, a lead-out, a link). The run ends before
@@ -218,15 +292,22 @@ const FOLD_RISE_EPS_MM: f64 = 1e-6;
     clippy::indexing_slicing,
     reason = "bounded indexing in algorithmic code"
 )]
-pub(super) fn collect_following_cut(moves: &[Move], from_idx: usize, want: f64) -> Vec<P3> {
+pub(super) fn collect_following_cut(
+    moves: &[Move],
+    from_idx: usize,
+    want: f64,
+    min_extent_mm: f64,
+) -> (Vec<P3>, Option<f64>) {
     let mut points = vec![moves[from_idx].target];
+    let mut extent = ExtentWalk::new(min_extent_mm, &moves[from_idx].target);
     if want <= 0.0 {
-        return points;
+        return (points, extent.reached_at_mm);
     }
     let mut acc = 0.0;
     let mut prev = moves[from_idx].target;
     for idx in from_idx + 1..moves.len() {
         let n = &moves[idx];
+        let known = points.len();
         if !matches!(n.move_type, MoveType::Rapid) && n.target.z > prev.z + FOLD_RISE_EPS_MM {
             break;
         }
@@ -263,11 +344,14 @@ pub(super) fn collect_following_cut(moves: &[Move], from_idx: usize, want: f64) 
         let dy = n.target.y - prev.y;
         acc += (dx * dx + dy * dy).sqrt();
         prev = n.target;
-        if acc >= want {
+        for p in &points[known..] {
+            extent.push(p);
+        }
+        if acc >= want && extent.reached_at_mm.is_some() {
             break;
         }
     }
-    points
+    (points, extent.reached_at_mm)
 }
 
 /// Clearance height (mm) above cut depth to start ramping/helixing.
@@ -309,6 +393,10 @@ pub(crate) struct RampFold<'a> {
     /// Below this XY run length the fold degrades to a plunge. A run
     /// shorter than the tool radius is a scrub in place, not a ramp.
     pub min_run_mm: f64,
+    /// The path length at which the run has the XY extent of
+    /// [`fold_min_extent_mm`]: the walk out goes at least this far. `None`:
+    /// the cut ends before, and the fold degrades to a plunge (row 16b).
+    pub extent_at_mm: Option<f64>,
     /// The most laps the fold may lay over the run, or `None` for no cap.
     /// See [`RAMP_FOLD_MAX_LAPS`] and [`EntrySafety::fold_lap_cap`].
     pub lap_cap: Option<u32>,
@@ -867,17 +955,20 @@ pub(crate) fn emit_ramp(
         let run = crate::geo::polyline_xy_length(fold.follow);
         // G-SIMCORE (P22-0b): a fold laps its run like a zigzag leg, so a
         // non-centre-cutting tool needs a run of at least `min_ramp_leg_mm`.
-        let folded = if fold.follow.len() >= 2 && run >= fold.min_run_mm.max(min_leg) {
-            fold_ramp_points(
-                fold.follow,
-                fold.closed,
-                half_len,
-                ramp_start_z,
-                end.z,
-                fold.lap_cap,
-            )
-        } else {
-            Vec::new()
+        // Row 16b: it also needs the extent of the core diameter, and the
+        // walk out must reach it. The slope then only decreases.
+        let folded = match fold.extent_at_mm {
+            Some(extent_at) if fold.follow.len() >= 2 && run >= fold.min_run_mm.max(min_leg) => {
+                fold_ramp_points(
+                    fold.follow,
+                    fold.closed,
+                    half_len.max(extent_at),
+                    ramp_start_z,
+                    end.z,
+                    fold.lap_cap,
+                )
+            }
+            Some(_) | None => Vec::new(),
         };
         if folded.is_empty() {
             tp.feed_to_with_intent(*end, feed_rate, MoveIntent::EntryPlunge);

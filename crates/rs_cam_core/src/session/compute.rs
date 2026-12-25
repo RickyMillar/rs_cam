@@ -625,6 +625,7 @@ pub fn execute_job(
     let (drill_op, drill_hole_depths) = phases.drill_op(&findings).unzip();
     phases.guard_feasibility(
         &annotated,
+        drill_op.as_ref().map_or(&[], |op| op.holes.as_slice()),
         drill_hole_depths.as_deref().unwrap_or_default(),
         &mut findings,
     );
@@ -1011,6 +1012,7 @@ impl JobPhases<'_, '_> {
     fn guard_feasibility(
         &self,
         annotated: &crate::compute::execute::GeneratedToolpath,
+        drill_holes: &[crate::ops::drill_op::DrillHole],
         drill_hole_depths: &[f64],
         findings: &mut crate::compute::execute::GenerationFindings,
     ) {
@@ -1031,15 +1033,21 @@ impl JobPhases<'_, '_> {
             stock_bbox: &self.inputs.emission_stock_bbox,
             depth_bases: &depth_bases,
             drill_hole_depths,
+            drill_holes,
+            standing_stock: self.gen_initial_stock,
             entry_contract: self.context.entry_contract,
             entry_plunge: annotated.produced.non_centre_cutting_refusal,
             helix_fallbacks: &annotated.produced.helix_core_fallbacks,
         };
         // K5 CentreCut (P7 C): a `StraightPlunge` descent deeper than the
         // protrusion is the G-CENTRECUT warning, recorded as the entry
-        // plunge is (the first one stands).
+        // plunge is (the first one stands). Row 16a: so are the holes of a
+        // drill op.
         if let Some(first) = inputs.straight_plunge_refusals().first() {
             findings.record(first);
+        }
+        if let Some(holes) = inputs.drill_refusal() {
+            findings.record(&holes);
         }
         let report = assess(&inputs);
         findings.record(&report);
@@ -1637,19 +1645,7 @@ pub fn execute_generation(
         rest_analysis: Some(&context.rest_analysis),
         segment_merge_tolerance: context.dressups.segment_merge.map(|m| m.tolerance),
         // P29-8: the helix the entry dressup cuts, from THE entry rule.
-        entry_helix_radius: (context.dressups.entry_style
-            == crate::compute::config::DressupEntryStyle::Helix)
-            .then(|| {
-                crate::feeds::entry_rule::ResolvedEntry::of_dressup(
-                    &context.dressups,
-                    Some(&inputs.tool_def),
-                    inputs.tool_def.diameter(),
-                    &context.material,
-                    Some(context.plunge_rate),
-                )
-                .helix_radius()
-                .emitted_mm
-            }),
+        entry_helix: planner_helix(inputs, context),
         ..crate::compute::execute::ExecutionContext::new(
             &findings,
             &inputs.tool_def,
@@ -1662,6 +1658,37 @@ pub fn execute_generation(
     };
     let generated = crate::compute::execute::execute_operation_annotated(&ctx, &inputs.operation)?;
     Ok((generated, findings.into_inner()))
+}
+
+/// The helix that the entry dressup cuts, for the planner that models its
+/// entries (`ExecutionContext::entry_helix`), or `None` when the dressup
+/// cuts no helix.
+///
+/// Row 16b: the style is the one the dressup pipeline reads
+/// ([`EntryContract::dressup_style`]).
+///
+/// [`EntryContract::dressup_style`]: crate::compute::catalog::EntryContract::dressup_style
+fn planner_helix(
+    inputs: &ResolvedGenInputs,
+    context: &GenContext,
+) -> Option<crate::compute::execute::PlannerHelix> {
+    use crate::compute::config::DressupEntryStyle;
+    use crate::tool::MillingCutter;
+    let stated = context.dressups.entry_style;
+    let centre_core = inputs.tool_def.body().core().is_some();
+    let style = context.entry_contract.dressup_style(stated, centre_core);
+    (style == DressupEntryStyle::Helix).then(|| crate::compute::execute::PlannerHelix {
+        radius_mm: crate::feeds::entry_rule::ResolvedEntry::of_dressup(
+            &context.dressups,
+            Some(&inputs.tool_def),
+            inputs.tool_def.diameter(),
+            &context.material,
+            Some(context.plunge_rate),
+        )
+        .helix_radius()
+        .emitted_mm,
+        is_fallback: stated != DressupEntryStyle::Helix,
+    })
 }
 
 /// Clearing strategies the advisor compares for a 3D roughing op — the two

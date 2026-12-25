@@ -406,6 +406,18 @@ impl From<crate::tool::ToolGeometryError> for OperationError {
 
 // ── Phase-5 family adapters (T11) ────────────────────────────────────
 
+/// The helix entry that a planner models (`ExecutionContext::entry_helix`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlannerHelix {
+    /// The radius the entry dressup emits where the helix has room (mm).
+    pub radius_mm: f64,
+    /// Row 16b: the operator states another style, and the helix is the
+    /// fallback of a tool that does not cut at its centre
+    /// (`EntryContract::dressup_style`). The planner then also cuts the wood
+    /// that a helix entry cannot reach.
+    pub is_fallback: bool,
+}
+
 /// Bundled inputs for one operation execution — everything
 /// [`execute_operation_annotated`] receives, minus the operation
 /// itself. Family adapters ([`GenerateFn`]) take this context so every
@@ -531,11 +543,11 @@ pub struct ExecutionContext<'a> {
     /// today the 3D Rough, G-PLANSIMGAP). `None` for a caller that applies
     /// no dressups.
     pub segment_merge_tolerance: Option<f64>,
-    /// The radius of the helix the entry dressup will cut at each plunge,
-    /// when the entry style is Helix, else `None`. The 2D Adaptive planner
-    /// stamps that hole at every re-entry (G-ADAPTPASSLOAD). Only a
-    /// generator whose planner models its entries reads it.
-    pub entry_helix_radius: Option<f64>,
+    /// The helix the entry dressup will cut at each plunge, when it cuts
+    /// one, else `None`. The 2D Adaptive planner stamps that hole at every
+    /// re-entry (G-ADAPTPASSLOAD). Only a generator whose planner models its
+    /// entries reads it.
+    pub entry_helix: Option<PlannerHelix>,
     /// K1: the setup's obstacles for this tool. The link ceiling reads
     /// them (`shared::link_ceiling_for`); the session clips every result
     /// against them after the dressups. `None`: no obstacle.
@@ -639,7 +651,7 @@ impl<'a> ExecutionContext<'a> {
             link_kinematics: None,
             rest_analysis: None,
             segment_merge_tolerance: None,
-            entry_helix_radius: None,
+            entry_helix: None,
             obstacles: None,
             rest_top_z: None,
             material: None,

@@ -372,6 +372,7 @@ fn every_finding_recorded() -> GenerationFindings {
         // K6 (G-CENTRECUT). An entry plunge, so a dropped channel reads as
         // `None`.
         non_centre_cutting_plunge: Some(NonCentreCuttingRefusal {
+            descent: rs_cam_core::compute::tool_config::CoreDescent::Entry,
             at: P3::new(1.0, 2.0, -3.0),
             depth_mm: 3.5,
             max_plunge_depth_mm: 0.5,
