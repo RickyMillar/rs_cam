@@ -79,6 +79,7 @@ beside vertical walls and take more moves. The lead measures the extra time firs
   In the full test job (35769 s), `Finish tier 1 scallop` takes 50 s more (0.45 %) and removes no useful wood. The repair
   is not the cause: the OLD program gives the same longer path (201 rings, 246466 mm) when its start step changes by
   0.00001 mm. The cause is row 14. The operator has this number.
+  Operator, 2026-12-25: "50s is ok". The repair stays. Row 14 can still remove this time.
 - Repair 3 (SVG): 16267 s and 16267 s. The turn of an SVG changes the first point of a ring. So Pocket `demo_pocket` goes
   from 166 to 187 s and Adaptive `demo_star` from 399 to 444 s, and Adaptive on an L goes from 238 to 197 s. The equal DXF
   gives the same times. The Pocket part comes from the fault in row 3b.
