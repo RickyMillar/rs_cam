@@ -244,6 +244,11 @@ pub struct LookupResult {
 /// member is at or below it by the order.
 /// When no row is a member, the score winner ships alone
 /// ([`BandRule::NoMember`], the single-row rule before P16).
+///
+/// Row 15e (2026-12-26): for a flat end mill in wood, when only rule 4
+/// empties the band, the rows of the nearest printed size above the tool cap
+/// the chip ([`BandRule::NearSizeAbove`], [`near_size_above`]). So a tool
+/// just under a printed size does not take a larger chip than that size.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VendorBand {
     /// The members, lowest chip middle first.
@@ -311,6 +316,10 @@ pub enum BandRule {
     WinnerShips,
     /// No row is a member: the score winner ships alone.
     NoMember,
+    /// Row 15e: no row is a member because no size basis is `Exact` or
+    /// form A. The lowest row of the nearest printed size above the tool has
+    /// a chip strictly below the score winner, so that row ships.
+    NearSizeAbove,
 }
 
 impl BandRule {
@@ -322,6 +331,7 @@ impl BandRule {
             Self::ExactSize => "exact_size",
             Self::WinnerShips => "winner_ships",
             Self::NoMember => "no_member",
+            Self::NearSizeAbove => "near_size_above",
         }
     }
 }
@@ -459,6 +469,7 @@ impl VendorBand {
             BandRule::ExactSize => "ships the lowest row printed at this size",
             BandRule::WinnerShips => "ships the score winner, which is not a member",
             BandRule::NoMember => "ships the score winner",
+            BandRule::NearSizeAbove => "ships the lowest row of the next printed size",
         };
         Some(format!(
             "Vendors: {} mm/tooth ({tail}){notes}",
@@ -1482,6 +1493,8 @@ fn with_band(
     let key = query.tool_subfamily.as_deref();
     let winner_rank = super::series::series_rank(key, winner_obs);
     let mut admitted: Vec<(Candidate, LookupResult)> = Vec::new();
+    // Row 15e: the rows that only the size rule refuses.
+    let mut off_size: Vec<(Candidate, LookupResult)> = Vec::new();
     for c in order {
         let obs = &lut.observations[c.0];
         if super::series::series_rank(key, obs) != winner_rank {
@@ -1495,8 +1508,12 @@ fn with_band(
         } else {
             build_result(lut, obs, query, c.1, c.2)
         };
-        if size_admits(&result.size_basis) && result.chip_load_mm > 0.0 {
-            admitted.push((c, result));
+        if result.chip_load_mm > 0.0 {
+            if size_admits(&result.size_basis) {
+                admitted.push((c, result));
+            } else {
+                off_size.push((c, result));
+            }
         }
     }
     // Rule 1b (P18, review D16, option (a)): the query's tool family
@@ -1598,10 +1615,7 @@ fn with_band(
     let winner_is_member = winner_outside.is_none();
     // The members that may ship: every member when the winner is one;
     // else only the members strictly below the winner's chip (no rise).
-    let may_ship = |r: &LookupResult| {
-        winner_is_member
-            || winner_chip.is_some_and(|chip| r.chip_load_mm < chip * (1.0 - CHIP_EQUAL_REL))
-    };
+    let may_ship = |r: &LookupResult| winner_is_member || may_ship_below(r, winner_chip);
     let lowest = built.iter().map(|(_, r)| r).find(|r| may_ship(r));
     // P23c (operator ruling 2026-11-10): among those members, a row
     // printed at the query size outranks a size claim. `built` is in
@@ -1611,7 +1625,10 @@ fn with_band(
         .map(|(_, r)| r)
         .find(|r| may_ship(r) && r.size_basis.claim().is_none());
     let (rule, shipped): (BandRule, LookupResult) = match (lowest, lowest_exact, winner_chip) {
-        (None, _, _) if built.is_empty() => (BandRule::NoMember, winner),
+        (None, _, _) if built.is_empty() => match near_size_above(lut, query, off_size) {
+            Some(near) if may_ship_below(&near, winner_chip) => (BandRule::NearSizeAbove, near),
+            Some(_) | None => (BandRule::NoMember, winner),
+        },
         // An equal chip (within `CHIP_EQUAL_REL`) moves no number, so the
         // lowest keeps its row.
         (Some(low), Some(exact), Some(_))
@@ -1649,6 +1666,56 @@ fn with_band(
         },
         ..shipped
     }
+}
+
+/// The no-rise rule for a row that is not the winner: its chip is strictly
+/// below the chip of the winner.
+fn may_ship_below(row: &LookupResult, winner_chip: Option<f64>) -> bool {
+    winner_chip.is_some_and(|chip| row.chip_load_mm < chip * (1.0 - CHIP_EQUAL_REL))
+}
+
+/// Row 15e: the row with the lowest scaled chip at the nearest printed size
+/// above the tool, from the rows that only the size rule keeps out of the
+/// band (`off_size`). The family rule and the grade rule of the band apply.
+/// `None` outside [`is_flat_end_in_wood`], and when no such size exists.
+///
+/// Only one size takes part. A compare over every size can lower the chip of
+/// a large tool from a far row, and then the job is slower for no reason.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every candidate index was taken from an iteration over `lut.observations`"
+)]
+fn near_size_above(
+    lut: &VendorLut,
+    query: &LookupQuery,
+    mut off_size: Vec<(Candidate, LookupResult)>,
+) -> Option<LookupResult> {
+    if !is_flat_end_in_wood(query) {
+        return None;
+    }
+    let own_family = |c: Candidate| lut.observations[c.0].tool_family == query.tool_family;
+    if off_size.iter().any(|(c, _)| own_family(*c)) {
+        off_size.retain(|(c, _)| own_family(*c));
+    }
+    let strong = |c: Candidate| !is_weak_evidence(&lut.observations[c.0]);
+    if off_size.iter().any(|(c, _)| strong(*c)) {
+        off_size.retain(|(c, _)| strong(*c));
+    }
+    let size = off_size
+        .iter()
+        .map(|(_, r)| r.row_diameter_mm)
+        .filter(|d| *d > query.diameter_mm)
+        .min_by(f64::total_cmp)?;
+    let same_size = size * (1.0 + super::extrapolation::size::EXACT_DIAMETER_TOLERANCE);
+    off_size
+        .into_iter()
+        .map(|(_, r)| r)
+        .filter(|r| r.row_diameter_mm >= size && r.row_diameter_mm <= same_size)
+        .min_by(|a, b| {
+            a.chip_load_mm
+                .total_cmp(&b.chip_load_mm)
+                .then_with(|| a.observation_id.cmp(&b.observation_id))
+        })
 }
 
 /// Why the score winner is not a band member: the first rule it fails.
