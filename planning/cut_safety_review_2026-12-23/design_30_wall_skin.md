@@ -29,6 +29,10 @@ Two rules hide the wood. The repair must change both.
 
 The lead's candidate repairs the first rule only. It is necessary, but it is not sufficient.
 
+A LOW wall can have the same skin. The first lattice column is on that wall by construction. At some places f64 rounds it
+1 ulp outside (section 7.1), and then its cell has no record. The repair is thus for "the centre is outside", on each side.
+Do not write a rule for the high side only.
+
 ### 2.2 `material_grid.rs`
 
 **New state.** `pub(super) const CELL_WALL: u8 = 4;` Its meaning: the centre is outside the part, and one or more
@@ -75,8 +79,24 @@ Both matches end with `_ => {}`. The compiler does not show a missed arm, so rea
 - `material_count`, the end condition of the mop, `find_nearest_material*`, `reachable_material`, `material_left`.
 - The rounds of `finish_walls_within_pass_load`. The first round always runs [C], and it takes the skin.
 - `UncutPiece`. The program cuts the skin, so nothing must name it.
-- A `CELL_WALL` cell is never a stand, an entry or a mop target. Row 29d owns that rule.
+- A `CELL_WALL` cell is never a stand, an entry or a mop target. Section 2.6 gives the reason.
 - The historical grid (`sub` is `None`): it has no WALL cell and no `cut_only` walk [C].
+
+### 2.6 The entry search of row 29d and the new cells
+
+`find_entry_point` needs no change for `CELL_WALL`. Do not add the state to one of its readers [C, live tree with step D].
+
+- **The target.** `find_nearest_material` and `nearest_material_off_endpoints` read `CELL_MATERIAL` only. A WALL cell is
+  never the target. When only WALL cells stay, phase 2 finds no target and returns `None`.
+- **The engagement.** `compute_engagement` counts `CELL_MATERIAL` only. Phase 1 (`walk_boundary_for_entry`) and the nearby
+  search of phase 2 thus do not see the skin, and the skin alone causes no entry.
+- **The stand.** `may_enter` reads the mask at `cell_index` and then `region.stands`. The centre of a WALL cell is outside
+  the part, so it is also outside the tool-centre region. The two tests refuse it.
+- **A column outside the tool-centre region but inside the part** is `CELL_MATERIAL` today, and that does not change. It can
+  be a target. `may_enter` refuses it as the entry, and the nearby search takes the nearest legal lattice point with engagement.
+- **Who cuts the skin.** Only the wall loop of `finish_walls_within_pass_load`. It starts at a point of the region boundary, by
+  a feed link or by its own entry. It does not call `find_entry_point`. With a helix entry, `entry_ok` must also accept the
+  point. If no link holds and the helix has no room, the loop goes to its next point, and that part of the skin stays.
 
 ## 3. Edit list
 
@@ -101,6 +121,9 @@ two rows. Row 29d is its own commit before it.
 
 Pieces, with a 6 mm bit and with the 18 mm core tool: last column on both high walls, high X wall off the lattice, high Y
 wall off the lattice, a turned square, a circle, an island. Copy the shapes from `design30/gen.py`.
+Add one piece for the low walls: a 30 x 25 mm pocket with its low corner at (-0.9, -0.9), a 4 mm bit, tolerance 0.1, stepover 1.6
+(`lead/cut/29/scan4w0/p-0.9.toml`). Let the test assert that the first lattice column reads outside there, so that the piece cannot
+lose its purpose.
 
 1. **No skin.** Take points along each wall, one quarter of a cell inside it. Skip the points that no legal tool centre can
    reach. The emitted cutting moves at the floor must pass within R of each point. One quarter of a cell is the pitch of the
@@ -110,7 +133,7 @@ wall off the lattice, a turned square, a circle, an island. Copy the shapes from
 
 ### 4.2 Unit tests
 
-- U1: a cell with its centre 0.1 cell outside a high wall is `CELL_WALL`, and `material_count` is the count of today.
+- U1: a cell with its centre 0.1 cell outside a high wall is `CELL_WALL`, and `material_count` is the count of today. The same for a centre 1 ulp outside a low wall.
 - U2: a stamp to the wall makes it `CELL_AIR`. `restore_cleared` puts back the state and the bits.
 - U3: `compute_boundary_distances` is equal with and without a fringe.
 - U4: a seed that clears the cells beside a wall leaves no `CELL_WALL` there. A seed that keeps them keeps it.
@@ -143,6 +166,7 @@ Stop and report to the lead when one of these is true:
 - A Geodesic pin or a byte parity count moves. Report the old and the new value. Bless nothing.
 
 The numbers 2 minutes, 1 mm2 and 10 % are limits for the report. They are my choice, and they are not product constants.
+Some small pockets of `fix_29_report.md` are already slower than HEAD in the emulation. Decision 5 of section 12 is open for them.
 
 ## Evidence (for the lead)
 
@@ -154,7 +178,7 @@ The numbers 2 minutes, 1 mm2 and 10 % are limits for the report. They are my cho
 the wall. The measured skin is 0.375 mm (0.75 cell).
 
 **This refutes one premise of the brief.** A last column on the wall does not mean "no skin". A loop there cuts real wood on
-the high walls. The low walls have no skin and get no loop.
+the high walls. In this example the low walls have no skin and get no loop. Section 7.1 shows where a low wall has one.
 
 **Example 2, the 20 mm arm, 18 mm core tool [C, M].** R is 9, the cell is 1.5 mm, the arm wall is at X 29.
 
@@ -229,6 +253,60 @@ planner has no feed and no lift time to derive the value from.
 **A minimum skin width does not pay [M, emulated, on an earlier row 29 build and with the step count].** With a limit of a
 quarter cell the program saves almost no time, and 4 to 117 mm2 of skin stay (sum of the seven pieces). The repair has no such limit.
 
+### 7.1 The places of `fix_29_report.md`
+
+**Answer: the repair takes away the extra wood at each place, -8.0 and -0.9 included [M, emulated].** I ran the emulation on all
+134 "outside" places with the 4 mm bit and all 81 places with the 8 mm bit (`design30/pl/`, `places.sh`, `agg.py`). I emitted -8.0 and
+-0.9 again with `cli_29c`, and the bytes are equal to the scan. The wood is from `lead/cut/29/meas`, the same measure as the report. A
+round bit always leaves 3.43 mm2 (4 mm) or 13.73 mm2 (8 mm) in the four corners.
+
+| Place, or job | Wood HEAD, mm2 | Row 29 | Row 29 + 30 | Time HEAD | Row 29 | Row 29 + 30 |
+|---|---|---|---|---|---|---|
+| 4 mm, -8.0 | 8.17 | 12.51 | 3.44 | 1m34s | 1m09s | 1m12s |
+| 4 mm, -0.9 | 6.09 | 7.91 | 3.44 | 2m22s | 1m05s | 1m10s |
+| 4 mm, 10.9 | 7.47 | 8.20 | 3.44 | 71 s | 72 s | 75 s |
+| 8 mm, 1.9 | 18.17 | 19.50 | 13.83 | 4m32s | 29 s | 32 s |
+| 4 mm, 134 places, mean / max | 7.34 / 18.71 | 5.69 / 12.51 | 3.45 / 4.11 | 117 s | 74 s | 76 s |
+| 8 mm, 81 places, mean / max | 19.89 / 34.16 | 18.82 / 22.98 | 13.81 / 14.05 | 193 s | 33 s | 35 s |
+| circle of `six4` | 2.37 | 2.75 | 0.00 | 24m51s | 9m10s | 9m36s |
+| circle of `six5` | 3.00 | 3.55 | 0.07 | 34m41s | 8m07s | 8m42s |
+| circle of `six6` | 4.64 | 5.95 | 0.07 | 12m11s | 11m02s | 11m50s |
+
+The times of the circles are for the full job of six pockets.
+
+- Row 29 keeps more wood than HEAD at 19 places (4 mm) and 17 places (8 mm). With the repair no place does.
+- The repair adds 2 s for each place in the mean, and 5 s at most. The cut width peak does not grow. No rapid is in wood, and no cut is below the floor.
+- In the 215 pocket programs each of the 274 spans starts by a link at depth. In the three circle jobs 6 of 66 spans need a new entry.
+- The largest reach past a wall in the circle jobs is 0.0005 mm in all nine programs. That is the rounding of the G-code to 0.001 mm.
+
+**The cause at -0.9 [M].** The lattice starts one cell below the low corner, so column 1 is on the low wall. At -0.9 with a cell of
+1/3 mm, f64 gives a column 1.1e-16 mm outside. It is `CELL_AIR`, and the half cell inside the wall has no record. This is the
+class of row 30, at a low wall. `design30/walls.py` sorts the row 29 programs by the side of that column:
+
+| Wall, bit | Nearest column | Walls | Walls with wood | Most wood, mm2 | Widest, mm |
+|---|---|---|---|---|---|
+| low, 4 mm | inside | 254 | 47 | 0.09 | 0.10 |
+| low, 4 mm | 1 ulp outside | 14 | 7 | 2.53 | 0.35 |
+| low, 8 mm | inside | 158 | 0 | 0.00 | 0.00 |
+| low, 8 mm | 1 ulp outside | 4 | 4 | 3.15 | 0.75 |
+| high, 4 mm | inside | 146 | 31 | 0.02 | 0.05 |
+| high, 4 mm | outside | 122 | 107 | 7.54 | 0.35 |
+
+At -0.9 the strips are 2.27 mm2 (low X) and 2.17 mm2 (low Y). At -8.0 they are 1.52 mm2 (high X) and 7.54 mm2 (high Y).
+
+**Some small pockets become slower than HEAD [M, emulated].** Row 29 has no time gain at these places, and the repair adds its cut.
+Each second cuts real wood.
+
+| Bit, places | HEAD | Row 29 | Row 29 + 30 | Wood HEAD to row 29 + 30, mm2 |
+|---|---|---|---|---|
+| 4 mm: 2.4 | 90 s | 90 s | 94 s | 10.45 to 3.44 |
+| 4 mm: 2.9 | 81 s | 86 s | 89 s | 10.94 to 3.44 |
+| 4 mm: 3.4 | 71 s | 81 s | 84 s | 10.77 to 3.44 |
+| 4 mm: 9.9 | 62 s | 72 s | 76 s | 8.28 to 3.44 |
+| 4 mm: 10.9 | 71 s | 72 s | 75 s | 7.47 to 3.44 |
+| 8 mm: 13.1 | 20 s | 30 s | 32 s | 23.05 to 13.73 |
+| 8 mm: 5.0, 19.4, 20.1, 22.9, 23.6, 26.4, 27.1, 29.9, 30.6 | 32 to 43 s | the same as HEAD | 1 to 3 s more | 17.09 to 19.59, to 13.73 to 13.83 |
+
 ### 8. The load on the tool
 
 - The wood at the wall loads the tool today, and the planner does not read it. After the repair the sliver reading holds it. The reading is more correct [C].
@@ -262,11 +340,13 @@ quarter cell the program saves almost no time, and 4 to 117 mm2 of skin stay (su
 ### 11. Limits, and what I did not check
 
 - No build has the repair. Each "after" number is from the emulation. The emulation does not show changed passes, changed links or refused steps.
+- The emulation accepts each link whose chord stays in the region, and it always lets the loop enter. The real loop also refuses a link over the pass load,
+  and a helix with no room at the wall (section 2.6). More lifts, or some skin that stays, are possible [I].
 - I did not emulate the Geodesic programs (`base` operation 01, `riv*_geo`).
 - I ran no simulation of the load. Section 8 is a reading of the code.
 - A rest operation does not take a skin that an earlier operation left. The stock mask is too coarse beside a wall to show it.
 - A strip narrower than the first sub-point (one eighth of a cell on a lattice wall) has no record. The measured rest is at most 0.188 mm, with the 18 mm tool.
-- `fix_29_report.md` names a 0.1 mm strip at two LOW walls (place -0.9). Its cause is not known, and this design does not claim to repair it.
+- `fix_29_report.md` also names place 52.9 (4 mm, 80 to 103 s) and the slot lines with islands. I did not examine them. The repair adds no lift there by design, but it does not remove the extra cycles [I].
 - I did not compare the ring vertices of the real region with the rings of `design30/rings.py`. The vertex count of `dense` can differ.
 
 ### 12. Decisions for the lead
@@ -275,6 +355,9 @@ quarter cell the program saves almost no time, and 4 to 117 mm2 of skin stay (su
 2. The air limit: 6 cells (the value of today on a straight wall), or a longer one that saves up to 42 s for one program. I recommend 6 cells.
 3. Accept that a rest operation does not take the skin of an earlier operation.
 4. A ruling on each Geodesic pin and byte parity count that moves.
+5. New, after the rulings of section 13: ruling 5 makes "slower than HEAD" a stop. At 15 of the 215 small pockets the emulation is slower than HEAD, by
+   1 to 14 s. In the largest values (12 to 14 s) row 29 alone is 10 s (section 7.1). Each one cuts real wood.
+   I recommend that the lead accepts them now, so that the implementer does not stop on them.
 
 ## 13. Lead rulings, 2026-12-27
 
@@ -288,3 +371,9 @@ quarter cell the program saves almost no time, and 4 to 117 mm2 of skin stay (su
 6. Geodesic: bless nothing. For each count or pin that moves, give the wood that stays, the cut past a wall and the time, HEAD against new.
 7. The emulation shows no refused step and no added lift. Thus the first measurement of the implementer is the count of retracts and the
    time of `adaptive_dense`, `_star`, `_wave` and the five jobs, before any long gate.
+8. Decision 5 (15 of 215 small pockets are 1 to 14 s slower than HEAD): accepted for a pocket only when both are true: it keeps less wood
+   than HEAD, and a trace shows that the added time cuts that wood. The user permits added time for useful cutting only. A pocket whose
+   added time is lifts or air, for example place 52.9 of row 29 (equal wood, 23 s more), is not accepted: name the cause and report it.
+   This ruling is for the small pockets. For a gate program or one of the five jobs, "slower than HEAD" stays a stop.
+9. A skin that stays because a helix has no room and no link holds must be measured. The finding for uncut wood names it when it is a piece
+   that the finding covers today; do not add a new finding in this stage.

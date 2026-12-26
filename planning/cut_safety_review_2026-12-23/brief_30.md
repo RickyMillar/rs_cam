@@ -23,12 +23,12 @@ One implementer. Start only when the lead says that row 29d is committed. No com
 
 ## Open questions of row 29 that this stage answers with a measurement
 - Places 10.9 and -8.0 (4 mm): is the wood back at HEAD or less?
-- Place -0.9: the strip on the two LOW walls. If it stays, trace one level and name the cause. Do not repair it.
+- Place -0.9: the strip on the two LOW walls. The design now covers it (section 7.1: the first column is 1 ulp outside the low wall). Confirm it.
 - Islands with slot lines (+4m19s) and `k95` (+51 s): the cause, with a trace of the added cycles.
 
 ## Stop rules
 Those of design 30, section 5, and:
-- a program slower than HEAD;
+- a gate program or one of the five jobs slower than HEAD; for a small pocket see ruling 8 of the design;
 - a stand or a cut past a wall by more than HEAD has;
 - more wood than HEAD at any place, pocket or shape, by more than 0.1 mm2;
 - a changed test limit.
