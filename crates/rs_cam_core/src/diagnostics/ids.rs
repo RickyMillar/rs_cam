@@ -315,6 +315,10 @@ diag_ids! {
     /// The machine cutting-feed ceiling bound, and the RPM came down to hold
     /// the chipload (ruling R4 Q10, 2026-09-24). Info.
     pub const FEEDS_RPM_LOWERED_FOR_CEILING: &str = "feeds.rpm_lowered_for_ceiling" => INFO;
+    /// Row 15c (operator decision 2026-12-26): the op runs at an RPM above the
+    /// ceiling that the project states (`[job.post] spindle_rpm_ceiling`). The
+    /// op keeps its RPM, and the program is written with this warning.
+    pub const FEEDS_RPM_ABOVE_STATED_CEILING: &str = "feeds.rpm_above_stated_ceiling" => warn(Danger::Tool);
     pub const FEEDS_DRILL_FEED_CLAMPED_TO_ENVELOPE: &str = "feeds.drill_feed_clamped_to_envelope" => warn(Danger::Part);
     /// P20b: the machine Z axis rate capped the drill feed, and the RPM
     /// followed down to hold the chip. Info.

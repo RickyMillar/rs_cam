@@ -27,7 +27,11 @@
 //!   `model_id` must point at a polygon-bearing model) AND a target
 //!   surface mesh (either the same model or any other loaded model).
 //!
-//! Each precondition emits a `Severity::Severe` diagnostic so the
+//! - **Every op** (row 15c, `FEEDS_RPM_ABOVE_STATED_CEILING`) — the program
+//!   would run the op at an RPM above the ceiling that the project states. A
+//!   `Critical` warning; the op generates and exports.
+//!
+//! Each other precondition emits a `Severity::Severe` diagnostic so the
 //! params banner surfaces it as actionable and the export gate refuses
 //! to proceed. Confidence is `Static` (config-only check, no sim
 //! required) and `state` is `Current`.
@@ -91,6 +95,28 @@ pub struct PreconditionContext {
     /// the feeds), as generation gives it. `None` with no tool or nothing
     /// unset; a caller with no tool falls back to `OperationConfig::not_set`.
     pub not_set: Option<crate::compute::not_set::NotSet>,
+    /// Row 15c: the RPM of the program for this op and the ceiling that the
+    /// project states, when the RPM is above the ceiling.
+    pub rpm_above_ceiling: Option<RpmAboveCeiling>,
+}
+
+/// Row 15c: an op RPM above the ceiling of the project
+/// (`PostConfig::spindle_rpm_ceiling`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RpmAboveCeiling {
+    /// The RPM that the program states (`effective_spindle_rpm`).
+    pub rpm: u32,
+    pub ceiling_rpm: u32,
+}
+
+impl RpmAboveCeiling {
+    /// The finding, or `None` when no ceiling is stated or the RPM holds it.
+    #[must_use]
+    pub fn of(op: &OperationConfig, post: &crate::gcode::PostConfig) -> Option<Self> {
+        let ceiling_rpm = post.spindle_rpm_ceiling?;
+        let rpm = crate::compute::catalog::effective_spindle_rpm(op, post.spindle_speed);
+        (rpm > ceiling_rpm).then_some(Self { rpm, ceiling_rpm })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -187,7 +213,35 @@ pub fn diagnostics_from_preconditions(
     out.extend(buried_face(&scope, ctx));
     out.extend(not_set(&scope, op, ctx));
     out.extend(no_tool(&scope, ctx));
+    out.extend(rpm_above_ceiling(&scope, ctx));
     out
+}
+
+/// Row 15c (operator decision 2026-12-26): the op runs above the RPM ceiling
+/// of the project. It warns and never refuses, so the severity is
+/// `Critical`, not `Severe`.
+fn rpm_above_ceiling(scope: &Scope, ctx: &PreconditionContext) -> Option<Diagnostic> {
+    let RpmAboveCeiling { rpm, ceiling_rpm } = ctx.rpm_above_ceiling?;
+    Some(Diagnostic {
+        id: DiagnosticId::from(ids::FEEDS_RPM_ABOVE_STATED_CEILING),
+        scope: scope.clone(),
+        category: Category::ToolLoad,
+        severity: Severity::Critical,
+        confidence: Confidence::Static,
+        state: DiagnosticState::Current,
+        source: Source::StaticValidation,
+        face: crate::diagnostics::presentation::face(ids::FEEDS_RPM_ABOVE_STATED_CEILING),
+        anchor: crate::diagnostics::presentation::anchor(ids::FEEDS_RPM_ABOVE_STATED_CEILING),
+        message: format!(
+            "The op runs at {rpm} rpm, above the RPM ceiling {ceiling_rpm} of the project. \
+             Apply Suggest again, or set the RPM of the op."
+        ),
+        evidence: None,
+        fix: None,
+        supersedes: vec![],
+        group: None,
+        suppressed_diagnostics: vec![],
+    })
 }
 
 /// R2 (Fusion): the op has no tool. The message is the no-tool state and

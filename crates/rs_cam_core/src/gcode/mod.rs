@@ -1428,8 +1428,10 @@ pub struct PostConfig {
     /// ([`Self::rpm_ceiling_above_spindle`]). P21c: one of the named limits
     /// of the constant-chip RPM ([`crate::feeds::RpmLimit::OperatorCeiling`]);
     /// empty, the constant-chip RPM does not rise above the chart RPM.
-    /// Row 15b: under `match_chart` it also limits the RPM of a row that
-    /// prints no RPM.
+    /// Row 15c: under `match_chart` it holds every RPM too: an RPM above it
+    /// comes down to it, and the feed follows at the held chip. An op that
+    /// stores an RPM above it keeps the RPM, and the export warns
+    /// (`feeds.rpm_above_stated_ceiling`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spindle_rpm_ceiling: Option<u32>,
     /// G5: the controller waits for the spindle after M3, so the export

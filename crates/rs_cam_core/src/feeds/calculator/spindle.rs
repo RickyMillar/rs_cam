@@ -43,7 +43,11 @@ pub(super) fn step5c_constant_chip(s: &mut CalcState, log: &mut StepLog) -> Opti
     let input = s.input;
     let rpm_ceiling = match input.spindle_strategy {
         SpindleStrategy::MatchChart | SpindleStrategy::MatchChartUnder { .. } => {
-            raise_row_without_rpm(s, input.spindle_strategy.rpm_ceiling());
+            let ceiling = input.spindle_strategy.rpm_ceiling();
+            raise_row_without_rpm(s, ceiling);
+            if let Some(ceiling_rpm) = ceiling {
+                hold_operator_ceiling(s, ceiling_rpm);
+            }
             log.state("step5c_constant_chip", s);
             return None;
         }
@@ -118,6 +122,42 @@ pub(super) fn step5c_constant_chip(s: &mut CalcState, log: &mut StepLog) -> Opti
     })
 }
 
+/// Row 15c (2026-12-26): the operator's RPM ceiling under
+/// [`SpindleStrategy::MatchChartUnder`]. It holds every RPM: of a row that
+/// prints one, of a row that prints none, of the formula, and of every tool
+/// shape and material.
+///
+/// An RPM above the ceiling comes down to the highest RPM at or below the
+/// ceiling that the spindle runs. The chip per turn holds, so the feed
+/// follows. When the lowest RPM of the machine is above the ceiling, the
+/// machine RPM ships, and the finding `feeds.rpm_above_stated_ceiling` of the
+/// op names it.
+fn hold_operator_ceiling(s: &mut CalcState, ceiling_rpm: u32) {
+    let before = s.speed.rpm;
+    let ceiling_rpm = f64::from(ceiling_rpm);
+    if before <= ceiling_rpm {
+        return;
+    }
+    let target = s.input.machine.next_rpm_at_or_below(ceiling_rpm);
+    if target <= 0.0 || target >= before {
+        return;
+    }
+    s.speed.rpm = target;
+    s.speed.spindle_scale *= target / before;
+    s.speed.spindle_scale_reason = SpindleScaleReason::OperatorCeiling;
+    s.speed.basis = Basis::derived(
+        OPERATOR_CEILING_LAW,
+        vec![Basis::stated(), s.speed.basis.clone()],
+    );
+    s.feed.raw_feed = s.feed.raw_feed / before * target;
+    s.feed.feed = s.feed.raw_feed;
+    s.feed.basis = super::feed::feed_basis_now(s);
+}
+
+/// The law of an RPM that comes down to the operator's ceiling.
+const OPERATOR_CEILING_LAW: &str =
+    "the operator's rpm ceiling, with the chip per turn of the rpm before it";
+
 /// Row 15b (lead rule 2026-12-24): the RPM of a row that prints a chip and
 /// no RPM, under `MatchChart`, for a flat end mill in a wood material
 /// (`vendor_lookup::is_flat_end_in_wood`). Every other query keeps the
@@ -129,8 +169,8 @@ pub(super) fn step5c_constant_chip(s: &mut CalcState, log: &mut StepLog) -> Opti
 /// ceiling, and the highest RPM that a stored row prints for the same
 /// material and tool shape at the size of the tool or a larger one
 /// (`vendor_lookup::highest_printed_rpm`). When no stored row prints one, the
-/// RPM does not rise, and the speed basis says so. The operator's ceiling
-/// also lowers a start value above it; the other limits only stop the rise.
+/// RPM does not rise, and the speed basis says so. Each limit only stops the
+/// rise; [`hold_operator_ceiling`] lowers an RPM above the operator's ceiling.
 /// A row that prints any RPM keeps its Step 2 RPM.
 ///
 /// When the power of the cut has no figure before the simulation
@@ -158,7 +198,6 @@ fn raise_row_without_rpm(s: &mut CalcState, rpm_ceiling: Option<u32>) {
         .vendor_lut
         .and_then(|lut| vendor_lookup::highest_printed_rpm(lut, observation_id, &query));
     let chip_per_rev = s.feed.raw_feed / before;
-    let ceiling_rpm = rpm_ceiling.map_or(f64::INFINITY, f64::from);
     let limits = named_limits(s, rpm_ceiling, chip_per_rev, None, before);
     let unmeasured = (!limits.iter().any(|l| l.limit == RpmLimit::PowerAtRpm))
         .then(|| UnmeasuredPower::of(input.machine.power));
@@ -173,13 +212,11 @@ fn raise_row_without_rpm(s: &mut CalcState, rpm_ceiling: Option<u32>) {
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .unwrap_or((before, ROW_WITHOUT_RPM_LAW, s.speed.basis.clone()))
         }
-        None if ceiling_rpm < before => (ceiling_rpm, ROW_WITHOUT_RPM_LAW, Basis::stated()),
         None => (before, NO_PRINTED_RPM_LAW, s.speed.basis.clone()),
     };
-    // Only the operator's ceiling lowers the start value.
     let target = input
         .machine
-        .next_rpm_at_or_below(limit_rpm.max(before).min(ceiling_rpm).floor());
+        .next_rpm_at_or_below(limit_rpm.max(before).floor());
     // The input that decides comes first. A printed RPM that does not decide
     // comes last, so the text always names its row.
     let mut from = vec![limit];

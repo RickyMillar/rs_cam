@@ -590,7 +590,7 @@ impl<B: ComputeBackend> AppController<B> {
                         material: &self.state.session().stock_config().material,
                         lut: rs_cam_core::feeds::embedded_vendor_lut(),
                         stock_ctx: &stock_ctx,
-                        spindle_strategy: rs_cam_core::feeds::SpindleStrategy::default(),
+                        spindle_strategy: self.state.session().post_config().spindle_policy(),
                         context: slots.context(),
                     },
                 )

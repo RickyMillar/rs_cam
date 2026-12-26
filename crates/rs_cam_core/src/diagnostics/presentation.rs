@@ -469,6 +469,11 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         "RPM lowered to fit the feed limit",
     ),
     (
+        ids::FEEDS_RPM_ABOVE_STATED_CEILING,
+        f("spindle_rpm"),
+        "RPM above the ceiling of the project",
+    ),
+    (
         ids::FEEDS_DRILL_FEED_CLAMPED_TO_ENVELOPE,
         f("feed_rate"),
         "Drill feed clamped to safe band",

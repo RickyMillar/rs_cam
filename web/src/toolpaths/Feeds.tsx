@@ -210,7 +210,7 @@ function Policy({ snap }: { snap: Snapshot; t: Toolpath }) {
             label="Spindle policy of the project"
             value={value}
             choices={[
-              { value: 'match_chart', label: 'Match chart', tip: 'Uses the RPM of the vendor chart.' },
+              { value: 'match_chart', label: 'Match chart', tip: 'Uses the RPM of the vendor chart, at or below the RPM ceiling of the project.' },
               { value: 'constant_chip', label: 'Constant chip', tip: 'Holds the chip and raises the RPM to the first limit.' },
             ]}
             onChange={(strategy) => void act('set_spindle_strategy', { args: { strategy, rpm_ceiling: snap.project.rpm_ceiling ?? null } })}

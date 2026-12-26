@@ -444,9 +444,9 @@ enum Commands {
 
         /// Override the project's spindle RPM ceiling for this run
         /// (`[job.post] spindle_rpm_ceiling`, feeds contract P21b). Zero
-        /// refuses; a value above the spindle maximum warns. It limits the
-        /// RPM of "constant_chip", and the RPM of a row that prints none
-        /// under "match_chart". Unset and no project value: the
+        /// refuses; a value above the spindle maximum warns. It holds every
+        /// recommended RPM under each strategy: an RPM above it comes down
+        /// to it, and the feed follows at the held chip. Unset and no project value: the
         /// "constant_chip" RPM does not rise above the chart RPM.
         #[arg(long)]
         spindle_rpm_ceiling: Option<u32>,

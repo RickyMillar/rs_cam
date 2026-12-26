@@ -428,6 +428,12 @@ impl ProjectSession {
             not_set: self
                 .toolpath_tool(tc)
                 .and_then(|tool| tc.operation.not_set_for_tool(tool)),
+            // Row 15c: the RPM of the program against the stated ceiling.
+            rpm_above_ceiling:
+                crate::diagnostics::adapters::from_preconditions::RpmAboveCeiling::of(
+                    &tc.operation,
+                    &self.post,
+                ),
         }
     }
 

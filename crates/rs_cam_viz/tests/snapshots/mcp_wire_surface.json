@@ -7146,7 +7146,7 @@
       "properties": {
         "rpm_ceiling": {
           "default": null,
-          "description": "Feeds contract P21b: the operator's RPM ceiling\n(`[job.post] spindle_rpm_ceiling`). It limits the RPM of\n`constant_chip`, and the RPM of a row that prints none under\n`match_chart`. `null` or omitted: no ceiling; then `constant_chip`\ndoes not rise above the chart RPM and refuses a row that prints no\nRPM. Zero refuses; a value above the spindle maximum warns.",
+          "description": "Feeds contract P21b: the operator's RPM ceiling\n(`[job.post] spindle_rpm_ceiling`). It holds every recommended RPM\nunder each strategy: an RPM above it comes down to it, and the feed\nfollows at the held chip. An op that stores an RPM above it keeps the\nRPM, and the export warns. `null` or omitted: no ceiling; then `constant_chip`\ndoes not rise above the chart RPM and refuses a row that prints no\nRPM. Zero refuses; a value above the spindle maximum warns.",
           "format": "uint32",
           "minimum": 0,
           "type": [

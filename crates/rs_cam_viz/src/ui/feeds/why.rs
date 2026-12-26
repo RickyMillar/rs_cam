@@ -214,6 +214,12 @@ fn explain_rpm(out: &mut String, explain: &FeedsExplain, applied: &AppliedRecipe
              tooth holds. {}\n",
             explain.recommended.bases.rpm.text_with_inputs()
         )),
+        SpindleScaleReason::OperatorCeiling => out.push_str(&format!(
+            "The RPM was above the RPM ceiling of the project, so it came DOWN \
+             ×{scale:.3} and the feed came down with it. The advance per tooth \
+             holds. {}\n",
+            explain.recommended.bases.rpm.text_with_inputs()
+        )),
         SpindleScaleReason::PowerLimit => out.push_str(&format!(
             "The cut was over the spindle's power budget, so the RPM came DOWN \
              ×{scale:.3} and the feed came down with it. The advance per tooth \

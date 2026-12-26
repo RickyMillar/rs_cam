@@ -355,9 +355,9 @@ pub enum SpindleStrategy {
     #[default]
     MatchChart,
     /// [`Self::MatchChart`] with an operator RPM ceiling stated in the
-    /// project (`[job.post] spindle_rpm_ceiling`). The ceiling holds the RPM
-    /// of a row that prints none (a flat end mill in wood). An RPM that the row prints ships as
-    /// printed.
+    /// project (`[job.post] spindle_rpm_ceiling`). The ceiling holds every
+    /// RPM (row 15c): an RPM above it, printed or not, comes down to it, and
+    /// the feed follows at the held chip per turn.
     MatchChartUnder {
         /// The operator's RPM ceiling.
         rpm_ceiling: u32,
@@ -1029,6 +1029,10 @@ pub enum SpindleScaleReason {
     /// chip to the first limit under `MatchChart`. The speed basis names the
     /// limit and the row that prints the RPM limit.
     RowPrintsNoRpm,
+    /// Row 15c: the RPM was above the ceiling that the operator states
+    /// ([`SpindleStrategy::MatchChartUnder`]). It came down to the ceiling,
+    /// and the feed followed at the held chip per turn (Step 5c).
+    OperatorCeiling,
     /// The cut was over the spindle's power budget and the spindle is one
     /// where a slower RPM genuinely reduces the load. See the power ladder
     /// in [`calculate`].

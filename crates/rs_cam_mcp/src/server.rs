@@ -3359,9 +3359,10 @@ pub struct SetSpindleStrategyParam {
     /// across the project. See `rs_cam_core::feeds::SpindleStrategy`.
     pub strategy: SpindleStrategyParam,
     /// Feeds contract P21b: the operator's RPM ceiling
-    /// (`[job.post] spindle_rpm_ceiling`). It limits the RPM of
-    /// `constant_chip`, and the RPM of a row that prints none under
-    /// `match_chart`. `null` or omitted: no ceiling; then `constant_chip`
+    /// (`[job.post] spindle_rpm_ceiling`). It holds every recommended RPM
+    /// under each strategy: an RPM above it comes down to it, and the feed
+    /// follows at the held chip. An op that stores an RPM above it keeps the
+    /// RPM, and the export warns. `null` or omitted: no ceiling; then `constant_chip`
     /// does not rise above the chart RPM and refuses a row that prints no
     /// RPM. Zero refuses; a value above the spindle maximum warns.
     #[serde(default)]

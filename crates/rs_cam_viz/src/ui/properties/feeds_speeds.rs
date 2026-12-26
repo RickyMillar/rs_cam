@@ -1265,8 +1265,8 @@ const RPM_DRAG_SPEED: f64 = 100.0;
 ///
 /// Feeds contract P21b: one "RPM ceiling" row under it, drawn under
 /// Constant chip or while a ceiling is set. Empty is no ceiling (the
-/// constant-chip RPM stays at the chart RPM, P21c). Row 15b: under Match
-/// chart the ceiling limits the RPM of a row that prints none. A ceiling
+/// constant-chip RPM stays at the chart RPM, P21c). Row 15c: the ceiling
+/// holds every recommended RPM under each policy. A ceiling
 /// above the spindle maximum takes the Caution state, the sentence on
 /// hover. The row never writes zero (core refuses it): its range starts
 /// at one RPM.
@@ -1312,9 +1312,8 @@ fn draw_spindle_policy_row(
         let warning =
             rpm_ceiling.and_then(|c| rs_cam_core::gcode::rpm_ceiling_above_spindle(c, machine));
         let ceiling_hover = warning.clone().unwrap_or_else(|| {
-            "The operator RPM limit. Constant chip never gives an RPM above it; Match \
-             chart obeys it where the vendor row prints no RPM. Empty: Constant chip \
-             stays at the chart RPM."
+            "The operator RPM limit. No recommended RPM is above it, and the feed \
+             follows the RPM. Empty: Constant chip stays at the chart RPM."
                 .to_owned()
         });
         let row = PropRow::new("RPM ceiling")

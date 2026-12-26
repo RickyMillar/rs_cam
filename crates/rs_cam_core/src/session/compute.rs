@@ -1933,7 +1933,7 @@ pub fn execute_recommend_clearing_strategy(
                 machine,
                 material,
                 lut: crate::feeds::embedded_vendor_lut(),
-                spindle_strategy: crate::feeds::SpindleStrategy::default(),
+                spindle_strategy: context.post.spindle_policy(),
                 // P29-9: the session door of the toolpath (the model box
                 // of Q1, the stock, the dressups and the plan facts).
                 context: context.suggest_slots.context(&context.dressups),

@@ -1149,7 +1149,7 @@ impl ProjectSession {
                 machine: &self.machine,
                 material: &self.stock.material,
                 lut: crate::feeds::embedded_vendor_lut(),
-                spindle_strategy: crate::feeds::SpindleStrategy::default(),
+                spindle_strategy: self.post_config().spindle_policy(),
                 context: slots.context_with_dressups(dressups),
             },
         );

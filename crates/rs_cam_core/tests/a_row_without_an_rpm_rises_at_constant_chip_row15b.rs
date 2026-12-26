@@ -24,7 +24,8 @@
 //!   its rated RPM at most, and does not rise on a constant-power spindle;
 //!   the basis says that the power is not measured;
 //! - outside the scope (a plastic, another tool shape) the RPM is the one of
-//!   the surface speed, also under a stated ceiling.
+//!   the surface speed. A stated ceiling lowers it when it is above the
+//!   ceiling (row 15c).
 
 #![expect(
     clippy::expect_used,
@@ -404,13 +405,19 @@ fn outside_the_scope_the_surface_speed_rpm_stays_row15b() {
                         rpm_ceiling: CEILING,
                     },
                 );
-                for r in [&now, &under] {
+                // Row 15c: the ceiling holds this row too.
+                let held = if start.rpm > f64::from(CEILING) {
+                    machine.next_rpm_at_or_below(f64::from(CEILING))
+                } else {
+                    start.rpm
+                };
+                for (r, want) in [(&now, start.rpm), (&under, held)] {
                     assert!(
-                        (r.rpm - start.rpm).abs() < 1e-9
+                        (r.rpm - want).abs() < 1e-9
                             && r.derates.spindle_scale_reason != SpindleScaleReason::RowPrintsNoRpm,
                         "{op:?}, {diameter} mm {kind:?}, {material:?}: {} rpm, not {}",
                         r.rpm,
-                        start.rpm
+                        want
                     );
                 }
             }

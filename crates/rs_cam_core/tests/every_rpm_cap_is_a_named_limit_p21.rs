@@ -75,7 +75,8 @@ fn lowered_after_the_choice(reason: SpindleScaleReason) -> bool {
         SpindleScaleReason::PowerLimit | SpindleScaleReason::FeedCeiling => true,
         SpindleScaleReason::Unchanged
         | SpindleScaleReason::ConstantChip
-        | SpindleScaleReason::RowPrintsNoRpm => false,
+        | SpindleScaleReason::RowPrintsNoRpm
+        | SpindleScaleReason::OperatorCeiling => false,
     }
 }
 
