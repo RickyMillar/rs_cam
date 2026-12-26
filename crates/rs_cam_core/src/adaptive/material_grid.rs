@@ -36,6 +36,14 @@ pub(super) fn sub_offset(i: usize) -> f64 {
     (i as f64 + 0.5) / SUB as f64 - 0.5
 }
 
+/// How near a wall counts as on it (mm). A wall cell is `origin + i * cell`
+/// and the wall is the ring of the inset, so f64 rounds the two apart. One
+/// rounding of a coordinate of 10 000 mm is at most 2^-40 mm = 9.1e-13 mm
+/// (half of the f64 step there, 2^-39 mm); the constant holds a thousand of
+/// them. It is one millionth of the last digit that a program prints
+/// (0.001 mm), so no emitted move can show it.
+pub(super) const LATTICE_EPS_MM: f64 = 1e-9;
+
 /// One logged cell change: index, state before, sub-points before.
 pub(super) type CellChange = (usize, u8, u16);
 
@@ -599,7 +607,7 @@ impl MaterialGrid {
 
     /// The cell index of the lattice point at world `(x, y)`, if on the grid.
     pub(super) fn cell_index(&self, x: f64, y: f64) -> Option<usize> {
-        self.world_to_cell(x + 1e-9, y + 1e-9)
+        self.world_to_cell(x + LATTICE_EPS_MM, y + LATTICE_EPS_MM)
             .map(|(r, c)| r * self.cols + c)
     }
 

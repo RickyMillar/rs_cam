@@ -1240,6 +1240,7 @@ pub(crate) fn adaptive_segments_with_debug(
                     entry_mask,
                     entry_poly,
                     tool_radius,
+                    link_load.region.as_ref(),
                     last_pos,
                     &pass_endpoints,
                 )
@@ -1258,6 +1259,7 @@ pub(crate) fn adaptive_segments_with_debug(
                 entry_mask,
                 entry_poly,
                 tool_radius,
+                link_load.region.as_ref(),
                 last_pos,
                 &pass_endpoints,
             )

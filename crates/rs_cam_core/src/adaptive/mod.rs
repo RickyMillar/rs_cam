@@ -1065,7 +1065,15 @@ mod tests {
 
         // First entry: no previous endpoints
         let empty = super::search::EndpointGrid::new(tool_radius * 3.0);
-        let e1 = find_entry_point(&grid, &mask, &machinable[0], tool_radius, None, &empty);
+        let e1 = find_entry_point(
+            &grid,
+            &mask,
+            &machinable[0],
+            tool_radius,
+            None,
+            None,
+            &empty,
+        );
         assert!(e1.is_some());
         let e1 = e1.unwrap();
 
@@ -1077,6 +1085,7 @@ mod tests {
             &mask,
             &machinable[0],
             tool_radius,
+            None,
             Some(e1),
             &visited,
         );
@@ -1093,6 +1102,62 @@ mod tests {
             "Second entry should be spread from first, dist={:.1}",
             dist
         );
+    }
+
+    /// G-ADAPTENTRYWALL: a pocket of 30 x 25 mm at (40.9, 40.9) for a 4 mm
+    /// bit. f64 rounds the first lattice column past the high X wall into
+    /// the column before it, so `is_machinable` reads that column as inside.
+    /// Only the wood cell of that column stands, and each boundary point is
+    /// near an old pass end, so the grid scan chooses the entry. The nearest
+    /// lattice point of the wood is past the wall: both reads of the scan
+    /// must refuse it.
+    #[test]
+    fn a_grid_scan_entry_stands_in_the_region_g_adaptentrywall() {
+        let r = 2.0;
+        let part = Polygon2::rectangle(40.9, 40.9, 70.9, 65.9);
+        let region = super::search::ToolCentreRegion::new(&part, r);
+        let piece = region.pieces()[0].clone();
+        let mut grid = MaterialGrid::from_polygon(&part, r / 6.0);
+        let mask = MaterialGrid::build_machinable_mask(
+            &piece,
+            grid.origin_x,
+            grid.origin_y,
+            grid.rows,
+            grid.cols,
+            grid.cell_size,
+        );
+        let row = grid.rows / 2;
+        let last = (0..grid.cols)
+            .rev()
+            .find(|c| mask[row * grid.cols + c])
+            .unwrap();
+        let x = |col: usize| grid.origin_x + col as f64 * grid.cell_size;
+        let y = grid.origin_y + row as f64 * grid.cell_size;
+        assert!(
+            grid.is_machinable(&mask, x(last + 1), y),
+            "the fixture must hold the rounding fault"
+        );
+        assert!(!region.stands(&P2::new(x(last + 1), y)));
+
+        let from = P2::new(x(last + 1), y);
+        let keep = row * grid.cols + last + 1;
+        for (i, cell) in grid.cells.iter_mut().enumerate() {
+            if *cell == CELL_MATERIAL && i != keep {
+                *cell = CELL_CLEARED;
+            }
+        }
+        grid.material_count = 1;
+        let mut ends = super::search::EndpointGrid::new(r * 3.0);
+        let ring = &piece.exterior;
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            for k in 0..=10 {
+                let t = f64::from(k) / 10.0;
+                ends.insert(P2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+            }
+        }
+        let entry = find_entry_point(&grid, &mask, &piece, r, Some(&region), Some(from), &ends);
+        let p = entry.expect("a legal stand reaches the wood");
+        assert!(region.stands(&p), "the entry {p:?} is past the wall");
     }
 
     // ── Path simplification tests ──────────────────────────────────────

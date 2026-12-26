@@ -35,7 +35,8 @@
   `a_rapid_leaves_cut_depth_straight_up_g_adaptrapidlift`, `adaptive_keeps_its_planner_order_g_adaptorder`,
   `adaptive_property_harness`, `contour_spiral_gcode_validity_phase0`, `adaptive3d_emission_byte_parity`,
   `adaptive_plans_every_inset_piece_g_adaptpieces`, `a_core_tool_goes_down_only_beside_its_core_g_coredescent`,
-  `a_2d_adaptive_cuts_each_region_wherever_it_lies_g_adaptreach`. Research: `--features research --lib adaptive::research_geodesic`. Geodesic: `geodesic/CLAUDE.md`.
+  `a_2d_adaptive_cuts_each_region_wherever_it_lies_g_adaptreach`,
+  `adaptive_goes_down_inside_the_walls_g_adaptentrywall`. Research: `--features research --lib adaptive::research_geodesic`. Geodesic: `geodesic/CLAUDE.md`.
 
 ## Do not
 

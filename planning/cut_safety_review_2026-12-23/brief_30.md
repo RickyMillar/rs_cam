@@ -26,6 +26,13 @@ One implementer. Start only when the lead says that row 29d is committed. No com
 - Place -0.9: the strip on the two LOW walls. The design now covers it (section 7.1: the first column is 1 ulp outside the low wall). Confirm it.
 - Islands with slot lines (+4m19s) and `k95` (+51 s): the cause, with a trace of the added cycles.
 
+## Fixed places from row 29d
+- 18 mm centre-cutting bit, corner (106.2, 19.6), 85.4 x 67.8 mm, stepover 7.2: step D leaves a strip of about 13 mm2 at the LOW Y wall,
+  X 20 to 30, and no warning names it. It must go.
+- The 56 (6 mm), 17 (18 mm centre-cutting) and 2 (18 mm core) fault places of `fix_29d_report.md` section 5: no more wood than HEAD in the sum,
+  and the 7 places that step D made slower are not slower than HEAD, or ruling 8 of the design holds.
+- `path.rs` `mop_patch_start` keeps the truncated read until `29c.patch` is on the tree. Confirm that it is gone.
+
 ## Stop rules
 Those of design 30, section 5, and:
 - a gate program or one of the five jobs slower than HEAD; for a small pocket see ruling 8 of the design;
@@ -34,3 +41,12 @@ Those of design 30, section 5, and:
 - a changed test limit.
 
 Report: `fix_30_report.md`, in Simplified Technical English, with what you did not run. The lead runs the long lists.
+
+## Handover from fix-29
+Root of the paths: `~/.cache/rs_cam_lead_scratch_2026-12/lead/cut/29/`.
+- `29c.patch` and `tree_29c/` are older than step D. Step D already has `LATTICE_EPS_MM`, `stands` and the `region` parameter of
+  `find_entry_point`, so expect conflicts there.
+- The 29c tree had its own plunges past a wall (4 mm bit: 3.2 and 52.9). Run `g_adaptentrywall` on the joined tree, and measure those two places.
+- The strip at (106.2, 19.6): total wood 141.18 mm2 on the old HEAD, 155.59 with step D, 107.97 with 29c. Look at the strip itself, not only at the total.
+- The 7 slower places: `d/cmpv_3_cut/L.json` (6 mm) and `d/cmpv_9_cut/L.json` (18 mm).
+- The lead's random pockets: `../../../chk29d/my.py N SEED` (copy it; it writes its jobs in the current folder).

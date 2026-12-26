@@ -3,7 +3,7 @@
 //! Shared by the adaptive main loop in `path.rs` (via `pub(super)` free
 //! functions) and by `mod.rs` tests.
 
-use super::material_grid::{CELL_FRINGE, CELL_MATERIAL, SUB, sub_offset};
+use super::material_grid::{CELL_FRINGE, CELL_MATERIAL, LATTICE_EPS_MM, SUB, sub_offset};
 use super::{
     EngagementMeasure, MaterialGrid, angle_diff, refine_angle_bracket, target_engagement_fraction,
 };
@@ -46,6 +46,15 @@ impl ToolCentreRegion {
     /// True when `p` lies inside a piece.
     pub(crate) fn contains(&self, p: &P2) -> bool {
         self.pieces.iter().any(|q| q.contains_point(p))
+    }
+
+    /// True when the cutter centre may stand at `p`: inside a piece, or on
+    /// one of its rings within [`LATTICE_EPS_MM`]. A lattice point on a wall
+    /// lies on a ring, where the read of [`Self::contains`] is a coin flip.
+    pub(crate) fn stands(&self, p: &P2) -> bool {
+        self.pieces
+            .iter()
+            .any(|q| q.contains_point_eps(p, LATTICE_EPS_MM))
     }
 
     /// True when the straight move `a → b` stays inside the region: its end
@@ -1633,15 +1642,31 @@ pub(crate) fn find_entry_via_distance_transform(
 /// exterior and hole contours, checking engagement at each position.
 /// This ensures no uncleared regions along walls are missed.
 /// Falls back to grid scan for interior material not reachable from boundary.
+///
+/// `machinable` and its lattice mask `machinable_mask` are where a pass may
+/// enter; under a helix entry they are smaller than the tool-centre region.
+/// The grid scan reads lattice points. It reads the mask at the CELL of the
+/// point: [`MaterialGrid::is_machinable`] truncates a coordinate, and a point
+/// that f64 rounds down gets the bit of the cell beside it. The cutter then
+/// went down up to one cell past a high wall (G-ADAPTENTRYWALL). Under the 2D
+/// rule `region` is the exact tool-centre region, and the point must also
+/// stand in it.
 pub(crate) fn find_entry_point(
     grid: &MaterialGrid,
     machinable_mask: &[bool],
     machinable: &Polygon2,
     tool_radius: f64,
+    region: Option<&ToolCentreRegion>,
     last_pos: Option<P2>,
     pass_endpoints: &EndpointGrid,
 ) -> Option<P2> {
     let walk_step = grid.cell_size * 2.0;
+    let may_enter = |p: &P2| {
+        grid.cell_index(p.x, p.y)
+            .and_then(|i| machinable_mask.get(i))
+            .is_some_and(|&inside| inside)
+            && region.is_none_or(|r| r.stands(p))
+    };
 
     // Phase 1: Walk the machinable boundary contours
     // Check exterior
@@ -1681,8 +1706,9 @@ pub(crate) fn find_entry_point(
         grid.find_nearest_material(search_from.x, search_from.y)
     }?;
 
-    if grid.is_machinable(machinable_mask, mx, my) {
-        return Some(P2::new(mx, my));
+    let nearest = P2::new(mx, my);
+    if may_enter(&nearest) {
+        return Some(nearest);
     }
 
     // Search nearby for a machinable cell
@@ -1696,7 +1722,7 @@ pub(crate) fn find_entry_point(
         let y = my + ri as f64 * step;
         for ci in -steps..=steps {
             let x = mx + ci as f64 * step;
-            if grid.is_machinable(machinable_mask, x, y) {
+            if may_enter(&P2::new(x, y)) {
                 let engagement = compute_engagement(grid, x, y, tool_radius);
                 if engagement > 0.005 {
                     let dx = x - mx;
