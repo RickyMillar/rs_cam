@@ -78,10 +78,6 @@ fn is_in_air(stock: &TriDexelStock, x: f64, y: f64, z: f64, tolerance: f64) -> b
 /// Cost follows from that implication: every sample that touches material at
 /// the centerline — most samples of a finishing pass — pays one grid lookup,
 /// and only the airborne minority pays the disc.
-///
-/// G-BOARDRAPID: a place that holds a rapid at the stock bottom
-/// ([`TriDexelStock::rapid_limit_z`]) is unknown space, not air: off the grid
-/// and in a through opening too.
 pub(super) fn sample_is_air_for_tool(
     stock: &TriDexelStock,
     cutter: &dyn crate::tool::MillingCutter,
@@ -90,10 +86,10 @@ pub(super) fn sample_is_air_for_tool(
     z: f64,
     tolerance: f64,
 ) -> bool {
-    let radius = cutter.envelope_radius_mm();
-    if stock.rapid_limit_z(x, y, radius, z).is_finite() || !is_in_air(stock, x, y, z, tolerance) {
+    if !is_in_air(stock, x, y, z, tolerance) {
         return false;
     }
+    let radius = cutter.envelope_radius_mm();
     stock
         .max_clearance_tip_z_for_profile(x, y, radius, cutter)
         .is_none_or(|clearance| clearance + tolerance <= z)

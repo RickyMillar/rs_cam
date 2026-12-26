@@ -4,9 +4,8 @@
 //! Split out of `dressup/mod.rs` (P4). The section's public entry points
 //! (`apply_entry`, `optimize_entry_descents*`) stay in the parent.
 
-use crate::compute::tool_config::{NON_CENTRE_CUTTING_TOL_MM, NonCentreCuttingRefusal};
+use crate::compute::tool_config::NonCentreCuttingRefusal;
 use crate::geo::P3;
-use crate::tool::body::CoreZone;
 use crate::toolpath::{Move, MoveType, Toolpath};
 
 use super::{ChordLift, EntrySafety, EntrySurfaceProbe, OffMeshEntry, is_plunge};
@@ -196,79 +195,8 @@ pub(super) fn fold_walk_length(max_angle_deg: f64, min_run_mm: f64) -> f64 {
     fold_walk_budget(max_angle_deg).max(min_run_mm)
 }
 
-/// The XY extent (mm) that the fold run of an entry must have (row 16b): the
-/// core diameter, for a tool that does not cut at its centre and an entry
-/// that goes deeper into wood than its blades reach past the core. 0 for
-/// each other entry, which keeps its moves.
-///
-/// The extent is the largest XY distance between two points of the run. A
-/// run of any length with a smaller extent (a small circle, the first curl
-/// of a spiral) keeps the core over the same cells, and no blade cuts them.
-/// With this extent, each cell is at least one core radius from one of the
-/// two points, so a blade goes over each cell.
-pub(super) fn fold_min_extent_mm(safety: &EntrySafety<'_>, end: &P3) -> f64 {
-    match (safety.core, plunge_refusal(safety, end)) {
-        (Some(core), Some(_)) => core.diameter_mm(),
-        (Some(_) | None, _) => 0.0,
-    }
-}
-
-/// The XY extent of a run that grows point by point: it finds the path
-/// length at which the extent reaches `want_mm`.
-struct ExtentWalk {
-    want_mm: f64,
-    seen: Vec<(f64, f64)>,
-    length_mm: f64,
-    reached_at_mm: Option<f64>,
-}
-
-impl ExtentWalk {
-    fn new(want_mm: f64, start: &P3) -> Self {
-        Self {
-            want_mm,
-            seen: vec![(start.x, start.y)],
-            length_mm: 0.0,
-            reached_at_mm: (want_mm <= 0.0).then_some(0.0),
-        }
-    }
-
-    /// Add the segment from the last point to `to`. The extent grows inside
-    /// the segment, so the length is read at the first point of the segment
-    /// that is `want_mm` from a point before it.
-    fn push(&mut self, to: &P3) {
-        if self.reached_at_mm.is_some() {
-            return;
-        }
-        let Some(&(ax, ay)) = self.seen.last() else {
-            return;
-        };
-        let (dx, dy) = (to.x - ax, to.y - ay);
-        let seg = dx.hypot(dy);
-        if seg <= 1e-12 {
-            return;
-        }
-        let first = self
-            .seen
-            .iter()
-            .filter_map(|&(px, py)| {
-                // |a + s u - p| = want, for the unit direction u: the far
-                // root, because the point `a` is inside the distance.
-                let (rx, ry) = (ax - px, ay - py);
-                let along = (rx * dx + ry * dy) / seg;
-                let inside = self.want_mm * self.want_mm - (rx * rx + ry * ry);
-                let s = (along * along + inside.max(0.0)).sqrt() - along;
-                (s <= seg).then_some(s)
-            })
-            .min_by(f64::total_cmp);
-        self.reached_at_mm = first.map(|s| self.length_mm + s);
-        self.length_mm += seg;
-        self.seen.push((to.x, to.y));
-    }
-}
-
-/// Sample spacing (mm) used to linearise an arc in the following cut, and
-/// to read the wood along an entry path.
-pub(super) const FOLD_ARC_SPACING_MM: f64 = 0.5;
+/// Sample spacing (mm) used to linearise an arc in the following cut.
+const FOLD_ARC_SPACING_MM: f64 = 0.5;
 
 /// The Z rise (mm) over which a move of the following cut ends the fold
 /// run: the tolerance of [`fold_ramp_points`] on the walked length, so a
@@ -279,11 +207,7 @@ const FOLD_RISE_EPS_MM: f64 = 1e-6;
 ///
 /// The walk starts AT the plunge target and stops at the first rapid, the
 /// first following plunge, the first rise, or once it has `want` mm of XY
-/// in hand — the most a fold can consume — and an XY extent of
-/// `min_extent_mm` ([`fold_min_extent_mm`]). Arc moves are linearised.
-///
-/// The second value is the path length at which the run has that extent
-/// (0 for an extent of 0), or `None` when the cut ends before.
+/// in hand — the most a fold can consume. Arc moves are linearised.
 ///
 /// Review 2026-11-15 F1: a rise is any move of the cut whose end is higher
 /// than its start (a tab lift, a lead-out, a link). The run ends before
@@ -294,22 +218,15 @@ const FOLD_RISE_EPS_MM: f64 = 1e-6;
     clippy::indexing_slicing,
     reason = "bounded indexing in algorithmic code"
 )]
-pub(super) fn collect_following_cut(
-    moves: &[Move],
-    from_idx: usize,
-    want: f64,
-    min_extent_mm: f64,
-) -> (Vec<P3>, Option<f64>) {
+pub(super) fn collect_following_cut(moves: &[Move], from_idx: usize, want: f64) -> Vec<P3> {
     let mut points = vec![moves[from_idx].target];
-    let mut extent = ExtentWalk::new(min_extent_mm, &moves[from_idx].target);
     if want <= 0.0 {
-        return (points, extent.reached_at_mm);
+        return points;
     }
     let mut acc = 0.0;
     let mut prev = moves[from_idx].target;
     for idx in from_idx + 1..moves.len() {
         let n = &moves[idx];
-        let known = points.len();
         if !matches!(n.move_type, MoveType::Rapid) && n.target.z > prev.z + FOLD_RISE_EPS_MM {
             break;
         }
@@ -346,14 +263,11 @@ pub(super) fn collect_following_cut(
         let dy = n.target.y - prev.y;
         acc += (dx * dx + dy * dy).sqrt();
         prev = n.target;
-        for p in &points[known..] {
-            extent.push(p);
-        }
-        if acc >= want && extent.reached_at_mm.is_some() {
+        if acc >= want {
             break;
         }
     }
-    (points, extent.reached_at_mm)
+    points
 }
 
 /// Clearance height (mm) above cut depth to start ramping/helixing.
@@ -395,10 +309,6 @@ pub(crate) struct RampFold<'a> {
     /// Below this XY run length the fold degrades to a plunge. A run
     /// shorter than the tool radius is a scrub in place, not a ramp.
     pub min_run_mm: f64,
-    /// The path length at which the run has the XY extent of
-    /// [`fold_min_extent_mm`]: the walk out goes at least this far. `None`:
-    /// the cut ends before, and the fold degrades to a plunge (row 16b).
-    pub extent_at_mm: Option<f64>,
     /// The most laps the fold may lay over the run, or `None` for no cap.
     /// See [`RAMP_FOLD_MAX_LAPS`] and [`EntrySafety::fold_lap_cap`].
     pub lap_cap: Option<u32>,
@@ -597,110 +507,29 @@ fn fold_ramp_points(
     points
 }
 
-/// How far `points` (from `start`) break the dwell rule of `core` in wood
-/// that stands to `top_z`: the largest rise (mm) that
-/// [`CoreZone::clamp_descents`](crate::tool::body::CoreZone::clamp_descents)
-/// asks for. That rule reads each vertex, so the straight pieces are split
-/// at [`FOLD_ARC_SPACING_MM`]. The descent above `top_z` is in air.
-fn dwell_excess_mm(core: &CoreZone, start: P3, points: &[P3], top_z: f64) -> f64 {
-    let in_wood = |p: P3| P3::new(p.x, p.y, p.z.min(top_z));
-    let mut path = vec![in_wood(start)];
-    let mut from = start;
-    for &to in points {
-        let xy = (to.x - from.x).hypot(to.y - from.y);
-        let pieces = crate::util::steps::steps(xy, FOLD_ARC_SPACING_MM)
-            .unwrap_or(1)
-            .max(1);
-        for k in 1..=pieces {
-            path.push(in_wood(from + (to - from) * (k as f64 / pieces as f64)));
-        }
-        from = to;
-    }
-    let mut held = path.clone();
-    core.clamp_descents(&mut held, &crate::tool::body::FedLead::default());
-    held.iter()
-        .zip(&path)
-        .map(|(h, p)| h.z - p.z)
-        .fold(0.0, f64::max)
-}
-
-/// Row 16c: the shortest fold from `fold_at(half_len)` on that holds the
-/// dwell rule of the core. A turn-around close to an end or a corner of the
-/// line leaves a leg shorter than the core, and the core then goes down over
-/// wood that no blade cut. One core diameter more walk moves the turn-around
-/// a full leg away. Where no length in that range holds the rule (a ring
-/// little wider than the core), the fold with the least excess stays, and
-/// the core check of the simulation judges it.
-fn fold_that_holds_the_dwell(
-    core: &CoreZone,
-    start: P3,
-    top_z: f64,
-    half_len: f64,
-    fold_at: impl Fn(f64) -> Vec<P3>,
-) -> Vec<P3> {
-    let steps = crate::util::steps::steps(core.min_ramp_leg_mm(), FOLD_ARC_SPACING_MM).unwrap_or(0);
-    let mut best = fold_at(half_len);
-    let mut least = dwell_excess_mm(core, start, &best, top_z);
-    for k in 1..=steps {
-        if best.is_empty() || least <= NON_CENTRE_CUTTING_TOL_MM {
-            break;
-        }
-        let longer = fold_at(half_len + k as f64 * FOLD_ARC_SPACING_MM);
-        let excess = dwell_excess_mm(core, start, &longer, top_z);
-        if !longer.is_empty() && excess < least {
-            best = longer;
-            least = excess;
-        }
-    }
-    best
-}
-
 /// How far above a measured material top the rapid stops, and the default
 /// `entry_clearance_mm` (operator ruling 2026-09-25: never helix or ramp
 /// air). The same 0.5 mm the adaptive3d planner's rapid floor keeps over
 /// its conservative stock read.
 pub const ENTRY_CONTACT_CLEARANCE: f64 = 0.5;
 
-/// Row 22 (cut safety 2026-12-26): is the stock read `read` a measure of the
-/// stock top? `fresh_top` is the nominal top of a stock that the op built
-/// itself; `None` for a stock of before the op.
-///
-/// A read of a fresh prism is a number of the job, not a measure, until this
-/// op cut the wood lower there. The grid holds its tops as `f32`, so the
-/// compare with the nominal top in `f32` is exact and needs no slack.
-///
-/// One rule for the two doors that read an own stock: `apply_entry` and the
-/// adaptive3d planner (`clearing.rs::plan_entry`).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the grid holds its tops as f32, so the nominal top takes the same rounding"
-)]
-pub(crate) fn top_is_measured(read: f64, fresh_top: Option<f64>) -> bool {
-    fresh_top.is_none_or(|nominal| read < f64::from(nominal as f32))
-}
-
 /// The shared first half of a helix or ramp entry (operator rulings
 /// 2026-09-24 and 2026-09-25): go down through AIR with straight moves only,
 /// and return the Z the helix or ramp starts at.
 ///
 /// - `safety.stock_top` (`material_top`) is the highest the material can
-///   stand under the entry. `stock_top_measured` says that it is a measure
-///   ([`top_is_measured`]), not the nominal stock top.
+///   stand under the entry. `stock_top_measured` says it is a stock read (the planner's or the op's replayed
+///   stock), not the nominal stock top.
 /// - A rapid goes down to `material_top + ENTRY_CONTACT_CLEARANCE` on a
 ///   measured top. On a nominal top the rapid stops at `+ ENTRY_CLEARANCE`
 ///   (real stock can be thicker than nominal). A straight feed then goes
 ///   down to `material_top + contact_clearance` (the operation's
 ///   `entry_clearance_mm`), where the helix or ramp starts and takes
-///   everything below. On a top that the caller read, measured or nominal
-///   (row 22), a larger clearance does not lift the start: it is never higher
-///   than `ENTRY_CONTACT_CLEARANCE` above the highest top. `contact_top`
-///   (`core_contact_top` for a tool with a core), when the caller has a
-///   closer read than the conservative `material_top`, sets the start
-///   instead.
+///   everything below. A clearance above the rapid floor starts the helix
+///   where the rapid stopped. `contact_top`, when the caller has a closer
+///   read than the conservative `material_top`, sets the start instead.
 /// - At or below the target there is no material: the same straight moves
 ///   go down to the target. Then it returns `None`: the entry is done.
-/// - G-BOARDRAPID: a target in unknown space below the stock bottom keeps
-///   the rapid above the bottom (`safety.rapid_limit_z`).
 fn rapid_to_entry_top(
     tp: &mut Toolpath,
     start: &P3,
@@ -712,32 +541,20 @@ fn rapid_to_entry_top(
     let material_top = safety.stock_top;
     let measured = safety.stock_top_measured;
     let contact_clearance = safety.contact_clearance;
-    // G-CENTRECUT: the cell-centre read alone can call a column open where
-    // wood stands under the core. A tool with a core trusts only the read
-    // that keeps such a sliver visible (row 16e), else the conservative
-    // `material_top`. Wood that stands higher farther along the run does not
-    // lift the start: the ramp goes through it, and no straight feed does.
+    // G-CENTRECUT: a non-centre-cutting tool trusts only the conservative
+    // (sliver-safe) material top. The closer cell-centre read can call a
+    // column open where wood stands under the core.
     let contact_top = if safety.core.is_some() {
-        safety.core_contact_top.map(|top| top.min(material_top))
+        None
     } else {
         safety.contact_top
     };
     let air = contact_top.unwrap_or(material_top) <= end.z + 1e-6;
-    // G-BOARDRAPID: `rapid_limit_z` moves only the rapid. The feed takes the
-    // air between it and the contact start.
-    let top = material_top.max(end.z).max(safety.rapid_limit_z);
+    let top = material_top.max(end.z);
     let contact = if air {
         end.z
     } else {
-        let start = contact_top.unwrap_or(material_top).max(end.z) + contact_clearance.max(0.0);
-        // Row 22: a read of the nominal top (`contact_top` states a read).
-        // Its rapid stops higher than on a measured top; the start does not
-        // go up with it.
-        if measured || safety.contact_top.is_none() {
-            start
-        } else {
-            start.min(top + ENTRY_CONTACT_CLEARANCE)
-        }
+        contact_top.unwrap_or(material_top).max(end.z) + contact_clearance.max(0.0)
     };
     let rapid_floor = if measured {
         top + ENTRY_CONTACT_CLEARANCE
@@ -794,10 +611,7 @@ pub(crate) fn emit_stock_aware_plunge(
 /// (`EntrySafety::core_top`, the kernel's read), else from the material
 /// top the caller gives (`stock_top`); never from the entry start, whose
 /// clearance is air. The blade ring cuts the wood outside the core.
-pub(super) fn plunge_refusal(
-    safety: &EntrySafety<'_>,
-    end: &P3,
-) -> Option<NonCentreCuttingRefusal> {
+fn plunge_refusal(safety: &EntrySafety<'_>, end: &P3) -> Option<NonCentreCuttingRefusal> {
     let top = safety.core_top.unwrap_or(safety.stock_top);
     safety.core.and_then(|core| core.plunge_refusal(top, *end))
 }
@@ -919,13 +733,9 @@ pub(crate) fn emit_ramp(
                 // floor is held one plunge clearance over the target: a rapid
                 // to the target itself leaves a zero-length feed, and no rapid
                 // at all feeds the whole descent from safe Z through air.
-                // G-BOARDRAPID: nor does the rapid go below the stock bottom.
-                let limit = stock.rapid_limit_z(end.x, end.y, contact, end.z);
                 let air_z = stock
                     .max_conservative_top_z_in_disc(end.x, end.y, contact)
-                    .map_or(start.z, |top| {
-                        top.max(limit) + crate::toolpath::PLUNGE_CLEARANCE_MM
-                    })
+                    .map_or(start.z, |top| top + crate::toolpath::PLUNGE_CLEARANCE_MM)
                     .max(end.z + crate::toolpath::PLUNGE_CLEARANCE_MM);
                 if air_z < start.z - 1e-9 {
                     tp.rapid_to_with_intent(P3::new(start.x, start.y, air_z), MoveIntent::Linking);
@@ -1049,38 +859,17 @@ pub(crate) fn emit_ramp(
         let run = crate::geo::polyline_xy_length(fold.follow);
         // G-SIMCORE (P22-0b): a fold laps its run like a zigzag leg, so a
         // non-centre-cutting tool needs a run of at least `min_ramp_leg_mm`.
-        // Row 16b: it also needs the extent of the core diameter, and the
-        // walk out must reach it. The slope then only decreases.
-        let folded = match fold.extent_at_mm {
-            Some(extent_at) if fold.follow.len() >= 2 && run >= fold.min_run_mm.max(min_leg) => {
-                let fold_at = |half_len: f64| {
-                    fold_ramp_points(
-                        fold.follow,
-                        fold.closed,
-                        half_len,
-                        ramp_start_z,
-                        end.z,
-                        fold.lap_cap,
-                    )
-                };
-                let half_len = half_len.max(extent_at);
-                match safety.core {
-                    Some(core) => fold_that_holds_the_dwell(
-                        &core,
-                        P3::new(start.x, start.y, ramp_start_z),
-                        // The highest wood along the run, not only at the
-                        // entry column.
-                        safety
-                            .core_contact_top
-                            .or(safety.core_top)
-                            .unwrap_or(safety.stock_top),
-                        half_len,
-                        fold_at,
-                    ),
-                    None => fold_at(half_len),
-                }
-            }
-            Some(_) | None => Vec::new(),
+        let folded = if fold.follow.len() >= 2 && run >= fold.min_run_mm.max(min_leg) {
+            fold_ramp_points(
+                fold.follow,
+                fold.closed,
+                half_len,
+                ramp_start_z,
+                end.z,
+                fold.lap_cap,
+            )
+        } else {
+            Vec::new()
         };
         if folded.is_empty() {
             tp.feed_to_with_intent(*end, feed_rate, MoveIntent::EntryPlunge);
@@ -1155,17 +944,8 @@ pub(super) fn hold_chords_over_probe(
     if let Some(core) = core {
         core.clamp_descents(&mut held, &crate::tool::body::FedLead::default());
     }
-    // The seed is the tool position: no move goes to it. G-LEADRIM: a raised
-    // seed ships. The model stands over the entry column for the cutter of
-    // the probe (the wall of a pocket), and the path holds only from the
-    // raised height: from the tool position the first chord went through the
-    // rim (0.23 mm, Steep and Shallow, ramp entry).
-    let raised = held
-        .first()
-        .is_some_and(|first| first.z > seed.z + lift.tolerance_mm);
-    if !raised {
-        held.drain(..1);
-    }
+    // The seed is the tool position: no move goes to it.
+    held.drain(..1);
     held
 }
 
@@ -1433,9 +1213,8 @@ pub(crate) fn emit_helix(
     const STEPS_PER_REV: usize = HELIX_STEPS_PER_REV;
     let step_angle = std::f64::consts::TAU / STEPS_PER_REV as f64;
     let step_dz = pitch / STEPS_PER_REV as f64;
-    // The bound of the loop. A floor that never lets the helix reach the
-    // target (a pit narrower than the turn) stops the turns sooner, at the
-    // turn that goes no deeper.
+    // A floor that never lets the helix reach the target (a pit narrower
+    // than the turn) stops the turns; the return to the centre then ends it.
     let max_steps = crate::util::steps::steps(dz, step_dz)
         .unwrap_or(0)
         .saturating_mul(4)
@@ -1464,21 +1243,6 @@ pub(crate) fn emit_helix(
         turns.push(P3::new(x, y, zq));
         z = zq;
         if z <= end.z + 1e-9 {
-            break;
-        }
-        // Row 3k: this point is not lower than the point one turn before.
-        // The next Z depends only on this Z and on the angle, and a higher
-        // Z never gives a lower next Z. So no later turn goes deeper: it
-        // cuts nothing. Only whole turns go away: the stop keeps the angle
-        // at which the bound ends the loop. The spiral below then stays the
-        // same, and so does the stock that a planner stamps from it.
-        let turn_before = turns
-            .len()
-            .checked_sub(STEPS_PER_REV + 1)
-            .and_then(|i| turns.get(i));
-        if (max_steps - k).is_multiple_of(STEPS_PER_REV)
-            && turn_before.is_some_and(|before| z >= before.z - 1e-9)
-        {
             break;
         }
     }
@@ -1553,17 +1317,3 @@ pub(crate) fn emit_helix(
 
 /// The turn steps of one helix revolution: one step is 10 degrees.
 const HELIX_STEPS_PER_REV: usize = 36;
-
-/// Row 16e: the XY path of a helix entry about `end`: the entry column, then
-/// one turn of the circle of `radius`. The Z is the Z of `end`.
-pub(super) fn helix_path(end: &P3, radius: f64) -> Vec<P3> {
-    let turn = (0..=HELIX_STEPS_PER_REV).map(|k| {
-        let angle = std::f64::consts::TAU * k as f64 / HELIX_STEPS_PER_REV as f64;
-        P3::new(
-            end.x + radius * angle.cos(),
-            end.y + radius * angle.sin(),
-            end.z,
-        )
-    });
-    std::iter::once(*end).chain(turn).collect()
-}

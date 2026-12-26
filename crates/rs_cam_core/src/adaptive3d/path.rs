@@ -176,16 +176,11 @@ fn default_max_link_dist(tool_radius: f64, stepover: f64) -> f64 {
 /// entry_clearance_mm`, the start the helix and the ramp take, and the
 /// ladder starts there. `None` (a plain `Rapid` entry: no stock read) keeps
 /// the ladder from the safe clearance, as before.
-///
-/// Row 22: `floor` is the rapid floor of the entry. The ladder starts at most
-/// [`RAPID_DESCENT_BUFFER_MM`] above it, also where the rapid stopped higher
-/// over a nominal top.
 fn emit_peck_plunge(
     tp: &mut Toolpath,
     entry: &P3,
     start_z: f64,
     contact_top: Option<f64>,
-    floor: Option<RapidFloor>,
     params: &Adaptive3dParams,
 ) {
     use crate::toolpath::MoveIntent;
@@ -213,10 +208,7 @@ fn emit_peck_plunge(
     // `MIN_VERTICAL_MOVE_MM` or less gets no feed of its own: the ladder
     // starts at the ladder start, as before, so no sub-micron move is fed.
     let peck_top = contact_top.map_or(ladder_start, |top| {
-        let cap = floor.map_or(f64::INFINITY, |f| f.z + RAPID_DESCENT_BUFFER_MM);
-        (top.max(entry.z) + params.entry_clearance_mm.max(0.0))
-            .min(cap)
-            .min(ladder_start)
+        (top.max(entry.z) + params.entry_clearance_mm.max(0.0)).min(ladder_start)
     });
     if peck_top - entry.z > dpp + 1e-6 {
         if current_z - peck_top > MIN_VERTICAL_MOVE_MM {
@@ -333,13 +325,8 @@ impl<'a> EntryFrame<'a> {
         crate::dressup::EntrySafety {
             stock_top,
             stock_top_measured,
-            // G-BOARDRAPID: the planner's rapid floor holds the limit
-            // (`clearing::plan_entry`).
-            rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: self.entry_clearance_mm,
             contact_top,
-            // Row 16i: a core tool starts at the planner floor (`stock_top`).
-            core_contact_top: None,
             core_top,
             surface: Some(crate::dressup::EntrySurfaceProbe {
                 mesh: self.mesh,
@@ -404,15 +391,15 @@ pub(super) enum Adaptive3dSegment {
     /// Retract to safe_z, rapid XY, peck-plunge from safe_z to entry.
     Rapid(P3),
     /// Retract to safe_z, rapid XY, **rapid Z-descent through cleared
-    /// air down to `rapid_floor`**, then peck-plunge from there to
+    /// air down to `rapid_floor_z`**, then peck-plunge from there to
     /// entry. Used when the clearing function knows the previous Z
     /// level already cleared above this XY — turning what would be a
     /// long peck-feed through cleared air into a fast rapid descent
     /// followed by a short peck through the remaining fresh material.
-    /// Falls back to plain `Rapid` semantics when `rapid_floor >=
+    /// Falls back to plain `Rapid` semantics when `rapid_floor_z >=
     /// safe_z` (no air gap to skip).
     ///
-    /// `rapid_floor` is the conservative stock top over the entry
+    /// `rapid_floor_z` is the conservative stock top over the entry
     /// footprint, read from the planner stock before the entry is stamped
     /// (`clearing.rs::plan_entry`). `stay_down` is the planner's stock proof
     /// for a keep-down link; without it the emitter always retracts.
@@ -425,7 +412,7 @@ pub(super) enum Adaptive3dSegment {
     /// plunge check measures from it. `None` for any other tool.
     RapidWithFloor {
         entry: P3,
-        rapid_floor: RapidFloor,
+        rapid_floor_z: f64,
         contact_z: f64,
         core_top_z: Option<f64>,
         stay_down: Option<StayDownProof>,
@@ -433,7 +420,7 @@ pub(super) enum Adaptive3dSegment {
         /// planner stamped it (`clearing.rs::plan_entry`).
         bore: EntryBore,
         /// P39: the ramp of the entry, as the planner chose and stamped it
-        /// (`entry_ramp::plan`). With `Legs`, `rapid_floor` and
+        /// (`entry_ramp::plan`). With `Legs`, `rapid_floor_z` and
         /// `contact_z` are the reads over the swept footprint of the legs.
         ramp: EntryRamp,
     },
@@ -881,31 +868,6 @@ fn clear_planned_level(
         segments,
         cursor,
     );
-    // Repair 5: the wood of this level that the next level would take over
-    // the one-pass limit. Geodesic Adaptive on fresh stock.
-    let completed = match ctx.clearing_strategy {
-        ClearingStrategy3d::GeodesicAdaptive => super::complete_level::complete_level(
-            ctx,
-            material_stock,
-            surface_hm,
-            super::complete_level::LevelStep {
-                z_level,
-                next_z: slot.next_z,
-                region,
-            },
-            segments,
-            cursor,
-            cancel,
-        )?,
-        ClearingStrategy3d::ContourParallel => super::level_contour::LevelContourStats::default(),
-    };
-    if let Some(scope) = level_scope.as_ref()
-        && completed.runs > 0
-    {
-        scope.set_counter("complete_level_runs", completed.runs as f64);
-        scope.set_counter("complete_level_peak_load", completed.peak_load);
-        scope.set_counter("complete_level_min_cap_factor", completed.min_factor);
-    }
     if let Some(scope) = level_scope.as_ref()
         && ctx.band_edge.borrow().is_some()
     {
@@ -1175,9 +1137,6 @@ fn adaptive_3d_segments_probed(
                 params.depth.stock_top_z,
                 stock_cell,
             )
-            // G-BOARDRAPID: the grid starts at the model bottom, which can be
-            // below the block.
-            .with_block_bottom(params.depth.stock_bottom_z.unwrap_or(bbox.min.z))
         }
     };
 
@@ -1525,10 +1484,6 @@ fn adaptive_3d_segments_probed(
         min_region_cut_length_mm: params.linking.min_region_cut_length_mm,
         rest_region_filter: params.linking.rest_region_filter,
         entry_floor_radius: entry_floor_radius(params, cutter.radius()),
-        fresh_top: params
-            .initial_stock
-            .is_none()
-            .then_some(params.depth.stock_top_z),
         entry_bore: entry_bore_rule(params, cutter),
         entry_ramp: entry_ramp_rule(params, cutter),
         stay_down_mm: resolved_stay_down_mm(params, cutter.radius()),
@@ -2188,51 +2143,18 @@ fn try_emit_stay_down_link(
 /// all read this one value.
 pub(super) const RAPID_DESCENT_BUFFER_MM: f64 = 0.5;
 
-/// The rapid floor of one entry: the planner's conservative stock top over
-/// the entry footprint.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct RapidFloor {
-    pub(super) z: f64,
-    /// Row 22: `z` is a measure, not the nominal top of the planner's own
-    /// fresh stock (`dressup::top_is_measured`).
-    pub(super) measured: bool,
-}
-
-impl RapidFloor {
-    /// How far above the floor the rapid stops (mm).
-    fn clearance_mm(self) -> f64 {
-        if self.measured {
-            RAPID_DESCENT_BUFFER_MM
-        } else {
-            crate::dressup::ENTRY_CLEARANCE
-        }
-    }
-}
-
-/// The Z at which an entry's rapid descent stops: the rapid floor plus its
-/// clearance ([`RAPID_DESCENT_BUFFER_MM`], or `dressup::ENTRY_CLEARANCE`
-/// over a nominal top), never above `safe_z` and never below the entry. With
-/// no floor (off the stock grid) the column below `safe_z` may hold uncut
-/// stock, so the descent stops at `safe_z` (UX-dial-in B1).
+/// The Z at which an entry's rapid descent stops: the rapid floor plus
+/// [`RAPID_DESCENT_BUFFER_MM`], never above `safe_z` and never below the
+/// entry. With no floor (off the stock grid) the column below `safe_z` may
+/// hold uncut stock, so the descent stops at `safe_z` (UX-dial-in B1).
 ///
 /// The emitter ([`segments_to_toolpath`]) and the planner's stamp mirror
 /// (`clearing.rs::stamp_emitted_segment`) both call this, so the planner
 /// stamps the descent the emitter writes.
-pub(super) fn descent_start_z(floor: Option<RapidFloor>, safe_z: f64, entry_z: f64) -> f64 {
-    floor.map_or(safe_z, |floor| {
-        (floor.z + floor.clearance_mm()).min(safe_z).max(entry_z)
+pub(super) fn descent_start_z(rapid_floor_z: Option<f64>, safe_z: f64, entry_z: f64) -> f64 {
+    rapid_floor_z.map_or(safe_z, |floor| {
+        (floor + RAPID_DESCENT_BUFFER_MM).min(safe_z).max(entry_z)
     })
-}
-
-/// The Z at which a keep-down link to an entry ends. The link is a feed, so
-/// it goes down to [`RAPID_DESCENT_BUFFER_MM`] above the floor, also over a
-/// nominal top (row 22).
-fn link_end_z(floor: Option<RapidFloor>, safe_z: f64, entry_z: f64) -> f64 {
-    let fed = floor.map(|floor| RapidFloor {
-        measured: true,
-        ..floor
-    });
-    descent_start_z(fed, safe_z, entry_z)
 }
 
 /// Convert segments to a toolpath and collect annotations.
@@ -2596,11 +2518,11 @@ pub(super) fn segments_to_toolpath_checked(
                 });
             }
             Adaptive3dSegment::Rapid(_) | Adaptive3dSegment::RapidWithFloor { .. } => {
-                let (raw_entry, rapid_floor, contact_z, core_top_z, stay_down, bore, ramp) =
+                let (raw_entry, rapid_floor_z, contact_z, core_top_z, stay_down, bore, ramp) =
                     match segment {
                         Adaptive3dSegment::RapidWithFloor {
                             entry,
-                            rapid_floor,
+                            rapid_floor_z,
                             contact_z,
                             core_top_z,
                             stay_down,
@@ -2608,7 +2530,7 @@ pub(super) fn segments_to_toolpath_checked(
                             ramp,
                         } => (
                             entry,
-                            Some(*rapid_floor),
+                            Some(*rapid_floor_z),
                             Some(*contact_z),
                             *core_top_z,
                             stay_down.as_ref(),
@@ -2640,8 +2562,7 @@ pub(super) fn segments_to_toolpath_checked(
                 // The rapid floor: the planner's conservative stock top over
                 // the entry footprint, plus a buffer. Above it is air the op
                 // has already cleared (or never had). See `descent_start_z`.
-                let rapid_end = descent_start_z(rapid_floor, params.safe_z, entry.z);
-                let link_end = link_end_z(rapid_floor, params.safe_z, entry.z);
+                let descent_floor = descent_start_z(rapid_floor_z, params.safe_z, entry.z);
                 // F-038b: try a keep-tool-down feed link from the previous
                 // tool position before falling back to retract. Every entry
                 // style is a candidate, but only with the planner's stock
@@ -2658,7 +2579,7 @@ pub(super) fn segments_to_toolpath_checked(
                             &mut tp,
                             from,
                             *entry,
-                            link_end,
+                            descent_floor,
                             proof.ceiling_z,
                             mesh,
                             index,
@@ -2678,22 +2599,20 @@ pub(super) fn segments_to_toolpath_checked(
                         P3::new(entry.x, entry.y, params.safe_z),
                         crate::toolpath::MoveIntent::Linking,
                     );
-                    if rapid_end < params.safe_z - 1e-6 {
+                    if descent_floor < params.safe_z - 1e-6 {
                         tp.rapid_to_with_intent(
-                            P3::new(entry.x, entry.y, rapid_end),
+                            P3::new(entry.x, entry.y, descent_floor),
                             crate::toolpath::MoveIntent::Linking,
                         );
                     }
                 }
-                let descent_floor = if stay_down_used { link_end } else { rapid_end };
                 // The tool now stands at (entry.xy, descent_floor). The style
                 // emitter takes the material below. Its material top is the
                 // planner floor, or the op's stock top for an entry off the
                 // planner grid (operator ruling 2026-09-24: the helix and the
                 // ramp take the full material depth from there). When the
                 // floor is at the entry, the column is open: no entry.
-                let material_top = rapid_floor.map_or(params.depth.stock_top_z, |f| f.z);
-                let measured = rapid_floor.is_some_and(|f| f.measured);
+                let material_top = rapid_floor_z.unwrap_or(params.depth.stock_top_z);
                 // P22b: a Geodesic Adaptive helix entry cuts the bore the
                 // planner stamped, or its ramp fallback (ruling Q1).
                 // The fallback of a non-centre-cutting tool is a finding
@@ -2723,7 +2642,7 @@ pub(super) fn segments_to_toolpath_checked(
                         &frame,
                         entry,
                         descent_floor,
-                        (material_top, measured, contact_z, core_top_z),
+                        (material_top, rapid_floor_z.is_some(), contact_z, core_top_z),
                         radius,
                         pitch,
                         params.plunge_rate,
@@ -2733,14 +2652,7 @@ pub(super) fn segments_to_toolpath_checked(
                     let start = P3::new(entry.x, entry.y, descent_floor);
                     let refused = match entry_style {
                         EntryStyle3d::Plunge => {
-                            emit_peck_plunge(
-                                &mut tp,
-                                entry,
-                                descent_floor,
-                                contact_z,
-                                rapid_floor,
-                                params,
-                            );
+                            emit_peck_plunge(&mut tp, entry, descent_floor, contact_z, params);
                             None
                         }
                         EntryStyle3d::Helix { radius, pitch, .. } => crate::dressup::emit_helix(
@@ -2750,7 +2662,12 @@ pub(super) fn segments_to_toolpath_checked(
                             radius,
                             pitch,
                             params.plunge_rate,
-                            &entry_safety(material_top, measured, contact_z, core_top_z),
+                            &entry_safety(
+                                material_top,
+                                rapid_floor_z.is_some(),
+                                contact_z,
+                                core_top_z,
+                            ),
                         ),
                         EntryStyle3d::Ramp { max_angle_deg } => {
                             // P39: the legs are the planner's
@@ -2773,7 +2690,7 @@ pub(super) fn segments_to_toolpath_checked(
                                     &frame,
                                     entry,
                                     descent_floor,
-                                    (material_top, measured, contact_z, core_top_z),
+                                    (material_top, rapid_floor_z.is_some(), contact_z, core_top_z),
                                     legs,
                                     angle_deg,
                                     params.plunge_rate,
@@ -2784,7 +2701,6 @@ pub(super) fn segments_to_toolpath_checked(
                                         entry,
                                         descent_floor,
                                         contact_z,
-                                        rapid_floor,
                                         params,
                                     );
                                     None
@@ -2924,11 +2840,10 @@ impl crate::compute::spans::RuntimeLabel for Adaptive3dRuntimeAnnotation {
 #[cfg(test)]
 #[expect(
     clippy::panic,
-    clippy::expect_used,
     clippy::indexing_slicing,
     reason = "test code: a panic is how a test reports a failure"
 )]
-pub(super) mod tests {
+mod tests {
     use super::*;
     use crate::toolpath::{Move, MoveIntent, MoveType};
 
@@ -2995,7 +2910,7 @@ pub(super) mod tests {
             .collect()
     }
 
-    pub(in crate::adaptive3d) fn minimal_params() -> Adaptive3dParams {
+    fn minimal_params() -> Adaptive3dParams {
         Adaptive3dParams {
             entry_clearance_mm: 0.5,
             ramp_feed_rate: None,
@@ -3015,7 +2930,6 @@ pub(super) mod tests {
                 depth_per_pass: 3.0,
                 stock_to_leave: 0.5,
                 stock_top_z: 5.0,
-                stock_bottom_z: None,
                 z_floor: None,
                 detect_flat_areas: false,
                 rest_top_z: None,
@@ -3071,21 +2985,13 @@ pub(super) mod tests {
     }
 
     /// The emitted entry for one `RapidWithFloor` segment at the origin.
-    fn floor_entry(floor_z: f64, contact_z: f64, params: &Adaptive3dParams) -> Toolpath {
-        let measured = RapidFloor {
-            z: floor_z,
-            measured: true,
-        };
-        entry_from(measured, contact_z, params)
-    }
-
-    fn entry_from(rapid_floor: RapidFloor, contact_z: f64, params: &Adaptive3dParams) -> Toolpath {
+    fn floor_entry(rapid_floor_z: f64, contact_z: f64, params: &Adaptive3dParams) -> Toolpath {
         let (mesh, si) = flat_mesh_at(100.0, -50.0);
         let cutter = legacy_test_cutter();
         segments_to_toolpath(
             &[Adaptive3dSegment::RapidWithFloor {
                 entry: P3::new(0.0, 0.0, 0.0),
-                rapid_floor,
+                rapid_floor_z,
                 contact_z,
                 core_top_z: None,
                 stay_down: None,
@@ -3156,40 +3062,6 @@ pub(super) mod tests {
                 top - bottom <= params.depth.depth_per_pass + PECK_CLEARANCE_MM + 1e-9,
                 "a stroke {top} -> {bottom} is deeper than one Depth/Pass: {strokes:?}"
             );
-        }
-    }
-
-    /// Row 22: over a nominal top only the rapid stops higher. A feed goes
-    /// down to the ladder start of a measured top, and each later move stays,
-    /// also with an entry clearance above the rapid buffer.
-    #[test]
-    fn a_nominal_top_moves_only_the_rapid_of_a_peck_g_nominaltop() {
-        let mut params = minimal_params();
-        params.safe_z = 20.0;
-        params.depth.depth_per_pass = 3.0;
-        let z = 10.0;
-        params.depth.stock_top_z = z;
-        for clearance in [RAPID_DESCENT_BUFFER_MM, 1.5] {
-            params.entry_clearance_mm = clearance;
-            let [measured, nominal] = [true, false]
-                .map(|measured| entry_from(RapidFloor { z, measured }, z, &params).moves);
-            let at = |z: f64| move |m: &crate::toolpath::Move| (m.target.z - z).abs() < 1e-9;
-            let low = measured.iter().position(at(z + RAPID_DESCENT_BUFFER_MM));
-            let high = nominal
-                .iter()
-                .position(at(z + crate::dressup::ENTRY_CLEARANCE));
-            let (low, high) = (low.expect("a rapid end"), high.expect("a rapid end"));
-            assert_eq!(low, high);
-            assert!(nominal[high].move_type == MoveType::Rapid);
-            assert!(nominal[high + 1].move_type != MoveType::Rapid);
-            assert_eq!(nominal[high + 1].target, measured[low].target);
-            let ends = |moves: &[crate::toolpath::Move]| {
-                moves
-                    .iter()
-                    .map(|m| (m.target, m.move_type))
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(ends(&nominal[high + 2..]), ends(&measured[low + 1..]));
         }
     }
 

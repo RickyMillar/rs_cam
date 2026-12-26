@@ -751,7 +751,7 @@ fn chord_refinement_lifts_path_over_sharp_ridge() {
     // pre-fix, the emitted chord between them cut straight through the
     // ridge at z ≈ 0, beheading it.
     let ring = vec![P2::new(-2.0, 0.0), P2::new(2.0, 0.0)];
-    let (refined, _capped) = ring_to_3d(&ring, &ctx);
+    let refined = ring_to_3d(&ring, &ctx);
 
     assert!(
         refined.len() > 2,
@@ -805,8 +805,7 @@ fn chord_refinement_no_op_on_flat() {
         P2::new(20.0, 20.0),
         P2::new(-20.0, 20.0),
     ];
-    let (refined, capped) = ring_to_3d(&ring, &ctx);
-    assert_eq!(capped, 0, "a flat chord within tolerance is never capped");
+    let refined = ring_to_3d(&ring, &ctx);
     assert_eq!(
         refined.len(),
         4,

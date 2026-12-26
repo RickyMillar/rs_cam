@@ -1614,12 +1614,6 @@ pub fn relink_fragments_reading(
                         from,
                         &costed,
                         params.feed_rate,
-                        // Entry feeds stage 5: the landing leg costs at
-                        // the op plunge rate, as the machine runs it.
-                        crate::feeds::entry_rule::EntryPlungeFeed::of_op_plunge_rate(Some(
-                            params.plunge_rate,
-                        ))
-                        .ok(),
                         &lk.kinematics,
                         lk.max_feed_mm_min,
                         lk.rapid_feed_mm_min,

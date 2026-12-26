@@ -994,8 +994,8 @@ pub fn plan_profile_tabs(
         }
         let rings = crate::ops::profile::profile_path_reported(piece, rule.profile)?;
         plan.offset_failures += rings.failures;
-        // P35 D, B-1: a loop that its offset splits is cut ring by ring,
-        // and one note names the split.
+        // P35 D: a loop that the radial stock to leave splits is cut ring
+        // by ring, and one note names the split.
         plan.notes.extend(rings.split.iter().map(|s| s.note()));
         // A Profile is not a `LevelClip` op, so the runner gives it the
         // region polygons whole: the piece finds its region by its exterior.

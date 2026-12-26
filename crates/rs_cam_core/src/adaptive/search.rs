@@ -1480,18 +1480,80 @@ impl EndpointGrid {
     }
 }
 
-/// The nearest material cell that is not near one of `pass_endpoints`.
-/// `None` when each material cell is near one.
-pub(super) fn nearest_material_off_endpoints(
+/// Find the nearest material cell that is not near any of the given endpoints.
+/// Uses growing-radius search. Falls back to plain nearest material if
+/// everything is near an endpoint.
+fn find_nearest_material_spread(
     grid: &MaterialGrid,
-    from: P2,
+    x: f64,
+    y: f64,
     pass_endpoints: &EndpointGrid,
 ) -> Option<(f64, f64)> {
-    grid.find_nearest_material_where(from.x, from.y, |i| {
-        let x = grid.origin_x + (i % grid.cols) as f64 * grid.cell_size;
-        let y = grid.origin_y + (i / grid.cols) as f64 * grid.cell_size;
-        !pass_endpoints.any_within(x, y)
-    })
+    let initial_radius = grid.cell_size * 8.0;
+    let max_radius =
+        (grid.cols as f64 * grid.cell_size).max(grid.rows as f64 * grid.cell_size) * 1.5;
+
+    let mut radius = initial_radius;
+    while radius <= max_radius {
+        if let Some(result) =
+            find_nearest_material_spread_in_radius(grid, x, y, pass_endpoints, radius)
+        {
+            return Some(result);
+        }
+        radius *= 2.0;
+    }
+    find_nearest_material_spread_in_radius(grid, x, y, pass_endpoints, max_radius)
+}
+
+#[expect(
+    clippy::indexing_slicing,
+    reason = "bounded indexing in algorithmic code"
+)]
+fn find_nearest_material_spread_in_radius(
+    grid: &MaterialGrid,
+    x: f64,
+    y: f64,
+    pass_endpoints: &EndpointGrid,
+    radius: f64,
+) -> Option<(f64, f64)> {
+    let col_min = ((x - radius - grid.origin_x) / grid.cell_size)
+        .floor()
+        .max(0.0) as usize;
+    let col_max = ((x + radius - grid.origin_x) / grid.cell_size)
+        .ceil()
+        .min(grid.cols.saturating_sub(1) as f64) as usize;
+    let row_min = ((y - radius - grid.origin_y) / grid.cell_size)
+        .floor()
+        .max(0.0) as usize;
+    let row_max = ((y + radius - grid.origin_y) / grid.cell_size)
+        .ceil()
+        .min(grid.rows.saturating_sub(1) as f64) as usize;
+
+    let mut best_dist_sq = f64::INFINITY;
+    let mut best = None;
+
+    for row in row_min..=row_max {
+        let cy = grid.origin_y + row as f64 * grid.cell_size;
+        for col in col_min..=col_max {
+            if grid.cells[row * grid.cols + col] != CELL_MATERIAL {
+                continue;
+            }
+            let cx = grid.origin_x + col as f64 * grid.cell_size;
+
+            if pass_endpoints.any_within(cx, cy) {
+                continue;
+            }
+
+            let dx = cx - x;
+            let dy = cy - y;
+            let d_sq = dx * dx + dy * dy;
+            if d_sq < best_dist_sq {
+                best_dist_sq = d_sq;
+                best = Some((cx, cy));
+            }
+        }
+    }
+    best
 }
 
 /// Walk the machinable polygon boundary, sampling engagement at regular
@@ -1675,7 +1737,7 @@ pub(crate) fn find_entry_point(
     });
 
     let (mx, my) = if !pass_endpoints.is_empty() {
-        nearest_material_off_endpoints(grid, search_from, pass_endpoints)
+        find_nearest_material_spread(grid, search_from.x, search_from.y, pass_endpoints)
             .or_else(|| grid.find_nearest_material(search_from.x, search_from.y))
     } else {
         grid.find_nearest_material(search_from.x, search_from.y)

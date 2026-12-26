@@ -538,7 +538,7 @@ pub(super) fn level_contour_pass(
 /// `adaptive::pass_engagement_limit`, the ceiling of the Geodesic step cap)
 /// gets the lowest `capped_step_factor` of its moves; else `None`. The peak
 /// joins `stats`.
-pub(super) fn run_feed_cap(
+fn run_feed_cap(
     ctx: &ClearZLevelContext<'_>,
     material_stock: &TriDexelStock,
     top_at: &dyn Fn(usize, usize) -> f64,
@@ -604,6 +604,7 @@ fn emit_runs(
     stats: &mut LevelContourStats,
     hold: Option<StripHold<'_>>,
 ) {
+    let drape = ctx.stamp_drape();
     while !left.is_empty() {
         let here = cursor.last_pos.map_or((0.0, 0.0), |p| (p.x, p.y));
         let mut best = (0usize, false, f64::INFINITY);
@@ -651,114 +652,60 @@ fn emit_runs(
         // P45: the strip pass holds the one-pass Z along the chords that
         // ship, in the order and from the start point that ship.
         if let Some(hold) = hold {
-            let stock: &TriDexelStock = material_stock;
-            path = hold_shipped_chords(ctx, path, cell, |[_, p, _]| strip_z(ctx, stock, hold, p).0);
+            path = hold_shipped_chords(ctx, material_stock, hold, path, cell);
         }
-        emit_run(
-            ctx,
-            material_stock,
-            first,
-            path,
-            cap,
+        push_segment_with_stamp(
             segments,
+            material_stock,
+            ctx.lut,
+            ctx.tool_radius,
             cursor,
-            stats,
+            Adaptive3dSegment::Rapid(first),
+            ctx.safe_z,
+            ctx.cut_tolerance,
+            ctx.min_cutting_radius,
+            &drape,
         );
+        if let Some(factor) = cap {
+            segments.push(Adaptive3dSegment::Marker(
+                Adaptive3dRuntimeEvent::FeedCapStart {
+                    factor,
+                    source: super::FeedCapSource::LevelContour,
+                },
+            ));
+            stats.min_factor = stats.min_factor.min(factor);
+        }
+        push_segment_with_stamp(
+            segments,
+            material_stock,
+            ctx.lut,
+            ctx.tool_radius,
+            cursor,
+            Adaptive3dSegment::Cut(path),
+            ctx.safe_z,
+            ctx.cut_tolerance,
+            ctx.min_cutting_radius,
+            &drape,
+        );
+        if cap.is_some() {
+            segments.push(Adaptive3dSegment::Marker(
+                Adaptive3dRuntimeEvent::FeedCapEnd,
+            ));
+        }
+        stats.runs += 1;
     }
-}
-
-/// Emit one run through the planner's one segment door: the entry at
-/// `entry`, then the cut between `FeedCapStart` and `FeedCapEnd` when it has
-/// a cap. [`emit_runs`] and `complete_level::complete_level` call it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is a separate input that the callers supply"
-)]
-pub(super) fn emit_run(
-    ctx: &ClearZLevelContext<'_>,
-    material_stock: &mut TriDexelStock,
-    entry: P3,
-    path: Vec<P3>,
-    cap: Option<f64>,
-    segments: &mut Vec<Adaptive3dSegment>,
-    cursor: &mut PlannerCursor,
-    stats: &mut LevelContourStats,
-) {
-    let drape = ctx.stamp_drape();
-    push_segment_with_stamp(
-        segments,
-        material_stock,
-        ctx.lut,
-        ctx.tool_radius,
-        cursor,
-        Adaptive3dSegment::Rapid(entry),
-        ctx.safe_z,
-        ctx.cut_tolerance,
-        ctx.min_cutting_radius,
-        &drape,
-    );
-    if let Some(factor) = cap {
-        segments.push(Adaptive3dSegment::Marker(
-            Adaptive3dRuntimeEvent::FeedCapStart {
-                factor,
-                source: super::FeedCapSource::LevelContour,
-            },
-        ));
-        stats.min_factor = stats.min_factor.min(factor);
-    }
-    push_segment_with_stamp(
-        segments,
-        material_stock,
-        ctx.lut,
-        ctx.tool_radius,
-        cursor,
-        Adaptive3dSegment::Cut(path),
-        ctx.safe_z,
-        ctx.cut_tolerance,
-        ctx.min_cutting_radius,
-        &drape,
-    );
-    if cap.is_some() {
-        segments.push(Adaptive3dSegment::Marker(
-            Adaptive3dRuntimeEvent::FeedCapEnd,
-        ));
-    }
-    stats.runs += 1;
 }
 
 /// P45: what [`hold_shipped_chords`] reads.
 #[derive(Clone, Copy)]
-pub(super) struct StripHold<'a> {
-    pub(super) state: &'a StripTops,
-    pub(super) surface_hm: &'a SurfaceHeightmap,
-    pub(super) z_level: f64,
-}
-
-/// P45: the one-pass Z of the strip pass at `p` ([`wall_read`]), and the level
-/// floor there.
-pub(super) fn strip_z(
-    ctx: &ClearZLevelContext<'_>,
-    stock: &TriDexelStock,
-    hold: StripHold<'_>,
-    p: P2,
-) -> (f64, f64) {
-    let floor = super::clearing::lift_to_level(ctx, hold.surface_hm, hold.z_level, p).z;
-    let read = wall_read(
-        ctx,
-        stock,
-        hold.surface_hm,
-        (hold.z_level, WallRule::RemainingStock),
-        p,
-        floor,
-        Some(hold.state),
-    );
-    (read.z, floor)
+struct StripHold<'a> {
+    state: &'a StripTops,
+    surface_hm: &'a SurfaceHeightmap,
+    z_level: f64,
 }
 
 /// P45: raise the Z of a run of the strip pass until each chord that ships
-/// holds the one-pass Z of [`wall_read`] at each point along it. `read`
-/// gives that Z at a point of a chord; it gets the point between its two
-/// neighbours on the chord.
+/// holds the one-pass Z of [`wall_read`] at each point along it.
 ///
 /// The Z of a run is read at the ring points. The emitter ships the
 /// simplified chords (`simplify_path_3d` at the cut tolerance, in
@@ -775,11 +722,12 @@ pub(super) fn strip_z(
 /// the raised run, because the raise changes the chords. Each repeat that
 /// changes the run raises a point to one of the reads of the run, so the
 /// count of repeats is at most the count of points.
-pub(super) fn hold_shipped_chords(
+fn hold_shipped_chords(
     ctx: &ClearZLevelContext<'_>,
+    stock: &TriDexelStock,
+    hold: StripHold<'_>,
     mut run: Vec<P3>,
     cell: f64,
-    read: impl Fn([P2; 3]) -> f64,
 ) -> Vec<P3> {
     if cell <= 0.0 {
         return run;
@@ -804,19 +752,24 @@ pub(super) fn hold_shipped_chords(
                 .unwrap_or(1)
                 .max(1);
             let mut need = f64::NEG_INFINITY;
-            let at = |j: usize| {
-                let t = j as f64 / n as f64;
-                P2::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
-            };
             for j in 0..=n {
                 let t = j as f64 / n as f64;
-                let p = at(j);
+                let p = P2::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y));
                 if ctx.centre_clip.is_some_and(|clip| !clip.contains(p.x, p.y)) {
                     continue;
                 }
-                let z = read([at(j.saturating_sub(1)), p, at((j + 1).min(n))]);
-                if z > a.z + t * (b.z - a.z) {
-                    need = need.max(z);
+                let floor = super::clearing::lift_to_level(ctx, hold.surface_hm, hold.z_level, p).z;
+                let read = wall_read(
+                    ctx,
+                    stock,
+                    hold.surface_hm,
+                    (hold.z_level, WallRule::RemainingStock),
+                    p,
+                    floor,
+                    Some(hold.state),
+                );
+                if read.z > a.z + t * (b.z - a.z) {
+                    need = need.max(read.z);
                 }
             }
             if need.is_finite() {
@@ -923,11 +876,11 @@ struct WallPoint {
 }
 
 /// The read of one wall-pass point on the planner stock.
-pub(super) struct WallRead {
+struct WallRead {
     /// The Z of the cut: the level floor, raised so that no cell whose
     /// centre is inside the disc stands more than one Depth/Pass above the
     /// cutter surface over it.
-    pub(super) z: f64,
+    z: f64,
     /// The highest stock above the cutter surface, as a top less the
     /// profile height, over the cells that the disc covers in full and
     /// where no centre of the level has material to plan. `-inf`: none.
@@ -966,7 +919,7 @@ pub(super) struct WallRead {
 ///   leave within two planner cells of the point: the point is at most one
 ///   cell inside the raw region boundary, and the centre of a cell outside
 ///   it is at most one cell beyond.
-pub(super) fn wall_read(
+fn wall_read(
     ctx: &ClearZLevelContext<'_>,
     stock: &TriDexelStock,
     surface_hm: &SurfaceHeightmap,
@@ -1465,7 +1418,7 @@ pub(super) struct StripTops {
 impl StripTops {
     /// The state on `stock` before the pass; `segments_now` is the count of
     /// segments that are already in the stock.
-    pub(super) fn new(stock: &TriDexelStock, segments_now: usize) -> Self {
+    fn new(stock: &TriDexelStock, segments_now: usize) -> Self {
         let grid = &stock.z_grid;
         let tops = (0..grid.rows * grid.cols)
             .map(|i| {
@@ -1504,7 +1457,7 @@ impl StripTops {
     }
 
     /// The bound at a cell (`-inf` off the grid).
-    pub(super) fn at(&self, row: usize, col: usize) -> f64 {
+    fn at(&self, row: usize, col: usize) -> f64 {
         if row >= self.rows || col >= self.cols {
             return f64::NEG_INFINITY;
         }
@@ -1519,12 +1472,7 @@ impl StripTops {
     /// over it where the chord passes nearest (the tool stands there with
     /// the centre under it, so the stock at the centre is at or under that
     /// surface).
-    pub(super) fn lower_under(
-        &mut self,
-        lut: &crate::stock::radial_profile::RadialProfileLUT,
-        a: P3,
-        b: P3,
-    ) {
+    fn lower_under(&mut self, lut: &crate::stock::radial_profile::RadialProfileLUT, a: P3, b: P3) {
         let r_sq = lut.radius_sq();
         let r = r_sq.sqrt();
         if self.cell <= 0.0 || self.rows == 0 || self.cols == 0 {
@@ -1588,7 +1536,7 @@ impl StripTops {
     /// chord, not the ring points), as [`BandEdge::scan`] does. The strip
     /// pass ships cuts and entries only; an entry stands on the first point
     /// of its cut.
-    pub(super) fn scan(&mut self, segments: &[Adaptive3dSegment], ctx: &ClearZLevelContext<'_>) {
+    fn scan(&mut self, segments: &[Adaptive3dSegment], ctx: &ClearZLevelContext<'_>) {
         let from = self.scanned.min(segments.len());
         let drape = ctx.stamp_drape();
         for seg in segments.get(from..).unwrap_or(&[]) {

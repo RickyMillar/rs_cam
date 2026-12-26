@@ -1172,10 +1172,8 @@ fn no_probe(stock_top: f64) -> EntrySafety<'static> {
         own_stock: None,
         ramp_feed: None,
         stock_top_measured: false,
-        rapid_limit_z: f64::NEG_INFINITY,
         contact_clearance: 0.5,
         contact_top: None,
-        core_contact_top: None,
         core_top: None,
         helix_floor_lap: false,
         helix_containment: None,
@@ -1504,10 +1502,8 @@ fn a_rough_keeps_folding_over_a_short_run_r10() {
         own_stock: None,
         ramp_feed: None,
         stock_top_measured: false,
-        rapid_limit_z: f64::NEG_INFINITY,
         contact_clearance: 0.5,
         contact_top: None,
-        core_contact_top: None,
         core_top: None,
         helix_floor_lap: false,
         helix_containment: None,
@@ -2698,80 +2694,6 @@ fn a_deep_rest_ladder_of_a_core_tool_keeps_the_core_slope_p22_0c() {
     );
 }
 
-/// G-BOARDRAPID (SAFETY): the rest arm of `emit_ramp` rapids down the entry
-/// column when no ladder is necessary. Over a column that an earlier op cut
-/// through, the rapid stops the clearance above the stock bottom and the
-/// board part is fed. The later passes of a session (the descent split, the
-/// air filter) hide a fault here, so this test reads the emitter alone.
-#[test]
-fn a_rest_ramp_plunge_feeds_below_the_stock_bottom_g_boardrapid() {
-    const BOTTOM: f64 = -5.0;
-    let mut rest = TriDexelStock::from_stock(0.0, 0.0, 40.0, 40.0, BOTTOM, 5.0, 1.0);
-    for row in 0..rest.z_grid.rows {
-        for col in 0..rest.z_grid.cols {
-            // The earlier op cut 4 mm into the board; the bound keeps that Z.
-            rest.clear_above_at(row, col, -9.0);
-        }
-    }
-    let mesh = crate::mesh::make_test_flat(80.0);
-    let index = crate::mesh::SpatialIndex::build(&mesh, 10.0);
-    let cutter = probe_cutter();
-    let safety = EntrySafety {
-        surface: Some(EntrySurfaceProbe {
-            mesh: &mesh,
-            index: &index,
-            cutter: &cutter,
-            stock_to_leave: 0.0,
-            off_mesh: OffMeshEntry::PlungeFallback,
-            rest_stock: Some(&rest),
-        }),
-        ..no_probe(5.0)
-    };
-    let start = P3::new(20.0, 20.0, 15.0);
-    let lowest_rapid = |end_z: f64| {
-        let end = P3::new(20.0, 20.0, end_z);
-        let mut tp = Toolpath::new();
-        tp.rapid_to(start);
-        let _ = super::entry_descent::emit_ramp(
-            &mut tp,
-            &start,
-            &end,
-            super::entry_descent::RampLegs::along((1.0, 0.0)),
-            3.0,
-            300.0,
-            &safety,
-            None,
-        );
-        let last = tp.moves.last().expect("the plunge");
-        assert!(
-            last.move_type != MoveType::Rapid,
-            "the target is fed: {last:?}"
-        );
-        assert!((last.target.z - end_z).abs() < 1e-9);
-        tp.moves
-            .iter()
-            .filter(|m| m.move_type == MoveType::Rapid)
-            .map(|m| m.target.z)
-            .fold(f64::INFINITY, f64::min)
-    };
-    let clearance = crate::toolpath::PLUNGE_CLEARANCE_MM;
-    assert!(
-        rest.max_conservative_top_z_in_disc(20.0, 20.0, 3.0)
-            .is_some_and(|top| top < BOTTOM),
-        "control: the stored top is below the stock bottom"
-    );
-    let deep = lowest_rapid(BOTTOM - 8.0);
-    assert!(
-        (deep - (BOTTOM + clearance)).abs() < 1e-9,
-        "the rapid stops the clearance above the bottom, not at Z{deep}"
-    );
-    let at_bottom = lowest_rapid(BOTTOM);
-    assert!(
-        (at_bottom - (BOTTOM + clearance)).abs() < 1e-9,
-        "control: a target at the bottom keeps its rapid, Z{at_bottom}"
-    );
-}
-
 #[test]
 fn the_rest_ladder_of_a_non_centre_tool_keeps_the_core_out_of_wood_p22_0c() {
     let mut config = crate::compute::tool_config::ToolConfig::test_default(
@@ -3467,192 +3389,6 @@ fn an_entry_chord_over_a_model_wall_holds_the_leave_p40() {
         red.is_empty(),
         "an entry chord cuts the wall top (the bar is {MODEL_GOUGE_Z_TOL_MM} mm): {red:?}"
     );
-}
-
-/// Row 3k: a helix entry stops when a turn goes no deeper than the turn
-/// before it.
-///
-/// Record: `planning/cut_safety_review_2026-12-23/design_3k_helix_repeat.md`.
-///
-/// The fixture is a floor at Z 0 and a wall at X 10 with the top at `top`.
-/// The helix turns about (5, 0) at radius 2.5, so a 6 mm tool stands over
-/// the wall top on a part of each turn. The model then lifts the tool in
-/// each turn, and a target below the lift is never reached on the circle.
-/// At `2f5021b00` the turns went on to the bound of the loop: 14.4 equal
-/// turns with the wall top at Z 12.
-///
-/// The judge is the recurrence of one step (`(z - step).max(end).max(model)`)
-/// run for 40 turns: the depth that the model permits at each angle. The
-/// helix must reach that depth at each angle, and run on for less than one
-/// turn after that.
-#[test]
-fn a_helix_turn_that_goes_no_deeper_is_the_last_3k() {
-    use crate::tool::FlatEndmill;
-    const PER_REV: usize = 36;
-    const RADIUS: f64 = 2.5;
-    const PITCH: f64 = 3.0;
-    const HELIX_TOP: f64 = 12.5;
-    const END_Z: f64 = 2.0;
-    const SLACK: f64 = 1e-9;
-    let tool = FlatEndmill::new(6.0, 30.0);
-    // `side` is +1 for a wall on the +X side, where the first step stands
-    // over the wall, and -1 for a wall on the -X side, where the hold comes
-    // half a turn later.
-    let wall = |side: f64, top: f64| {
-        let p = |x: f64, y: f64, z: f64| P3::new(5.0 + side * (x - 5.0), y, z);
-        crate::mesh::TriangleMesh::from_raw(
-            vec![
-                p(-20.0, -20.0, 0.0),
-                p(10.0, -20.0, 0.0),
-                p(10.0, 20.0, 0.0),
-                p(-20.0, 20.0, 0.0),
-                p(10.0, -20.0, top),
-                p(30.0, -20.0, top),
-                p(30.0, 20.0, top),
-                p(10.0, 20.0, top),
-            ],
-            vec![
-                [0, 1, 2],
-                [0, 2, 3],
-                [1, 4, 7],
-                [1, 7, 2],
-                [4, 5, 6],
-                [4, 6, 7],
-            ],
-        )
-    };
-    let mut red = Vec::new();
-    // (name, wall side, wall top, the turns reach the target)
-    for (name, side, top, reaches) in [
-        ("the hold is at the start of the turn", 1.0, 12.0, false),
-        ("the hold is later in the turn", -1.0, 12.0, false),
-        ("the target is reached after a hold", -1.0, 3.0, true),
-        ("no hold: flat ground", 1.0, 0.0, true),
-    ] {
-        let mesh = wall(side, top);
-        let index = crate::mesh::SpatialIndex::build(&mesh, 8.0);
-        let safety = EntrySafety {
-            surface: Some(EntrySurfaceProbe {
-                mesh: &mesh,
-                index: &index,
-                cutter: &tool,
-                stock_to_leave: 0.0,
-                off_mesh: OffMeshEntry::Unconstrained,
-                rest_stock: None,
-            }),
-            stock_top_measured: true,
-            contact_top: Some(12.0),
-            ..no_probe(12.0)
-        };
-        let start = P3::new(5.0, 0.0, HELIX_TOP);
-        let end = P3::new(5.0, 0.0, END_Z);
-        let mut tp = Toolpath::new();
-        tp.rapid_to(start);
-        let refused =
-            super::entry_descent::emit_helix(&mut tp, &start, &end, RADIUS, PITCH, 500.0, &safety);
-        assert!(refused.is_none(), "{name}: the helix fell back");
-        let points: Vec<P3> = tp
-            .moves
-            .iter()
-            .filter(|m| m.intent == MoveIntent::EntryHelix)
-            .map(|m| m.target)
-            .collect();
-        // The turns are the points on the circle; the spiral leaves it.
-        let turns: Vec<P3> = points
-            .iter()
-            .copied()
-            .take_while(|p| ((p.x - end.x).hypot(p.y - end.y) - RADIUS).abs() < 1e-6)
-            .collect();
-
-        // What the model permits: the same step, for 40 turns.
-        let step_dz = PITCH / PER_REV as f64;
-        let mut want = Vec::new();
-        let mut z = HELIX_TOP;
-        for k in 1..=40 * PER_REV {
-            let angle = std::f64::consts::TAU / PER_REV as f64 * k as f64;
-            let cl = crate::surface::dropcutter::point_drop_cutter(
-                end.x + RADIUS * angle.cos(),
-                end.y + RADIUS * angle.sin(),
-                &mesh,
-                &index,
-                &tool,
-            );
-            assert!(cl.contacted, "{name}: the fixture has ground everywhere");
-            z = (z - step_dz).max(END_Z).max(cl.z);
-            want.push(z);
-            if z <= END_Z + SLACK {
-                break;
-            }
-        }
-        assert_eq!(z <= END_Z + SLACK, reaches, "{name}: the fixture changed");
-
-        // 1. Less than one turn repeats the turn before it: only the steps to
-        // the angle where the spiral starts.
-        let repeats = |k: usize| turns[k].z >= turns[k - PER_REV].z - SLACK;
-        let equal_run = (PER_REV..turns.len())
-            .rev()
-            .take_while(|&k| repeats(k))
-            .count();
-        if equal_run > PER_REV {
-            red.push(format!(
-                "{name}: the last {equal_run} of {} steps cut the turn before again",
-                turns.len()
-            ));
-        }
-        // 2. Each step is the step of the recurrence, to the last bit.
-        for (k, (p, z)) in turns.iter().zip(&want).enumerate() {
-            assert_eq!(p.z.to_bits(), z.to_bits(), "{name}: step {k} moved");
-        }
-        if reaches {
-            // A helix that reaches its target keeps each step.
-            assert_eq!(turns.len(), want.len(), "{name}: the count of steps");
-        } else {
-            // 3. The helix reaches the depth that the model permits at each
-            // angle, so a turn that goes away has cut nothing.
-            for angle in 0..PER_REV {
-                let lowest = |zs: &mut dyn Iterator<Item = f64>| zs.fold(f64::INFINITY, f64::min);
-                let got = lowest(&mut turns.iter().skip(angle).step_by(PER_REV).map(|p| p.z));
-                let can = lowest(&mut want.iter().copied().skip(angle).step_by(PER_REV));
-                assert!(
-                    got <= can + SLACK,
-                    "{name}: at step {angle} of the turn the helix stays at {got:.3}, the model permits {can:.3}"
-                );
-            }
-        }
-        // 4. The turns that go away are whole turns: the spiral starts at the
-        // point where the bound of the loop (four times the planned steps
-        // and two turns) starts it. A planner stamps the spiral, so another
-        // start angle moves the cuts that follow.
-        if !reaches {
-            let planned = crate::util::steps::steps(HELIX_TOP - END_Z, step_dz).unwrap_or(0);
-            let bound = 4 * planned + 2 * PER_REV;
-            let spiral_start = turns.last().expect("the helix has turns").z;
-            assert_eq!(turns.len() % PER_REV, bound % PER_REV, "{name}: the angle");
-            assert_eq!(
-                spiral_start.to_bits(),
-                want[bound - 1].to_bits(),
-                "{name}: the height where the spiral starts"
-            );
-        }
-        // 5. The entry ends at the target, and no step of the turns or of the
-        // spiral is steeper than the helix.
-        let last = points.last().expect("the helix has points");
-        assert_eq!((last.x, last.y, last.z), (end.x, end.y, end.z), "{name}");
-        let limit = PITCH / (std::f64::consts::TAU * RADIUS);
-        // The return to the centre is not in this check: where the wall holds
-        // the spiral too, the last move falls straight, before and after
-        // row 3k.
-        for pair in points[..points.len() - 1].windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let run = (b.x - a.x).hypot(b.y - a.y);
-            assert!(
-                a.z - b.z <= run * limit * 1.01 + 1e-6,
-                "{name}: a step falls {:.3} mm in {run:.3} mm",
-                a.z - b.z
-            );
-        }
-    }
-    assert!(red.is_empty(), "a helix cuts the same turn again: {red:?}");
 }
 
 /// P48 (SAFETY): every fed chord of a lead over a surface probe holds the

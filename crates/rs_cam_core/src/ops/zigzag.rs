@@ -201,10 +201,9 @@ pub(crate) fn zigzag_lines_on_lattice_reported(
     (lines, failures)
 }
 
-/// The tolerance (in stepovers) of the row lattice: float noise in the
-/// offset must not drop a row that lies on the edge of a region, and two
-/// neighbouring rows are one stepover apart (`dressup::slot_rows`).
-pub(crate) const LATTICE_EPS: f64 = 1e-9;
+/// The tolerance (in stepovers) of the first lattice row: float noise in
+/// the offset must not drop a row that lies on the edge of a region.
+const LATTICE_EPS: f64 = 1e-9;
 
 /// The parts of a scan line inside the polygon or on its edge, as sorted,
 /// disjoint `(t_enter, t_exit)` intervals along the scan direction.

@@ -48,21 +48,18 @@
 //!   `MoveIntent::EntryPlunge`). The chip-thinning + force corrections
 //!   are only well-defined for lateral / arc / helix engagement.
 //!
-//! ## The entry feed rule (Phase 3 2026-09-07; one owner 2026-12-20)
+//! ## The Phase 3 plunge guard (2026-09-07)
 //!
 //! The skip above is keyed on the move's INTENT tag. A generator that
 //! emits a vertical descent as a plain cutting move escapes it, and every
 //! strategy then lifts that descent to the lateral chipload band. So
-//! [`adaptive_feed_modulate`] applies the one entry feed rule after the
-//! strategy decides: [`crate::feeds::entry_rule::EntryFeedRule::limit`] of
-//! [`ModulationContext::entry_feed`]. A move of the plunge class (the
-//! shared classifier
-//! [`crate::machine::kinematic_utilization::classify_move`]) is capped at
-//! the op plunge rate and reports [`BindingConstraint::PlungeRate`]; a ramp
-//! or helix entry outside that class is capped at the ramp feed and reports
-//! [`BindingConstraint::RampFeed`]. The generation stage applies the same
-//! rule, so no strategy can lift an entry above it. The intent skip is
-//! UNCHANGED — a skipped move keeps the feed of the generation stage.
+//! [`adaptive_feed_modulate`] adds one GEOMETRIC cap after the strategy
+//! decides: a move the shared classifier
+//! ([`crate::machine::kinematic_utilization::classify_move`]) calls
+//! [`crate::machine::kinematic_utilization::MotionClass::Plunge`] is capped at
+//! [`ModulationContext::plunge_rate_mm_min`] and reports
+//! [`BindingConstraint::PlungeRate`]. The intent skip is UNCHANGED — a
+//! tagged plunge still keeps its operator-tuned feed exactly.
 //!
 //! See `planning/acceptance_loop/findings/F-039-constrained-max-feed-modulation.md`
 //! for the design narrative + acceptance bars.
@@ -941,15 +938,15 @@ pub struct ModulationContext<'a> {
     /// limits via `engagement.axial_doc_fraction`. Falls back to
     /// the power cutter's nominal diameter when zero/None.
     pub nominal_axial_doc_mm: f64,
-    /// The entry feed rule of the OPERATION (O1 and the ramp rule; the one
-    /// owner is [`crate::feeds::entry_rule::EntryFeedRule`]).
-    /// [`adaptive_feed_modulate`] caps each modulated move at
-    /// [`crate::feeds::entry_rule::EntryFeedRule::limit`], whatever its
-    /// intent tag says. The session builds it with `EntryFeedRule::of_op`.
+    /// Phase 3 (2026-09-07) — the OPERATION's own plunge rate
+    /// (mm/min). [`adaptive_feed_modulate`] caps a vertical-dominant
+    /// move at this rate whatever its intent tag says.
     ///
-    /// `None` applies no entry feed limit (a test's control arm, for
-    /// example the Phase 3 A/B arm A).
-    pub entry_feed: Option<crate::feeds::entry_rule::EntryFeedRule>,
+    /// A value that is not finite and positive DISABLES the guard: an
+    /// operation legitimately carries no plunge rate, and `min(feed,
+    /// 0.0)` would stop the machine. Pass `f64::INFINITY` to disable
+    /// the guard deliberately (the Phase 3 A/B's control arm).
+    pub plunge_rate_mm_min: f64,
 }
 
 /// Errors the modulator can return for malformed inputs. Kept small so
@@ -1920,7 +1917,7 @@ pub fn adaptive_feed_modulate_with_materials(
     let mut below_chip_floor = false;
     #[expect(
         clippy::indexing_slicing,
-        reason = "`i` bounded by `engagements.len()`, which we just verified equals `toolpath.moves.len()`. The entry feed rule also reads `moves[i - 1]`, under its own `i > 0` test."
+        reason = "`i` bounded by `engagements.len()`, which we just verified equals `toolpath.moves.len()`. The Phase 3 guard also reads `moves[i - 1]`, under its own `i > 0` test."
     )]
     for (i, &engagement) in engagements.iter().enumerate() {
         let move_intent = toolpath.moves[i].intent;
@@ -2030,28 +2027,34 @@ pub fn adaptive_feed_modulate_with_materials(
             }
         };
 
-        // The entry feed rule (`EntryFeedRule::limit`, the one owner; the
-        // generation stage applies the same rule). A strategy arm above can
-        // lift a descent or a ramp entry to the lateral chipload band (the
-        // Phase 3 incident: 1807 mm/min of pure-vertical descent against a
-        // 512 mm/min plunge rate on the wanaka front rough). The rule caps
-        // a move of the plunge class at the plunge rate and a ramp or
-        // helix entry at the ramp feed.
+        // Phase 3 (2026-09-07) — the GEOMETRIC plunge guard.
+        //
+        // `should_skip_modulation` above protects a plunge that carries a
+        // plunge INTENT. The adaptive3d rough emits its step-down and
+        // re-entry descents as plain cutting moves, so they fall through
+        // that filter and every branch above lifts them to the lateral
+        // chipload band. On the wanaka front rough that produced 1807
+        // mm/min of pure-vertical descent against a 512 mm/min plunge
+        // rate. Intent-keyed protection; untagged geometry escaped it.
+        //
+        // The guard reads the move's own vector through
+        // `kinematic_utilization::classify_move` — the ONE construction
+        // site, shared with the Phase 2 instrument, so the guard and the
+        // instrument can never disagree about what a plunge is.
         //
         // It is a FLOOR UNDER THE LIFT, not a skip: a move already at or
-        // below its limit keeps the strategy's binding. The seed move has
-        // no predecessor and no vector, so the rule does not judge it.
-        if i > 0
-            && let Some(rule) = ctx.entry_feed
-        {
+        // below the plunge rate keeps the strategy's binding, and a tagged
+        // `EntryPlunge` never reaches here at all.
+        if i > 0 && ctx.plunge_rate_mm_min.is_finite() && ctx.plunge_rate_mm_min > 1e-9 {
             let prev = toolpath.moves[i - 1].target;
             let curr = toolpath.moves[i].target;
             let delta = [curr.x - prev.x, curr.y - prev.y, curr.z - prev.z];
-            if let Some((cap, rule_binding)) = rule.limit(move_type, move_intent, delta)
-                && new_feed > cap
+            if crate::machine::kinematic_utilization::classify_move(move_type, delta)
+                == crate::machine::kinematic_utilization::MotionClass::Plunge
+                && new_feed > ctx.plunge_rate_mm_min
             {
-                new_feed = cap;
-                binding = rule_binding.into();
+                new_feed = ctx.plunge_rate_mm_min;
+                binding = BindingConstraint::PlungeRate;
             }
         }
 
@@ -2151,29 +2154,12 @@ mod tests {
             force_budget_inputs: None,
             sample_engagements: &[],
             nominal_axial_doc_mm: 0.0,
-            // A realistic operation plunge rate (300) and no stated ramp
-            // feed. Every fixture in this module cuts laterally or ramps
-            // at 45 degrees with no entry intent, so the entry feed rule
-            // caps nothing here and no expectation below moves.
-            // `tests/plunge_guard_p3.rs` exercises the rule.
-            entry_feed: Some(entry_rule_of_plunge(300.0)),
+            // A realistic operation plunge rate. Every fixture in this
+            // module cuts laterally or ramps at 45 degrees, so the Phase 3
+            // guard classifies nothing here as a plunge and no expectation
+            // below moves. `tests/plunge_guard_p3.rs` exercises the guard.
+            plunge_rate_mm_min: 300.0,
         }
-    }
-
-    /// The entry feed rule of a Pocket op with plunge rate `plunge` and no
-    /// ramp feed (the ramp feed is the plunge rate).
-    fn entry_rule_of_plunge(plunge: f64) -> crate::feeds::entry_rule::EntryFeedRule {
-        crate::feeds::entry_rule::EntryFeedRule::of_op(
-            &crate::compute::catalog::OperationConfig::Pocket(
-                crate::compute::operation_configs::PocketConfig {
-                    feed_rate: None,
-                    plunge_rate: Some(plunge),
-                    ramp_feed_rate: None,
-                    ..crate::compute::operation_configs::PocketConfig::default()
-                },
-            ),
-        )
-        .unwrap()
     }
 
     fn band() -> ChiploadBand {
@@ -2214,7 +2200,7 @@ mod tests {
         let k = shapeoko();
         let mut ctx = make_ctx(&k, band());
         ctx.strategy = ModulationStrategy::ConstrainedMax;
-        ctx.entry_feed = None;
+        ctx.plunge_rate_mm_min = f64::INFINITY;
         let commanded = 1500.0;
         let engaged = PerMoveEngagement {
             radial_woc_fraction: 0.5,
@@ -3191,7 +3177,7 @@ mod tests {
         let mut ctx = make_ctx(&k, band);
         ctx.strategy = ModulationStrategy::ConstrainedMax;
         ctx.mode = mode;
-        ctx.entry_feed = None;
+        ctx.plunge_rate_mm_min = f64::INFINITY;
         ctx.power_inputs = available_kw.map(|available_kw| PowerLimitInputs {
             line: oak_line(),
             cutter: flat_cutter(),

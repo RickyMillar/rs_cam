@@ -26,7 +26,6 @@ mod air_cut;
 mod entry_descent;
 mod lead_side;
 mod link;
-pub mod slot_rows;
 pub mod tabs;
 
 pub use entry_descent::ENTRY_CONTACT_CLEARANCE;
@@ -38,7 +37,7 @@ pub use entry_descent::ENTRY_CONTACT_CLEARANCE;
 pub const AIR_CUT_CLEARANCE_MM: f64 = 0.1;
 pub(crate) use entry_descent::{
     ENTRY_CLEARANCE, ENTRY_CLIP_SPACING_MM, RampLegs, emit_helix, emit_ramp,
-    emit_stock_aware_plunge, ramp_leg_cap_mm, ramp_min_run_mm, top_is_measured,
+    emit_stock_aware_plunge, ramp_leg_cap_mm, ramp_min_run_mm,
 };
 pub use tabs::{Tab, apply_tabs, even_tabs};
 
@@ -54,8 +53,8 @@ use crate::trace::transform_provenance::{ReconcileSet, Transformed};
 use air_cut::{material_above_cutter, sample_is_air_for_tool, swept_path_is_all_air};
 pub use entry_descent::RAMP_FOLD_MAX_LAPS;
 use entry_descent::{
-    RampFold, collect_following_cut, find_next_xy_direction, fold_min_extent_mm, fold_min_run_mm,
-    fold_walk_length, upcoming_run,
+    RampFold, collect_following_cut, find_next_xy_direction, fold_min_run_mm, fold_walk_length,
+    upcoming_run,
 };
 use link::{LINK_Z_MATCH_TOL, bridge_corridor_is_swept};
 
@@ -215,19 +214,11 @@ pub struct EntrySafety<'a> {
     /// the emitter. A straight feed through air and a straight plunge keep
     /// the caller's feed.
     pub ramp_feed: Option<f64>,
-    /// `stock_top` is a MEASURE: a read of a stock of before the op, or a
-    /// read of the op's own stock where the op cut the wood lower (row 22,
-    /// `entry_descent::top_is_measured`). A measure lets the rapid go down
-    /// to the contact clearance; a nominal top keeps the rapid
+    /// `stock_top` is a stock READ (the planner's floor or the op's replayed
+    /// stock), not the nominal stock top. A read lets the rapid go down to
+    /// the contact clearance; a nominal top keeps the rapid
     /// `ENTRY_CLEARANCE` above it and feeds the rest through air.
     pub stock_top_measured: bool,
-    /// G-BOARDRAPID: no rapid of the entry goes below this Z plus the
-    /// clearance ([`TriDexelStock::rapid_limit_z`] of the entry target):
-    /// the stock bottom when the entry ends below it in a space that this
-    /// op did not cut. `f64::NEG_INFINITY`: no limit. `apply_entry` reads it
-    /// from the op's replayed stock for each entry; the adaptive3d planner
-    /// holds it in its rapid floor.
-    pub rapid_limit_z: f64,
     /// The height (mm) above the material top where a helix or ramp starts
     /// (the operation's `entry_clearance_mm`). The rapid floor does not move
     /// with it; see `entry_descent::rapid_to_entry_top`.
@@ -239,12 +230,6 @@ pub struct EntrySafety<'a> {
     /// height above the cut, which started entries up to one level high.
     /// `None` uses `stock_top` for both.
     pub contact_top: Option<f64>,
-    /// Row 16e: the highest wood that the straight approach and the ramp or
-    /// helix of a tool with a core can meet, read along the whole entry path
-    /// (`OwnStockReplay::core_contact_top`). It takes the place of
-    /// `contact_top` when `core` is `Some`. `None` uses `stock_top`; the
-    /// adaptive3d door passes `None` (row 16i).
-    pub core_contact_top: Option<f64>,
     /// G-CENTRECUT (P22-0c-3, lead ruling on item 2): the material top
     /// under the core disc at the entry
     /// (`stock::contact::core_material_top`, the kernel's read), when the
@@ -382,10 +367,6 @@ pub(crate) struct OwnStockReplay {
     stock: TriDexelStock,
     lut: crate::stock::radial_profile::RadialProfileLUT,
     radius: f64,
-    /// Row 22: the nominal top of a stock that this replay built itself;
-    /// `None` for a copy of a stock of before the op. See
-    /// [`entry_descent::top_is_measured`].
-    fresh_top: Option<f64>,
     /// G-LIVELINK: one Z-grid cell box (`row_lo`, `row_hi`, `col_lo`,
     /// `col_hi`) for each stamp since the last [`Self::restore_from`]: the
     /// cells that the stamp can have changed. Only a replay that restores
@@ -424,10 +405,6 @@ impl OwnStockReplay {
                 let cell = (radius / 6.0)
                     .clamp(0.1, 0.25)
                     .max(crate::budget::grid::cell_for_cap(w, h, Self::MAX_CELLS));
-                // G-BOARDRAPID: the prism goes below each move, so it holds
-                // wood in the place of the board, and past each move by more
-                // than the tool. A place that the op did not cut has wood
-                // under the disc, and the material top holds the rapid.
                 TriDexelStock::from_bounds(
                     &crate::geo::BoundingBox3 {
                         min: P3::new(x0 - margin, y0 - margin, z0 - 1.0),
@@ -447,7 +424,6 @@ impl OwnStockReplay {
                 crate::stock::radial_profile::LUT_SAMPLES,
             ),
             radius,
-            fresh_top: replay.prior.is_none().then_some(stock_top),
             dirty: None,
         })
     }
@@ -458,7 +434,6 @@ impl OwnStockReplay {
             stock: prior.clone(),
             lut: crate::tool::body::cut_table(cutter, crate::stock::radial_profile::LUT_SAMPLES),
             radius: cutter.radius(),
-            fresh_top: None,
             dirty: Some(Vec::new()),
         }
     }
@@ -558,47 +533,6 @@ impl OwnStockReplay {
     fn contact_top(&self, x: f64, y: f64, reach: f64) -> Option<f64> {
         self.stock.max_top_z_in_disc(x, y, reach)
     }
-
-    /// Row 16e: the highest wood that a tool with `core` can meet along the
-    /// polyline `path`, read each [`entry_descent::FOLD_ARC_SPACING_MM`]. At
-    /// each point it is the higher of two reads:
-    ///
-    /// - the top of each cell that is whole inside the tool disc of `reach`.
-    ///   A cell that the edge of the disc crosses holds a blend of the floor
-    ///   and the wall of a groove (the coverage blend of the stamp), so along
-    ///   a groove it reads wood where none stands under the tool;
-    /// - the conservative top under the core disc, which keeps a sliver under
-    ///   the core visible.
-    ///
-    /// `None` when `path` is empty or one point has no read.
-    fn core_contact_top(
-        &self,
-        core: &crate::tool::body::CoreZone,
-        path: &[P3],
-        reach: f64,
-    ) -> Option<f64> {
-        let whole_cells = reach - self.stock.z_grid.cell_size * std::f64::consts::FRAC_1_SQRT_2;
-        let read = |p: P3| {
-            let under_core = self.material_top(p.x, p.y, core.radius_mm)?;
-            Some(
-                self.contact_top(p.x, p.y, whole_cells)
-                    .map_or(under_core, |top| top.max(under_core)),
-            )
-        };
-        let mut from = *path.first()?;
-        let mut highest = read(from)?;
-        for &to in path.iter().skip(1) {
-            let run = (to.x - from.x).hypot(to.y - from.y);
-            let pieces = crate::util::steps::steps(run, entry_descent::FOLD_ARC_SPACING_MM)
-                .unwrap_or(1)
-                .max(1);
-            for k in 1..=pieces {
-                highest = highest.max(read(from + (to - from) * (k as f64 / pieces as f64))?);
-            }
-            from = to;
-        }
-        Some(highest)
-    }
 }
 
 /// Replace straight plunges in a toolpath with ramped or helical entries.
@@ -629,7 +563,6 @@ pub fn apply_entry(
         safety,
         tool_radius_mm,
         EntrySites::EveryVerticalDescent,
-        EntryScope::EachSite,
     )
 }
 
@@ -654,21 +587,9 @@ impl EntrySites<'_> {
     }
 }
 
-/// Which of its sites an entry pass converts (cut safety row 16c).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryScope {
-    /// Each site.
-    EachSite,
-    /// Only a site whose straight plunge the core of the tool refuses
-    /// (deeper into wood than the blade protrusion). Each other descent, and
-    /// a descent for which no ramp has room, keeps its move
-    /// (`EntryContract::ramps_only_for_the_core`).
-    CoreRefusals,
-}
-
 /// THE entry pass: [`apply_entry`] on the vertical descents that `sites`
-/// and `scope` name. The dressup pipeline and the entry step after the clips
-/// share it (P29-8e).
+/// names. The dressup pipeline and the entry step after the clips share
+/// it (P29-8e).
 #[expect(
     clippy::indexing_slicing,
     reason = "bounded indexing in algorithmic code"
@@ -680,7 +601,6 @@ pub fn apply_entry_at(
     safety: EntrySafety<'_>,
     tool_radius_mm: f64,
     sites: EntrySites<'_>,
-    scope: EntryScope,
 ) -> Transformed {
     let AnnotatedToolpath {
         toolpath,
@@ -738,17 +658,8 @@ pub fn apply_entry_at(
                 .and_then(|o| o.contact_top(m.target.x, m.target.y, entry_reach));
             let safety = EntrySafety {
                 stock_top: read.unwrap_or(safety.stock_top),
-                stock_top_measured: own
-                    .as_ref()
-                    .zip(read)
-                    .is_some_and(|(o, top)| top_is_measured(top, o.fresh_top)),
-                rapid_limit_z: own.as_ref().map_or(safety.rapid_limit_z, |o| {
-                    let at = m.target;
-                    o.stock.rapid_limit_z(at.x, at.y, entry_reach, at.z)
-                }),
-                // Row 22: a read states a contact top, also with no cell centre
-                // in the disc.
-                contact_top: contact.or(read).or(safety.contact_top),
+                stock_top_measured: read.is_some(),
+                contact_top: contact.or(safety.contact_top),
                 core_top: own
                     .as_ref()
                     .zip(safety.core)
@@ -757,13 +668,6 @@ pub fn apply_entry_at(
                 ..safety
             };
             let entry_start = result.moves.len();
-            let core_only = scope == EntryScope::CoreRefusals;
-            if core_only && entry_descent::plunge_refusal(&safety, &m.target).is_none() {
-                result.moves.push(m.clone());
-                old_to_new.push(Some(entry_start..entry_start + 1));
-                i += 1;
-                continue;
-            }
             // G-ADAPTPASSLOAD round 3: a contained helix shrinks to the
             // largest radius that keeps its circle inside the machinable
             // region (`contained_helix_radius`); where none fits it becomes
@@ -802,19 +706,7 @@ pub fn apply_entry_at(
                 },
                 EntryStyle::Ramp { .. } | EntryStyle::Plunge => style,
             };
-            // Row 16e: `safety` with the wood that a core tool can meet along
-            // the entry path. A surface op keeps the conservative read: its
-            // descent rides the surface and does not follow this path.
-            let read_along = |path: &[P3]| EntrySafety {
-                core_contact_top: own
-                    .as_ref()
-                    .zip(safety.core)
-                    .filter(|_| safety.surface.is_none())
-                    .and_then(|(o, core)| o.core_contact_top(&core, path, entry_reach))
-                    .or(safety.core_contact_top),
-                ..safety
-            };
-            let refused = match style {
+            match style {
                 EntryStyle::Ramp { max_angle_deg } => {
                     // Look ahead for the next XY move to determine ramp direction
                     let ramp_dir = find_next_xy_direction(&toolpath.moves, i);
@@ -824,10 +716,7 @@ pub fn apply_entry_at(
                     // P29-8e (Q8): never less than the run the gate asks for.
                     let min_run = fold_min_run_mm(tool_radius_mm, &safety);
                     let want = fold_walk_length(max_angle_deg, min_run);
-                    // Row 16b: a core tool also needs the extent of its core.
-                    let min_extent = fold_min_extent_mm(&safety, &m.target);
-                    let (follow, extent_at_mm) =
-                        collect_following_cut(&toolpath.moves, i, want, min_extent);
+                    let follow = collect_following_cut(&toolpath.moves, i, want);
                     let closed = follow.len() >= 3
                         && follow.last().is_some_and(|p| {
                             let dx = p.x - m.target.x;
@@ -838,7 +727,6 @@ pub fn apply_entry_at(
                         follow: &follow,
                         closed,
                         min_run_mm: min_run,
-                        extent_at_mm,
                         lap_cap: safety.fold_lap_cap,
                     };
                     let refused = emit_ramp(
@@ -848,15 +736,10 @@ pub fn apply_entry_at(
                         RampLegs::along(ramp_dir),
                         max_angle_deg,
                         feed_rate.min(plunge_rate),
-                        // The run starts at the entry column, and a fold does
-                        // not leave it. With no run the entry is a plunge.
-                        &read_along(if follow.is_empty() {
-                            std::slice::from_ref(&m.target)
-                        } else {
-                            &follow
-                        }),
+                        &safety,
                         Some(&fold),
                     );
+                    refusal = refusal.or(refused);
                     if let Some(fit_mm) = core_fallback {
                         helix_core_fallbacks.push(crate::compute::tool_config::HelixCoreFallback {
                             at: m.target,
@@ -869,31 +752,30 @@ pub fn apply_entry_at(
                             },
                         });
                     }
-                    refused
                 }
-                EntryStyle::Plunge => emit_stock_aware_plunge(
-                    &mut result,
-                    &toolpath.moves[i - 1].target,
-                    &m.target,
-                    feed_rate.min(plunge_rate),
-                    &read_along(std::slice::from_ref(&m.target)),
-                ),
-                EntryStyle::Helix { radius, pitch, .. } => emit_helix(
-                    &mut result,
-                    &toolpath.moves[i - 1].target,
-                    &m.target,
-                    radius,
-                    pitch,
-                    feed_rate.min(plunge_rate),
-                    &read_along(&entry_descent::helix_path(&m.target, radius)),
-                ),
-            };
-            if core_only && refused.is_some() {
-                // No room for the core: the plunge of the generator stays.
-                result.moves.truncate(entry_start);
-                result.moves.push(m.clone());
+                EntryStyle::Plunge => {
+                    let refused = emit_stock_aware_plunge(
+                        &mut result,
+                        &toolpath.moves[i - 1].target,
+                        &m.target,
+                        feed_rate.min(plunge_rate),
+                        &safety,
+                    );
+                    refusal = refusal.or(refused);
+                }
+                EntryStyle::Helix { radius, pitch, .. } => {
+                    let refused = emit_helix(
+                        &mut result,
+                        &toolpath.moves[i - 1].target,
+                        &m.target,
+                        radius,
+                        pitch,
+                        feed_rate.min(plunge_rate),
+                        &safety,
+                    );
+                    refusal = refusal.or(refused);
+                }
             }
-            refusal = refusal.or(refused);
             let entry_end = result.moves.len();
             // Defensive: if entry emitted no moves, skip the tagging step.
             if entry_end > entry_start {
@@ -969,10 +851,8 @@ pub struct RestEntryRamp {
     /// The radius that actually nestles into the surface — the tip, never the
     /// envelope. Use [`crate::finish::pencil::tip_contact_radius`].
     pub contact_radius_mm: f64,
-    /// The draft feed for the lap moves (the operation's cutting feed). The
-    /// laps are `EntryRamp` moves, so the generation stage of
-    /// [`crate::feeds::entry_rule::EntryFeedRule`] lowers them to the ramp
-    /// feed of the op: the laps run at the ramp feed, not at the cut feed.
+    /// Feed for the lap moves. The laps are a peripheral cut, so this is the
+    /// operation's cutting feed, not its plunge rate.
     pub feed_rate: f64,
     /// Rate for the vertical air descent down to the lap ladder's ceiling.
     pub plunge_rate: f64,
@@ -1227,16 +1107,9 @@ pub(crate) fn entry_split_z(
     // The split gate stays on the flat answer verbatim, so the
     // pass fires on exactly the entries it always did; only the
     // target moves, and only downward.
-    //
-    // G-BOARDRAPID: a descent that ends below the stock bottom keeps its
-    // rapid above the bottom, in both reads.
-    let limit = stock.map_or(f64::NEG_INFINITY, |s| {
-        s.rapid_limit_z(xy.0, xy.1, tool_radius, plunge_z)
-    });
     let flat_ceiling = stock
         .and_then(|s| s.max_conservative_top_z_in_disc(xy.0, xy.1, tool_radius))
-        .unwrap_or(fresh_stock_top_z)
-        .max(limit);
+        .unwrap_or(fresh_stock_top_z);
     let z_flat = flat_ceiling + crate::toolpath::PLUNGE_CLEARANCE_MM;
     (z_flat <= rapid_z - MIN_SPLIT_MM && z_flat > plunge_z).then(|| {
         // `min(z_flat)` is belt-and-braces: the profile query is
@@ -1247,7 +1120,7 @@ pub(crate) fn entry_split_z(
         let z_profile = stock
             .and_then(|s| s.max_clearance_tip_z_for_profile(xy.0, xy.1, tool_radius, cutter))
             .map_or(z_flat, |c| {
-                (c.max(limit) + crate::toolpath::PLUNGE_CLEARANCE_MM).min(z_flat)
+                (c + crate::toolpath::PLUNGE_CLEARANCE_MM).min(z_flat)
             });
         // Never rapid to or below the plunge's own target: that
         // would emit a zero-length or inverted feed. Near-dead
@@ -1568,32 +1441,6 @@ fn hold_lead_chords(surface: Option<&EntrySurfaceProbe<'_>>, seed: P3, points: V
     }
 }
 
-/// G-LEADRIM (SAFETY): the points of the lead chord between `from`, a held
-/// lead point, and `cut`, a cut point of the generator: the lifted points,
-/// then `cut` itself. `None` when the chord hold raises `cut` by more than
-/// the chord tolerance: the model stands over the cut point for the cutter
-/// of the probe, as at the wall of a pocket. The lead then comes from over
-/// the rim, and a move from there to the cut point at its depth goes
-/// through the rim (0.6 to 1.6 mm, Steep and Shallow, flat 6 mm). The
-/// caller makes no lead and keeps the plunge or the retract of the
-/// generator. The lead-in and the lead-out both ask here.
-///
-/// `cut` ships at its own height (P48): the arc fit and the boundary clip
-/// need the cut to start at a point of the generator.
-fn lead_chord_to_cut(
-    surface: Option<&EntrySurfaceProbe<'_>>,
-    from: P3,
-    cut: P3,
-) -> Option<Vec<P3>> {
-    let mut held = hold_lead_chords(surface, from, vec![cut]);
-    let raised = held.pop()?;
-    if raised.z > cut.z + ChordLift::SURFACE_OP.tolerance_mm {
-        return None;
-    }
-    held.push(cut);
-    Some(held)
-}
-
 /// Lift arc samples to the probe floor; `false` on lost contact.
 fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
     for q in arc_pts {
@@ -1649,9 +1496,7 @@ fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
 /// and every lead arc sample lift to `max(cut_z, floor)` — the lead
 /// stays tangential in XY and follows the surface in Z. If the probe
 /// loses contact at any lead sample, the insertion for that pass is
-/// SKIPPED and the generator's original plunge / retract stays. The same
-/// holds when the chord lift raises the cut start or the last cut point
-/// (`lead_chord_to_cut`, G-LEADRIM). When
+/// SKIPPED and the generator's original plunge / retract stays. When
 /// no sample lifts, the emitted moves are byte-identical to the
 /// probe-less output.
 ///
@@ -1877,9 +1722,9 @@ pub fn apply_lead_in_out(
                             }
                         };
 
-                    // P48: each chord of the lead holds the leave over the
-                    // probe surface, from the plunge end on.
-                    let planned = lead_ok.then(|| {
+                    if lead_ok {
+                        // P48: each chord of the lead holds the leave over
+                        // the probe surface, from the plunge end on.
                         let arc_pts = hold_lead_chords(surface, plunge_target, arc_pts);
                         // P48: the chord from the lead to the cut start
                         // (`plunge_end`, the point of the generator) is a
@@ -1892,17 +1737,15 @@ pub fn apply_lead_in_out(
                         // drops an arc with one end outside
                         // (`steep_shallow/rest_regions`: the cut became a
                         // straight plunge into the rest stock).
-                        // G-LEADRIM: `None` when no safe chord reaches the
-                        // cut start.
-                        let closing = match (surface, arc_pts.last()) {
+                        let closing: Vec<P3> = match (surface, arc_pts.last()) {
                             (Some(_), Some(&from)) if from != plunge_end => {
-                                lead_chord_to_cut(surface, from, plunge_end)
+                                let mut held = hold_lead_chords(surface, from, vec![plunge_end]);
+                                held.pop();
+                                held.push(plunge_end);
+                                held
                             }
-                            (None | Some(_), None | Some(_)) => Some(Vec::new()),
+                            (None | Some(_), None | Some(_)) => Vec::new(),
                         };
-                        closing.map(|closing| (arc_pts, closing))
-                    });
-                    if let Some((arc_pts, closing)) = planned.flatten() {
                         let entry_start = result.moves.len();
                         // Move 0 (G-ISOCLIPRAPID): LIFT before traversing.
                         // Where the tool is still down in the cut, going
@@ -1965,10 +1808,10 @@ pub fn apply_lead_in_out(
                         i += 1;
                         continue;
                     }
-                    // Probe lost surface contact along the lead, a sample
-                    // left the air side, or the lead cannot reach the cut
-                    // start (G-LEADRIM): keep the generator's original
-                    // plunge (fall through to the plain copy below).
+                    // Probe lost surface contact along the lead, or a
+                    // sample left the air side: keep the generator's
+                    // original plunge (fall through to the plain copy
+                    // below).
                 }
             }
         }
@@ -2034,12 +1877,6 @@ pub fn apply_lead_in_out(
                             None => true,
                             Some(probe) => lift_arc_points(probe, &mut lo_pts),
                         };
-                    // G-LEADRIM: the first chord leaves from the cut end at
-                    // its own height, so that end must not need a lift.
-                    let lead_out_ok = lead_out_ok
-                        && lo_pts
-                            .first()
-                            .is_some_and(|&q| lead_chord_to_cut(surface, q, cut_end).is_some());
                     // P48: each chord of the lead-out holds the leave over
                     // the probe surface.
                     let lo_pts = if lead_out_ok {
@@ -2057,10 +1894,10 @@ pub fn apply_lead_in_out(
                             .is_some_and(|end| end.z < moves[i + 1].target.z);
                     if !lead_out_ok {
                         // Probe lost surface contact along the lead-out, a
-                        // sample left the air side (P6.0c), the model stands
-                        // over the cut end (G-LEADRIM), or the arc ends above
-                        // the retract (P48): keep the generator's original
-                        // retract (fall through to the plain copy below).
+                        // sample left the air side (P6.0c), or the arc ends
+                        // above the retract (P48): keep the generator's
+                        // original retract (fall through to the plain copy
+                        // below).
                         let new_idx = result.moves.len();
                         result.moves.push(moves[i].clone());
                         old_to_new.push(Some(new_idx..new_idx + 1));
@@ -2681,14 +2518,6 @@ pub struct AirBridgeTiming<'a> {
 /// B19: a `Fresh` op now gets no prior stock at all, so this filter never
 /// runs on it. The exemption stays for the entries of a rest op.
 ///
-/// # Below the stock bottom (G-BOARDRAPID)
-///
-/// Unknown space below the stock bottom is no air: the board can stand there,
-/// also beside the block and in a through opening
-/// ([`TriDexelStock::rapid_limit_z`]). A straight descent that goes there
-/// through air keeps its feed only from the clearance above the bottom; the
-/// part above it becomes a rapid ([`air_descent_hold`]).
-///
 /// Span behavior: dropped air moves remap to `None`. Each inserted
 /// retract/rapid/plunge that bridges across a dropped run is tagged with
 /// [`SpanKind::LinkBridge`] (these inserts serve the same role as link
@@ -2739,9 +2568,7 @@ pub fn filter_air_cuts(
     }
 
     // Phase 1: classify each move as "in air" or not.
-    // `holds`: where the rapid of a descent below the stock bottom ends.
     let mut air_flags: Vec<bool> = Vec::with_capacity(moves.len());
-    let mut holds: Vec<Option<P3>> = vec![None; moves.len()];
     let airborne_keys = produced.airborne_links.keys();
 
     let mut arc_buf: Vec<P3> = Vec::new();
@@ -2797,9 +2624,6 @@ pub fn filter_air_cuts(
             tolerance,
             &mut arc_buf,
         ));
-        if let (Some(hold), Some(before)) = (holds.get_mut(i), moves.get(i - 1)) {
-            *hold = air_descent_hold(prior_stock, cutter, before, m, tolerance, &mut arc_buf);
-        }
     }
 
     // Phase 1b (operator ruling 2026-10-15): a bridge replaces an air run
@@ -2910,7 +2734,6 @@ pub fn filter_air_cuts(
             old_to_new.push(None);
         } else {
             // This move is NOT in air (or is a rapid).
-            let hold = holds.get(i).copied().flatten();
             if in_air_run {
                 if m.move_type != MoveType::Rapid {
                     let source = if i > 0 { moves[i - 1].target } else { m.target };
@@ -2921,10 +2744,9 @@ pub fn filter_air_cuts(
                         crate::toolpath::MoveIntent::Linking,
                     );
                     if source.z < safe_z - 0.001 {
-                        // A hold is in the column of `source`, below it.
                         push_bridge_rapid(
                             &mut result,
-                            hold.unwrap_or(source),
+                            source,
                             crate::toolpath::MoveIntent::Linking,
                         );
                     }
@@ -2946,16 +2768,6 @@ pub fn filter_air_cuts(
                     continue;
                 }
                 in_air_run = false;
-            }
-            if let Some(hold) = hold {
-                // After a bridge the tool stands at the hold already, and
-                // this pushes nothing.
-                let b_start = result.moves.len();
-                push_bridge_rapid(&mut result, hold, crate::toolpath::MoveIntent::Linking);
-                let b_end = result.moves.len();
-                if b_end > b_start {
-                    bridge_ranges.push(b_start..b_end);
-                }
             }
             let new_idx = result.moves.len();
             result.moves.push(m.clone());
@@ -2989,43 +2801,6 @@ pub fn filter_air_cuts(
 /// B11: the distance (mm) under which [`filter_air_cuts`] reads a rapid as
 /// one that does not move the tool.
 const SAME_POINT_MM: f64 = 1e-9;
-
-/// G-BOARDRAPID: where the rapid of a straight descent `m` from `prev` ends
-/// when `m` goes below the stock bottom: one
-/// [`crate::toolpath::PLUNGE_CLEARANCE_MM`] above the bottom, in the column
-/// of `m`. `None`: `m` is no such descent, its part above the bottom is not
-/// all air for the cutter, or that part is too short to split
-/// ([`MIN_SPLIT_MM`]).
-///
-/// [`optimize_entry_descents`] cannot do this split beside the block: with
-/// no column under the tool it takes the fresh stock top.
-fn air_descent_hold(
-    stock: &TriDexelStock,
-    cutter: &dyn crate::tool::MillingCutter,
-    prev: &Move,
-    m: &Move,
-    tolerance: f64,
-    arc_buf: &mut Vec<P3>,
-) -> Option<P3> {
-    if !is_plunge(prev, m) {
-        return None;
-    }
-    let radius = cutter.envelope_radius_mm();
-    let limit = stock.rapid_limit_z(m.target.x, m.target.y, radius, m.target.z);
-    let hold = P3::new(
-        m.target.x,
-        m.target.y,
-        limit + crate::toolpath::PLUNGE_CLEARANCE_MM,
-    );
-    if !limit.is_finite() || prev.target.z - hold.z < MIN_SPLIT_MM {
-        return None;
-    }
-    let above = Move {
-        target: hold,
-        ..m.clone()
-    };
-    swept_path_is_all_air(stock, cutter, prev.target, &above, tolerance, arc_buf).then_some(hold)
-}
 
 /// B11: push a bridge rapid of [`filter_air_cuts`] with its intent. A
 /// rapid to the point where the tool already stands moves nothing, so it

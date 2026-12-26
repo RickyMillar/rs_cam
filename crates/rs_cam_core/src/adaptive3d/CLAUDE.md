@@ -3,13 +3,12 @@
 ## Files
 - `mod.rs` facade, `ClearingStrategy3d` (`ContourParallel`, `GeodesicAdaptive`); `clearing.rs` Z-level engine, `AreaMask`, the slice `clear_z_level_slice` (new per-region work goes in `clear_one_region`); `path.rs` Z levels, level loop, emitter; `search.rs` clear-path test.
 - `centre_clip.rs` session boundary clip; `outer_band.rs` boundary reach and region clip (G-CLIPAIR); `region_map.rs` By Area map; `rest_regions.rs` the regions left to a rest op; `rest_region_filter.rs` the ONE rest region filter (session sets it on remaining stock only).
-- `level_contour.rs` "Contour each level" (C4), the wall pass `region_wall_pass`, the region contour, the `strip_pass` (`StripTops`), `unleave_cut_pieces`; `standing.rs` the ONE read of stock that stands where the tool fits; `one_pass.rs` the ONE one-pass rule (`OnePass`, dial `linking.one_pass_hold`). `complete_level.rs` cuts, on fresh stock, the wood that the next level would take over the limit.
+- `level_contour.rs` "Contour each level" (C4), the wall pass `region_wall_pass`, the region contour, the `strip_pass` (`StripTops`), `unleave_cut_pieces`; `standing.rs` the ONE read of stock that stands where the tool fits; `one_pass.rs` the ONE one-pass rule (`OnePass`, dial `linking.one_pass_hold`).
 - `keep_down.rs` the ONE 3D keep-down read and the router; `intended_floor.rs` the ONE level floor (`level_floor_z`; never inline it); `entry_ramp.rs` the ONE ramp entry shape (`EntryRamp`); `left_stock.rs` the record of each region the plan leaves (`LeftWhy`, `LeftStock`; evidence only, a new drop site records there).
 
 ## Invariants
 - A region and a left piece are in tool-centre space. Never inset a region by the tool radius to judge it; the one drop rule is the F-038 forecast against `min_region_cut_length_mm`.
 - `RemainingStock` for `one_pass_hold` is set only on remaining stock; never derive it from `initial_stock`. The fresh-stock wall line reads the RAW outline, never the grown outline.
-- `complete_level`: find with `stock_top_z_at`, cut with `StripTops`.
 - `StripTops`: never count a centre on the disc edge as cut. Never add a depth rule at a segment door.
 - `trochoid_cap_mult` and `engagement_measure` are load-only. Entries read `feeds::entry_rule::ResolvedEntry`; `clamp_descents_to_limit` raises a `No` tool's points only up; a centre-cutting tool keeps its path bit for bit.
 - `max_stay_down_distance_mm` is the ONE stay-down dial. No link feeds down into stock. Never give `emit_ramp` a direction outside `plan`. Every entry chord passes `EntryFrame::chord_lift`.

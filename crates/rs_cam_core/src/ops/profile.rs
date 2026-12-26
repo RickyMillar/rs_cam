@@ -127,30 +127,24 @@ impl std::fmt::Display for RadialLeaveRefusal {
     }
 }
 
-/// A loop that its offset gives back as more than one ring: a part of the
-/// loop is narrower than the tool radius (B-1), the radial stock to leave
-/// (P35 D, lead ruling 2026-11-16) or the two together allow. The op cuts
-/// each ring and reports the split (`TabNote::SplitLoop`); it does not
-/// refuse.
+/// P35 D (lead ruling 2026-11-16): a loop that the radial stock to leave
+/// moved to more than one ring. The op cuts each ring and reports the
+/// split (`TabNote::SplitLoop`); it does not refuse.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LoopSplit {
+pub struct RadialLeaveSplit {
     /// The first point of the drawn loop.
     pub start: [f64; 2],
-    /// The tool radius in the offset (mm). `0.0` when the offset holds
-    /// none: side `On`, and controller compensation.
-    pub tool_radius: f64,
-    /// The radial stock to leave in the offset (mm). `0.0` for none.
+    /// The value (mm).
     pub leave: f64,
     /// The rings the offset gave. At least 2.
     pub rings: usize,
 }
 
-impl LoopSplit {
+impl RadialLeaveSplit {
     /// The split of a loop that starts at `start`, or `None` for one ring.
-    fn of(start: Option<&P2>, tool_radius: f64, leave: f64, rings: usize) -> Option<Self> {
+    fn of(start: Option<&P2>, leave: f64, rings: usize) -> Option<Self> {
         (rings > 1).then(|| Self {
             start: start.map_or([0.0, 0.0], |p| [p.x, p.y]),
-            tool_radius,
             leave,
             rings,
         })
@@ -161,7 +155,6 @@ impl LoopSplit {
     pub const fn note(&self) -> crate::compute::toolpath_stats::TabNote {
         crate::compute::toolpath_stats::TabNote::SplitLoop {
             start: self.start,
-            tool_radius: self.tool_radius,
             leave: self.leave,
             rings: self.rings,
         }
@@ -173,24 +166,20 @@ impl LoopSplit {
 pub struct ProfileRings {
     /// The tool-centre rings, in the order the offset gave them. Empty
     /// when the offset of a loop with no radial stock to leave collapses.
-    /// More than one when the offset splits the loop: the op cuts each.
+    /// More than one only with a radial stock to leave (P35 D).
     pub rings: Vec<Vec<P2>>,
     /// The offset failure count (Checkpoint C).
     pub failures: usize,
-    /// The split, when `rings` holds more than one ring.
-    pub split: Option<LoopSplit>,
+    /// P35 D: the split, when `rings` holds more than one ring.
+    pub split: Option<RadialLeaveSplit>,
 }
 
 impl ProfileRings {
-    /// The drawn exterior itself: no offset is made, so there is nothing to
-    /// count and nothing to split. Below 3 points there is no ring.
-    fn drawn(polygon: &Polygon2) -> Self {
+    /// The rings of a loop with no radial stock to leave: none or one.
+    fn plain((contour, failures): (Option<Vec<P2>>, usize)) -> Self {
         Self {
-            rings: std::iter::once(&polygon.exterior)
-                .filter(|ring| ring.len() >= 3)
-                .cloned()
-                .collect(),
-            failures: 0,
+            rings: contour.into_iter().collect(),
+            failures,
             split: None,
         }
     }
@@ -201,30 +190,28 @@ fn moves_the_ring(leave: f64) -> bool {
     leave.abs() > 0.0
 }
 
-/// THE offset of a Profile loop: every ring of at least 3 points that the
-/// offset of `polygon` by `distance` gives (the sign of
+/// P35: every ring of `polygon` moved by `distance` (the sign of
 /// [`crate::polygon::offset_polygon_reported`]: positive is inward on a CCW
-/// ring), with the offset failure count. A loop that splits gives each of
-/// its rings (P35 D, B-1); the order says nothing about their size. A
-/// collapse gives an empty list.
-///
-/// The offset runs on the right winding (exterior CCW, holes CW). With a
-/// CCW hole (a picked face can hold one) the offset gives the moved hole as
-/// one more exterior: a ring inside the region that is no wall of the loop.
-fn offset_rings(polygon: &Polygon2, distance: f64) -> (Vec<Vec<P2>>, usize) {
-    let (results, failure) = if polygon.has_correct_winding() {
-        crate::polygon::offset_polygon_reported(polygon, distance)
-    } else {
-        let mut wound = polygon.clone();
-        wound.ensure_winding();
-        crate::polygon::offset_polygon_reported(&wound, distance)
-    };
-    let rings = results
+/// ring), with the offset failure count. P35 D: a loop that splits gives
+/// each of its rings. No ring refuses (the loop collapsed).
+fn moved_rings(
+    polygon: &Polygon2,
+    distance: f64,
+    leave: f64,
+) -> Result<(Vec<Vec<P2>>, usize), RadialLeaveRefusal> {
+    let (results, failure) = crate::polygon::offset_polygon_reported(polygon, distance);
+    let rings: Vec<Vec<P2>> = results
         .into_iter()
         .map(|p| p.exterior)
         .filter(|ring| ring.len() >= 3)
         .collect();
-    (rings, usize::from(failure.is_some()))
+    if rings.is_empty() {
+        return Err(RadialLeaveRefusal::Collapsed {
+            start: polygon.exterior.first().map_or([0.0, 0.0], |p| [p.x, p.y]),
+            leave,
+        });
+    }
+    Ok((rings, usize::from(failure.is_some())))
 }
 
 /// The **Z-independent half** of a profile pass (the Layered Profile
@@ -255,11 +242,11 @@ fn offset_rings(polygon: &Polygon2, distance: f64) -> (Vec<Vec<P2>>, usize) {
 /// - controller compensation: the programmed line is the loop moved by `s`
 ///   alone, to the side of the tool. The controller adds its radius.
 ///
-/// A loop that the offset splits gives each ring, and
-/// [`ProfileRings::split`] names the split, with a value (P35 D, lead ruling
-/// 2026-11-16) and without one (B-1).
+/// With `s = 0` the function is the function of before the field: no
+/// ring, or the first ring of the offset.
 ///
-/// With `s = 0` a loop that collapses gives no ring and does not refuse.
+/// P35 D (lead ruling 2026-11-16): with a value, a loop that the offset
+/// splits gives each ring, and [`ProfileRings::split`] names the split.
 ///
 /// # Errors
 ///
@@ -271,22 +258,18 @@ pub fn profile_path_reported(
 ) -> Result<ProfileRings, RadialLeaveRefusal> {
     let leave = params.stock_to_leave_radial;
     if !moves_the_ring(leave) {
-        if params.compensate_in_controller {
+        return Ok(ProfileRings::plain(if params.compensate_in_controller {
             // Controller handles the offset — toolpath follows the exact boundary.
-            return Ok(ProfileRings::drawn(polygon));
-        }
-        let (rings, failures) = profile_contour_reported(polygon, params.tool_radius, params.side);
-        let split = LoopSplit::of(
-            polygon.exterior.first(),
-            params.tool_radius,
-            0.0,
-            rings.len(),
-        );
-        return Ok(ProfileRings {
-            rings,
-            failures,
-            split,
-        });
+            let pts = polygon.exterior.clone();
+            if pts.len() < 3 {
+                (None, 0)
+            } else {
+                // No offset is made on this branch, so there is nothing to count.
+                (Some(pts), 0)
+            }
+        } else {
+            profile_contour_reported(polygon, params.tool_radius, params.side)
+        }));
     }
     // The radius the software offsets by: none when the controller adds it.
     let radius = if params.compensate_in_controller {
@@ -317,16 +300,14 @@ pub fn profile_path_reported(
     };
     if !moves_the_ring(distance) {
         // `r + s = 0`: the tool centre is on the line.
-        return Ok(ProfileRings::drawn(polygon));
+        let pts = polygon.exterior.clone();
+        return Ok(ProfileRings::plain((
+            if pts.len() < 3 { None } else { Some(pts) },
+            0,
+        )));
     }
-    let (rings, failures) = offset_rings(polygon, distance);
-    if rings.is_empty() {
-        return Err(RadialLeaveRefusal::Collapsed {
-            start: polygon.exterior.first().map_or([0.0, 0.0], |p| [p.x, p.y]),
-            leave,
-        });
-    }
-    let split = LoopSplit::of(polygon.exterior.first(), radius, leave, rings.len());
+    let (rings, failures) = moved_rings(polygon, distance, leave)?;
+    let split = RadialLeaveSplit::of(polygon.exterior.first(), leave, rings.len());
     Ok(ProfileRings {
         rings,
         failures,
@@ -334,19 +315,16 @@ pub fn profile_path_reported(
     })
 }
 
-/// Generate the 2D profile contour (tool center path): every ring of the
-/// side offset. Empty if the offset collapses.
-pub fn profile_contour(polygon: &Polygon2, tool_radius: f64, side: ProfileSide) -> Vec<Vec<P2>> {
+/// Generate the 2D profile contour (tool center path).
+///
+/// Returns None if the offset collapses.
+pub fn profile_contour(polygon: &Polygon2, tool_radius: f64, side: ProfileSide) -> Option<Vec<P2>> {
     profile_contour_reported(polygon, tool_radius, side).0
 }
 
 /// [`profile_contour`] with Checkpoint C's offset failure channel attached:
 /// `1` when the single offset this makes failed rather than collapsed, `0`
 /// otherwise.
-///
-/// B-1: a loop that the offset splits (a neck narrower than the tool, side
-/// `Inside`) gives each of its rings. Each ring is a wall of the drawing,
-/// so a caller cuts all of them.
 ///
 /// # Precondition: `polygon` must be wound CCW
 ///
@@ -360,15 +338,12 @@ pub fn profile_contour(polygon: &Polygon2, tool_radius: f64, side: ProfileSide) 
 /// frame and turned an Outside profile into an Inside one. The normalisation
 /// now lives at that mirror (`SetupTransformInfo::apply_to_polygons`); this
 /// note is here so the dependency is written down at the place that has it.
-/// Since B-1 `offset_rings` also gives the offset a wound copy, for the
-/// holes; side `On` and controller compensation still read the ring as it
-/// comes.
 #[must_use]
 pub fn profile_contour_reported(
     polygon: &Polygon2,
     tool_radius: f64,
     side: ProfileSide,
-) -> (Vec<Vec<P2>>, usize) {
+) -> (Option<Vec<P2>>, usize) {
     let distance = match side {
         ProfileSide::Inside => tool_radius,   // inward (positive)
         ProfileSide::Outside => -tool_radius, // outward (negative)
@@ -379,12 +354,22 @@ pub fn profile_contour_reported(
             // emitter would close it with a chord. An open path goes
             // through [`on_line_contours`] and [`profile_path_open_to_toolpath`].
             if !polygon.closed {
-                return (Vec::new(), 0);
+                return (None, 0);
             }
-            return (ProfileRings::drawn(polygon).rings, 0);
+            let pts = polygon.exterior.clone();
+            return (if pts.len() < 3 { None } else { Some(pts) }, 0);
         }
     };
-    offset_rings(polygon, distance)
+
+    let (results, failure) = crate::polygon::offset_polygon_reported(polygon, distance);
+
+    // Take the first (largest) result contour
+    let contour = results
+        .into_iter()
+        .next()
+        .filter(|p| p.exterior.len() >= 3)
+        .map(|p| p.exterior);
+    (contour, usize::from(failure.is_some()))
 }
 
 /// One line of a Profile with side `On` (P6.3): a closed ring or an open
@@ -413,7 +398,7 @@ pub enum OnLineContour {
 /// winding of the drawn ring.
 ///
 /// P35 D: a ring that the value splits gives each of its rings, one after
-/// the other, and one [`LoopSplit`] in the second part of the
+/// the other, and one [`RadialLeaveSplit`] in the second part of the
 /// result.
 ///
 /// # Errors
@@ -424,7 +409,7 @@ pub enum OnLineContour {
 pub fn on_line_contours(
     polygon: &Polygon2,
     leave: f64,
-) -> Result<(Vec<OnLineContour>, Vec<LoopSplit>), RadialLeaveRefusal> {
+) -> Result<(Vec<OnLineContour>, Vec<RadialLeaveSplit>), RadialLeaveRefusal> {
     let moved = moves_the_ring(leave);
     if !polygon.closed {
         return match polygon.exterior.first() {
@@ -449,7 +434,7 @@ pub fn on_line_contours(
     {
         if moved {
             let rings = moved_on_line_rings(ring, leave)?;
-            splits.extend(LoopSplit::of(ring.first(), 0.0, leave, rings.len()));
+            splits.extend(RadialLeaveSplit::of(ring.first(), leave, rings.len()));
             contours.extend(rings.into_iter().map(OnLineContour::Closed));
         } else {
             contours.push(OnLineContour::Closed(ring.clone()));
@@ -470,14 +455,19 @@ pub(crate) fn rings_moved_out(ring: &[P2], distance: f64) -> (Vec<Vec<P2>>, usiz
     let drawn_ccw = ccw.signed_area() >= 0.0;
     ccw.ensure_winding();
     // Outward is negative for the offset.
-    let (mut rings, failures) = offset_rings(&ccw, -distance);
+    let (results, failure) = crate::polygon::offset_polygon_reported(&ccw, -distance);
+    let mut rings: Vec<Vec<P2>> = results
+        .into_iter()
+        .map(|p| p.exterior)
+        .filter(|ring| ring.len() >= 3)
+        .collect();
     for moved in &mut rings {
         let moved_ccw = Polygon2::new(moved.clone()).signed_area() >= 0.0;
         if moved_ccw != drawn_ccw {
             moved.reverse();
         }
     }
-    (rings, failures)
+    (rings, usize::from(failure.is_some()))
 }
 
 /// P35: one closed ring of side `On` moved out of its own area by `leave`:
@@ -530,8 +520,8 @@ pub fn profile_path_open_to_toolpath(
 /// `emit_closed_contour_with_intent` rapid→plunge→feed→close→retract
 /// envelope. Byte-identical to the previous hand-rolled sequence: both
 /// callers of this function guarantee `contour.len() >= 3` before invoking
-/// it (`offset_rings` and `ProfileRings::drawn` keep a ring of at least 3
-/// points),
+/// it (`profile_contour` filters `exterior.len() >= 3`; the
+/// `compensate_in_controller` path checks `pts.len() < 3` and bails early),
 /// so the shared emitter's `< 3` no-op guard is never exercised differently
 /// than the old `is_empty()` guard was.
 ///
@@ -612,23 +602,26 @@ mod tests {
 
     /// One profile level through the kernels the Layered Profile adapter
     /// calls: `profile_path_reported` (`prepare`), then
-    /// `profile_path_to_toolpath` (`emit_level`) for each ring. A collapsed
-    /// offset gives no ring and an empty toolpath. D3 deleted the public
-    /// wrapper.
+    /// `profile_path_to_toolpath` (`emit_level`). A collapsed offset gives
+    /// no contour and an empty toolpath. D3 deleted the public wrapper.
     fn profile_level(polygon: &Polygon2, params: &ProfileParams) -> Toolpath {
-        let mut tp = SidedToolpath::new();
-        for contour in profile_path_reported(polygon, params)
+        match profile_path_reported(polygon, params)
             .expect("no radial stock to leave refuses")
             .rings
+            .into_iter()
+            .next()
         {
-            tp.append(profile_path_to_toolpath(
-                &contour,
-                params,
-                params.side.ring_material(),
-                MoveIntent::ClearingCut,
-            ));
+            Some(contour) => {
+                profile_path_to_toolpath(
+                    &contour,
+                    params,
+                    params.side.ring_material(),
+                    MoveIntent::ClearingCut,
+                )
+                .toolpath
+            }
+            None => Toolpath::new(),
         }
-        tp.toolpath
     }
 
     fn default_params(side: ProfileSide) -> ProfileParams {
@@ -648,10 +641,13 @@ mod tests {
     #[test]
     fn test_outside_profile_contour() {
         let sq = Polygon2::rectangle(0.0, 0.0, 20.0, 20.0);
-        let contours = profile_contour(&sq, 3.175, ProfileSide::Outside);
+        let contour = profile_contour(&sq, 3.175, ProfileSide::Outside);
 
-        assert_eq!(contours.len(), 1, "Outside profile should produce one ring");
-        let pts = &contours[0];
+        assert!(
+            contour.is_some(),
+            "Outside profile should produce a contour"
+        );
+        let pts = contour.expect("asserted Some above");
         assert!(pts.len() >= 4, "Should have at least 4 vertices");
 
         // Outside offset should extend beyond the original boundary
@@ -664,10 +660,10 @@ mod tests {
     #[test]
     fn test_inside_profile_contour() {
         let sq = Polygon2::rectangle(0.0, 0.0, 20.0, 20.0);
-        let contours = profile_contour(&sq, 3.175, ProfileSide::Inside);
+        let contour = profile_contour(&sq, 3.175, ProfileSide::Inside);
 
-        assert_eq!(contours.len(), 1, "Inside profile should produce one ring");
-        let pts = &contours[0];
+        assert!(contour.is_some(), "Inside profile should produce a contour");
+        let pts = contour.expect("asserted Some above");
 
         // Inside offset should be within the original boundary
         let x_min = pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
@@ -684,9 +680,9 @@ mod tests {
     fn test_inside_profile_too_small() {
         // 5mm square with 3.175mm radius tool → collapses
         let tiny = Polygon2::rectangle(0.0, 0.0, 5.0, 5.0);
-        let contours = profile_contour(&tiny, 3.175, ProfileSide::Inside);
+        let contour = profile_contour(&tiny, 3.175, ProfileSide::Inside);
         assert!(
-            contours.is_empty(),
+            contour.is_none(),
             "Inside profile on tiny polygon should collapse"
         );
 

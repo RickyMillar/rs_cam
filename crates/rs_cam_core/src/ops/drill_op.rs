@@ -131,13 +131,7 @@ impl ToolProfile {
 /// [`OpData`] alongside the linearized [`AnnotatedToolpath`].
 #[derive(Debug, Clone)]
 pub struct DrillOp {
-    /// The holes that the program drills.
     pub holes: Vec<DrillHole>,
-    /// G-HEADERWARN (C-6, C-9): how many selected holes are not in `holes`.
-    /// No stock stands over the hole, or an obstacle keeps the tool above
-    /// its top. The drill gates state their population against
-    /// `holes.len() + holes_left_out`.
-    pub holes_left_out: usize,
     pub hole_source: HoleSource,
     pub tool_profile: ToolProfile,
     /// Drill tool diameter (mm). Carried directly so the analytical
