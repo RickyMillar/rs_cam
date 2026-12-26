@@ -97,7 +97,7 @@ pub struct PocketCascadeReport {
     /// XY-projected area (mm²) that this pocket will NOT clear. It goes on
     /// [`crate::compute::toolpath_stats::ToolpathStats::truncated_core_mm2`],
     /// and from there to the diagnostics list (`geom.standing_material`).
-    /// The G-code header does not name that finding.
+    /// The G-code header names that finding also.
     ///
     /// - A bound stopped the cascade: the ring interior that still stands.
     ///   On the divergent-winding case this number is enormous, which is

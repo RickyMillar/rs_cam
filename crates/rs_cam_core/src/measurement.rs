@@ -125,6 +125,10 @@ pub enum MeasurementStage {
     /// cascade's own geometry (a simulation cannot see material the toolpath
     /// never attempted to cut).
     RingCascadeResidual,
+    /// The area that the toolpath of an operation leaves uncut, measured at
+    /// generation from the geometry of the plan: the residual of a ring
+    /// cascade, or a whole piece with no cut (G-ADAPTREACH).
+    UncutAtGeneration,
     /// Measured at generation from the centreline drop-cutter solve: the
     /// cutter's resting Z at an emitted centreline point, against the
     /// valley-floor Z the detector traced at the same XY. Like
@@ -167,6 +171,7 @@ impl MeasurementStage {
             Self::PolygonExtraction => "measured at polygon extraction",
             Self::RestFieldMask => "measured on the rest-depth mask",
             Self::RingCascadeResidual => "measured at generation (ring cascade residual)",
+            Self::UncutAtGeneration => "measured at generation (area with no cut)",
             Self::CentrelineDropSolve => "measured at generation (centreline drop-cutter solve)",
             Self::RampReachClampSwath => "measured at generation (ramp-finish reach-clamp swath)",
             Self::Simulation => "measured in simulation",

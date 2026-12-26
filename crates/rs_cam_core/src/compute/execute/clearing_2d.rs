@@ -24,7 +24,7 @@ use crate::tool::MillingCutter;
 use crate::toolpath::{MoveIntent, SidedToolpath, Toolpath};
 use crate::trace::semantic_trace::ToolpathSemanticContext;
 
-use super::OffsetFailures;
+use super::findings::{OffsetFailures, UncutPiece};
 use super::layered::{
     Ladders, LayerCtx, LayeredOp, LevelInfo, LevelRest, ReachBand, UnionLadder,
     area_pieces_less_obstacles, effective_levels, run_layered,
@@ -1021,12 +1021,14 @@ pub(crate) fn generate_adaptive(
         } else {
             vec![LevelSeed::Fresh; levels.len()]
         };
+        let mut uncut_level = false;
         for ((level_i, &z), seed) in levels.iter().enumerate().zip(seeds) {
             let standing_material = match seed {
                 LevelSeed::Empty => continue,
                 LevelSeed::Fresh => None,
                 LevelSeed::Material(mask) => Some(mask),
             };
+            let full_stock = standing_material.is_none();
             let params = crate::adaptive::AdaptiveParams {
                 tool_radius: ctx.tool_def.radius(),
                 stepover,
@@ -1057,6 +1059,8 @@ pub(crate) fn generate_adaptive(
             };
             let (level_tp, mut annotations) = plan(poly, &params, &cancel_fn, ctx.debug_ctx)?;
             if level_tp.moves.is_empty() {
+                // A rest level can be empty for a good reason: no finding.
+                uncut_level |= full_stock;
                 continue;
             }
             // Inter-level retract: before each non-empty level but the first
@@ -1078,6 +1082,16 @@ pub(crate) fn generate_adaptive(
             }
             all_annotations.extend(annotations);
             combined.moves.extend(level_tp.moves);
+        }
+        // G-ADAPTREACH (A-3): the cutter fits in the piece, the stock is
+        // full, and a level has no move. The area counts once, not once for
+        // each level.
+        if uncut_level
+            && !crate::adaptive::tool_centre_pieces(poly, ctx.tool_def.radius()).is_empty()
+        {
+            ctx.record(&UncutPiece {
+                area_mm2: poly.area(),
+            });
         }
     }
     if let Some(sem) = ctx.semantic_ctx {

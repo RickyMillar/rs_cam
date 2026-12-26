@@ -997,9 +997,14 @@ fn derived_stepover(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagn
         .collect()
 }
 
-/// The A/M9 finding: a ring cascade left the interior of a region uncut. It
-/// hit its cap, or a Pocket cascade ended while a part that the tool can
-/// reach still stands (G-RINGDROP).
+/// The A/M9 finding: the toolpath leaves an area uncut that the tool can
+/// reach. The causes:
+///
+/// - a ring cascade hit its cap;
+/// - a Pocket cascade ended while a reachable part still stands (G-RINGDROP);
+/// - a 2D Adaptive gave a whole piece no cut (G-ADAPTREACH).
+///
+/// The message is true for each cause. It names no cause as the only one.
 ///
 /// Split out of [`diagnostics_from_generation`] by Wave D1 — it used to
 /// early-`return` the whole adapter when nothing measured a cascade, which
@@ -1014,7 +1019,7 @@ fn derived_stepover(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagn
 /// filters and suppression rules key on, and `MEASUREMENT_DOMAINS.md`'s
 /// renaming table rules it out of the A6 rename.
 fn truncated_core(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic> {
-    // `None` = not measured (no ring cascade ran). An absent measurement is
+    // `None` = not measured, or a clearing op that left nothing. This is
     // not a defect claim, and it is NOT the same as a measured zero — see
     // `ToolpathStats::truncated_core_mm2` (A/M9).
     let Some(area) = stats.truncated_core_mm2 else {
@@ -1030,8 +1035,8 @@ fn truncated_core(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnos
         scope: Scope::Toolpath { id: toolpath_id },
         category: Category::Geometry,
         severity: Severity::Caution,
-        // Measured during generation from the cascade's own residual
-        // polygons — not a heuristic, and not superseded by a sim, which
+        // Measured during generation from the polygons that stay uncut —
+        // not a heuristic, and not superseded by a sim, which
         // cannot see material the toolpath never attempted to cut.
         confidence: Confidence::Verified,
         state: DiagnosticState::Current,
@@ -1040,11 +1045,12 @@ fn truncated_core(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnos
         anchor: crate::diagnostics::presentation::anchor(ids::GEOM_STANDING_MATERIAL),
         message: format!(
             "{area:.0} mm² of material is left UNCUT inside the area: the \
-             rings of the toolpath ended before they covered it. The part has \
-             a raised island there. Use a stepover not larger than the tool \
-             radius in a pocket or a larger scallop height in a scallop \
-             finish, or split the area.{split} [{domain}; {stage}; {resolution}. Report-only — \
-             no gate.]",
+             toolpath ended before it covered all of the area. The part has \
+             raised material there. In a Pocket, use a stepover not larger \
+             than the tool radius. In a Scallop finish, use a larger scallop \
+             height. In each operation, you can cut the material that stays \
+             with a second operation.{split} [{domain}; {stage}; {resolution}. \
+             Report-only — no gate.]",
             split = untouched_standing_clause(stats),
             domain = TRUNCATED_CORE_DOMAIN,
             stage = TRUNCATED_CORE_STAGE,

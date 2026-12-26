@@ -167,6 +167,9 @@ pub struct GenerationFindings {
     /// Region-interior area (mm², XY-projected) a scallop ring cascade left
     /// UNCUT because it hit `max_rings` before collapsing — summed over
     /// every region, and over the mid-steep bands of a `UnifiedFinish`.
+    /// Two clearing operations write here too, and only when wood stays: a
+    /// Pocket cascade (`PocketCascadeReport`), and 2D Adaptive for a whole
+    /// piece with no cut (`UncutPiece`, G-ADAPTREACH).
     ///
     /// `None` means **no cascade ran**, so nothing was measured; `Some(0.0)`
     /// means a cascade ran and collapsed. Only the adapters that actually

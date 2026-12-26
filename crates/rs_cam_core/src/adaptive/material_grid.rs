@@ -569,6 +569,13 @@ impl MaterialGrid {
 
     /// [`Self::find_nearest_material`] over the material cells whose index
     /// `keep` accepts.
+    ///
+    /// The last scan has no limit. The start can lie outside the grid (the
+    /// first search of the 2D planner starts at XY zero), so a limit from the
+    /// size of the grid loses all of a region that lies farther away (A-3,
+    /// G-ADAPTREACH). The scan at `max_radius` stays before it: its box is a
+    /// square, so the cell that it finds in a corner can be farther than a
+    /// cell beside the box. A search that found a cell keeps that cell.
     pub(super) fn find_nearest_material_where(
         &self,
         x: f64,
@@ -586,8 +593,8 @@ impl MaterialGrid {
             }
             radius *= 2.0;
         }
-        // Final full scan as fallback
         self.find_nearest_material_in_radius(x, y, max_radius, &keep)
+            .or_else(|| self.find_nearest_material_in_radius(x, y, f64::INFINITY, &keep))
     }
 
     /// The cell index of the lattice point at world `(x, y)`, if on the grid.

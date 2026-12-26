@@ -15,7 +15,9 @@ pub struct ToolpathStats {
     pub rapid_distance: f64,
     /// Generation-time finding, not a toolpath measurement: region-interior
     /// area a scallop ring cascade left UNCUT because it hit its ring cap
-    /// before collapsing — the **truncated cascade core**.
+    /// before collapsing — the **truncated cascade core**. A Pocket cascade
+    /// that leaves a reachable part (G-RINGDROP) and a 2D Adaptive that gives
+    /// a whole piece no cut (G-ADAPTREACH) add their area here too.
     ///
     /// **Renamed in wave 16** (Checkpoint E ruling A6). It was
     /// `standing_material_mm2` from A/M9 until 2026-08-04, and that name was
@@ -42,7 +44,8 @@ pub struct ToolpathStats {
     /// **Three-valued on purpose** (A/M9, `MEASUREMENT_DOMAINS.md` X-19):
     ///
     /// * `None` — **not measured**. The operation runs no ring cascade
-    ///   (any 2.5D family, drop-cutter, waterline, drill …), or the result
+    ///   (drop-cutter, waterline, drill …), or it is a Pocket or a 2D
+    ///   Adaptive, which write only an area that stays, or the result
     ///   came from a path that carries no [`GenerationFindings`](crate::compute::execute::GenerationFindings). Do NOT
     ///   read this as "nothing left uncut"; it supports no ratio at all.
     /// * `Some(0.0)` — **measured zero**: a cascade ran and collapsed, so
@@ -2647,31 +2650,41 @@ pub const RETRACT_TRIP_RESOLUTION: &str = RETRACT_TRIP_PROVENANCE.resolution_not
 /// and diagnostics concatenated, with nothing tying them to the code that
 /// produced the number).
 ///
-/// It is exactly the scallop ring cascade's residual, because that is where
-/// the number comes from: [`crate::finish::scallop::ScallopReport::PROVENANCE`].
+/// Three causes write the number: a scallop cascade that ended early
+/// ([`crate::finish::scallop::ScallopReport::PROVENANCE`]), a Pocket cascade
+/// that leaves a reachable part (G-RINGDROP), and a 2D Adaptive that gives a
+/// whole piece no cut (G-ADAPTREACH). The stage and the note are true for
+/// each.
 pub const TRUNCATED_CORE_PROVENANCE: crate::measurement::MeasurementProvenance =
-    crate::finish::scallop::ScallopReport::PROVENANCE;
+    crate::measurement::MeasurementProvenance::new(
+        crate::measurement::MeasurementDomain::ProjectedXyArea,
+        crate::measurement::MeasurementStage::UncutAtGeneration,
+    )
+    .with_resolution_note(
+        "read on the geometry of the plan; an upper bound in a Scallop finish (ring \
+         exteriors, holes not subtracted)",
+    );
 
 /// Measurement domain of [`ToolpathStats::truncated_core_mm2`].
 ///
-/// It is a **projected** area — the shoelace area of the ring cascade's
-/// residual polygons in XY — and therefore NOT comparable with 3D surface
+/// It is a **projected** area — the shoelace area in XY of the polygons that
+/// stay uncut — and therefore NOT comparable with 3D surface
 /// area, dexel-top area or removed volume (non-negotiable rule 3).
 pub const TRUNCATED_CORE_DOMAIN: &str = TRUNCATED_CORE_PROVENANCE.domain.label();
 
 /// Pipeline stage [`ToolpathStats::truncated_core_mm2`] is measured at.
 ///
-/// Generation, from the cascade's own geometry. A simulation cannot
+/// Generation, from the geometry of the plan. A simulation cannot
 /// reproduce it: material the toolpath never attempted to cut leaves no
 /// trace in a cut record, which is exactly why the defect survived.
 pub const TRUNCATED_CORE_STAGE: &str = TRUNCATED_CORE_PROVENANCE.stage.label();
 
 /// Resolution of [`ToolpathStats::truncated_core_mm2`].
 ///
-/// Not a grid measure: the residual is the ring polygons themselves, whose
-/// vertices are decimated to `0.75 ×` the finish heightmap cell during the
-/// cascade (`scallop.rs`). Exterior-shoelace: holes are not subtracted
-/// (`MEASUREMENT_DOMAINS.md` X-5), so treat it as an upper bound. M4 §5b
+/// In a Scallop finish the residual is the ring polygons themselves, read
+/// exterior-shoelace: holes are not subtracted (`MEASUREMENT_DOMAINS.md`
+/// X-5), so treat it as an upper bound. The two clearing operations subtract
+/// the holes. M4 §5b
 /// closed X-5 with a hole-aware sibling rather than by changing this
 /// figure — see [`UNTOUCHED_MATERIAL_PROVENANCE`].
 pub const TRUNCATED_CORE_RESOLUTION: &str = TRUNCATED_CORE_PROVENANCE.resolution_note;
@@ -2680,8 +2693,8 @@ pub const TRUNCATED_CORE_RESOLUTION: &str = TRUNCATED_CORE_PROVENANCE.resolution
 /// (M4 §5b) — the SINGLE source [`UNTOUCHED_MATERIAL_DOMAIN`] and friends
 /// derive from, exactly the pattern [`TRUNCATED_CORE_PROVENANCE`] set.
 ///
-/// Same domain and stage as [`TRUNCATED_CORE_PROVENANCE`] — both are
-/// exact shoelace areas over the same truncated-cascade polygons — but this
+/// Same domain as [`TRUNCATED_CORE_PROVENANCE`]. In a Scallop finish both are
+/// exact shoelace areas over the same truncated-cascade polygons, but this
 /// one is [`crate::finish::scallop::ScallopReport::UNTOUCHED_PROVENANCE`], which
 /// nets out holes where the other sums exteriors only.
 pub const UNTOUCHED_MATERIAL_PROVENANCE: crate::measurement::MeasurementProvenance =

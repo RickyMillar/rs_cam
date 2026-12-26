@@ -104,6 +104,25 @@ impl RecordFindings for CascadeResidual {
     }
 }
 
+/// A whole piece of an area that the cutter fits in, with full stock, and no
+/// move on one of its levels (G-ADAPTREACH). `area_mm2` is the net area of
+/// the piece in XY. The areas add over the pieces of the operation.
+///
+/// Record it only when a piece stays: a clean run writes nothing, so the
+/// field states no measure that nobody took. The two scallop figures stay
+/// `None` for the same reason (X-19).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct UncutPiece {
+    pub area_mm2: f64,
+}
+
+impl RecordFindings for UncutPiece {
+    fn record_into(&self, findings: &mut GenerationFindings) {
+        let prev = findings.truncated_core_mm2.unwrap_or(0.0);
+        findings.truncated_core_mm2 = Some(prev + self.area_mm2);
+    }
+}
+
 /// A pocket ring cascade: its offset failures, and the area it leaves uncut:
 /// a bound stopped it (Checkpoint C, Q1 and Q3), or its rings do not cover
 /// the reachable area (G-RINGDROP).
