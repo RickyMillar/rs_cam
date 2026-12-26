@@ -172,6 +172,10 @@ pub enum VerdictKind {
     /// stepover of a toolpath, so the gates cannot grade its width. A
     /// statement about the simulation, made before it runs; never a refusal.
     SimCellAboveHalfStepover,
+    /// Row 5d: rapids beside a wall that the simulation cell cannot decide.
+    /// Information, not a collision: it never enters
+    /// `rapid_collision_count` and never refuses.
+    RapidRimUndecided,
 }
 
 impl VerdictKind {
@@ -194,6 +198,7 @@ impl VerdictKind {
             Self::MeasurabilityAbstained => "measurability_abstained",
             Self::ShoeGapTooLow => "shoe_gap_too_low",
             Self::SimCellAboveHalfStepover => "sim_cell_above_half_stepover",
+            Self::RapidRimUndecided => "rapid_rim_undecided",
         }
     }
 }
@@ -243,6 +248,10 @@ pub struct ProjectEvidence<'a> {
     /// kernel (`SimulationResult::body_contacts`). A toolpath whose holder
     /// outcome is `MeasuredOnStock` names its fed contacts from here.
     pub body_contacts: &'a [crate::compute::simulate::ToolpathBodyContact],
+    /// Row 5d: every rapid that the cell cannot decide
+    /// (`SimulationResult::undecided_rapids`). The project diagnostics give
+    /// one information line per toolpath.
+    pub undecided_rapids: &'a [crate::compute::simulate::ToolpathUndecidedRapid],
     pub cut_trace: Option<&'a crate::stock::simulation_cut::SimulationCutTrace>,
     /// Per-toolpath holder/shank collision outcomes, supplied by the
     /// caller from its most recent dedicated collision check. Empty =
@@ -293,6 +302,7 @@ impl<'a> ProjectEvidence<'a> {
             core_contacts: &sim.non_centre_cutting_descents,
             flute_contacts: &sim.flute_overreach,
             body_contacts: &sim.body_contacts,
+            undecided_rapids: &sim.undecided_rapids,
             cut_trace: sim.cut_trace.as_deref(),
             holder_collisions: Vec::new(),
             resolution_mm: Some(sim.column_grid_cell_mm),

@@ -213,6 +213,7 @@ impl SimulationState {
             core_contacts: &self.checks.core_contacts,
             flute_contacts: &self.checks.flute_contacts,
             body_contacts: &self.checks.body_contacts,
+            undecided_rapids: &self.checks.undecided_rapids,
             cut_trace: self.results.as_ref().and_then(|r| r.cut_trace.as_deref()),
             holder_collisions: self.holder_collision_counts_by_tp(),
             // The cell the accepted run simulated at. Read only to enrich a
@@ -288,6 +289,7 @@ impl SimulationState {
             core_contacts,
             flute_contacts,
             body_contacts,
+            undecided_rapids,
             // The load report stamp holds the trace identity.
             cut_trace: _,
             holder_collisions,
@@ -343,6 +345,7 @@ impl SimulationState {
         (core_contacts.as_ptr() as usize, core_contacts.len()).hash(&mut hasher);
         (flute_contacts.as_ptr() as usize, flute_contacts.len()).hash(&mut hasher);
         (body_contacts.as_ptr() as usize, body_contacts.len()).hash(&mut hasher);
+        (undecided_rapids.as_ptr() as usize, undecided_rapids.len()).hash(&mut hasher);
         holder_collisions.len().hash(&mut hasher);
         for (toolpath_id, check) in holder_collisions {
             toolpath_id.hash(&mut hasher);

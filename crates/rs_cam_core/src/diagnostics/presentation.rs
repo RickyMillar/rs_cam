@@ -372,6 +372,11 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         "Simulation cell too coarse for the stepover",
     ),
     (
+        ids::PROJECT_RAPID_RIM_UNDECIDED,
+        NOTE,
+        "Rapid beside a wall not decided",
+    ),
+    (
         ids::PROJECT_CROSSES_STANDING_MATERIAL,
         OP,
         "Link crosses uncut stock",

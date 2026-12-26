@@ -62,6 +62,7 @@ fn land_run_with_a_rapid(controller: &mut AppController<ScriptedBackend>, id: To
                 non_centre_cutting_descents: Vec::new(),
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
+                undecided_rapids: Vec::new(),
             },
             playback_data: Vec::new(),
             cut_trace_path: None,

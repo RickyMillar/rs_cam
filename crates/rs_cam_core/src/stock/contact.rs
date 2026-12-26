@@ -985,6 +985,9 @@ pub struct WalkChecks<'a> {
 pub struct WalkFindings {
     /// The struck rapids (the envelope, or a zone above the flutes).
     pub rapids: Vec<RapidCollision>,
+    /// Row 5d: the rapids beside a wall that the cell cannot decide. They
+    /// are not hits: an information line names them.
+    pub undecided_rapids: Vec<RapidCollision>,
     /// The core contacts.
     pub core: Vec<NonCentreCuttingDescent>,
     /// The flute-top contacts.
@@ -1033,6 +1036,7 @@ impl<'a> WalkChecks<'a> {
             core: self.contact.take_core_hits(),
             flute: self.contact.take_flute_hits(),
             body: self.contact.take_body_hits(),
+            undecided_rapids: self.rapid.take_undecided(),
             rapids: self.rapid.into_hits(),
         }
     }

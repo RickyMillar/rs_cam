@@ -1030,6 +1030,7 @@ mod release_for_new_run_m1 {
             non_centre_cutting_descents: Vec::new(),
             flute_overreach: Vec::new(),
             body_contacts: Vec::new(),
+            undecided_rapids: Vec::new(),
         };
         let epoch = controller.state.session().simulation_epoch();
         let _ = controller

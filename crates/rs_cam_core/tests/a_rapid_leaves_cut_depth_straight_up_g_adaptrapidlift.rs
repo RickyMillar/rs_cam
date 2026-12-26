@@ -375,7 +375,7 @@ fn top_at(q: P2, moves: &[Vec<CutPiece>], stock_top: f64) -> f64 {
 fn print_rapid_strike_cells() {
     use rs_cam_core::compute::cutter::build_cutter;
     use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
-    use rs_cam_core::stock::collision::RapidClearanceCheck;
+    use rs_cam_core::stock::collision::{RapidClearanceCheck, RapidVerdict};
     use rs_cam_core::stock::dexel::ray_top;
     use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
     use rs_cam_core::tool::MillingCutter;
@@ -419,7 +419,7 @@ fn print_rapid_strike_cells() {
             b.x,
             b.y,
             b.z,
-            check.strikes(&st, a, b, radius)
+            check.verdict(&st, a, b, radius) == RapidVerdict::Strike
         );
         let g = &st.z_grid;
         let cs = g.cell_size;

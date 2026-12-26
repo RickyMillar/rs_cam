@@ -1041,6 +1041,70 @@ pub struct SimulationResult {
     /// holder check (ruling Q1). A rapid contact is also in
     /// [`Self::rapid_collisions`].
     pub body_contacts: Vec<ToolpathBodyContact>,
+    /// Row 5d: each rapid beside a wall that the simulation cell cannot
+    /// decide. It is no collision: it is not in [`Self::rapid_collisions`],
+    /// and one information line per toolpath names it
+    /// ([`undecided_rapid_row`]).
+    pub undecided_rapids: Vec<ToolpathUndecidedRapid>,
+}
+
+/// Row 5d: one undecided rapid
+/// ([`crate::stock::collision::RapidVerdict::Undecided`]) and the toolpath
+/// it belongs to. `rapid.move_index` is the toolpath's own move index.
+#[derive(Debug, Clone)]
+pub struct ToolpathUndecidedRapid {
+    pub toolpath_id: ToolpathId,
+    pub rapid: RapidCollision,
+}
+
+/// Row 5d: the information line of the undecided rapids of toolpath `id` in
+/// `all`, or `None` when the run recorded none. It gives the count and the
+/// end of the first one in the G-code frame.
+///
+/// The stated width is the sub-sample pitch of the stamps: the footprint
+/// read (`TriDexelStock::wood_in_footprint`) sees no wood narrower than it.
+#[must_use]
+pub fn undecided_rapid_row(
+    all: &[ToolpathUndecidedRapid],
+    id: ToolpathId,
+    frame: ContactFrame,
+    cell_mm: Option<f64>,
+) -> Option<UndecidedRapidRow> {
+    let mut hits = all.iter().filter(|hit| hit.toolpath_id == id);
+    let first = hits.next()?.rapid.clone();
+    let count = 1 + hits.count();
+    let feature = match cell_mm {
+        // Rounded up to 0.01 mm: the text never states less than the pitch.
+        Some(cell) => format!(
+            "wood at the tool edge ({:.2} mm or less)",
+            (crate::dexel_stock::sub_sample_pitch_mm(cell) * 100.0 - 1e-9).ceil() / 100.0
+        ),
+        None => "wood at the tool edge".to_owned(),
+    };
+    let text = crate::limits::resolution::note_text(
+        "Rapid beside a wall",
+        &format!(
+            "not decided on {count} rapid{}, first at {}",
+            if count == 1 { "" } else { "s" },
+            frame.text(first.end)
+        ),
+        &feature,
+        cell_mm,
+        None,
+        "a smaller cell lowers this limit in proportion",
+    );
+    Some(UndecidedRapidRow { count, first, text })
+}
+
+/// The answer of [`undecided_rapid_row`].
+#[derive(Debug, Clone)]
+pub struct UndecidedRapidRow {
+    /// The number of undecided rapids of the toolpath.
+    pub count: usize,
+    /// The first one.
+    pub first: RapidCollision,
+    /// The information line.
+    pub text: String,
 }
 
 /// P22-0c-4: one shank, holder or shoe contact
@@ -2052,6 +2116,7 @@ fn cold_prefix_state() -> PrefixState {
         non_centre_cutting_descents: Vec::new(),
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
+        undecided_rapids: Vec::new(),
         prior_stocks: std::collections::HashMap::new(),
         group_stock: None,
         group_drill_ops: Vec::new(),
@@ -2675,6 +2740,16 @@ fn carve_entry(
                 toolpath_id: entry.id,
                 contact,
             }));
+        run.undecided_rapids
+            .extend(
+                found
+                    .undecided_rapids
+                    .into_iter()
+                    .map(|rapid| ToolpathUndecidedRapid {
+                        toolpath_id: entry.id,
+                        rapid,
+                    }),
+            );
     }
     Ok(())
 }
@@ -3216,6 +3291,7 @@ where
         non_centre_cutting_descents,
         flute_overreach,
         body_contacts,
+        undecided_rapids,
         prior_stocks,
         group_stock: _,
         group_drill_ops: _,
@@ -3283,6 +3359,7 @@ where
         non_centre_cutting_descents,
         flute_overreach,
         body_contacts,
+        undecided_rapids,
     };
     // RETENTION edit 0: the end state. The S5 store above took the pending
     // snapshot, so the line does not see it.

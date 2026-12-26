@@ -1999,6 +1999,33 @@ impl ProjectSession {
             });
         }
 
+        // Row 5d: one information line per toolpath with rapids that the
+        // cell cannot decide. No collision count reads them.
+        for tc in &self.toolpath_configs {
+            let Some(row) = crate::compute::simulate::undecided_rapid_row(
+                evidence.undecided_rapids,
+                tc.id,
+                self.contact_frame_of(tc.id),
+                evidence.resolution_mm,
+            ) else {
+                continue;
+            };
+            verdicts.push(Verdict {
+                severity: VerdictSeverity::Polish,
+                kind: VerdictKind::RapidRimUndecided,
+                headline: format!("NOTE: TP{} '{}': {}", tc.id, tc.name, row.text),
+                offender_toolpath_ids: vec![tc.id],
+                fix_hint: "Not a collision: no wood was found inside the tool. Simulate with a \
+                           smaller cell, or look at the rapid beside the wall."
+                    .to_owned(),
+                evidence: VerdictEvidence {
+                    move_index: Some(row.first.move_index),
+                    z_value: Some(row.first.end.z),
+                    count: Some(row.count),
+                },
+            });
+        }
+
         // Sort by severity (Critical → Important → Polish). Within a
         // severity the insertion order above is the intended display order.
         verdicts.sort_by_key(|v| v.severity);

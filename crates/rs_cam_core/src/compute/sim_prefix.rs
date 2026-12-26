@@ -1040,6 +1040,8 @@ pub(crate) struct PrefixState {
     /// P22-0c-4: the shank, holder and shoe contacts of the entries
     /// replayed so far.
     pub(crate) body_contacts: Vec<crate::compute::simulate::ToolpathBodyContact>,
+    /// Row 5d: the undecided rapids of the entries replayed so far.
+    pub(crate) undecided_rapids: Vec<crate::compute::simulate::ToolpathUndecidedRapid>,
     /// Restricted to the ids of the entries actually replayed — phantom
     /// entries are re-derived from the live request, never restored.
     pub(crate) prior_stocks: HashMap<ToolpathId, Arc<TriDexelStock>>,
@@ -1089,6 +1091,7 @@ pub(crate) struct EntryMark {
     pub(crate) non_centre_cutting_descents: usize,
     pub(crate) flute_overreach: usize,
     pub(crate) body_contacts: usize,
+    pub(crate) undecided_rapids: usize,
     /// The drill ops of the group so far. The group loop holds them outside
     /// [`PrefixState`] while it runs, so the caller passes the length.
     pub(crate) group_drill_ops: usize,
@@ -1112,6 +1115,7 @@ impl EntryMark {
             non_centre_cutting_descents: run.non_centre_cutting_descents.len(),
             flute_overreach: run.flute_overreach.len(),
             body_contacts: run.body_contacts.len(),
+            undecided_rapids: run.undecided_rapids.len(),
             group_drill_ops,
         }
     }
@@ -1154,6 +1158,7 @@ impl PrefixState {
             mut non_centre_cutting_descents,
             mut flute_overreach,
             mut body_contacts,
+            mut undecided_rapids,
             prior_stocks,
             group_stock: _,
             mut group_drill_ops,
@@ -1181,6 +1186,7 @@ impl PrefixState {
         non_centre_cutting_descents.truncate(mark.non_centre_cutting_descents);
         flute_overreach.truncate(mark.flute_overreach);
         body_contacts.truncate(mark.body_contacts);
+        undecided_rapids.truncate(mark.undecided_rapids);
         group_drill_ops.truncate(mark.group_drill_ops);
         marks.truncate(entry);
         Some(Self {
@@ -1197,6 +1203,7 @@ impl PrefixState {
             non_centre_cutting_descents,
             flute_overreach,
             body_contacts,
+            undecided_rapids,
             prior_stocks,
             group_stock,
             group_drill_ops,
@@ -1745,6 +1752,7 @@ mod tests {
             non_centre_cutting_descents: Vec::new(),
             flute_overreach: Vec::new(),
             body_contacts: Vec::new(),
+            undecided_rapids: Vec::new(),
             prior_stocks: HashMap::new(),
             group_stock: Some(stock.clone()),
             group_drill_ops: Vec::new(),

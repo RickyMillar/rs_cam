@@ -33,6 +33,12 @@ use crate::trace::toolpath_spans::SpanId;
 /// ~1–3 percentage points per §8 Step 4, so 1/16 resolution is fine.
 const COVERAGE_SUBSAMPLES_PER_AXIS: usize = 4;
 
+/// The distance (mm) between the coverage sub-samples of a cell of
+/// `cell_mm`. Wood narrower than it can stand between two samples.
+pub(crate) fn sub_sample_pitch_mm(cell_mm: f64) -> f64 {
+    cell_mm / COVERAGE_SUBSAMPLES_PER_AXIS as f64
+}
+
 /// Half-extent of the 4×4 sub-sample grid as a fraction of cell size.
 /// Sub-samples at axis offsets `{−3, −1, +1, +3} · cs/8`; the outermost
 /// sub-sample sits at `±3·cs/8` from the cell center.
@@ -40,7 +46,7 @@ pub(super) const SUBSAMPLE_HALF_EXTENT: f64 = 3.0 / 8.0;
 
 /// Sub-sample axis offsets as fractions of `cs`. Hoisted out of the kernel
 /// inner loops so the arithmetic `start + i·step` doesn't run per cell.
-const SUBSAMPLE_OFFSETS_FRAC: [f64; 4] = [-3.0 / 8.0, -1.0 / 8.0, 1.0 / 8.0, 3.0 / 8.0];
+pub(super) const SUBSAMPLE_OFFSETS_FRAC: [f64; 4] = [-3.0 / 8.0, -1.0 / 8.0, 1.0 / 8.0, 3.0 / 8.0];
 
 /// The axis offset of the four sub-samples nearest the cell centre, as a
 /// fraction of `cs` (the two middle values of [`SUBSAMPLE_OFFSETS_FRAC`]).

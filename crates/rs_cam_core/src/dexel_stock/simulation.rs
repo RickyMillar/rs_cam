@@ -22,7 +22,7 @@ use crate::stock::dexel::DexelGrid;
 use crate::geo::P3;
 use crate::geometry::arc_util::linearize_arc_into;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
-use crate::stock::collision::RapidClearanceCheck;
+use crate::stock::collision::{RapidClearanceCheck, RapidVerdict};
 use crate::stock::contact::WalkChecks;
 use crate::stock::material_slot::{MaterialCut, MaterialSlot};
 use crate::stock::radial_profile::RadialProfileLUT;
@@ -191,23 +191,25 @@ impl TriDexelStock {
                 MoveType::Rapid => {
                     // S2, same contract as the metric walk: judge the rapid
                     // against live stock, and flush the queued stamps only when
-                    // one looks like a strike (a stamp can only remove
-                    // material, so the un-flushed grid over-reports, never
-                    // under-reports).
-                    if rapid_check
-                        .as_deref()
-                        .is_some_and(|check| check.strikes(self, start, end, radius))
-                    {
+                    // one is not clear (a stamp can only remove material, so
+                    // the un-flushed grid over-reports, never under-reports).
+                    if rapid_check.as_deref().is_some_and(|check| {
+                        check.verdict(self, start, end, radius) != RapidVerdict::Clear
+                    }) {
                         if let Some(queue) = dispatch.as_mut()
                             && !queue.is_empty()
                         {
                             let grid = self.ensure_grid(direction);
                             queue.run_batch(grid, lut, radius, from_high, &mut air_mip, cancel)?;
                         }
-                        if let Some(check) = rapid_check.as_deref_mut()
-                            && check.strikes(self, start, end, radius)
-                        {
-                            check.record(i, start, end);
+                        if let Some(check) = rapid_check.as_deref_mut() {
+                            match check.verdict(self, start, end, radius) {
+                                RapidVerdict::Clear => {}
+                                RapidVerdict::Strike => check.record(i, start, end),
+                                RapidVerdict::Undecided(rapid) => {
+                                    check.settle_undecided(rapid, &toolpath.moves, i);
+                                }
+                            }
                         }
                     }
                 }
@@ -664,9 +666,9 @@ impl TriDexelStock {
                     // flushed one too — the flush is paid only on a candidate.
                     // P22-0c-4: the non-cutting zones above the flutes
                     // (shank, holder, shoe) on the same rule.
-                    let envelope = checks
-                        .as_deref()
-                        .is_some_and(|c| c.rapid.strikes(self, start, end, radius));
+                    let envelope = checks.as_deref().is_some_and(|c| {
+                        c.rapid.verdict(self, start, end, radius) != RapidVerdict::Clear
+                    });
                     let zones = checks
                         .as_deref()
                         .map(|c| c.contact.rapid_unflushed(self, start, end))
@@ -686,12 +688,24 @@ impl TriDexelStock {
                             cancel,
                         )?;
                         if let Some(c) = checks.as_deref_mut() {
-                            let envelope_hit =
-                                envelope && c.rapid.strikes(self, start, end, radius);
+                            let verdict = if envelope {
+                                c.rapid.verdict(self, start, end, radius)
+                            } else {
+                                RapidVerdict::Clear
+                            };
                             let zone_hit = zones.any()
                                 && c.contact.check_rapid(self, move_index, start, end, &zones);
-                            if envelope_hit || zone_hit {
-                                c.rapid.record(move_index, start, end);
+                            match verdict {
+                                RapidVerdict::Strike => {
+                                    c.rapid.record(move_index, start, end);
+                                }
+                                RapidVerdict::Clear | RapidVerdict::Undecided(_) if zone_hit => {
+                                    c.rapid.record(move_index, start, end);
+                                }
+                                RapidVerdict::Undecided(rapid) => {
+                                    c.rapid.settle_undecided(rapid, &toolpath.moves, move_index);
+                                }
+                                RapidVerdict::Clear => {}
                             }
                         }
                     }

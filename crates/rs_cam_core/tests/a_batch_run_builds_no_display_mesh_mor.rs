@@ -458,6 +458,7 @@ fn fields_but_display(result: &SimulationResult) -> Vec<(&'static str, u64)> {
         non_centre_cutting_descents,
         flute_overreach,
         body_contacts,
+        undecided_rapids,
     } = result;
     let checkpoint_hashes: Vec<CheckpointHash> = checkpoints
         .iter()
@@ -512,6 +513,7 @@ fn fields_but_display(result: &SimulationResult) -> Vec<(&'static str, u64)> {
         ),
         ("flute_overreach", hash_debug(flute_overreach)),
         ("body_contacts", hash_debug(body_contacts)),
+        ("undecided_rapids", hash_debug(undecided_rapids)),
     ]
 }
 

@@ -1545,6 +1545,7 @@ fn diagnostics_ranks_verdicts_by_severity() {
         non_centre_cutting_descents: Vec::new(),
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
+        undecided_rapids: Vec::new(),
     });
 
     let diag = s.diagnostics();
@@ -1621,6 +1622,7 @@ fn diagnostics_rapid_collision_verdict_carries_evidence() {
         non_centre_cutting_descents: Vec::new(),
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
+        undecided_rapids: Vec::new(),
     });
 
     let diag = s.diagnostics();

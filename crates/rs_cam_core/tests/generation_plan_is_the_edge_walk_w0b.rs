@@ -257,6 +257,7 @@ fn adopt_simulation(session: &mut ProjectSession, covered: &[usize]) {
                 non_centre_cutting_descents: Vec::new(),
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
+                undecided_rapids: Vec::new(),
             }),
             epoch: session.simulation_epoch(),
             modulation: None,

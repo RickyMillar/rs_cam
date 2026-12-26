@@ -56,12 +56,13 @@ pub use simulation::{
 /// the (private) stamping kernel because [`crate::stock::sim_measurability`] and its
 /// consumers need to cite the numbers they abstain on.
 pub use stamping::FRESH_MATERIAL_THRESHOLD_MM;
+pub(crate) use stamping::sub_sample_pitch_mm;
 pub use whole_path::{StampDispatch, StampDispatchStats};
 
 use stamping::{stamp_point_on_grid, stamp_segment_on_grid};
 
 use crate::geo::{BoundingBox3, P3};
-use crate::stock::dexel::{DexelAxis, DexelGrid, ray_top};
+use crate::stock::dexel::{DexelAxis, DexelGrid, SubSampleTop, ray_top};
 use crate::stock::material_slot::MaterialSlotTable;
 use crate::stock::radial_profile::RadialProfileLUT;
 
@@ -854,6 +855,92 @@ impl TriDexelStock {
         max_tip_z.map(|high| (low, high))
     }
 
+    /// **Does wood stand in the exact footprint of the tool?** The verdict of
+    /// the live rapid check on a sample that its high channel opened (row 5d,
+    /// G-RAPIDRIM).
+    ///
+    /// The high channel charges the whole square of each cell at
+    /// `conservative_top`, so it charges the full wall beside a groove to the
+    /// tool: a stamp that covers a rim cell in part does not lower the bound.
+    /// This read takes the 16 sub-samples of the cell instead, at the points
+    /// where the stamps take them, and it reads only the points inside the
+    /// disc of `radius` (`d^2 <= r^2`, the rule of the stamp coverage). It
+    /// adds no cell margin and no tolerance: the only slack is the float
+    /// slack of the low channel.
+    ///
+    /// - A sub-sample that the running toolpath did not cut reads
+    ///   `conservative_top`: what an earlier toolpath left there is not
+    ///   known, so the read stays high.
+    /// - A sub-sample that it cut reads its level. The stamp takes that level
+    ///   from the tool height at the cell centre, so the read takes the
+    ///   higher of the two tool heights: a tool that goes back into its own
+    ///   cut reads at or below the cut.
+    pub(crate) fn wood_in_footprint(
+        &self,
+        px: f64,
+        py: f64,
+        pz: f64,
+        radius: f64,
+        cutter: &dyn crate::tool::MillingCutter,
+    ) -> bool {
+        let grid = &self.z_grid;
+        let cs = grid.cell_size;
+        // The sub-samples of a cell lie less than half a cell from its centre.
+        let (u, v) = ((px - grid.origin_u) / cs, (py - grid.origin_v) / cs);
+        let reach = radius / cs + 0.5;
+        let Some((col_min, col_max, row_min, row_max)) = stamping::clamped_cell_bbox(
+            (u - reach).floor() as isize,
+            (u + reach).ceil() as isize,
+            (v - reach).floor() as isize,
+            (v + reach).ceil() as isize,
+            grid.cols,
+            grid.rows,
+        ) else {
+            return false;
+        };
+        let r_sq = radius * radius;
+        let below = |top: f64, h: f64| {
+            let need = top - h;
+            pz < need - crate::stock::collision::low_channel_epsilon_mm(need)
+        };
+        for row in row_min..=row_max {
+            for col in col_min..=col_max {
+                let bound = f64::from(grid.conservative_top_at(row, col));
+                if bound <= pz || grid.top_z_at(row, col).is_none() {
+                    continue;
+                }
+                let (cell_x, cell_y) = grid.cell_to_world(row, col);
+                let (du, dv) = (cell_x - px, cell_y - py);
+                let h_centre = cutter.height_at_radius((du * du + dv * dv).sqrt().min(radius));
+                let points = stamping::SUBSAMPLE_OFFSETS_FRAC.iter().flat_map(|&v_off| {
+                    stamping::SUBSAMPLE_OFFSETS_FRAC
+                        .iter()
+                        .map(move |&u_off| (du + u_off * cs, dv + v_off * cs))
+                });
+                for ((x, y), top) in points.zip(grid.sub_sample_tops(row, col)) {
+                    let d_sq = x * x + y * y;
+                    if d_sq > r_sq {
+                        continue;
+                    }
+                    // `None` = past the envelope: no cutter over this point.
+                    let Some(h) = cutter.height_at_radius(d_sq.sqrt().min(radius)) else {
+                        continue;
+                    };
+                    let wood = match top {
+                        SubSampleTop::Uncut => below(bound, h),
+                        SubSampleTop::Cut(level) => {
+                            below(f64::from(level), h_centre.map_or(h, |c| c.max(h)))
+                        }
+                    };
+                    if wood {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Clear all material above `z` at the given cell on the Z-grid.
     ///
     /// After this call, no material exists above `z` at (row, col).
@@ -1090,6 +1177,40 @@ mod tests {
         cell_size: f64,
     ) -> TriDexelStock {
         TriDexelStock::from_stock(x_min, y_min, x_max, y_max, z_min, z_max, cell_size)
+    }
+
+    // ── The exact footprint read of the rapid check (row 5d) ────────────
+
+    /// A 6 mm flat tool cuts a groove along X at y 10, floor z 5, in a 10 mm
+    /// block. Inside the running replay the read finds no wood over the own
+    /// groove, and it finds the wall from cell / 4 of entry. Without the
+    /// record the rim cells read their bound: wood, as an unknown sliver.
+    #[test]
+    fn wood_in_footprint_reads_the_samples_of_the_running_cut() {
+        let cs = 0.2;
+        let mut stock = make_stock(0.0, 0.0, 30.0, 20.0, 0.0, 10.0, cs);
+        let cutter = FlatEndmill::new(6.0, 25.0);
+        let mut tp = Toolpath::new();
+        tp.rapid_to(P3::new(5.03, 10.07, 12.0));
+        tp.feed_to(P3::new(5.03, 10.07, 5.0), 500.0);
+        tp.feed_to(P3::new(25.03, 10.07, 5.0), 1000.0);
+        stock.simulate_toolpath(&tp, &cutter, StockCutDirection::FromTop);
+        // The playback walk keeps its record until the next toolpath.
+        let wood =
+            |s: &TriDexelStock, y: f64, z: f64| s.wood_in_footprint(15.0, y, z, 3.0, &cutter);
+        assert!(!wood(&stock, 10.07, 5.0), "the own cut holds no wood");
+        assert!(!wood(&stock, 10.07, 5.5), "nor 0.5 mm above its floor");
+        assert!(wood(&stock, 10.07, 4.9), "the floor is wood below the cut");
+        assert!(
+            wood(&stock, 10.07 + cs / 4.0, 5.5),
+            "a wall entry of cell / 4"
+        );
+        assert!(
+            !wood(&stock, 10.07 + cs / 4.0, 10.0),
+            "no wood above the block"
+        );
+        stock.z_grid.end_toolpath();
+        assert!(wood(&stock, 10.07, 5.5), "no record: the bound decides");
     }
 
     // ── Basic construction ──────────────────────────────────────────────

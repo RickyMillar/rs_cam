@@ -1,7 +1,7 @@
 //! G-RAPIDPLUNGETOL sentries — the live rapid check must see a SHALLOW
 //! plunge into material under the footprint.
 //!
-//! Before this package `RapidClearanceCheck::strikes` flagged a sample only
+//! Before this package `RapidClearanceCheck::verdict` flagged a sample only
 //! when the tip sat below `max_clearance_tip_z_for_profile − τ`, with
 //! `τ = cs·(1/√2 + 0.5 + 1.0)`. A tip less than τ into material under the
 //! whole footprint went unflagged. The check now has two channels
@@ -40,7 +40,7 @@
 use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
 use rs_cam_core::geo::P3;
 use rs_cam_core::ids::ToolpathId;
-use rs_cam_core::stock::collision::RapidClearanceCheck;
+use rs_cam_core::stock::collision::{RapidClearanceCheck, RapidVerdict};
 use rs_cam_core::stock::contact::WalkChecks;
 use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
 use rs_cam_core::tool::{FlatEndmill, MillingCutter, TaperedBallEndmill};
@@ -129,7 +129,8 @@ fn wall_state(face_x: f64, cs: f64) -> impl Fn(f64, f64) -> Cell {
 fn strikes_descent(stock: &TriDexelStock, cx: f64, cy: f64, tip_z: f64) -> bool {
     let cutter = flat();
     let check = RapidClearanceCheck::new(&cutter);
-    check.strikes(stock, P3::new(cx, cy, START_Z), P3::new(cx, cy, tip_z), R)
+    check.verdict(stock, P3::new(cx, cy, START_Z), P3::new(cx, cy, tip_z), R)
+        == RapidVerdict::Strike
 }
 
 /// `(low, high)` of the primitive at `(cx, cy)` with the flat tool.

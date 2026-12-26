@@ -145,6 +145,7 @@ fn land_run(
                 non_centre_cutting_descents: Vec::new(),
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
+                undecided_rapids: Vec::new(),
             },
             playback_data: Vec::new(),
             cut_trace_path: None,

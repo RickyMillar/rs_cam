@@ -214,6 +214,8 @@ diag_ids! {
     /// trace, and it never refuses. The derivation and its two neighbours are
     /// in `session::compute::diagnostics::CellStepoverBound`.
     pub const PROJECT_SIM_CELL_ABOVE_HALF_STEPOVER: &str = "project.sim_cell_above_half_stepover" => INFO;
+    /// Row 5d: rapids beside a wall that the simulation cell cannot decide.
+    pub const PROJECT_RAPID_RIM_UNDECIDED: &str = "project.rapid_rim_undecided" => INFO;
     /// R-12 (census §6.4). A pass is cutting through material an upstream
     /// operation left standing. The actionable half of the "Rivers B4"
     /// investigation: the simulator's reading was correct all along, and what

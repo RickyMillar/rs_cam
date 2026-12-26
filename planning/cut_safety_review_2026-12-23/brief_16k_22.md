@@ -34,10 +34,16 @@ The doc of `rapid_to_entry_top` already states the correct rule: "On a nominal t
 - The simulation with the check of row 5d: no job gets a new `project.rapid_collision` line.
 - Seconds: 16k makes no job slower than its base. Print one table: today, with row 17, with 16k, with 22.
 - The 22 gate programs and the 163 board programs: list each change with its cause.
-- Goldens that move: name each one, the row that moves it, and the reason. Bless only a change of the kind "a rapid is
-  lower, higher or new, and the plunge after it is shorter or longer".
+- Goldens: bless NOTHING. One stage later blesses all goldens (`../green_gate_2026-12-23/plan_2026-12-26.md`, stage C). Save
+  the full output of `every_op_keeps_its_toolpath_g_opgolden` before your first edit, after 16k and after 22. List each new
+  change with its row. Allowed: a rapid is lower, higher or new, and the plunge after it is shorter or longer. Each other
+  change is a stop.
 - Gates: core `--lib` (8 known reds), viz `--lib`, mcp, cli, fmt. Known reds: `planning/green_gate_2026-12-23/triage.md`.
-  The lead runs clippy and the whole viz crate.
+  Run clippy for the crates that you change (`--all-targets`, core with the three features of root `CLAUDE.md`). The lead
+  runs the whole viz crate and the workspace clippy.
+
+- 26 contacts of 167 in the check of `fix_5d_report.md` are silent, because the wood is lower than 2.207 cells over the tip
+  (row 23). So the simulation is NOT the proof that a rapid is clear. The exact replay (`lead/cut/5d/r2.c`, 0.05 mm) is.
 
 ## Stop rules
 

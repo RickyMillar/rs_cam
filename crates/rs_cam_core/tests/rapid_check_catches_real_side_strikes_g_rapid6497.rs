@@ -1,5 +1,5 @@
 //! G-RAPID6497 characterisation sentries — what the live rapid check
-//! (`RapidClearanceCheck::strikes`) must go on catching.
+//! (`RapidClearanceCheck::verdict`) must go on catching.
 //!
 //! A diagnosis of rivmap100 move 6497 first read one strike as a check
 //! artefact: a steep wall just outside the 3 mm radius, read at full height
@@ -40,7 +40,7 @@
 use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
 use rs_cam_core::geo::P3;
 use rs_cam_core::ids::ToolpathId;
-use rs_cam_core::stock::collision::RapidClearanceCheck;
+use rs_cam_core::stock::collision::{RapidClearanceCheck, RapidVerdict};
 use rs_cam_core::stock::contact::WalkChecks;
 use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
 use rs_cam_core::tool::{FlatEndmill, MillingCutter};
@@ -129,7 +129,7 @@ fn wall_state(face_x: f64, cs: f64) -> impl Fn(f64, f64) -> Cell {
 fn strikes_descent(stock: &TriDexelStock, cx: f64, cy: f64) -> bool {
     let cutter = flat();
     let check = RapidClearanceCheck::new(&cutter);
-    check.strikes(stock, P3::new(cx, cy, 19.0), P3::new(cx, cy, TIP_Z), R)
+    check.verdict(stock, P3::new(cx, cy, 19.0), P3::new(cx, cy, TIP_Z), R) == RapidVerdict::Strike
 }
 
 /// Run the metric walk (the production seam) and return the flagged moves.

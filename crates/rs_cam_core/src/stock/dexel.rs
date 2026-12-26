@@ -208,6 +208,19 @@ impl ToolpathCell {
     }
 }
 
+/// The top of one sub-sample of a cell, as the running toolpath left it
+/// ([`DexelGrid::sub_sample_tops`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SubSampleTop {
+    /// The running toolpath did not cut this sub-sample, or no replay record
+    /// says that it did. The cell knows only its sliver-safe bound there:
+    /// read [`DexelGrid::conservative_top_at`], not the ray (an earlier
+    /// toolpath can leave a sliver above the ray mean).
+    Uncut,
+    /// The running toolpath cut this sub-sample down to this height.
+    Cut(f32),
+}
+
 /// The sub-sample levels of the partly cut cells of one row band. A cell
 /// whose 16 levels become equal gives its slot back (`free`), and a later
 /// partial stamp takes a free slot first. The cut does not change: a cell
@@ -1130,6 +1143,40 @@ impl DexelGrid {
     #[inline]
     pub fn conservative_top_at(&self, row: usize, col: usize) -> f32 {
         self.conservative_top[row * self.cols + col]
+    }
+
+    /// The tops of the 4 x 4 sub-samples of a cell (index `4 v + u`, the bit
+    /// order of a coverage mask), from the record of the running replay
+    /// ([`Self::begin_toolpath`]).
+    ///
+    /// Only a level below the base of the record is a cut. Each other
+    /// reading is [`SubSampleTop::Uncut`]: no record, an empty ray at the
+    /// start, a level at the base, and a record of a cut from the low side
+    /// (its levels go up from the base). A cell without levels has all 16
+    /// sub-samples at the ray top.
+    #[must_use]
+    pub fn sub_sample_tops(&self, row: usize, col: usize) -> [SubSampleTop; 16] {
+        let idx = row * self.cols + col;
+        let Some(cell) = self.toolpath_cells.get(idx) else {
+            return [SubSampleTop::Uncut; 16];
+        };
+        let top = |level: f32| {
+            if level < cell.base {
+                SubSampleTop::Cut(level)
+            } else {
+                SubSampleTop::Uncut
+            }
+        };
+        if cell.slot == NO_SLOT {
+            return match self.top_z_at(row, col) {
+                Some(level) => [top(level); 16],
+                None => [SubSampleTop::Uncut; 16],
+            };
+        }
+        self.toolpath_pools
+            .get(band_of(idx, self.cols))
+            .and_then(|pool| pool.levels.get(cell.slot as usize))
+            .map_or([SubSampleTop::Uncut; 16], |levels| levels.map(top))
     }
 
     /// The slot of the top segment at cell, or `None` if the ray is empty.
@@ -2934,5 +2981,40 @@ mod tests {
     fn a_bad_slot_panics_in_a_debug_build() {
         let (mut g, _) = mixed_grid();
         g.set_ray(3, &[mseg(1.0, 2.0, OVERFLOW_TAG)]);
+    }
+
+    /// Row 5d: only a level below the base of the running record is a cut.
+    #[test]
+    fn sub_sample_tops_name_the_cuts_of_the_running_replay_only() {
+        let bbox = BoundingBox3 {
+            min: P3::new(0.0, 0.0, 0.0),
+            max: P3::new(2.0, 2.0, 5.0),
+        };
+        let mut g = DexelGrid::z_grid_from_bounds(&bbox, 1.0);
+        let uncut = [SubSampleTop::Uncut; 16];
+        let stamp = |g: &mut DexelGrid, surface: f32, mask: u16| {
+            let ray = g.ray(0, 0).to_vec();
+            let cell = &mut g.toolpath_cells[0];
+            let pool = &mut g.toolpath_pools[0];
+            let to = union_cut_height_above(&ray, surface, mask, cell, pool).expect("a cut");
+            g.ray_mut_at(0).subtract_above(to);
+        };
+        assert_eq!(g.sub_sample_tops(0, 0), uncut, "no record");
+        g.begin_toolpath(true);
+        assert_eq!(g.sub_sample_tops(0, 0), uncut, "a record with no cut");
+        stamp(&mut g, 2.0, 0x000F);
+        let tops = g.sub_sample_tops(0, 0);
+        assert_eq!(&tops[..4], &[SubSampleTop::Cut(2.0); 4]);
+        assert_eq!(&tops[4..], &uncut[4..]);
+        stamp(&mut g, 2.0, 0xFFF0);
+        assert_eq!(g.toolpath_cells[0].slot, NO_SLOT, "the level is released");
+        assert_eq!(g.sub_sample_tops(0, 0), [SubSampleTop::Cut(2.0); 16]);
+        assert_eq!(g.sub_sample_tops(1, 1), uncut, "another cell");
+        // A new toolpath starts at the ray it finds: nothing of it is a cut.
+        g.begin_toolpath(true);
+        assert_eq!(g.sub_sample_tops(0, 0), uncut);
+        // A cut from the low side names no top.
+        g.begin_toolpath(false);
+        assert_eq!(g.sub_sample_tops(1, 1), uncut);
     }
 }

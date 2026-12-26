@@ -239,6 +239,7 @@ fn the_verdict_enums_write_their_own_string_tags() {
         VerdictKind::MeasurabilityAbstained,
         VerdictKind::ShoeGapTooLow,
         VerdictKind::SimCellAboveHalfStepover,
+        VerdictKind::RapidRimUndecided,
     ];
     for kind in kinds {
         let json = serde_json::to_string(&kind).expect("a kind serialises");

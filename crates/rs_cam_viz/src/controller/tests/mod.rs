@@ -455,6 +455,7 @@ fn inject_sim_results(controller: &mut AppController<ScriptedBackend>, num_setup
                 non_centre_cutting_descents: Vec::new(),
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
+                undecided_rapids: Vec::new(),
             },
             playback_data: Vec::new(),
             cut_trace_path: None,
@@ -795,6 +796,7 @@ impl ComputeBackend for RestChainBackend {
                     non_centre_cutting_descents: Vec::new(),
                     flute_overreach: Vec::new(),
                     body_contacts: Vec::new(),
+                    undecided_rapids: Vec::new(),
                 },
                 playback_data: Vec::new(),
                 cut_trace_path: None,
@@ -1215,6 +1217,7 @@ pub(crate) fn adopt_a_core_run<B: ComputeBackend>(controller: &mut AppController
         non_centre_cutting_descents: Vec::new(),
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
+        undecided_rapids: Vec::new(),
     };
     let epoch = controller.state.session().simulation_epoch();
     let _ = controller

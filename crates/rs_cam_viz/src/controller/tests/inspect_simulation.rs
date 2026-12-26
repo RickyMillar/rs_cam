@@ -133,6 +133,7 @@ fn simulation_results_land_on_pending_inspect_toolpath_start() {
                 non_centre_cutting_descents: Vec::new(),
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
+                undecided_rapids: Vec::new(),
             },
             playback_data: Vec::new(),
             cut_trace_path: None,

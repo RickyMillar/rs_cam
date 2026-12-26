@@ -581,8 +581,10 @@ pub fn check_rapid_collisions_against_stock(
     collisions
 }
 
-/// Clearance slack the live rapid check allows on its HIGH channel, expressed
-/// in dexel cells.
+/// Clearance slack of the HIGH channel of the live rapid check, expressed in
+/// dexel cells. It opens a candidate; it is not the verdict (row 5d). A
+/// sample below the high channel less this slack goes to the exact footprint
+/// read (`TriDexelStock::wood_in_footprint`), which has no tolerance.
 ///
 /// [`crate::dexel_stock::TriDexelStock::max_clearance_tip_z_for_profile`] errs
 /// HIGH by construction, and its own docs name the three over-reaches that
@@ -599,11 +601,11 @@ pub fn check_rapid_collisions_against_stock(
 /// Total ≈ 2.207 cells. These are counted in cells, but none of them is a Z
 /// error proportional to the cell (G-RAPIDPLUNGETOL plan §1): for a flat tool
 /// the half-diagonal costs 0 in Z, and the dilation and the over-read cost
-/// either 0 or a FULL wall height at the rim. What the constant does suppress
-/// is the rim / own-kerf class — material in partly covered cells at or just
-/// past the rim. It also blinded the check to a tip up to 2.207 cells into
+/// either 0 or a FULL wall height at the rim. No Z slack repairs that error,
+/// so the footprint read decides, and a larger slack only hides contacts.
+/// It also blinded the check to a tip up to 2.207 cells into
 /// material under the whole footprint, so it applies to the high channel
-/// only. The low channel ([`RapidClearanceCheck::strikes`]) reads the cells
+/// only. The low channel ([`RapidClearanceCheck::verdict`]) reads the cells
 /// wholly inside the footprint, errs low, and needs only a float epsilon.
 ///
 /// It scales with the grid, so it is never hardcoded to one resolution —
@@ -632,7 +634,8 @@ pub(crate) fn rapid_clearance_tolerance_mm(cell_size: f64) -> f64 {
 ///
 /// One [`RapidCollision`] per rapid MOVE (first striking sample wins), so the
 /// count keeps its established meaning — *rapids that collide*, not strike
-/// points.
+/// points. A rapid that the cell cannot decide is in a list of its own
+/// ([`RapidVerdict::Undecided`]) and never in that count.
 pub struct RapidClearanceCheck<'a> {
     cutter: &'a dyn crate::tool::MillingCutter,
     /// The envelope of the cutter. The stamps cut with
@@ -643,6 +646,29 @@ pub struct RapidClearanceCheck<'a> {
     /// probe keeps the full disc (G-SIMCORE, P22-0b).
     lut: RadialProfileLUT,
     hits: Vec<RapidCollision>,
+    undecided: Vec<RapidCollision>,
+}
+
+/// What the live rapid check says of one rapid (row 5d).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RapidVerdict {
+    /// No sample of the rapid meets wood.
+    Clear,
+    /// The high channel charges a cell at the tool edge, and no sub-sample
+    /// inside the tool disc holds wood. Wood narrower than the sub-sample
+    /// pitch can stand there, so this is not a clear rapid.
+    Undecided(UndecidedRapid),
+    /// The tool enters wood.
+    Strike,
+}
+
+/// An undecided rapid. Only [`RapidClearanceCheck::verdict`] makes one (the
+/// fields are private), and the own-cut proof takes nothing else: a
+/// [`RapidVerdict::Strike`] cannot reach the proof.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UndecidedRapid {
+    start: P3,
+    end: P3,
 }
 
 /// K5 ReachFlute (feeds contract P7): a fed move where wood stands over the
@@ -789,10 +815,19 @@ impl<'a> RapidClearanceCheck<'a> {
             cutter,
             lut: crate::tool::body::envelope_table(cutter, LUT_SAMPLES),
             hits: Vec::new(),
+            undecided: Vec::new(),
         }
     }
 
     /// Does this rapid enter material standing in `stock` right now?
+    ///
+    /// Per sample, first strike wins:
+    ///
+    /// - below the LOW channel: a strike;
+    /// - below the HIGH channel less its tolerance, with wood in the exact
+    ///   footprint (`TriDexelStock::wood_in_footprint`): a strike;
+    /// - the same with no wood in the footprint: undecided. The scan goes
+    ///   on, because a later sample can strike.
     ///
     /// `radius` is the ENVELOPE radius the walk stamps with, so the probe disc
     /// and the removal it is checked against are the same size.
@@ -801,22 +836,24 @@ impl<'a> RapidClearanceCheck<'a> {
     /// endpoints included. `None` from the clearance primitive means the disc
     /// is off-grid or the cells lie past the envelope — no constraint at that
     /// sample, the same silence an out-of-grid rapid has always had.
-    pub fn strikes(
+    #[must_use]
+    pub fn verdict(
         &self,
         stock: &crate::dexel_stock::TriDexelStock,
         start: P3,
         end: P3,
         radius: f64,
-    ) -> bool {
+    ) -> RapidVerdict {
         let dx = end.x - start.x;
         let dy = end.y - start.y;
         let dz = end.z - start.z;
 
         let xy_dist_sq = dx * dx + dy * dy;
         if rapid_is_straight_up(start, end) {
-            return false;
+            return RapidVerdict::Clear;
         }
 
+        let mut verdict = RapidVerdict::Clear;
         let tolerance = rapid_clearance_tolerance_mm(stock.z_grid.cell_size);
         let dist = (xy_dist_sq + dz * dz).sqrt();
         let n_steps = (dist / 1.0).ceil().max(1.0) as usize;
@@ -828,16 +865,96 @@ impl<'a> RapidClearanceCheck<'a> {
             // Two channels (G-RAPIDPLUNGETOL). LOW: the cells wholly inside
             // the footprint, erring low — below it the tip is in material,
             // however shallow. HIGH: every visited cell, erring high, less
-            // the rim tolerance — the side strikes low cannot see.
-            if let Some((low, high)) =
+            // the tolerance: a candidate for the side strikes that low
+            // cannot see. The sub-samples in the footprint decide it.
+            let Some((low, high)) =
                 stock.clearance_bounds_for_profile(px, py, radius, self.cutter, &self.lut)
-                && (low.is_some_and(|low| pz < low - low_channel_epsilon_mm(low))
-                    || pz < high - tolerance)
-            {
-                return true;
+            else {
+                continue;
+            };
+            if low.is_some_and(|low| pz < low - low_channel_epsilon_mm(low)) {
+                return RapidVerdict::Strike;
+            }
+            if pz < high - tolerance {
+                if stock.wood_in_footprint(px, py, pz, radius, self.cutter) {
+                    return RapidVerdict::Strike;
+                }
+                verdict = RapidVerdict::Undecided(UndecidedRapid { start, end });
             }
         }
-        false
+        verdict
+    }
+
+    /// Does the tool's own earlier cut prove that this undecided rapid
+    /// enters no wood? True only when all of these hold:
+    ///
+    /// - the rapid is vertical (one XY, float slack only);
+    /// - an EARLIER fed move of the same toolpath starts or ends at that XY,
+    ///   at or below the end of the rapid. That move swept the whole tool
+    ///   there, so the tool finds nothing in its own column above it;
+    /// - the tool cuts at its centre. The plunge of a tool with a core
+    ///   leaves the core standing.
+    ///
+    /// A `MoveIntent::Retract` feed is no proof: the metric walk of the
+    /// simulator does not stamp it.
+    fn own_cut_proves_clear(
+        &self,
+        rapid: UndecidedRapid,
+        moves: &[crate::toolpath::Move],
+        move_index: usize,
+    ) -> bool {
+        let UndecidedRapid { start, end } = rapid;
+        let same_xy = |a: P3, b: P3| {
+            (a.x - b.x).abs() <= low_channel_epsilon_mm(b.x)
+                && (a.y - b.y).abs() <= low_channel_epsilon_mm(b.y)
+        };
+        if !same_xy(start, end) || crate::tool::body::core_of(self.cutter).is_some() {
+            return false;
+        }
+        let proves = |p: P3| same_xy(p, end) && p.z <= end.z;
+        moves
+            .iter()
+            .zip(moves.iter().skip(1))
+            // Pair `k` is move `k + 1`: only the moves before the rapid.
+            .take(move_index.saturating_sub(1))
+            .any(|(from, m)| {
+                !matches!(m.move_type, crate::toolpath::MoveType::Rapid)
+                    && m.intent != crate::toolpath::MoveIntent::Retract
+                    && (proves(from.target) || proves(m.target))
+            })
+    }
+
+    /// Settle an undecided rapid of `moves`: record it, unless the tool's own
+    /// earlier cut proves it clear ([`Self::own_cut_proves_clear`]).
+    pub fn settle_undecided(
+        &mut self,
+        rapid: UndecidedRapid,
+        moves: &[crate::toolpath::Move],
+        move_index: usize,
+    ) {
+        if !self.own_cut_proves_clear(rapid, moves, move_index) {
+            self.record_undecided(move_index, rapid);
+        }
+    }
+
+    /// Record a rapid that the cell cannot decide.
+    fn record_undecided(&mut self, move_index: usize, rapid: UndecidedRapid) {
+        self.undecided.push(RapidCollision {
+            move_index,
+            start: rapid.start,
+            end: rapid.end,
+        });
+    }
+
+    /// The undecided rapids recorded so far. They are not hits.
+    #[must_use]
+    pub fn undecided(&self) -> &[RapidCollision] {
+        &self.undecided
+    }
+
+    /// Take the undecided rapids.
+    pub(crate) fn take_undecided(&mut self) -> Vec<RapidCollision> {
+        std::mem::take(&mut self.undecided)
     }
 
     /// Record a struck rapid.

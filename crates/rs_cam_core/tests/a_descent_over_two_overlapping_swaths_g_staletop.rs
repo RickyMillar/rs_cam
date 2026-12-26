@@ -13,17 +13,18 @@
 //! master checkout into the scratch folder and never saves the project.
 //!
 //! Verdict (2026-10-12): every hit is a false positive of the HIGH channel
-//! of `RapidClearanceCheck::strikes`. The exact scan (no grid) finds no
+//! of `RapidClearanceCheck` (repaired by row 5d, below). The exact scan (no grid) finds no
 //! material in the tool disc. One cell row (y 31.8) sits in the 0.1 mm
 //! overlap of two ring-2 swaths 2.9 mm apart. The union of the two swaths
 //! cuts the row, but no single stamp covers a cell whole, so
 //! `conservative_top` keeps the level above. `Z22_PROBE_REGEN=1` shows the
 //! count is 0 when the toolpath is generated while a simulation stands.
 //!
-//! The second test, `a_descent_beside_two_overlapping_swaths_still_strikes_g_staletop`,
-//! is the two-pass reproduction, pinned inverted (W14a, F152): it runs in
-//! the gate, holds today's false strike, and goes red when the
-//! coverage-union fix lands in `dexel_stock/stamping.rs`.
+//! The second test, `a_descent_beside_two_overlapping_swaths_is_not_a_strike_g_staletop`,
+//! is the two-pass reproduction. It held the false strike as an inverted pin
+//! (W14a, F152) until row 5d of the cut safety review: the rapid check now
+//! reads the sub-samples in the tool disc
+//! (`TriDexelStock::wood_in_footprint`), so the descent is no strike.
 //!
 //! Run it (about 160 s; `Z22_PROBE_CELLS` / `Z22_PROBE_SKIP` select cells):
 //! `cargo test -p rs_cam_core -q --test a_descent_over_two_overlapping_swaths_g_staletop -- --ignored --nocapture the_z22`
@@ -47,7 +48,7 @@ use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
 use rs_cam_core::geo::P3;
 use rs_cam_core::ids::ToolpathId;
 use rs_cam_core::session::{Command, ProjectSession, SetToolpathParamArgs, SimulationOptions};
-use rs_cam_core::stock::collision::RapidClearanceCheck;
+use rs_cam_core::stock::collision::{RapidClearanceCheck, RapidVerdict};
 use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
 use rs_cam_core::tool::MillingCutter;
 use rs_cam_core::toolpath::{Move, MoveType, Toolpath};
@@ -469,7 +470,7 @@ fn probe_cell(session: &mut ProjectSession, index: usize, dpp: f64, stepover: f6
                 stamped_upto = i;
             }
             let check = RapidClearanceCheck::new(&cutter);
-            let strikes = check.strikes(s, start, end, radius);
+            let strikes = check.verdict(s, start, end, radius) == RapidVerdict::Strike;
             line(&format!("    playback-stock re-check strikes: {strikes}"));
             let cells = high_cells_above(s, end.x, end.y, radius, end.z + tol);
             line(&format!(
@@ -804,8 +805,9 @@ fn the_z22_rapid_collisions_at_stepover_1_05() {
 /// Two flat passes at one Z, `gap` mm apart in Y (the Z22 ring-2 sides sit
 /// at y 30.35 and 33.25), then a vertical rapid at y 31.4 (the ring-3
 /// entry) down to 0.5 mm over the floor, on the project's 0.2 mm grid.
-/// Returns whether the live rapid check flags the descent.
-fn two_passes_then_descent(gap: f64) -> (bool, usize) {
+/// Returns whether the live rapid check flags the descent, whether it calls
+/// the descent undecided, and the exact count of points in material.
+fn two_passes_then_descent(gap: f64) -> (bool, bool, usize) {
     const LEVEL: f64 = 23.278;
     let y0 = 30.35;
     let cutter = rs_cam_core::tool::FlatEndmill::new(3.0, 25.0);
@@ -831,30 +833,26 @@ fn two_passes_then_descent(gap: f64) -> (bool, usize) {
         Some(&mut check),
     );
     let strikes = check.hits().iter().any(|h| h.move_index == last);
+    let undecided = check.undecided().iter().any(|h| h.move_index == last);
     // The exact scan on the same moves: its positive control.
     let (exact, _, _) = exact_material_in_disc(&tp, last, 37.111, 31.4, 1.5, LEVEL + 0.5, 24.5);
-    (strikes, exact)
+    (strikes, undecided, exact)
 }
 
-/// The coverage-union residue that the Z22 probe found, pinned INVERTED
-/// (W14a, F152): the test holds today's known-bad answer and fails when the
-/// fix lands.
+/// The coverage-union residue that the Z22 probe found (W14a, F152),
+/// repaired by row 5d.
 ///
 /// - Gap 2.9 mm (< 2r): the two swaths overlap by 0.1 mm, so their union
 ///   cuts every point of the row-31.8 cell squares, but neither stamp
-///   covers one square whole. `conservative_top` stays at 24.5 and the
-///   high channel flags a descent that enters no material. Today it
-///   strikes (the known false strike, G-STALETOP residue).
+///   covers one square whole. `conservative_top` stays at 24.5, so the
+///   high channel opens a candidate. No sub-sample in the disc holds wood:
+///   the descent is undecided, not a strike.
 /// - Gap 3.1 mm (> 2r): a real 0.1 mm strip stands 1.22 mm tall, 0.45 mm
 ///   from the axis, inside the footprint. Must strike (the sliver class).
-///
-/// When the `conservative_top` coverage-union fix lands
-/// (`dexel_stock/stamping.rs`), the last assertion goes red: flip it to
-/// `!union_covered` and rename the test `..._is_not_a_strike`.
 #[test]
-fn a_descent_beside_two_overlapping_swaths_still_strikes_g_staletop() {
-    let (union_covered, exact_union) = two_passes_then_descent(2.9);
-    let (real_strip, exact_strip) = two_passes_then_descent(3.1);
+fn a_descent_beside_two_overlapping_swaths_is_not_a_strike_g_staletop() {
+    let (union_covered, union_undecided, exact_union) = two_passes_then_descent(2.9);
+    let (real_strip, _, exact_strip) = two_passes_then_descent(3.1);
     line(&format!(
         "gap 2.9 (union covers the band) strikes: {union_covered}, exact points in material: {exact_union}; \
          gap 3.1 (a real strip) strikes: {real_strip}, exact points in material: {exact_strip}"
@@ -868,9 +866,8 @@ fn a_descent_beside_two_overlapping_swaths_still_strikes_g_staletop() {
         "a real 0.1 mm strip inside the footprint must strike"
     );
     assert!(
-        union_covered,
-        "G-STALETOP residue FIXED: a descent over the union of two overlapping swaths no \
-         longer strikes. Flip this assertion to `!union_covered` (the descent enters no \
-         material) and rename the test; it was pinned inverted while the fix was open."
+        !union_covered && union_undecided,
+        "a descent over the union of two overlapping swaths enters no material: it is \
+         undecided, not a strike and not silent"
     );
 }

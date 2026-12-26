@@ -202,6 +202,7 @@ fn fingerprint(result: &SimulationResult) -> u64 {
         non_centre_cutting_descents,
         flute_overreach,
         body_contacts,
+        undecided_rapids,
     } = result;
     let display = display.as_ref().expect("an R1 run is a viewer run");
     let (mesh, deviations) = (&display.mesh, &display.deviations);
@@ -263,6 +264,7 @@ fn fingerprint(result: &SimulationResult) -> u64 {
     format!("{non_centre_cutting_descents:?}").hash(&mut h);
     format!("{flute_overreach:?}").hash(&mut h);
     format!("{body_contacts:?}").hash(&mut h);
+    format!("{undecided_rapids:?}").hash(&mut h);
     h.finish()
 }
 

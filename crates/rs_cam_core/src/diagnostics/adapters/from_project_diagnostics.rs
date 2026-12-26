@@ -113,6 +113,7 @@ fn id_and_category_for(kind: VerdictKind) -> (&'static str, Category) {
         VerdictKind::SimCellAboveHalfStepover => {
             (ids::PROJECT_SIM_CELL_ABOVE_HALF_STEPOVER, Category::State)
         }
+        VerdictKind::RapidRimUndecided => (ids::PROJECT_RAPID_RIM_UNDECIDED, Category::State),
     }
 }
 
@@ -141,6 +142,7 @@ fn state_for(kind: VerdictKind) -> DiagnosticState {
         | VerdictKind::PinWallThin
         | VerdictKind::PinToolMismatch
         | VerdictKind::ShoeGapTooLow
-        | VerdictKind::SimCellAboveHalfStepover => DiagnosticState::Current,
+        | VerdictKind::SimCellAboveHalfStepover
+        | VerdictKind::RapidRimUndecided => DiagnosticState::Current,
     }
 }

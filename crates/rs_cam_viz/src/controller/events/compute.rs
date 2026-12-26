@@ -944,6 +944,9 @@ impl<B: ComputeBackend> AppController<B> {
                     simulation.core.flute_overreach.clone();
                 // P22-0c-4: the shank, holder and shoe contacts.
                 self.state.simulation.checks.body_contacts = simulation.core.body_contacts.clone();
+                // Row 5d: the rapids that the cell cannot decide.
+                self.state.simulation.checks.undecided_rapids =
+                    simulation.core.undecided_rapids.clone();
 
                 self.state.simulation.playback.display_deviations = display_deviations;
                 self.state.simulation.playback.display_mesh = None;
@@ -2990,5 +2993,7 @@ fn core_simulation_from_lane(
         flute_overreach: core.flute_overreach.clone(),
         // P22-0c-4: the holder supersession and the export door read these.
         body_contacts: core.body_contacts.clone(),
+        // Row 5d: the diagnostics read these.
+        undecided_rapids: core.undecided_rapids.clone(),
     }
 }
