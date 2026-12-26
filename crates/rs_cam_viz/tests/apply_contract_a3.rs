@@ -798,12 +798,16 @@ fn panel_cut_geometry_apply_goes_through_the_invariant_funnel() {
 fn pocket_fixture_recipe_fingerprint_is_unmoved() {
     /// The measured feed of "Apply all" (mm/min).
     const FP_FEED: f64 = 3999.0;
-    /// The measured plunge (mm/min). Feeds contract P18 (review D14): the
-    /// plunge reads the feed before the radial chip-thinning lift. At the
-    /// 2.0 mm stepover on the 6.35 mm flat, cos psi = 1 - 2.0 / 3.175 and
-    /// lift = 1 / sin psi = 1.0764, so floor(3999 / 1.0764 / 2) = 1857 (it
-    /// was floor(3999 / 2) = 1999). The test derives it below.
-    const FP_PLUNGE: f64 = 1857.0;
+    /// The plunge without the printed straight limit (mm/min). Feeds contract
+    /// P18 (review D14): the plunge reads the feed before the radial
+    /// chip-thinning lift. At the 2.0 mm stepover on the 6.35 mm flat,
+    /// cos psi = 1 - 2.0 / 3.175 and lift = 1 / sin psi = 1.0764, so
+    /// floor(3999 / 1.0764 / 2) = 1857. The test derives it below.
+    const FP_FRACTION: f64 = 1857.0;
+    /// The plunge that ships (mm/min). Row 17 (2026-12-26): the Sienci
+    /// LongMill chart prints 1100 mm/min at 12 000 rpm for a 1/4 in flat bit,
+    /// so floor(1100 / 12 000 x 14 629) = 1340, below 1857.
+    const FP_PLUNGE: f64 = 1340.0;
     /// The measured RPM.
     const FP_RPM: u32 = 14_629;
     /// The measured stepover (mm).
@@ -822,10 +826,16 @@ fn pocket_fixture_recipe_fingerprint_is_unmoved() {
         "non-vacuity: the 2.0 mm stepover lifts the feed"
     );
     assert_eq!(
-        FP_PLUNGE,
+        FP_FRACTION,
         (FP_FEED / lift / 2.0).floor(),
-        "the pinned plunge is floor(F / lift / 2)"
+        "the pinned fraction is floor(F / lift / 2)"
     );
+    assert_eq!(
+        FP_PLUNGE,
+        (1100.0 / 12_000.0 * f64::from(FP_RPM)).floor(),
+        "the pinned plunge is the printed advance x rpm"
+    );
+    const { assert!(FP_PLUNGE < FP_FRACTION, "the printed limit binds") };
     assert_eq!(op.plunge_rate(), Some(FP_PLUNGE), "plunge");
     assert_eq!(op.spindle_rpm(), Some(FP_RPM), "rpm");
     let woc = op.stepover().expect("woc");

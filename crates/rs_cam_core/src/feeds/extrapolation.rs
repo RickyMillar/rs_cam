@@ -51,7 +51,9 @@ pub use drill::{
 
 pub use plunge::{
     PLUNGE_RULE_TEXT, PLUNGE_RULES, PlungeClaim, PlungeFraction, PlungeKey, PlungeRefusal,
-    PlungeRule, plunge_rule, tool_family_label,
+    PlungeRule, STRAIGHT_PLUNGE_FLAT, STRAIGHT_PLUNGE_RULE_ID, StraightPlungeCell,
+    StraightPlungeClaim, StraightPlungeRefusal, plunge_rule, straight_plunge_rule,
+    tool_family_label,
 };
 
 pub use family::{

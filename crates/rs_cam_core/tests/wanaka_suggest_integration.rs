@@ -52,8 +52,9 @@
 //!   (2026-09-23), shipped again under ruling B5 (G6, 2026-09-24). Both
 //!   run a 6 mm 2-flute flat end mill in GenericHardwood, which the G6
 //!   drill claim serves from the Amana Spektra 6 mm side row / 2: chip
-//!   0.0635 mm/tooth at the chart's 18 000 RPM, about 2286 mm/min (P20a
-//!   removed the 14 000 RPM drill cap).
+//!   0.0635 mm/tooth at the chart's 18 000 RPM (P20a removed the 14 000 RPM
+//!   drill cap). Row 17 (2026-12-26): the printed straight plunge of a 6 mm
+//!   flat bit lowers the feed from 2286 to 1594 mm/min.
 //!   Feeds contract P14 deleted the lift and deflection-clamp warnings
 //!   (no producer), so the type now holds the old "neither fires" check.
 //! - **Rivers / Lakes** (V-bit `project_curve`): `FeedRaisedForChipload`
@@ -739,6 +740,12 @@ fn wanaka_suggest_baseline() {
     // not clamped. The feed is 18 000 x 0.0635 x 2 = 2286 mm/min (float
     // rounding and the round-down on apply decide 2285 or 2286), the
     // printed Ramp Down 90 in/min x 25.4. It was 14 000 x 0.0635 x 2 = 1778.
+    // RE-PINNED row 17 (2026-12-26): the printed straight plunge is lower.
+    // The Sienci softwood cells are 1/8 in (1080 mm/min at 17 000 rpm) and
+    // 1/4 in (1100 mm/min at 12 000 rpm). Linear at 6 mm: 0.0885652 mm per
+    // turn x 18 000 = 1594.17 mm/min.
+    let straight_per_rev = 1080.0 / 17_000.0
+        + (6.0 - 3.175) / (6.35 - 3.175) * (1100.0 / 12_000.0 - 1080.0 / 17_000.0);
     for id in [ToolpathId::from_raw(14), ToolpathId::from_raw(7)] {
         let (_id, name, suggested) = find_case(&cases, id);
         let ctx = format!("drill (tp {_id} / {name})");
@@ -778,10 +785,12 @@ fn wanaka_suggest_baseline() {
             .operation
             .feed_rate()
             .expect("S11: the fixture sets it");
-        let held = chart_rpm * chip * 2.0;
+        let claimed = chart_rpm * chip * 2.0;
+        let held = chart_rpm * straight_per_rev;
+        assert!(held < claimed, "{ctx}: the straight plunge binds");
         assert!(
             (held.floor() - 1.0..=held + 1e-9).contains(&feed),
-            "{ctx}: feed must be {chart_rpm} x {chip} x 2 = {held} (rounded down), got {feed}"
+            "{ctx}: feed must be {chart_rpm} x {straight_per_rev} = {held} (rounded down), got {feed}"
         );
     }
 

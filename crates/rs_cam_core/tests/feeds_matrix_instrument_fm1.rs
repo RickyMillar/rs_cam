@@ -405,7 +405,7 @@ fn entry_columns(s: &SuggestedParams) -> [String; 6] {
         s.operation.feed_rate().expect("S11: the fixture sets it"),
         s.operation.spindle_rpm().map_or(r.rpm, f64::from),
     )
-    .map_or_else(String::new, |(_, b)| format!("{b:?}"));
+    .map_or_else(String::new, |p| format!("{:?}", p.binding));
     let record = s.warnings.iter().find_map(|w| match w {
         SuggestWarning::RampFeed { record, notes, .. } => Some((record, notes)),
         SuggestWarning::PlungeClampedToFeed { .. }

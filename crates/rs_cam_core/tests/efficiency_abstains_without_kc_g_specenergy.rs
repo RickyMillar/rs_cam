@@ -122,6 +122,9 @@ fn operating_point(axial_doc_mm: f64, band: Option<ChiploadBounds>) -> FeedsResu
                 },
                 &rs_cam_core::machine::MachineProfile::default(),
             ),
+            straight: rs_cam_core::feeds::StraightPlungeLimit::NoCell(
+                rs_cam_core::feeds::extrapolation::StraightPlungeRefusal::Flutes(4),
+            ),
         },
         ramp: RampBasis::NoChip {
             reason: RampFallback::NoLut,

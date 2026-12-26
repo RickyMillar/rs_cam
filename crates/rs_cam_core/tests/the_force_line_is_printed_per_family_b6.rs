@@ -671,6 +671,9 @@ fn operating_point(ap: f64, ae: f64, fz: f64, rpm: f64) -> FeedsResult {
                 },
                 &rs_cam_core::machine::MachineProfile::default(),
             ),
+            straight: rs_cam_core::feeds::StraightPlungeLimit::NoCell(
+                rs_cam_core::feeds::extrapolation::StraightPlungeRefusal::Flutes(4),
+            ),
         },
         ramp: RampBasis::NoChip {
             reason: RampFallback::NoLut,

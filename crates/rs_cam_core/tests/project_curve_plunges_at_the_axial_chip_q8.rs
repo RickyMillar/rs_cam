@@ -3,7 +3,8 @@
 //!
 //! Suggest writes the plunge rate of a Project Curve as
 //! `min(G10 rule, G6 axial chip x rpm x Z, F)` where a G6 claim covers the
-//! tool (report 02 F-c1), and the generator descends at that rate at each
+//! tool (report 02 F-c1), and since row 17 (2026-12-26) at most the printed
+//! straight plunge x rpm. The generator descends at that rate at each
 //! chain start. Before P8 the plunge was the G10 rule alone (F / Z): report
 //! 02 (c) measured 2999 mm/min where the G6 vertical rate was 1028 mm/min.
 //! P20b supersedes lead decision Q8a ("Project Curve only"): the one
@@ -21,8 +22,8 @@
 //! deep plunge. An `Unknown` tool stops with the D12 reason (ruling Q10: a
 //! missing input stops generation); it gets no ramp either.
 //!
-//! Red: drop the axial chip from `VerticalRateLimit::new`. The shipped
-//! plunge is then the G10 rule.
+//! Red: drop the axial chip from `VerticalRateLimit::new`. The plunge before
+//! the straight limit is then the G10 rule.
 
 #![expect(
     clippy::expect_used,
@@ -43,7 +44,7 @@ use rs_cam_core::compute::tool_config::{
     CentreCutting, NonCentreCuttingGeometry, ToolConfig, ToolFact, ToolId, ToolType,
 };
 use rs_cam_core::diagnostics::ids;
-use rs_cam_core::feeds::plunge::PlungeBinding;
+use rs_cam_core::feeds::plunge::{PlungeBinding, ResolvedPlunge};
 use rs_cam_core::feeds::suggest::{
     NoProject, SuggestContext, SuggestForOperationInput, SuggestedParams, suggest_for_operation,
 };
@@ -52,6 +53,12 @@ use rs_cam_core::machine::MachineProfile;
 use rs_cam_core::material::{Material, WoodSpecies};
 use rs_cam_core::session::SessionError;
 use rs_cam_core::toolpath::{MoveIntent, MoveType};
+
+/// Row 17: the printed straight plunge of a 6 mm flat bit (mm per turn),
+/// linear between the Sienci cells 1/8 in (1080 mm/min at 17 000 rpm) and
+/// 1/4 in (1100 mm/min at 12 000 rpm).
+const STRAIGHT_6_MM: f64 =
+    1080.0 / 17_000.0 + (6.0 - 3.175) / (6.35 - 3.175) * (1100.0 / 12_000.0 - 1080.0 / 17_000.0);
 
 /// Report 02 op 5: a 6 mm 2F flat end mill.
 fn op5_tool(centre: ToolFact<CentreCutting>) -> ToolConfig {
@@ -144,7 +151,9 @@ fn suggest_writes_the_axial_chip_plunge_on_a_project_curve() {
         axial < rule,
         "non-vacuity: the axial chip binds ({axial} vs the G10 rule {rule})"
     );
-    let want = rule.min(axial).min(feed).floor();
+    let before = rule.min(axial).min(feed).floor();
+    let want = (STRAIGHT_6_MM * rpm).floor();
+    assert!(want < before, "row 17: {want} vs {before}");
     assert_eq!(plunge, want, "feed {feed}, rpm {rpm}");
     let bound = s
         .feeds_result
@@ -160,10 +169,17 @@ fn suggest_writes_the_axial_chip_plunge_on_a_project_curve() {
     let unlifted = s.feeds_result.unlifted_feed();
     assert_eq!(
         rs_cam_core::feeds::plunge::resolve_plunge_at(&s.feeds_result.plunge, unlifted, rpm),
-        Some((want, PlungeBinding::AxialChip))
+        Some(ResolvedPlunge {
+            mm_min: want,
+            binding: PlungeBinding::PrintedStraight,
+            before_straight_mm_min: before,
+        })
     );
     let (headline, _) = s.feeds_result.plunge.card_text_at(unlifted, rpm);
-    assert!(headline.contains("set by the G6 axial chip"), "{headline}");
+    assert!(
+        headline.contains("set by the printed straight plunge"),
+        "{headline}"
+    );
 }
 
 #[test]

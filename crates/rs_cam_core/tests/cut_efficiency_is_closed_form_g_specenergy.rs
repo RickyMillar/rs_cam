@@ -193,6 +193,9 @@ fn operating_point(
                 },
                 &rs_cam_core::machine::MachineProfile::default(),
             ),
+            straight: rs_cam_core::feeds::StraightPlungeLimit::NoCell(
+                rs_cam_core::feeds::extrapolation::StraightPlungeRefusal::Flutes(4),
+            ),
         },
         ramp: RampBasis::NoChip {
             reason: RampFallback::NoLut,

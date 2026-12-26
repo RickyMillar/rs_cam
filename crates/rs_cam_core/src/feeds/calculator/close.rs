@@ -4,6 +4,7 @@
 use super::CalcState;
 use crate::feeds::geometry::UnliftedFeed;
 use crate::feeds::sourced::{self, Basis, PointBases};
+use crate::feeds::suggest::FEED_WRITE_STEP_MM_MIN;
 use crate::feeds::vertical::VerticalBinding;
 use crate::feeds::{
     ChiploadSource, FeedsDerates, FeedsResult, FeedsWarning, FormulaBreakdown, RampBasis,
@@ -61,7 +62,7 @@ fn plunge_value_basis(
     material_plunge_row: &FormulaConstant,
 ) -> Basis {
     match plunge::resolve_plunge_at(plunge_basis, feed, rpm) {
-        Some((_, binding)) => plunge_basis.basis(binding, feed_basis, material_plunge_row.clone()),
+        Some(plunge) => plunge_basis.basis(plunge.binding, feed_basis, material_plunge_row.clone()),
         None => match plunge_basis {
             plunge::PlungeBasis::DrillCycle { .. } => {
                 Basis::derived("plunge = feed", vec![feed_basis.clone()])
@@ -92,7 +93,8 @@ pub(super) fn step8_plunge(s: &CalcState) -> Entry {
     // vertical-rate limit (`feeds::vertical`) bounds every plunge by the
     // G6 axial chip x rpm x Z where a G6 claim covers the tool, and by the
     // machine Z axis rate where the machine states it, so the ramp basis
-    // (Step 8b) comes first. The apply funnel runs the rule again at the
+    // (Step 8b) comes first. Row 17: the printed straight plunge bounds a
+    // flat end mill of 1.5875-6.35 mm in wood. The apply funnel runs the rule again at the
     // feed and the RPM that ship.
     //
     // --- Step 8b: the sourced half of the ramp feed (G6 ramp) ---
@@ -118,7 +120,7 @@ pub(super) fn step8_plunge(s: &CalcState) -> Entry {
     // chip-thinning lift. The lift corrects a narrow radial width; a plunge
     // is axial and has no radial thinning.
     let plunge_rate = plunge::resolve_plunge_at(&plunge_basis, unlifted_feed(s), s.speed.rpm)
-        .map_or(plunge, |(value, _)| value);
+        .map_or(plunge, |resolved| resolved.mm_min);
     Entry {
         ramp,
         plunge_basis,
@@ -243,6 +245,12 @@ pub(super) fn step9c_drill(s: &mut CalcState, entry: &mut Entry) {
     // `planning/DEFECT_CLASS_CLEANUP_2026-06-10.md`); correction 3 is
     // P20b:
     //
+    // 0. Row 17: the printed straight plunge
+    //    (`feeds::plunge::StraightPlungeLimit`) caps the drill feed at the
+    //    RPM that enters the step. That feed is the request of corrections
+    //    1 and 3 (lead ruling, 2026-12-26). The RPM does not follow this
+    //    cap: the limit is an advance per turn, so a lower RPM lowers it
+    //    again.
     // 1. Clamp the chipload-derived feed into the material plunge-feed
     //    envelope (`Material::drill_plunge_feed_envelope_per_mm`, units
     //    feed/Ø per minute). Never silently serve a recipe in the
@@ -273,9 +281,12 @@ pub(super) fn step9c_drill(s: &mut CalcState, entry: &mut Entry) {
     //    binds). Above it the machine runs slower than the card says. A
     //    machine with no per-axis rates has no Z cap.
     //
-    // When the envelope ceiling or the Z axis rate lowers the feed, the RPM
-    // follows down once, over the combined clamp, so that the commanded
-    // chipload holds and does not thin toward rubbing. A capped drill that
+    // When the envelope ceiling or the Z axis rate lowers the request, the
+    // RPM follows down once, over the combined clamp, so that the chip of
+    // the request holds and does not thin toward rubbing. A fixed-speed
+    // spindle can snap that RPM below the target, and the apply writes a
+    // whole RPM, so the printed straight plunge holds the feed one last time
+    // at the RPM that ships. A capped drill that
     // keeps a high RPM takes a thinner bite per revolution. The machine
     // minimum RPM (`machine.clamp_rpm`) is the only lower bound: P20a
     // (2026-11-08) removed the drill RPM tier, which had no source. The
@@ -288,11 +299,39 @@ pub(super) fn step9c_drill(s: &mut CalcState, entry: &mut Entry) {
     if input.is_axial_plunge() {
         let (env_lo_per_mm, env_hi_per_mm) = input.material.drill_plunge_feed_envelope_per_mm();
         let (env_lo, env_hi) = (env_lo_per_mm * d, env_hi_per_mm * d);
-        let requested = s.feed.feed;
+        let rpm = s.speed.rpm;
+        let computed = s.feed.feed;
+        // The limit at the RPM that the apply writes (a whole number).
+        let straight_at = |rpm: f64| entry.plunge_basis.straight().mm_min_at(rpm.round());
+        let straight_basis = |feed_basis: &Basis| {
+            Basis::derived(
+                plunge::STRAIGHT_PLUNGE_LAW,
+                entry
+                    .plunge_basis
+                    .straight()
+                    .basis()
+                    .into_iter()
+                    .chain(std::iter::once(feed_basis.clone()))
+                    .collect(),
+            )
+        };
+        let mut requested = computed;
+        if let Some(limit) = straight_at(rpm)
+            && limit < computed
+        {
+            requested = limit;
+            s.feed.straight_plunge_factor = limit / computed;
+            s.feed.basis = straight_basis(&s.feed.basis);
+        }
         let mut feed = requested;
         if feed < env_lo || feed > env_hi {
             let commanded_cut_ceiling = super::spindle::op_ceiling(input).mm_min();
-            let clamped = feed.clamp(env_lo, env_hi).min(commanded_cut_ceiling);
+            // The envelope floor does not raise the feed over the printed
+            // straight plunge.
+            let clamped = feed
+                .clamp(env_lo, env_hi)
+                .min(commanded_cut_ceiling)
+                .min(straight_at(rpm).unwrap_or(f64::INFINITY));
             s.warnings.push(FeedsWarning::DrillFeedClampedToEnvelope {
                 requested,
                 actual: clamped,
@@ -302,7 +341,6 @@ pub(super) fn step9c_drill(s: &mut CalcState, entry: &mut Entry) {
             feed = clamped;
             s.feed.basis = Basis::derived("drill feed envelope", vec![s.feed.basis.clone()]);
         }
-        let rpm = s.speed.rpm;
         let vertical = entry.plunge_basis.vertical_limit().bound(feed, rpm);
         let z_capped = match vertical.binding() {
             VerticalBinding::ZAxisRate => true,
@@ -330,6 +368,19 @@ pub(super) fn step9c_drill(s: &mut CalcState, entry: &mut Entry) {
                 }
             }
         }
+        if let Some(limit) = straight_at(s.speed.rpm)
+            && limit < feed
+        {
+            // Less than one write step is a rounding: the limit that sets
+            // the feed keeps its name.
+            if feed - limit > FEED_WRITE_STEP_MM_MIN {
+                s.feed.basis = straight_basis(&s.feed.basis);
+            }
+            feed = limit;
+            // The chip that ships over the chip before Step 9c.
+            s.feed.straight_plunge_factor = (feed / s.speed.rpm) / (computed / rpm);
+        }
+        // The record reads the feed and the RPM that ship.
         if z_capped {
             s.warnings.push(FeedsWarning::DrillFeedAtZAxisRate {
                 requested: before_z,
@@ -469,6 +520,7 @@ pub(super) fn result(s: CalcState, entry: Entry) -> FeedsResult {
         ld_overhang: feed.ld_factor,
         power_limit: feed.power_factor,
         feed_clamp: feed.feed_clamp_factor,
+        straight_plunge: feed.straight_plunge_factor,
         spindle_scale: speed.spindle_scale,
         spindle_scale_reason: speed.spindle_scale_reason,
     };

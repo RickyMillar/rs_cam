@@ -19,8 +19,10 @@
 //! The callers:
 //!
 //! - `plunge::resolve_plunge`: the candidate is `min(rule, tip cap)`;
-//! - `calculator::close::step9c_drill`: the candidate is the drill feed; the
-//!   RPM follows the feed down to hold the chip;
+//! - `calculator::close::step9c_drill`: the candidate is the drill feed,
+//!   after the printed straight plunge (row 17,
+//!   `plunge::StraightPlungeLimit`) bounds it; the RPM follows the candidate
+//!   down to hold its chip;
 //! - `ramp::resolve_ramp_feed`: the candidate is `cut feed x tan θ`, the
 //!   vertical part of a G6 ramp at the cut feed. The ramp keeps the
 //!   operator's angle (Q11) and ships `vertical / tan θ`.

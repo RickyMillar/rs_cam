@@ -4251,12 +4251,11 @@ impl SafeEnvelope {
     }
 
     /// Check 2b (2026-11-24): one row per declared cut: its axial chip
-    /// against the G6 axial chip (`feeds::planned::PlungeChipPlanned`), a
+    /// against the vendor axial chip (`feeds::planned::PlungeChipPlanned`), a
     /// floor. Every row with a number carries
     /// `AdvisoryLowSide::NoLowerBoundSource`: the floor is a reference and
     /// never gates an export. A cut with no vertical feed is
-    /// `NotApplicable(NoVerticalFeed)`; a tool with no G6 claim has no
-    /// number.
+    /// `NotApplicable(NoVerticalFeed)`; a tool with no claim has no number.
     fn plunge_chip_rows(&self, p: CutPoint, sp: &PointSpeeds) -> Vec<CutRow> {
         use crate::feeds::planned::{
             PlannedCell, PlungeChipBound, PlungeChipEnv, PlungeChipPlanned, PlungeChipReading,
@@ -4275,8 +4274,10 @@ impl SafeEnvelope {
                 feeds: self.inputs.vertical,
             },
             bound: PlungeChipBound::of_result(&sp.r),
+            straight: sp.r.plunge.straight(),
         };
-        // The basis of the bound: the G6 arm of the vertical-rate limit, or
+        // The basis of the bound: the printed straight plunge where the cut
+        // reads it (row 17), else the G6 arm of the vertical-rate limit, or
         // the basis of the drill claim row (the result's chip basis).
         let basis = env
             .vertical
@@ -4291,8 +4292,12 @@ impl SafeEnvelope {
                 };
                 match e.value {
                     PlannedCell::Judged(PlungeChipReading::Value { chip_mm, bound_mm }) => {
+                        let basis = env
+                            .straight_of(e.kind)
+                            .and_then(|_| env.straight.basis())
+                            .or_else(|| basis.clone());
                         row(Some(chip_mm), Ok(Some(bound_mm)))
-                            .with_basis(basis.clone())
+                            .with_basis(basis)
                             .with_advisory_floor(Some(
                                 crate::tool_load::verdict::AdvisoryLowSide::NoLowerBoundSource,
                             ))

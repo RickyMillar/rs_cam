@@ -16,6 +16,12 @@
 //! only for the FM1 instrument column; the source scan below holds that no
 //! product source calls it.
 //!
+//! The tool is an 8 mm flat (row 17, 2026-12-26). At 6.35 mm and below the
+//! printed straight plunge (`feeds::plunge::StraightPlungeLimit`) is the
+//! smaller term, so the plunge of the 6 mm tool of cell `P_thin_005` no longer
+//! shows the feed that the G10 rule reads. No source prints a straight plunge
+//! above 6.35 mm, so at 8 mm the G10 rule is the only term.
+//!
 //! The arms:
 //! - (a) a thin width: the shipped plunge is `floor(F / Z / lift)`, with the
 //!   lift of the kept width (computed here by the one law,
@@ -51,13 +57,13 @@ use rs_cam_core::feeds::{RampFeed, SpindleStrategy, embedded_vendor_lut};
 use rs_cam_core::machine::MachineProfile;
 use rs_cam_core::material::{Material, WoodSpecies};
 
-/// The tool of cell `P_thin_005`: a 6 mm 2F flat end mill.
-const D_MM: f64 = 6.0;
+/// An 8 mm 2F flat end mill: above the claim of the straight plunge.
+const D_MM: f64 = 8.0;
 const FLUTES: u32 = 2;
-/// The stated width of cell `P_thin_005` (0.05 x D).
-const THIN_AE_MM: f64 = 0.3;
-/// The stated depth of cell `P_thin_005` (1 x D).
-const AP_MM: f64 = 6.0;
+/// The width ratio of cell `P_thin_005` (0.05 x D).
+const THIN_AE_MM: f64 = 0.4;
+/// The depth ratio of cell `P_thin_005` (1 x D).
+const AP_MM: f64 = 8.0;
 
 fn flat() -> ToolConfig {
     let mut t = ToolConfig::test_default(ToolId::from_raw(1), ToolType::EndMill);
@@ -96,7 +102,7 @@ fn suggest(operation: &OperationConfig, dressups: Option<&DressupConfig>) -> Sug
             ..NoProject::NONE
         }),
     })
-    .unwrap_or_else(|e| panic!("Suggest must serve the 6 mm flat Pocket: {e}"))
+    .unwrap_or_else(|e| panic!("Suggest must serve the 8 mm flat Pocket: {e}"))
 }
 
 /// The G10 fraction of the claim (1 / Z for a flat end mill).
@@ -104,7 +110,7 @@ fn fraction(s: &SuggestedParams) -> f64 {
     s.feeds_result
         .plunge
         .claim()
-        .expect("the G10 flat claim covers the 6 mm 2F flat")
+        .expect("the G10 flat claim covers the 8 mm 2F flat")
         .fraction
 }
 
@@ -119,8 +125,13 @@ fn lift_at(ae_mm: f64) -> f64 {
 fn a_thin_width_plunges_at_the_feed_before_the_lift_p18() {
     let s = suggest(&pocket(THIN_AE_MM), None);
     let lift = lift_at(THIN_AE_MM);
-    // Non-vacuity: the width thins, so the two feeds differ.
-    assert!(lift > 2.0, "the 0.3 mm width lifts the feed: {lift}");
+    // Non-vacuity: no straight limit applies, and the width thins, so the two
+    // feeds differ.
+    assert!(
+        s.feeds_result.plunge.straight().claim().is_none(),
+        "no source prints a straight plunge for the 8 mm tool"
+    );
+    assert!(lift > 2.0, "the 0.4 mm width lifts the feed: {lift}");
     let feed = s.operation.feed_rate().expect("Suggest writes the feed");
     let plunge = s
         .operation

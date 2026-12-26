@@ -63,7 +63,7 @@ pub use lock::{FeedsLock, SpeedEdit, SpeedField, SpeedRanges, SpeedWrite};
 pub use operating_point::{
     PowerFigure, PowerUnmodeled, power_at_operating_point, power_at_shipped_point,
 };
-pub use plunge::{PlungeBasis, PlungeBinding};
+pub use plunge::{PlungeBasis, PlungeBinding, ResolvedPlunge, StraightPlungeLimit};
 pub use predict::{
     DeflectionBreakdown, DeflectionCaveat, DeflectionPrediction, DeflectionUnmodeled,
     predict_peak_deflection_um,
@@ -759,6 +759,10 @@ pub struct FeedsDerates {
     /// Machine-feed-cap factor (≤ 1.0). Applied when the calc hit the
     /// machine's `max_feed_mm_min`.
     pub feed_clamp: f64,
+    /// Row 17: the factor of the printed straight plunge on a drill feed
+    /// (≤ 1.0): the chip per tooth that ships over the chip before Step 9c.
+    /// The RPM does not follow this limit, so the chip falls.
+    pub straight_plunge: f64,
     /// Multiplier applied to the RPM while holding the chipload — a walk
     /// along the constant-chipload line, in either direction. The feed
     /// scales with it, so the advance per tooth does not move.
@@ -1324,7 +1328,7 @@ impl FeedsDerates {
         // long-tool share `ld_overhang` is a load target, not a feed factor
         // (Q7), so neither is composed here. P11b (L6): the vendor depth
         // table is a limit of the envelope, not a feed factor.
-        self.radial_chip_thinning * self.power_limit * self.feed_clamp
+        self.radial_chip_thinning * self.power_limit * self.feed_clamp * self.straight_plunge
     }
 
     /// Effective chipload that the toolpath will actually cut at,
@@ -1598,9 +1602,12 @@ pub enum FeedsWarning {
     /// only lower bound of the RPM; where it binds, `rpm_to` is above the
     /// RPM that holds the chip and the chip is thinner.
     DrillFeedAtZAxisRate {
-        /// The drill feed before the cap (mm/min).
+        /// The drill feed before the cap (mm/min), after the printed
+        /// straight plunge (row 17).
         requested: f64,
-        /// The Z axis rate, the feed that ships (mm/min).
+        /// The feed that ships (mm/min): the Z axis rate, or the printed
+        /// straight plunge at `rpm_to` when a fixed-speed spindle snaps the
+        /// RPM so low that this is less.
         z_rate_mm_min: f64,
         /// The RPM before the cap.
         rpm_from: f64,

@@ -67,6 +67,12 @@ use rs_cam_core::feeds::{
 use rs_cam_core::machine::MachineProfile;
 use rs_cam_core::material::{Material, PlasticFamily, SheetGoodKind, WoodSpecies};
 
+/// Row 17: the printed straight plunge of a 6 mm flat bit (mm per turn),
+/// linear between the Sienci cells 1/8 in (1080 mm/min at 17 000 rpm) and
+/// 1/4 in (1100 mm/min at 12 000 rpm).
+const STRAIGHT_6_MM: f64 =
+    1080.0 / 17_000.0 + (6.0 - 3.175) / (6.35 - 3.175) * (1100.0 / 12_000.0 - 1080.0 / 17_000.0);
+
 fn hardwood() -> Material {
     Material::SolidWood {
         species: WoodSpecies::GenericHardwood,
@@ -232,39 +238,53 @@ fn rpm(s: &SuggestedParams) -> f64 {
         .map_or(s.feeds_result.rpm, f64::from)
 }
 
-/// (a) A 6 mm 2F flat Pocket in hardwood on the generic router plunges at
-/// floor(F / 2), and the basis is the flat claim.
+/// Row 17: the flat fraction gives floor(F / Z), and the printed straight
+/// plunge ships because it is lower.
+fn assert_fraction_under_the_straight_limit(s: &SuggestedParams, fraction_mm_min: f64) {
+    let resolved = resolve_plunge_at(
+        &s.feeds_result.plunge,
+        s.feeds_result.unlifted_feed(),
+        rpm(s),
+    )
+    .expect("a plunge");
+    assert_eq!(resolved.before_straight_mm_min, fraction_mm_min);
+    let straight = (STRAIGHT_6_MM * rpm(s)).floor();
+    assert!(
+        straight < fraction_mm_min,
+        "non-vacuity: {straight} vs {fraction_mm_min}"
+    );
+    assert_eq!(resolved.binding, PlungeBinding::PrintedStraight);
+    assert_eq!(s.operation.plunge_rate(), Some(straight));
+}
+
+/// (a) A 6 mm 2F flat Pocket in hardwood on the generic router: the flat
+/// claim gives floor(F / 2), and the printed straight plunge is lower (row
+/// 17).
 #[test]
 fn a_flat_plunges_at_feed_over_two_g10() {
     let s = suggest(&op(OperationType::Pocket), &flat(6.0, 2), &hardwood());
     assert_eq!(rule_id(&s.feeds_result.plunge), "g10_plunge_flat");
     let feed = s.operation.feed_rate().expect("S11: the fixture sets it");
-    assert_eq!(
-        s.operation.plunge_rate(),
-        Some((feed / 2.0).floor()),
-        "plunge {} at feed {feed}",
-        s.operation.plunge_rate().expect("S11: the fixture sets it")
-    );
+    assert_fraction_under_the_straight_limit(&s, (feed / 2.0).floor());
     // P20b: the G6 axial chip bounds every plunge where a G6 claim covers
-    // the tool, so the headline names it beside the G10 fraction.
+    // the tool, so the headline names it beside the G10 fraction. Row 17:
+    // the headline names the printed straight plunge too.
     let (headline, _) = s.feeds_result.plunge.card_text();
     assert!(
-        headline.starts_with("Plunge = min(feed / 2, 0.0635 x rpm x 2) (G10 plunge claim"),
+        headline.starts_with(
+            "Plunge = min(feed / 2, 0.0635 x rpm x 2, 0.0886 x rpm) (G10 plunge claim"
+        ),
         "{headline}"
     );
 }
 
-/// (b) The same cell at 3 flutes: floor(F / 3).
+/// (b) The same cell at 3 flutes: floor(F / 3), under the straight limit.
 #[test]
 fn a_three_flute_flat_plunges_at_feed_over_three_g10() {
     let s = suggest(&op(OperationType::Pocket), &flat(6.0, 3), &hardwood());
     assert_eq!(rule_id(&s.feeds_result.plunge), "g10_plunge_flat");
     let feed = s.operation.feed_rate().expect("S11: the fixture sets it");
-    assert_eq!(
-        s.operation.plunge_rate(),
-        Some((feed / 3.0).floor()),
-        "feed {feed}"
-    );
+    assert_fraction_under_the_straight_limit(&s, (feed / 3.0).floor());
 }
 
 /// (c) A 6 mm ball: min(floor(0.5 F), 900), and the binding is named on
@@ -293,7 +313,7 @@ fn a_ball_plunges_at_half_the_feed_under_its_tip_cap_g10() {
     assert_eq!(s.feeds_result.derates.radial_chip_thinning, 1.0);
     let unlifted = s.feeds_result.unlifted_feed();
     assert_eq!(
-        resolve_plunge_at(&s.feeds_result.plunge, unlifted, rpm(&s)),
+        resolve_plunge_at(&s.feeds_result.plunge, unlifted, rpm(&s)).map(|p| (p.mm_min, p.binding)),
         Some((expected, binding))
     );
     let (headline, _) = s.feeds_result.plunge.card_text_at(unlifted, rpm(&s));
@@ -415,7 +435,8 @@ fn a_one_millimetre_tapered_tip_is_held_by_the_tip_cap_g10() {
             &s.feeds_result.plunge,
             s.feeds_result.unlifted_feed(),
             rpm(&s)
-        ),
+        )
+        .map(|p| (p.mm_min, p.binding)),
         Some((150.0, PlungeBinding::TipCap))
     );
     assert!(s.operation.plunge_rate().expect("S11: the fixture sets it") <= 150.0);
@@ -480,14 +501,15 @@ fn an_explored_feed_moves_the_plunge_with_it_g10() {
     assert_eq!(records[0].2, PlungeBinding::Rule);
 }
 
-/// (j) The provenance: the flat claim stamps `PublishedRule` with its id;
+/// (j) The provenance: the printed straight plunge that binds (row 17)
+/// stamps `PublishedRule` with its id;
 /// the bull's named rule stamps `RepoRule`.
 #[test]
 fn the_plunge_provenance_names_its_rule_g10() {
     let s = suggest(&op(OperationType::Pocket), &flat(6.0, 2), &hardwood());
     assert_eq!(
         s.provenance.plunge_rate,
-        Some(ValueProvenance::published_rule("g10_plunge_flat"))
+        Some(ValueProvenance::published_rule("g10_straight_plunge_flat"))
     );
 
     let s = suggest(

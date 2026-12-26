@@ -718,6 +718,9 @@ fn feeds_hint_emits_high_feed_ratio() {
                 },
                 &crate::machine::MachineProfile::default(),
             ),
+            straight: crate::feeds::StraightPlungeLimit::NoCell(
+                crate::feeds::extrapolation::StraightPlungeRefusal::Flutes(4),
+            ),
         },
         ramp: crate::feeds::RampBasis::NoChip {
             reason: crate::feeds::RampFallback::NoLut,
@@ -1076,6 +1079,9 @@ fn fixture_feeds_result() -> crate::feeds::FeedsResult {
                     reason: crate::feeds::RampFallback::NoLut,
                 },
                 &crate::machine::MachineProfile::default(),
+            ),
+            straight: crate::feeds::StraightPlungeLimit::NoCell(
+                crate::feeds::extrapolation::StraightPlungeRefusal::Flutes(4),
             ),
         },
         ramp: crate::feeds::RampBasis::NoChip {

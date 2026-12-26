@@ -117,7 +117,7 @@ pub fn suggest_basis_json(
             "from_mm_min": from_mm_min,
             "to_mm_min": to_mm_min,
             // The variant name, as the FM1 `plunge_binding` column prints
-            // it: "Rule", "TipCap" or "Feed".
+            // it: "Rule", "TipCap", "PrintedStraight" or "Feed".
             "binding": format!("{binding:?}"),
         })),
         _ => None,

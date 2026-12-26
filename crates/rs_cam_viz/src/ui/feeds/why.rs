@@ -50,7 +50,8 @@ use rs_cam_core::feeds::suggest::{FeedRecalibrationCap, SuggestWarning};
 use rs_cam_core::feeds::vendor_lookup::vbit_key_text;
 use rs_cam_core::feeds::vendor_lut::ObservationKind;
 use rs_cam_core::feeds::{
-    FeedsExplain, FeedsField, PlungeBasis, RampFeed, SpindleScaleReason, ToolGeometryHint,
+    FeedsExplain, FeedsField, PlungeBasis, RampFeed, SpindleScaleReason, StraightPlungeLimit,
+    ToolGeometryHint,
 };
 
 use super::shared::{
@@ -291,6 +292,12 @@ fn explain_feed(
             d.feed_clamp
         ));
     }
+    if d.straight_plunge < 0.999 {
+        out.push_str(&format!(
+            "The printed straight plunge holds the drill feed at ×{:.3}.\n",
+            d.straight_plunge
+        ));
+    }
     out.push_str("Change the advance/tooth to change this; see that row.\n");
 }
 
@@ -400,6 +407,7 @@ fn explain_advance(out: &mut String, explain: &FeedsExplain, applied: &AppliedRe
         ("chip thinning", d.radial_chip_thinning),
         ("power limit", d.power_limit),
         ("feed cap", d.feed_clamp),
+        ("printed straight plunge", d.straight_plunge),
     ] {
         if (value - 1.0).abs() > UNITY_TOLERANCE {
             moved.push(format!("{label} ×{value:.3}"));
@@ -609,19 +617,26 @@ pub(crate) fn row_basis_rows(explain: &FeedsExplain) -> Vec<DataRow> {
     let mut rows = Vec::new();
     // G10 (2026-09-25): the plunge states its claim or its named repo rule.
     // It reads the plunge basis, not the matched row: the named rule serves
-    // a tool with no row too. A drill cycle has no plunge rule (the plunge is
-    // the drill feed), so it paints no line. Round 2: the basis variant
-    // gives the source badge; a repo rule reads as "no source".
+    // a tool with no row too. Round 2: the basis variant gives the source
+    // badge; a repo rule reads as "no source". Row 17 (2026-12-26): a drill
+    // cycle paints a line too. It names the printed straight plunge that
+    // bounds the drill feed, or the reason that there is none.
     let plunge = &explain.recommended.plunge;
     let plunge_tone = match plunge {
-        PlungeBasis::Claimed { .. } => Some((theme::WARNING_MILD, ProvKind::PublishedRule)),
-        PlungeBasis::MaterialBase { .. } => Some((theme::TEXT_DIM, ProvKind::RepoRule)),
-        PlungeBasis::DrillCycle { .. } => None,
+        PlungeBasis::Claimed { .. }
+        | PlungeBasis::DrillCycle {
+            straight: StraightPlungeLimit::Printed(_),
+            ..
+        } => (theme::WARNING_MILD, ProvKind::PublishedRule),
+        PlungeBasis::MaterialBase { .. }
+        | PlungeBasis::DrillCycle {
+            straight: StraightPlungeLimit::NoCell(_),
+            ..
+        } => (theme::TEXT_DIM, ProvKind::RepoRule),
     };
-    if let Some((tone, kind)) = plunge_tone {
-        let (headline, detail) = plunge.card_text();
-        rows.push(record(headline, tone, &detail).source(Source::Prov(kind, None)));
-    }
+    let (tone, kind) = plunge_tone;
+    let (headline, detail) = plunge.card_text();
+    rows.push(record(headline, tone, &detail).source(Source::Prov(kind, None)));
     let Some(row) = explain.matched_row.as_ref() else {
         return rows;
     };

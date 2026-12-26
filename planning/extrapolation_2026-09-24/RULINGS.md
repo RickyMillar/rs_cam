@@ -437,3 +437,22 @@ The other account transcribes the remaining Spektra sizes
 3. Re-grade the 13 `amana_long_tail.json` softwood rows from exact / A to
    derived / B (R5), and give the 26 long_tail rows the `hardness_value`
    that the `amana_flat_end.json` rows carry. FM1 records the moves.
+
+## Operator rulings, 2026-12-26: the straight plunge (cut safety row 17)
+
+These rulings replace B5, Q3 and Q4 (2026-09-24/25) for a straight plunge and
+for a drill feed of a flat end mill. B5, Q3 and Q4 stay in force for the
+vertical rate of a ramp.
+
+1. The Amana "Ramp Down" value is the vertical rate of a ramp, and an upper
+   limit. It is not a target for a straight plunge or for a drill.
+2. The chart for a straight plunge and for a drill is Sienci *Feeds & Speeds
+   chart, metric*, "Regular Speed"
+   (`fetch/G10/sources/sienci_feeds_speeds_metric.txt`): 1/16 in 540 mm/min and
+   1/8 in 1080 mm/min at 17000 rpm, 1/4 in 1100 mm/min at 12000 rpm. The rule
+   holds the advance per turn. Between two cells the advance is linear in the
+   diameter.
+3. A flat bit above 6.35 mm keeps its value. The card says that no source
+   prints a straight plunge for it.
+
+Design: `planning/cut_safety_review_2026-12-23/design_17_plunge_feeds.md`.

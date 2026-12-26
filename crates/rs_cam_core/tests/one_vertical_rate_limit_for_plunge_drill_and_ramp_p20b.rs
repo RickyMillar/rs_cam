@@ -12,13 +12,19 @@
 //!
 //! The arms:
 //!
-//! - (a) a 6 mm 2F drill in MDF at the chart 18 000 rpm on a machine with Z
-//!   2500 mm/min (the wanaka machine's `$112`, P20.md section 0): the feed
-//!   0.0762 x 18 000 x 2 = 2743.2 is capped at 2500, and the RPM follows
-//!   down to 18 000 x 2500 / 2743.2 to hold the chip;
+//! - (a) an 8 mm 2F drill in MDF on a machine with Z 2500 mm/min (the wanaka
+//!   machine's `$112`, P20.md section 0): the chart feed is capped at 2500,
+//!   and the RPM follows down to hold the chip. The arm uses 8 mm since row
+//!   17 (2026-12-26): the printed straight plunge holds a 6 mm drill below
+//!   the Z rate;
+//! - (a2) the 6 mm 2F drill: the printed straight plunge is below Z 2500, so
+//!   the Z rate does not bind; a Z rate of 1000 binds, and the RPM follows
+//!   down to hold the chip of the straight plunge (row 17);
 //! - (b) a Profile plunge is `min(feed / 2, axial chip x rpm x Z, Z axis
-//!   rate)`: the axial chip binds on the Z 2500 machine; on a machine whose
-//!   Z rate is half the G6 vertical rate, the Z axis rate binds;
+//!   rate, printed straight plunge)`: the axial chip is the smallest of the
+//!   first three on the Z 2500 machine, and the straight plunge is lower
+//!   (row 17); on a machine whose Z rate is half the G6 vertical rate, the
+//!   Z axis rate binds;
 //! - (c) a 60° ramp whose vertical part is above the Z axis rate ships the
 //!   Z axis rate / tan 60°;
 //! - (d) a machine with no kinematics has no Z cap, and the card says so.
@@ -39,7 +45,7 @@
 use rs_cam_core::compute::catalog::{OperationConfig, OperationType};
 use rs_cam_core::compute::config::{DressupConfig, DressupEntryStyle};
 use rs_cam_core::compute::tool_config::{ToolConfig, ToolFact, ToolId, ToolType};
-use rs_cam_core::feeds::plunge::{PlungeBinding, resolve_plunge_at};
+use rs_cam_core::feeds::plunge::{PlungeBinding, ResolvedPlunge, resolve_plunge_at};
 use rs_cam_core::feeds::ramp::{RampArm, RampBasis};
 use rs_cam_core::feeds::suggest::{
     NoProject, SuggestContext, SuggestForOperationInput, SuggestWarning, SuggestedParams,
@@ -54,9 +60,19 @@ use rs_cam_core::material::{Material, SheetGoodKind, WoodSpecies};
 /// The wanaka machine's Z axis rate, `$112` (P20.md section 0).
 const WANAKA_Z_MM_MIN: f64 = 2500.0;
 
+/// Row 17: the printed straight plunge of a 6 mm flat bit (mm per turn),
+/// linear between the Sienci cells 1/8 in (1080 mm/min at 17 000 rpm) and
+/// 1/4 in (1100 mm/min at 12 000 rpm).
+const STRAIGHT_6_MM: f64 =
+    1080.0 / 17_000.0 + (6.0 - 3.175) / (6.35 - 3.175) * (1100.0 / 12_000.0 - 1080.0 / 17_000.0);
+
 fn flat_6_2f() -> ToolConfig {
+    flat_2f(6.0)
+}
+
+fn flat_2f(diameter: f64) -> ToolConfig {
     let mut t = ToolConfig::test_default(ToolId::from_raw(1), ToolType::EndMill);
-    t.diameter = 6.0;
+    t.diameter = diameter;
     t.set_flute_count(ToolFact::Stated(2));
     t.set_cutting_length(ToolFact::Stated(24.0));
     t.set_shank_diameter(ToolFact::Stated(6.0));
@@ -111,9 +127,19 @@ fn suggest(
     machine: &MachineProfile,
     dressups: Option<&DressupConfig>,
 ) -> SuggestedParams {
+    suggest_with(&flat_6_2f(), op, material, machine, dressups)
+}
+
+fn suggest_with(
+    tool: &ToolConfig,
+    op: &OperationConfig,
+    material: &Material,
+    machine: &MachineProfile,
+    dressups: Option<&DressupConfig>,
+) -> SuggestedParams {
     suggest_for_operation(SuggestForOperationInput {
         operation: op,
-        tool: &flat_6_2f(),
+        tool,
         machine,
         material,
         lut: embedded_vendor_lut(),
@@ -147,10 +173,11 @@ fn shipped_rpm(s: &SuggestedParams) -> f64 {
 #[test]
 fn a_drill_feed_above_the_z_rate_ships_the_z_rate_and_the_rpm_follows_p20b() {
     let drill = OperationConfig::new_default(OperationType::Drill);
-    let free = suggest(&drill, &mdf(), &no_z(), None);
-    let capped = suggest(&drill, &mdf(), &with_z(WANAKA_Z_MM_MIN), None);
+    let tool = flat_2f(8.0);
+    let free = suggest_with(&tool, &drill, &mdf(), &no_z(), None);
+    let capped = suggest_with(&tool, &drill, &mdf(), &with_z(WANAKA_Z_MM_MIN), None);
 
-    // The free run: the chart chip at the chart RPM, 0.0762 x 18 000 x 2.
+    // The free run: the chart chip at the chart RPM.
     let free_feed = free.feeds_result.feed_rate_mm_min;
     let free_rpm = free.feeds_result.rpm;
     let free_chip = free_feed / (free_rpm * 2.0);
@@ -201,8 +228,58 @@ fn a_drill_feed_above_the_z_rate_ships_the_z_rate_and_the_rpm_follows_p20b() {
     );
 }
 
+/// (a2) Row 17: a 6 mm drill. The printed straight plunge acts first, at the
+/// RPM that enters Step 9c. The Z axis rate then acts on that feed.
+#[test]
+fn a_6_mm_drill_takes_the_z_rate_after_the_straight_plunge_row17() {
+    const LOW_Z_MM_MIN: f64 = 1000.0;
+    let drill = OperationConfig::new_default(OperationType::Drill);
+    let free = suggest(&drill, &mdf(), &no_z(), None);
+    let free_rpm = free.feeds_result.rpm;
+    let straight = (STRAIGHT_6_MM * free_rpm).floor();
+    assert!(
+        LOW_Z_MM_MIN < straight && straight < WANAKA_Z_MM_MIN,
+        "non-vacuity: {straight}"
+    );
+    let z_record = |s: &SuggestedParams| {
+        s.feeds_result.warnings.iter().find_map(|w| {
+            if let FeedsWarning::DrillFeedAtZAxisRate {
+                requested,
+                z_rate_mm_min,
+                rpm_from,
+                rpm_to,
+            } = w
+            {
+                Some((*requested, *z_rate_mm_min, *rpm_from, *rpm_to))
+            } else {
+                None
+            }
+        })
+    };
+
+    // The wanaka Z rate is above the straight plunge: it moves nothing.
+    let wanaka = suggest(&drill, &mdf(), &with_z(WANAKA_Z_MM_MIN), None);
+    for s in [&free, &wanaka] {
+        assert_eq!(s.feeds_result.rpm, free_rpm);
+        assert_eq!(s.feeds_result.feed_rate_mm_min, straight);
+        assert_eq!(z_record(s), None);
+    }
+
+    // A lower Z rate binds, and the RPM follows the request down.
+    let low = suggest(&drill, &mdf(), &with_z(LOW_Z_MM_MIN), None);
+    let r = &low.feeds_result;
+    assert_eq!(r.feed_rate_mm_min, LOW_Z_MM_MIN);
+    assert_eq!(r.plunge_rate_mm_min, LOW_Z_MM_MIN);
+    assert!((r.rpm - free_rpm * LOW_Z_MM_MIN / straight).abs() < 1e-9);
+    assert_eq!(
+        z_record(&low),
+        Some((straight, LOW_Z_MM_MIN, free_rpm, r.rpm))
+    );
+}
+
 /// (b) A Profile plunge: the axial chip binds where the Z rate is above
-/// it; the Z axis rate binds where it is below.
+/// it, under the printed straight plunge (row 17); the Z axis rate binds
+/// where it is below.
 #[test]
 fn a_profile_plunge_is_the_smallest_vertical_limit_p20b() {
     let profile = OperationConfig::new_default(OperationType::Profile);
@@ -227,11 +304,17 @@ fn a_profile_plunge_is_the_smallest_vertical_limit_p20b() {
         axial < rule && axial < WANAKA_Z_MM_MIN,
         "non-vacuity: the axial chip binds ({axial} vs rule {rule}, Z {WANAKA_Z_MM_MIN})"
     );
-    let want = rule.min(axial).min(WANAKA_Z_MM_MIN).min(feed).floor();
-    assert_eq!(plunge, want, "feed {feed}, rpm {rpm}");
+    let before = rule.min(axial).min(WANAKA_Z_MM_MIN).min(feed).floor();
+    let straight = (STRAIGHT_6_MM * rpm).floor();
+    assert!(straight < before, "row 17: {straight} vs {before}");
+    assert_eq!(plunge, straight, "feed {feed}, rpm {rpm}");
     assert_eq!(
         resolve_plunge_at(&s.feeds_result.plunge, unlifted, rpm),
-        Some((want, PlungeBinding::AxialChip))
+        Some(ResolvedPlunge {
+            mm_min: straight,
+            binding: PlungeBinding::PrintedStraight,
+            before_straight_mm_min: before,
+        })
     );
 
     // A Z axis rate at half the G6 vertical rate binds instead.
@@ -240,7 +323,7 @@ fn a_profile_plunge_is_the_smallest_vertical_limit_p20b() {
     let rpm = shipped_rpm(&s);
     let unlifted = s.feeds_result.unlifted_feed();
     assert_eq!(
-        resolve_plunge_at(&s.feeds_result.plunge, unlifted, rpm),
+        resolve_plunge_at(&s.feeds_result.plunge, unlifted, rpm).map(|p| (p.mm_min, p.binding)),
         Some((low_z.floor(), PlungeBinding::ZAxisRate))
     );
     assert_eq!(s.operation.plunge_rate(), Some(low_z.floor()));

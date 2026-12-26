@@ -2,18 +2,19 @@
 //! "Proposed metric" item 1): the axial chip of a drill feed, a peck and
 //! a plunge, `h_a = v_z / (rpm x Z)`, against the vendor plunge chip.
 //!
-//! The vendor plunge chip is the G6 axial chip: the Amana Spektra plunge
-//! chart prints "Ramp Down = Feed Rate IPM / # of flutes"
-//! (`data/vendor_lut/sources/amana_spektra_spiral_plunge_v24.txt`), so the
-//! plunge chip is the side chip over Z. For the 6 mm 2-flute bit the chart
-//! prints 0.0050 in per tooth: 0.0050 x 25.4 / 2 = 0.0635 mm.
+//! Row 17 (operator decision, 2026-12-26): the vendor plunge chip of a drill
+//! and of a straight plunge is the printed straight plunge of the Sienci
+//! LongMill chart. For the 6 mm bit that is 0.0886 mm per turn, so
+//! 0.0443 mm per tooth at Z = 2. Before row 17 the reference was the Amana
+//! "Ramp Down" chip (0.0635 mm), which is the vertical rate of a ramp. A
+//! ramp, a helix and a peck ladder still read it.
 //!
 //! The case is the pin drill of the operator's white-oak cut of
 //! 2026-11-23: 6 mm 2-flute flat end mill, F1000 at 18 000 rpm. The axial
-//! chip is 1000 / (18 000 x 2) = 0.0278 mm, 0.44 x the vendor chip. The row
+//! chip is 1000 / (18 000 x 2) = 0.0278 mm, 0.63 x the vendor chip. The row
 //! is `Exceeds` with the advisory tone: no source prints a lower bound, so
-//! the floor is a reference and never gates an export (K6). At the RPM of
-//! the fix (7874, DRILL_BURN.md) the chip is the vendor chip.
+//! the floor is a reference and never gates an export (K6). At 11 292 rpm
+//! (1000 / 0.0885652, rounded up) the chip is the vendor chip.
 //!
 //! The limit sits beside exemption P28-20 (no radial chip on a drill
 //! cycle): the drill group judges the axial chip, and the radial chip
@@ -39,8 +40,17 @@ use rs_cam_core::limits::{BoundSide, CheckRow, CheckState, LimitId, Tone};
 use rs_cam_core::material::{Material, WoodSpecies};
 use rs_cam_core::session::{ProjectSession, ProjectSessionBuilder};
 
-/// The Amana 6 mm 2-flute Wood/Plywood chip, 0.0050 in, over Z = 2.
-const VENDOR_PLUNGE_CHIP_MM: f64 = 0.0050 * 25.4 / 2.0;
+/// Row 17: the printed straight plunge of a 6 mm flat bit (mm per turn),
+/// linear between the Sienci cells 1/8 in (1080 mm/min at 17 000 rpm) and
+/// 1/4 in (1100 mm/min at 12 000 rpm).
+const STRAIGHT_6_MM: f64 =
+    1080.0 / 17_000.0 + (6.0 - 3.175) / (6.35 - 3.175) * (1100.0 / 12_000.0 - 1080.0 / 17_000.0);
+
+/// The vendor plunge chip (mm per tooth, Z = 2) at 18 000 rpm: the limit
+/// is a feed rounded down to 1 mm/min, 1594 / (18 000 x 2) = 0.0443 mm.
+fn vendor_plunge_chip_mm() -> f64 {
+    (STRAIGHT_6_MM * 18_000.0).floor() / (18_000.0 * 2.0)
+}
 
 fn pin_drill(feed: f64, rpm: u32) -> ProjectSession {
     let mut stock = wanaka_stock();
@@ -76,7 +86,7 @@ fn plunge_chip_rows(session: &ProjectSession) -> Vec<CheckRow> {
 }
 
 #[test]
-fn the_wanaka_pin_drill_reads_044_of_the_vendor_chip_advisory() {
+fn the_wanaka_pin_drill_reads_063_of_the_vendor_chip_advisory() {
     let session = pin_drill(1000.0, 18_000);
     let rows = plunge_chip_rows(&session);
     assert!(!rows.is_empty(), "a plunge-chip row with a number");
@@ -89,10 +99,10 @@ fn the_wanaka_pin_drill_reads_044_of_the_vendor_chip_advisory() {
             "the axial chip: {value}"
         );
         assert!(
-            (bound - VENDOR_PLUNGE_CHIP_MM).abs() < 1e-9,
+            (bound - vendor_plunge_chip_mm()).abs() < 1e-9,
             "the vendor plunge chip: {bound}"
         );
-        assert!(((value / bound) - 0.4374).abs() < 1e-3, "0.44 x");
+        assert!(((value / bound) - 0.6274).abs() < 1e-3, "0.63 x");
         assert_eq!(check.side, BoundSide::Floor);
         assert_eq!(check.state, CheckState::Exceeds);
         assert_eq!(
@@ -118,8 +128,10 @@ fn the_wanaka_pin_drill_reads_044_of_the_vendor_chip_advisory() {
 
 #[test]
 fn at_the_fix_rpm_the_chip_is_the_vendor_chip() {
-    // DRILL_BURN.md: 1000 / (2 x 0.0635) = 7874 rpm.
-    let session = pin_drill(1000.0, 7874);
+    // Row 17: 1000 / 0.0885652 = 11 291.1, rounded up, because the limit is
+    // rounded down to 1 mm/min. (Against the "Ramp Down" chip it was
+    // 1000 / (2 x 0.0635) = 7874 rpm.)
+    let session = pin_drill(1000.0, 11_292);
     let rows = plunge_chip_rows(&session);
     assert!(!rows.is_empty());
     for row in &rows {

@@ -489,9 +489,10 @@ fn test_plunge_rate_base_scales_with_diameter() {
 ///
 /// P20a (2026-11-08) removed the drill RPM tier (8-14k at Ø6), which had
 /// no source. A drill with no vendor row takes the Step 1 RPM: the
-/// surface speed at the diameter, clamped to the machine range. At Ø6 the
+/// surface speed at the diameter, clamped to the machine range. At Ø8 the
 /// formula feed stays below the drill feed ceiling, so no follow-down
-/// moves it.
+/// moves it. The tool was Ø6 until row 17 (2026-12-26): the printed straight
+/// plunge of 1.5875-6.35 mm holds an Ø6 drill below the formula chip.
 ///
 /// Ruling B5 (2026-09-24) deleted the drill multiplier (2.5). The old
 /// "0.05 mm/rev softwood drill floor" was a band fitted to formula x
@@ -507,14 +508,14 @@ fn test_drill_family_rpm_is_the_surface_speed_rpm() {
 
     let result = calculate(&formula_input(
         &op(OperationType::Drill, None, None),
-        &tool(ToolGeometryHint::Flat, 6.0, 2, 18.0, 6.0),
+        &tool(ToolGeometryHint::Flat, 8.0, 2, 24.0, 8.0),
         &material,
         &machine,
     ));
 
     // The RPM is the Step 1 surface-speed RPM in the machine range.
     let speed = material.base_cutting_speed_constant().value;
-    let step1 = machine.clamp_rpm(speed * 1000.0 / (std::f64::consts::PI * 6.0));
+    let step1 = machine.clamp_rpm(speed * 1000.0 / (std::f64::consts::PI * 8.0));
     assert!(
         (result.rpm - step1).abs() < 1e-9,
         "drill RPM {} must be the surface-speed RPM {step1}",
@@ -525,7 +526,7 @@ fn test_drill_family_rpm_is_the_surface_speed_rpm() {
     // feed scale of 1.0, so the milling formula is k0 * D^p. No drill
     // multiplier applies (ruling B5).
     let cl = &machine.chip_load;
-    let formula = cl.k0 * 6.0_f64.powf(cl.p);
+    let formula = cl.k0 * 8.0_f64.powf(cl.p);
     let implied_chipload = result.feed_rate_mm_min / (2.0 * result.rpm);
     assert!(
         (implied_chipload / formula - 1.0).abs() < 1e-9,
@@ -580,18 +581,22 @@ fn test_drill_feed_within_envelope_and_plunge_aliased() {
 /// Rebaselined for ruling B5 (2026-09-24). The old fixture (Ø3 oak,
 /// "~0.107 mm/tooth") rested on formula x 2.5; without the multiplier
 /// Ø3 oak sits at about 290 mm/min per mm, under the 580 ceiling. The
-/// new fixture is a Ø2 3-flute formula preview in GenericSoftwood (no
+/// new fixture is a small 3-flute formula preview in GenericSoftwood (no
 /// LUT, so the cell refuses and the number is a preview):
 ///
 /// P20a (2026-11-08) removed the drill RPM cap and re-derived the
 /// ceiling (72.5 in/min x 25.4 / 3.0 = 613.83 per mm):
 ///
-/// - RPM: 200 000 / (π × 2) = 31 831 → machine 24 000;
-/// - chip: k0 × 2^p = 0.024 × 2^0.61 = 0.03663 mm/tooth;
-/// - feed: 24 000 × 0.03663 × 3 = 2 637 mm/min, over the ceiling
-///   613.83 × 2 = 1 227.7;
-/// - follow-down: 1 227.7 / (0.03663 × 3) = 11 172 RPM, above the machine
-///   minimum, so the chip holds at 0.03663.
+/// Row 17 (2026-12-26): the tool is Ø1.5. The printed straight plunge of
+/// 1.5875-6.35 mm (1-3 flutes) holds an Ø2 drill at 960 mm/min, under the
+/// ceiling; below 1.5875 mm no printed limit exists.
+///
+/// - RPM: 200 000 / (π × 1.5) = 42 441 → machine 24 000;
+/// - chip: k0 × 1.5^p = 0.024 × 1.5^0.61 = 0.03073 mm/tooth;
+/// - feed: 24 000 × 0.03073 × 3 = 2 213 mm/min, over the ceiling
+///   613.83 × 1.5 = 920.7;
+/// - follow-down: 920.7 / (0.03073 × 3) = 9 987 RPM, above the machine
+///   minimum, so the chip holds at 0.03073.
 #[test]
 fn test_drill_envelope_ceiling_drops_rpm_to_hold_chipload() {
     let material = Material::SolidWood {
@@ -600,7 +605,7 @@ fn test_drill_envelope_ceiling_drops_rpm_to_hold_chipload() {
     let machine = MachineProfile::shapeoko_vfd();
     let result = calculate(&formula_input(
         &op(OperationType::Drill, None, None),
-        &tool(ToolGeometryHint::Flat, 2.0, 3, 12.0, 2.0),
+        &tool(ToolGeometryHint::Flat, 1.5, 3, 9.0, 1.5),
         &material,
         &machine,
     ));
@@ -610,17 +615,17 @@ fn test_drill_envelope_ceiling_drops_rpm_to_hold_chipload() {
         .any(|w| matches!(w, FeedsWarning::DrillFeedClampedToEnvelope { .. }));
     assert!(
         clamp_fired,
-        "Ø2 3-flute softwood drill must hit the envelope ceiling"
+        "Ø1.5 3-flute softwood drill must hit the envelope ceiling"
     );
     let (_, hi) = material.drill_plunge_feed_envelope_per_mm();
     assert!(
-        (result.feed_rate_mm_min - hi * 2.0).abs() < 1e-9,
+        (result.feed_rate_mm_min - hi * 1.5).abs() < 1e-9,
         "the feed must land on the ceiling {}, got {}",
-        hi * 2.0,
+        hi * 1.5,
         result.feed_rate_mm_min
     );
     let speed = material.base_cutting_speed_constant().value;
-    let step1 = machine.clamp_rpm(speed * 1000.0 / (std::f64::consts::PI * 2.0));
+    let step1 = machine.clamp_rpm(speed * 1000.0 / (std::f64::consts::PI * 1.5));
     assert!(
         result.rpm < step1,
         "RPM must follow the capped feed down from {step1}, got {}",
@@ -633,9 +638,9 @@ fn test_drill_envelope_ceiling_drops_rpm_to_hold_chipload() {
         result.rpm
     );
     let cl = &machine.chip_load;
-    let formula = cl.k0 * 2.0_f64.powf(cl.p);
+    let formula = cl.k0 * 1.5_f64.powf(cl.p);
     assert!(
-        (result.rpm - hi * 2.0 / (formula * 3.0)).abs() < 1e-6,
+        (result.rpm - hi * 1.5 / (formula * 3.0)).abs() < 1e-6,
         "the follow-down RPM is the ceiling over (chip x Z), got {}",
         result.rpm
     );
@@ -647,9 +652,9 @@ fn test_drill_envelope_ceiling_drops_rpm_to_hold_chipload() {
 }
 
 /// F1: the envelope clamp warns when it binds — never a silent
-/// rewrite. The Ø2 3-flute softwood preview of
+/// rewrite. The Ø1.5 3-flute softwood preview of
 /// `test_drill_envelope_ceiling_drops_rpm_to_hold_chipload` drives the
-/// feed (2 637) above the envelope max (613.83 × 2 = 1 227.7; P20a), so
+/// feed (2 213) above the envelope max (613.83 × 1.5 = 920.7; P20a), so
 /// the clamp must fire with the honest before/after. Before B5 the
 /// fixture was Ø3 2-flute, which formula x 2.5 put over 400 × 3; without
 /// the multiplier it sits in band and the warning check was vacuous.
@@ -661,11 +666,11 @@ fn test_drill_feed_clamp_emits_warning_when_binding() {
     let machine = MachineProfile::shapeoko_vfd();
     let result = calculate(&formula_input(
         &op(OperationType::Drill, None, None),
-        &tool(ToolGeometryHint::Flat, 2.0, 3, 12.0, 2.0),
+        &tool(ToolGeometryHint::Flat, 1.5, 3, 9.0, 1.5),
         &material,
         &machine,
     ));
-    let ratio = result.feed_rate_mm_min / 2.0;
+    let ratio = result.feed_rate_mm_min / 1.5;
     let (lo, hi) = material.drill_plunge_feed_envelope_per_mm();
     assert!(ratio >= lo - 1e-9 && ratio <= hi + 1e-9);
     let clamped = result.warnings.iter().find_map(|w| match w {
@@ -697,9 +702,9 @@ fn test_drill_feed_clamp_emits_warning_when_binding() {
         result.feed_rate_mm_min
     );
     assert!(
-        requested > hi * 2.0,
+        requested > hi * 1.5,
         "warning fired but requested {requested} was not above the ceiling {}",
-        hi * 2.0
+        hi * 1.5
     );
 }
 

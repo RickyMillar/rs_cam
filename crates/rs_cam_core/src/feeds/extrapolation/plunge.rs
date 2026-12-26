@@ -17,6 +17,10 @@
 //! basis like `DrillBasis`. It is a rule table with evidence and a range,
 //! like [`super::DRILL_RULES`] and [`super::FAMILY_RULES`].
 //!
+//! Row 17 (2026-12-26): a straight plunge has its own printed limit,
+//! [`STRAIGHT_PLUNGE_FLAT`]. The fraction rule stays, and the lower value
+//! ships (`feeds::plunge`).
+//!
 //! Every statement id is in `fetch/G10/statements.json`. Outside a rule's
 //! range the claim refuses ([`PlungeRefusal`]), and the resolver
 //! (`feeds::plunge`) falls back to the named repo rule.
@@ -329,6 +333,252 @@ pub const PLUNGE_RULES: &[PlungeRule] = &[
         confidence: ClaimConfidence::TwoWitnesses,
     },
 ];
+
+/// Row 17: one printed straight-plunge cell of a flat end mill.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StraightPlungeCell {
+    /// The size as the chart prints it.
+    pub size: &'static str,
+    /// The tool diameter (mm).
+    pub diameter_mm: f64,
+    /// The printed "Plunge" (mm/min).
+    pub plunge_mm_min: f64,
+    /// The printed spindle speed (rev/min) of the same row.
+    pub rpm: f64,
+    /// The statement ids (`fetch/G10/statements.json`): the row of the
+    /// softwood table and the row of the hardwood table. Both rows print
+    /// the same plunge and speed.
+    pub statements: &'static [&'static str],
+}
+
+impl StraightPlungeCell {
+    /// The printed advance per turn (mm).
+    #[must_use]
+    pub fn advance_mm_per_rev(&self) -> f64 {
+        self.plunge_mm_min / self.rpm
+    }
+}
+
+/// The id of the straight-plunge rule. Provenance stamps it
+/// (`PublishedRule`).
+pub const STRAIGHT_PLUNGE_RULE_ID: &str = "g10_straight_plunge_flat";
+
+/// Row 17 (operator decision, 2026-12-26): the printed straight plunge of a
+/// flat end mill, in the order of the diameter.
+///
+/// The source is the Sienci LongMill chart, setting "Regular Speed",
+/// column "Plunge" (`planning/extrapolation_2026-09-24/fetch/G10/sources/
+/// sienci_feeds_speeds_metric.txt`). The chart prints the plunge beside the
+/// spindle speed, so a cell gives an advance per turn. It prints no flute
+/// count for these rows.
+///
+/// The Amana "Ramp Down" column is the vertical rate of a RAMP. It is an
+/// upper limit of a straight plunge and not its rate (the operator decision
+/// replaces the rulings Q3, Q4 and B5 for a straight plunge).
+pub const STRAIGHT_PLUNGE_FLAT: &[StraightPlungeCell] = &[
+    StraightPlungeCell {
+        size: "1/16 in",
+        diameter_mm: 25.4 / 16.0,
+        plunge_mm_min: 540.0,
+        rpm: 17_000.0,
+        statements: &["g10-hobby-059", "g10-hobby-112"],
+    },
+    StraightPlungeCell {
+        size: "1/8 in",
+        diameter_mm: 25.4 / 8.0,
+        plunge_mm_min: 1080.0,
+        rpm: 17_000.0,
+        statements: &["g10-hobby-056", "g10-hobby-109"],
+    },
+    StraightPlungeCell {
+        size: "1/4 in",
+        diameter_mm: 25.4 / 4.0,
+        plunge_mm_min: 1100.0,
+        rpm: 12_000.0,
+        statements: &["g10-hobby-052", "g10-hobby-105"],
+    },
+];
+
+/// The flute counts of the straight-plunge rule. The chart prints no count
+/// for these rows. The advance per turn does not use the count.
+const STRAIGHT_PLUNGE_FLUTES: &[u32] = &[1, 2, 3];
+
+/// Row 17: the printed straight plunge of one tool.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StraightPlungeClaim {
+    /// The advance per turn (mm), linear in the diameter between the two
+    /// cells.
+    advance_mm_per_rev: f64,
+    /// The tool's flute count (Z).
+    flutes: u32,
+    /// The printed cell at or below the diameter.
+    lower: &'static StraightPlungeCell,
+    /// The printed cell at or above the diameter. It is `lower` at a
+    /// printed size.
+    upper: &'static StraightPlungeCell,
+}
+
+impl StraightPlungeClaim {
+    /// The printed advance per turn at the tool's diameter (mm).
+    #[must_use]
+    pub const fn advance_mm_per_rev(&self) -> f64 {
+        self.advance_mm_per_rev
+    }
+
+    /// The tool's flute count (Z).
+    #[must_use]
+    pub const fn flutes(&self) -> u32 {
+        self.flutes
+    }
+
+    /// The statement id that a basis names: the softwood row of the cell
+    /// at or above the diameter.
+    #[must_use]
+    pub fn statement(&self) -> &'static str {
+        self.upper
+            .statements
+            .first()
+            .copied()
+            .unwrap_or(STRAIGHT_PLUNGE_RULE_ID)
+    }
+
+    /// The limit at `rpm` (mm/min), rounded DOWN to the step that a feed
+    /// write uses. A rate that the engine writes at the limit is then at
+    /// the limit, and the axial-chip check does not read it as below.
+    #[must_use]
+    pub fn mm_min_at(&self, rpm: f64) -> f64 {
+        crate::feeds::suggest::round_suggestion_value_down(
+            self.advance_mm_per_rev * rpm,
+            crate::feeds::suggest::FEED_WRITE_STEP_MM_MIN,
+        )
+    }
+
+    /// The claim in words, for the detail line.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let cell = |c: &StraightPlungeCell| {
+            format!(
+                "{} {:.0} mm/min at {:.0} rpm ({})",
+                c.size,
+                c.plunge_mm_min,
+                c.rpm,
+                compact_ids(c.statements)
+            )
+        };
+        let cells = if self.lower == self.upper {
+            cell(self.lower)
+        } else {
+            format!(
+                "linear between {} and {}",
+                cell(self.lower),
+                cell(self.upper)
+            )
+        };
+        format!(
+            "printed straight plunge {:.4} mm per turn: Sienci LongMill chart, Regular Speed, \
+             {cells}; the Amana Ramp Down is the vertical rate of a ramp",
+            self.advance_mm_per_rev
+        )
+    }
+}
+
+/// Row 17: why no printed straight plunge limits a tool. The value then
+/// stays as the other rules give it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StraightPlungeRefusal {
+    /// The chart prints a straight plunge of a flat end mill only.
+    Family(ToolFamily),
+    /// The tool is larger than the largest printed size.
+    AboveRange { diameter_mm: f64 },
+    /// The tool is smaller than the smallest printed size.
+    BelowRange { diameter_mm: f64 },
+    /// The rule does not cover the flute count.
+    Flutes(u32),
+    /// The chart does not print the material.
+    Material(MaterialFamily),
+}
+
+impl StraightPlungeRefusal {
+    /// The reason in words, for the detail line.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let reason = match self {
+            Self::Family(
+                family @ (ToolFamily::BallNose
+                | ToolFamily::TaperedBallNose
+                | ToolFamily::ChamferVbit),
+            ) => format!("a {} keeps its own plunge rule", family.label()),
+            Self::Family(
+                family @ (ToolFamily::FlatEnd | ToolFamily::BullNose | ToolFamily::FacingBit),
+            ) => format!("no source prints a straight plunge of a {}", family.label()),
+            Self::AboveRange { diameter_mm } => format!(
+                "no source prints a straight plunge of a flat end mill above 6.35 mm (this tool: \
+                 {diameter_mm:?} mm)"
+            ),
+            Self::BelowRange { diameter_mm } => format!(
+                "no source prints a straight plunge of a flat end mill below 1.5875 mm (this \
+                 tool: {diameter_mm:?} mm)"
+            ),
+            Self::Flutes(z) => {
+                format!("no source prints a straight plunge of a flat end mill with {z} flutes")
+            }
+            Self::Material(_) => {
+                "the straight-plunge chart prints wood, plywood and MDF only".to_owned()
+            }
+        };
+        format!("no straight-plunge limit: {reason}; the value stays")
+    }
+}
+
+/// Row 17: the printed straight plunge of a tool, or the reason that there
+/// is none. The advance per turn is linear in the diameter between two
+/// printed cells. There is no claim outside the printed sizes.
+///
+/// # Errors
+///
+/// The refusal names the first property that no cell covers.
+pub fn straight_plunge_rule(
+    tool_family: ToolFamily,
+    diameter_mm: f64,
+    flutes: u32,
+    material: MaterialFamily,
+) -> Result<StraightPlungeClaim, StraightPlungeRefusal> {
+    if tool_family != ToolFamily::FlatEnd {
+        return Err(StraightPlungeRefusal::Family(tool_family));
+    }
+    if !WOOD_PLYWOOD_MDF.contains(&material) {
+        return Err(StraightPlungeRefusal::Material(material));
+    }
+    if !STRAIGHT_PLUNGE_FLUTES.contains(&flutes) {
+        return Err(StraightPlungeRefusal::Flutes(flutes));
+    }
+    let lower = STRAIGHT_PLUNGE_FLAT
+        .iter()
+        .rfind(|c| diameter_mm / c.diameter_mm >= 1.0 - EXACT_DIAMETER_TOLERANCE);
+    let upper = STRAIGHT_PLUNGE_FLAT
+        .iter()
+        .find(|c| diameter_mm / c.diameter_mm <= 1.0 + EXACT_DIAMETER_TOLERANCE);
+    let (Some(lower), Some(upper)) = (lower, upper) else {
+        return Err(if lower.is_none() {
+            StraightPlungeRefusal::BelowRange { diameter_mm }
+        } else {
+            StraightPlungeRefusal::AboveRange { diameter_mm }
+        });
+    };
+    let span = upper.diameter_mm - lower.diameter_mm;
+    let share = if span > 0.0 {
+        ((diameter_mm - lower.diameter_mm) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (lo, hi) = (lower.advance_mm_per_rev(), upper.advance_mm_per_rev());
+    Ok(StraightPlungeClaim {
+        advance_mm_per_rev: lo + share * (hi - lo),
+        flutes,
+        lower,
+        upper,
+    })
+}
 
 /// The name of a tool family in card text: [`ToolFamily::label`], the one
 /// table (F074). New code calls the method.

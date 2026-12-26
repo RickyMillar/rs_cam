@@ -1552,13 +1552,15 @@ pub enum PlungeChipReading {
     /// The cut has a vertical feed and the plan holds no number for it (no
     /// stated feed or speed).
     NoNumber,
-    /// No G6 claim covers the tool: no vendor plunge chip exists.
+    /// No claim covers the tool: no vendor plunge chip exists.
     NoClaim,
-    /// The axial chip and the G6 axial chip, both in mm per tooth.
+    /// The axial chip and the vendor axial chip, both in mm per tooth.
     Value {
         /// The axial chip `v_z / (rpm x Z)` (mm).
         chip_mm: f64,
-        /// The G6 axial chip (`AxialChipBound::axial_chip_mm`, mm).
+        /// The vendor axial chip (mm): the printed straight plunge of a
+        /// straight plunge or a drill feed (row 17), or the G6 axial chip
+        /// (`AxialChipBound::axial_chip_mm`).
         bound_mm: f64,
     },
 }
@@ -1573,6 +1575,11 @@ pub enum PlungeChipReading {
 /// [`VerticalRatePlanned`] judges, and `v_z / (rpm x Z)` against the G6
 /// chip is the same ratio as the vertical feed against the G6 arm of the
 /// vertical-rate limit (`AxialChipBound::at_rpm`).
+///
+/// Row 17 (operator decision, 2026-12-26): "Ramp Down" is the vertical rate
+/// of a ramp. A straight plunge and a drill feed read the printed straight
+/// plunge (`StraightPlungeLimit`, Sienci LongMill chart) where the chart
+/// prints one. Without a printed value they keep the G6 chip.
 ///
 /// The check is a floor: a chip below the vendor chip rubs and makes heat
 /// (DRILL_BURN.md S2). No source prints a lower bound, so the row is a
@@ -1618,7 +1625,22 @@ impl PlungeChipBound {
         })
     }
 
-    /// The G6 axial chip per tooth (mm).
+    /// Row 17: the bound of a straight plunge at `rpm`: the printed rate
+    /// over `rpm x Z`. `None` where no chart prints the straight plunge.
+    #[must_use]
+    pub fn of_straight(
+        limit: &crate::feeds::plunge::StraightPlungeLimit,
+        rpm: f64,
+    ) -> Option<Self> {
+        let flutes = limit.claim()?.flutes();
+        let per_rev = rpm * f64::from(flutes);
+        (per_rev > 0.0).then_some(Self {
+            chip_mm: limit.mm_min_at(rpm)? / per_rev,
+            flutes,
+        })
+    }
+
+    /// The axial chip per tooth (mm).
     #[must_use]
     pub const fn chip_mm(&self) -> f64 {
         self.chip_mm
@@ -1631,8 +1653,37 @@ impl PlungeChipBound {
 pub struct PlungeChipEnv<'e> {
     /// The vertical feeds, the stated speed and the vertical-rate limit.
     pub vertical: VerticalEnv<'e>,
-    /// The vendor plunge chip, or `None` with no G6 claim.
+    /// The G6 plunge chip, or `None` with no G6 claim.
     pub bound: Option<PlungeChipBound>,
+    /// Row 17: the printed limit of a straight plunge.
+    pub straight: &'e crate::feeds::plunge::StraightPlungeLimit,
+}
+
+impl PlungeChipEnv<'_> {
+    /// Row 17: the printed straight plunge that a cut of `kind` reads, or
+    /// `None` when the cut reads the G6 chip. A straight plunge and a drill
+    /// feed read it. A ramp, a helix and a peck ladder do not.
+    #[must_use]
+    pub fn straight_of(&self, kind: CutKind) -> Option<PlungeChipBound> {
+        match kind {
+            CutKind::Drill | CutKind::Entry(EntryKind::Plunge) => {
+                PlungeChipBound::of_straight(self.straight, self.vertical.rpm.ok()?)
+            }
+            CutKind::Entry(EntryKind::Ramp | EntryKind::Helix | EntryKind::PeckLadder)
+            | CutKind::Body
+            | CutKind::FirstPass(_)
+            | CutKind::SpringPass
+            | CutKind::WallFinish
+            | CutKind::EntryApproach
+            | CutKind::Cleanup(_)
+            | CutKind::CappedStep(_)
+            | CutKind::SlotRing
+            | CutKind::LeadIn
+            | CutKind::LeadOut
+            | CutKind::Link
+            | CutKind::DressupRelief => None,
+        }
+    }
 }
 
 // No sample gate judges this limit after the simulation
@@ -1647,7 +1698,8 @@ impl PlannedLimit for PlungeChipPlanned {
             VerticalReading::NoVerticalFeed => PlungeChipReading::NoVerticalFeed,
             VerticalReading::NoNumber => PlungeChipReading::NoNumber,
             VerticalReading::Value { value_mm_min, .. } => {
-                let (Some(bound), Ok(rpm)) = (env.bound, env.vertical.rpm) else {
+                let bound = env.straight_of(cut.kind).or(env.bound);
+                let (Some(bound), Ok(rpm)) = (bound, env.vertical.rpm) else {
                     return PlungeChipReading::NoClaim;
                 };
                 let per_rev = rpm * f64::from(bound.flutes);

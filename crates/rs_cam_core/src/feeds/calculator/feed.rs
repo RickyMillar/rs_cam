@@ -147,6 +147,7 @@ pub(super) fn step5_feed(input: &FeedsInput, speed: &Speed, chip: &Chip, cut: &C
         power_factor: 1.0,
         feed_power_cut: false,
         feed_clamp_factor: 1.0,
+        straight_plunge_factor: 1.0,
     }
 }
 

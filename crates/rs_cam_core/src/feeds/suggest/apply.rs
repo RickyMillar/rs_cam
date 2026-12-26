@@ -220,7 +220,12 @@ fn apply_feeds_subset(
         ),
         shipped_rpm,
     );
-    if let Some((to_mm_min, binding)) = plunge_binding {
+    if let Some(crate::feeds::plunge::ResolvedPlunge {
+        mm_min: to_mm_min,
+        binding,
+        before_straight_mm_min: _,
+    }) = plunge_binding
+    {
         let from_mm_min = scratch_plunge(&scratch);
         if (to_mm_min - from_mm_min).abs() >= 1.0 {
             scratch.set_plunge_rate(to_mm_min);
@@ -278,6 +283,14 @@ fn apply_feeds_subset(
     // the plunge that ships (Q2), and the record carries the entry notes
     // (Q6-Q10, Q12) of the operation that ships.
     let mut ramp_record = None;
+    // Row 17 (2026-12-26): the printed straight plunge is not a limit of a
+    // ramp. Where it sets the plunge, the ramp reads the plunge without it.
+    let ramp_plunge_mm_min = match plunge_binding {
+        Some(plunge) if plunge.binding == crate::feeds::plunge::PlungeBinding::PrintedStraight => {
+            plunge.before_straight_mm_min
+        }
+        Some(_) | None => scratch_plunge(operation),
+    };
     {
         let from_mm_min = operation.ramp_feed_rate();
         let entry = crate::feeds::ramp::entry_geometry(operation, context.dressups, tool, material);
@@ -298,8 +311,9 @@ fn apply_feeds_subset(
             ),
             operation.spindle_rpm(),
             tool.flute_count_planning(),
-            scratch_plunge(operation),
-        );
+            ramp_plunge_mm_min,
+        )
+        .with_shipped_plunge(scratch_plunge(operation));
         if operation.as_params_mut().set_ramp_feed_rate(record.value()) {
             ramp_record = Some(record.clone());
             let notes = crate::feeds::ramp::entry_notes(
@@ -321,10 +335,10 @@ fn apply_feeds_subset(
     provenance.apply_suggested_subset(result, operation, rpm_written, true, false);
     // G10: the plunge stamp names the term that binds at the feed that
     // ships, which can differ from the calculator's feed.
-    if let Some((_, binding)) = plunge_binding
+    if let Some(plunge) = plunge_binding
         && let Some(feed_stamp) = provenance.feed_rate.clone()
     {
-        provenance.plunge_rate = Some(result.plunge.provenance(binding, feed_stamp));
+        provenance.plunge_rate = Some(result.plunge.provenance(plunge.binding, feed_stamp));
     }
     if let Some(record) = &ramp_record {
         provenance.stamp_ramp(record);

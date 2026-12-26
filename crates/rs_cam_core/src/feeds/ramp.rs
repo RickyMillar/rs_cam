@@ -510,8 +510,8 @@ pub struct SourcedRamp {
     pub chip_term_mm_min: f64,
     /// The shipped cut feed (mm/min).
     pub cut_feed_mm_min: f64,
-    /// The shipped plunge (mm/min), G10 feed / Z. It equals the G6
-    /// vertical rate only at depth tier 1 (G10_PLAN F2); the card shows
+    /// The plunge that ships (mm/min). It can be lower than the G6
+    /// vertical rate (row 17: the printed straight plunge); the card shows
     /// both.
     pub plunge_mm_min: f64,
     /// P20b: the machine Z axis rate of the vertical-rate limit.
@@ -534,8 +534,13 @@ pub struct PlungeSlopeRamp {
     pub source: EntrySource,
     pub tan_theta: f64,
     pub theta_deg: f64,
-    /// The shipped plunge (mm/min): the vertical rate.
+    /// The plunge (mm/min) that gives the vertical rate. Row 17: it is the
+    /// plunge without the printed straight limit, which is not a limit of a
+    /// ramp.
     pub plunge_mm_min: f64,
+    /// The plunge that ships (mm/min). It is lower than `plunge_mm_min`
+    /// where the printed straight limit sets it.
+    pub shipped_plunge_mm_min: f64,
     /// `plunge / tan θ` (mm/min).
     pub plunge_term_mm_min: f64,
     /// The shipped cut feed (mm/min).
@@ -567,6 +572,27 @@ impl RampFeed {
             Self::Sourced(s) => Some(s.value_mm_min),
             Self::PlungeSlope(s) => Some(s.value_mm_min),
             Self::NoEntryFeed { .. } => None,
+        }
+    }
+
+    /// Row 17: the record with the plunge that ships. A ramp slope keeps the
+    /// plunge that it was computed from. The other records only report the
+    /// plunge, so they take the shipped one.
+    #[must_use]
+    pub fn with_shipped_plunge(self, shipped_mm_min: f64) -> Self {
+        match self {
+            Self::Sourced(mut s) => {
+                s.plunge_mm_min = shipped_mm_min;
+                Self::Sourced(s)
+            }
+            Self::PlungeSlope(mut s) => {
+                s.shipped_plunge_mm_min = shipped_mm_min;
+                Self::PlungeSlope(s)
+            }
+            Self::NoEntryFeed { reason, .. } => Self::NoEntryFeed {
+                reason,
+                plunge_mm_min: shipped_mm_min,
+            },
         }
     }
 
@@ -621,9 +647,8 @@ impl RampFeed {
                 let detail = format!(
                     "axial chip {:.4} mm/tooth x {:.0} RPM x {} flutes = {:.0} mm/min vertical; \
                      / tan {:.2}° ({:.5}) = chip limit {:.0} mm/min; cut feed {:.0} mm/min; the \
-                     G6 vertical rate is {:.0} mm/min and the plunge (feed / Z, ruling Q4) is {:.0} \
-                     mm/min; the two agree only at depth tier 1; {}; the entry is from {}; θ is \
-                     the configured slope; {}",
+                     G6 vertical rate is {:.0} mm/min and the plunge that ships is {:.0} \
+                     mm/min; {}; the entry is from {}; θ is the configured slope; {}",
                     s.axial_chip_mm,
                     s.rpm,
                     s.flutes,
@@ -654,10 +679,19 @@ impl RampFeed {
                         s.cut_feed_mm_min
                     ),
                 };
+                let straight = if s.shipped_plunge_mm_min < s.plunge_mm_min {
+                    format!(
+                        "; the plunge that ships is {:.0} mm/min, and its printed straight \
+                         limit does not apply to a ramp",
+                        s.shipped_plunge_mm_min
+                    )
+                } else {
+                    String::new()
+                };
                 let detail = format!(
                     "{PLUNGE_SLOPE_RULE_TEXT}; plunge {:.0} mm/min / tan {:.2}° ({:.5}) = plunge \
                      limit {:.0} mm/min; cut feed {:.0} mm/min; the entry is from {}; no G6 chip: \
-                     {}",
+                     {}{straight}",
                     s.plunge_mm_min,
                     s.theta_deg,
                     s.tan_theta,
@@ -814,6 +848,7 @@ pub fn resolve_ramp_feed(
         tan_theta,
         theta_deg,
         plunge_mm_min,
+        shipped_plunge_mm_min: plunge_mm_min,
         plunge_term_mm_min,
         cut_feed_mm_min,
         no_chip,
@@ -1196,7 +1231,9 @@ mod tests {
         assert!(face.contains("3.00°"), "{face}");
         assert!(detail.contains(RAMP_RULE_TEXT), "{detail}");
         assert!(
-            detail.contains("the plunge (feed / Z, ruling Q4)"),
+            detail.contains(
+                "the G6 vertical rate is 2286 mm/min and the plunge that ships is 1000 mm/min"
+            ),
             "{detail}"
         );
     }

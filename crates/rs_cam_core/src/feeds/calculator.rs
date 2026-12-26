@@ -150,6 +150,9 @@ pub(super) struct Feed {
     feed_power_cut: bool,
     /// The factor of the Step 7 feed cap.
     feed_clamp_factor: f64,
+    /// Row 17: the factor of the printed straight plunge on a drill feed
+    /// (Step 9c).
+    straight_plunge_factor: f64,
 }
 
 /// The state of the steps after Step 5: the input, the warnings and the

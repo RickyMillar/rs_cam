@@ -464,7 +464,7 @@ impl FeedsResult {
         // P18 (review D14): the plunge binds at the feed before the lift.
         let plunge =
             match super::plunge::resolve_plunge_at(&self.plunge, self.unlifted_feed(), self.rpm) {
-                Some((_, binding)) => self.plunge.provenance(binding, chip.clone()),
+                Some(plunge) => self.plunge.provenance(plunge.binding, chip.clone()),
                 None => chip.clone(),
             };
 
@@ -555,6 +555,9 @@ mod tests {
                         reason: crate::feeds::RampFallback::NoLut,
                     },
                     &crate::machine::MachineProfile::default(),
+                ),
+                straight: crate::feeds::StraightPlungeLimit::NoCell(
+                    crate::feeds::extrapolation::StraightPlungeRefusal::Flutes(4),
                 ),
             },
             ramp: crate::feeds::RampBasis::NoChip {

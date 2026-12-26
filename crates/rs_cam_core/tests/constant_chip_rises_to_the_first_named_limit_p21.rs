@@ -16,7 +16,10 @@
 //!   maximum; the chip per rev is the `MatchChart` chip per rev; the power
 //!   admits every RPM (rated RPM = spindle maximum);
 //! - (b) a drill ships `floor(Z rate / chip per rev)`, the Z axis rate
-//!   (`P21_DESIGN.md` section 2.3: 2500 / (0.0635 x 2) = 19685);
+//!   (`P21_DESIGN.md` section 2.3). The arm uses an 8 mm drill since row 17
+//!   (2026-12-26): the printed straight plunge holds a 6 mm drill below its
+//!   claimed chip. The Z rate of the arm is between the chart feed and the
+//!   feed at the spindle maximum;
 //! - (c) a small X/Y rate binds `CuttingCeiling(AxisRate)`; an op feed cap
 //!   binds `CuttingCeiling(OpFeedCap)` through the same ceiling (ruling
 //!   Q11), and Step 7 reads that ceiling under `MatchChart` too;
@@ -73,11 +76,16 @@ fn wanaka_like() -> MachineProfile {
 /// The wanaka-like machine with the X and Y rate `xy` (the travel rate
 /// holds).
 fn with_rates(xy: f64) -> MachineProfile {
+    with_axis_rates(xy, WANAKA_Z_MM_MIN)
+}
+
+/// The wanaka-like machine with the X and Y rate `xy` and the Z rate `z`.
+fn with_axis_rates(xy: f64, z: f64) -> MachineProfile {
     MachineProfile {
         max_feed_mm_min: WANAKA_XY_MM_MIN,
         ..MachineProfile::shapeoko_vfd()
     }
-    .with_axis_limits([xy, xy, WANAKA_Z_MM_MIN], WANAKA_ACCEL_MM_S2)
+    .with_axis_limits([xy, xy, z], WANAKA_ACCEL_MM_S2)
 }
 
 fn flat_2f(diameter: f64) -> ToolConfig {
@@ -202,14 +210,21 @@ fn a_side_op_rises_to_the_spindle_maximum_p21() {
 #[test]
 fn a_drill_rises_to_the_z_axis_rate_p21() {
     let op = OperationConfig::new_default(OperationType::Drill);
-    let (tool, machine) = (flat_2f(6.0), wanaka_like());
-    let chart = run(&op, &tool, &machine, SpindleStrategy::MatchChart);
+    let tool = flat_2f(8.0);
+    // The chart run: a Z rate equal to the X/Y rate does not bind.
+    let free = with_axis_rates(WANAKA_XY_MM_MIN, WANAKA_XY_MM_MIN);
+    let chart = run(&op, &tool, &free, SpindleStrategy::MatchChart);
+    let (_, spindle_max) = free.rpm_range();
+    // A Z rate between the chart feed and the feed at the spindle maximum:
+    // the mean of the two.
+    let z = 0.5 * (chart.feed_rate_mm_min + chip_per_rev(&chart) * spindle_max);
+    let machine = with_axis_rates(WANAKA_XY_MM_MIN, z);
+    // `P21_DESIGN.md` section 2.3: the Z rate over the chip per rev.
+    let want = (z / chip_per_rev(&chart)).floor();
     assert!(
-        chart.feed_rate_mm_min < WANAKA_Z_MM_MIN,
-        "non-vacuity: the chart drill feed {} is below the Z rate",
-        chart.feed_rate_mm_min
+        chart.rpm < want && want < spindle_max,
+        "non-vacuity: {want}"
     );
-    let want = (WANAKA_Z_MM_MIN / chip_per_rev(&chart)).floor();
 
     let r = run(&op, &tool, &machine, constant_chip(Some(CEILING)));
     let c = choice(&r);
@@ -217,16 +232,14 @@ fn a_drill_rises_to_the_z_axis_rate_p21() {
     assert_eq!(c.rpm, want);
     assert_eq!(r.rpm, want, "no later step lowers the drill RPM");
     assert!(
-        r.feed_rate_mm_min <= WANAKA_Z_MM_MIN,
-        "the drill feed {} is at or below the Z rate",
+        r.feed_rate_mm_min <= z,
+        "the drill feed {} is at or below the Z rate {z}",
         r.feed_rate_mm_min
     );
     assert!(
         (chip_per_rev(&r) - chip_per_rev(&chart)).abs() < 1e-9,
         "the chip holds"
     );
-    // `P21_DESIGN.md` section 2.3: 2500 / (0.0635 x 2) = 19685.04.
-    assert_eq!(want, 19_685.0, "chip per rev {}", chip_per_rev(&chart));
 }
 
 /// (c) A small X/Y rate binds the cutting ceiling; the op feed cap binds
