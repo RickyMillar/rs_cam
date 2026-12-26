@@ -260,3 +260,12 @@ stock, and `rapid_to_entry_top` treats that read as measured. The default ramp a
 5. The sentry also replays 2D Adaptive, face, project curve and waterline. The designer did not replay these.
 6. Section E5 (the ramp and the 3D Rough peck start 0.5 mm over a NOMINAL stock top) becomes row 22. The stock can be
    thicker than its nominal size, so it is a safety question. Not part of this stage.
+7. **Correction, after `fix_16k_22_report.md`.** The row of E3 "Shank and holder" is wrong, and the lead accepted it. The
+   proof covers the position. It does not cover the wood: a holder does not cut, so its wood still stands. The row is
+   parked. It lands after row 23, and only with these conditions:
+   - No stock read. The rapid also stays at or above `T - flute length + MACHINED_GROUND_CLEARANCE_MM`, where `T` is the
+     highest wood that can stand (the higher of the fresh stock top and the top of the prior stock). The shank and the
+     holder are then above all wood. Below that Z the descent stays a feed, as today.
+   - Row 23 has removed causes A and B (false lines), with a sentry for each. No new `project.rapid_collision` line then.
+   - The strategy advisor runs the same split on each candidate. The limit of its test does not change.
+   - The sentry gets a job with the shank and the holder in wood. The 2 untraced lines of `m2b_ball6` get a cause.

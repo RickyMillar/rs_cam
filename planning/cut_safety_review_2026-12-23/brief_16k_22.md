@@ -3,6 +3,9 @@
 Base: the commit of row 5d (`git log -1`). Do not start before it. Read first: root `CLAUDE.md`,
 `crates/rs_cam_core/src/dressup/CLAUDE.md`, `design_16k_plunge_air.md` with the lead rulings, and `fix_5d_report.md`.
 
+**Lead, 2026-12-26: row 16k is PARKED and is not in the tree** (design, ruling 7). Do row 22 alone, on the base `64b43e3d5`.
+Each text below that needs 16k ("after 16k", "with 16k") does not apply.
+
 Two rows, two patches, in this order.
 
 ## Row 16k: a straight plunge does not feed through its own cut
