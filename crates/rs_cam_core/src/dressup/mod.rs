@@ -38,7 +38,7 @@ pub use entry_descent::ENTRY_CONTACT_CLEARANCE;
 pub const AIR_CUT_CLEARANCE_MM: f64 = 0.1;
 pub(crate) use entry_descent::{
     ENTRY_CLEARANCE, ENTRY_CLIP_SPACING_MM, RampLegs, emit_helix, emit_ramp,
-    emit_stock_aware_plunge, ramp_leg_cap_mm, ramp_min_run_mm,
+    emit_stock_aware_plunge, ramp_leg_cap_mm, ramp_min_run_mm, top_is_measured,
 };
 pub use tabs::{Tab, apply_tabs, even_tabs};
 
@@ -215,9 +215,10 @@ pub struct EntrySafety<'a> {
     /// the emitter. A straight feed through air and a straight plunge keep
     /// the caller's feed.
     pub ramp_feed: Option<f64>,
-    /// `stock_top` is a stock READ (the planner's floor or the op's replayed
-    /// stock), not the nominal stock top. A read lets the rapid go down to
-    /// the contact clearance; a nominal top keeps the rapid
+    /// `stock_top` is a MEASURE: a read of a stock of before the op, or a
+    /// read of the op's own stock where the op cut the wood lower (row 22,
+    /// `entry_descent::top_is_measured`). A measure lets the rapid go down
+    /// to the contact clearance; a nominal top keeps the rapid
     /// `ENTRY_CLEARANCE` above it and feeds the rest through air.
     pub stock_top_measured: bool,
     /// G-BOARDRAPID: no rapid of the entry goes below this Z plus the
@@ -381,6 +382,10 @@ pub(crate) struct OwnStockReplay {
     stock: TriDexelStock,
     lut: crate::stock::radial_profile::RadialProfileLUT,
     radius: f64,
+    /// Row 22: the nominal top of a stock that this replay built itself;
+    /// `None` for a copy of a stock of before the op. See
+    /// [`entry_descent::top_is_measured`].
+    fresh_top: Option<f64>,
     /// G-LIVELINK: one Z-grid cell box (`row_lo`, `row_hi`, `col_lo`,
     /// `col_hi`) for each stamp since the last [`Self::restore_from`]: the
     /// cells that the stamp can have changed. Only a replay that restores
@@ -442,6 +447,7 @@ impl OwnStockReplay {
                 crate::stock::radial_profile::LUT_SAMPLES,
             ),
             radius,
+            fresh_top: replay.prior.is_none().then_some(stock_top),
             dirty: None,
         })
     }
@@ -452,6 +458,7 @@ impl OwnStockReplay {
             stock: prior.clone(),
             lut: crate::tool::body::cut_table(cutter, crate::stock::radial_profile::LUT_SAMPLES),
             radius: cutter.radius(),
+            fresh_top: None,
             dirty: Some(Vec::new()),
         }
     }
@@ -731,12 +738,17 @@ pub fn apply_entry_at(
                 .and_then(|o| o.contact_top(m.target.x, m.target.y, entry_reach));
             let safety = EntrySafety {
                 stock_top: read.unwrap_or(safety.stock_top),
-                stock_top_measured: read.is_some(),
+                stock_top_measured: own
+                    .as_ref()
+                    .zip(read)
+                    .is_some_and(|(o, top)| top_is_measured(top, o.fresh_top)),
                 rapid_limit_z: own.as_ref().map_or(safety.rapid_limit_z, |o| {
                     let at = m.target;
                     o.stock.rapid_limit_z(at.x, at.y, entry_reach, at.z)
                 }),
-                contact_top: contact.or(safety.contact_top),
+                // Row 22: a read states a contact top, also with no cell centre
+                // in the disc.
+                contact_top: contact.or(read).or(safety.contact_top),
                 core_top: own
                     .as_ref()
                     .zip(safety.core)

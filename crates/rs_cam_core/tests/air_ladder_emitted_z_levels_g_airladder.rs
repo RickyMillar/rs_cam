@@ -171,6 +171,17 @@ struct Level {
     lateral_moves: usize,
 }
 
+/// Row 22 (G-NOMINALTOP, 2026-12-26): over a nominal stock top the rapid of
+/// an entry stops at `ENTRY_CLEARANCE`, and one straight feed goes down to
+/// `ENTRY_CONTACT_CLEARANCE`, where the ladder starts. Its end is one level
+/// above the stock with no lateral move. It is the allowance for a stock that
+/// is thicker than typed (operator, 2026-12-26: "yes a safer entry is worth
+/// that time"), not a wasted rung. Each other level above the top is.
+fn is_safety_feed_end(level: &Level) -> bool {
+    let end = WORLD_STOCK_TOP_MM + rs_cam_core::dressup::ENTRY_CONTACT_CLEARANCE;
+    level.lateral_moves == 0 && (level.z - end).abs() < Z_EPS_MM
+}
+
 /// Everything this file measures, from `Toolpath::moves` alone.
 struct EmittedZProfile {
     /// Distinct cutting Z levels, descending.
@@ -349,7 +360,7 @@ fn wasted_fed_cutting_levels_above_the_world_stock_top() {
     let wasted: Vec<&Level> = profile
         .levels
         .iter()
-        .filter(|l| l.z > WORLD_STOCK_TOP_MM + Z_EPS_MM)
+        .filter(|l| l.z > WORLD_STOCK_TOP_MM + Z_EPS_MM && !is_safety_feed_end(l))
         .collect();
 
     // Pinned at ZERO since G-PECKROOT (2026-08-22).

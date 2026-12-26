@@ -189,3 +189,20 @@ zigzag_star            00 whole program                                 717s    
 zigzag_wave            00 whole program                                 949s     954s      +5s  10004 -> 10043 SLOWER
 total 16019 -> 16083 s
 ```
+
+## 6. Lead check, 2026-12-26
+
+- The operator accepts option A: "yes a safer entry is worth that time". Option B (the feed smoothing at the air lead) is row 31.
+- Own replay with a board that is 1.4 mm thicker than typed (`~/.cache/rs_cam_lead_scratch_2026-12/chk22/`, a flat bit, 0.1 mm grid),
+  on the emitted programs. Rapids in wood, before -> after: `m_adaptive` 42 -> 0, `pocket_3_default` 24 -> 0, `pocket_6_default` 11 -> 0,
+  `pocket_18` 3 -> 0, each `profile_*_default` 1 -> 0, each `rough3d_*` that I ran 1 -> 0. The worst was 0.90 mm deep.
+  On the nominal board: 0 before and 0 after in each of the programs. Not run: `m_adaptive_slot` and the drill jobs.
+- The first form failed clippy (`cast_possible_truncation` in `top_is_measured`). The lead added the `#[expect]` with its reason.
+- It failed in one more place, `expect_used` in the new test of `path.rs`. The lead added the lint name to the list of that module.
+- **Moved test:** `air_ladder_emitted_z_levels_g_airladder`, `wasted_fed_cutting_levels_above_the_world_stock_top`. The agent did not run it.
+  Row 22 moves it: 0 -> 1 level above the stock top, at Z 5.5, which is the top (5.0) + 0.5 mm. It has 1 straight move and no
+  lateral move, and 2.0 mm of feed. That is the end of the accepted safety feed. The test now leaves out this one height only. Its limits
+  stay: 0 other levels, and at most 27 mm of feed. It goes on the list of moved values for the operator.
+- The 22 gate programs of the lead's build are byte-equal to those of the agent. In 14 of the 15 changed programs, each change is "the
+  rapid stops 1.5 mm higher, a feed takes the rest" (354 rapids). In the 15th, `rivmap100_live_0925`, each clipped row of `Face 5` also
+  gets one rapid of length zero. Its 4718 lateral cuts are the same before and after.

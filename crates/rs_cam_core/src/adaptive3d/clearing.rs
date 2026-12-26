@@ -19,8 +19,8 @@ use tracing::debug;
 
 use super::centre_clip::{CentreClip, clip_segment};
 use super::path::{
-    Adaptive3dSegment, EntryBore, RAPID_DESCENT_BUFFER_MM, StayDownProof, descent_start_z,
-    drape_point,
+    Adaptive3dSegment, EntryBore, RAPID_DESCENT_BUFFER_MM, RapidFloor, StayDownProof,
+    descent_start_z, drape_point,
 };
 use super::search::is_clear_path_3d;
 use super::{
@@ -398,6 +398,10 @@ pub(super) struct ClearZLevelContext<'a> {
     /// The disc radius of an entry's rapid floor read; see
     /// `path.rs::entry_floor_radius`.
     pub(super) entry_floor_radius: f64,
+    /// Row 22: the nominal top of the planner stock when the planner built it
+    /// itself, `None` for a stock of before the op. A floor read at this top
+    /// is not a measure (`dressup::top_is_measured`).
+    pub(super) fresh_top: Option<f64>,
     /// P22b (ruling Q1, option (a)): the helix bore rule of a Geodesic
     /// Adaptive op that states a helix entry, else `None`.
     pub(super) entry_bore: Option<EntryBoreRule>,
@@ -646,6 +650,8 @@ pub(super) struct StampDrape<'a> {
     pub(super) stock_to_leave: f64,
     /// The disc radius of the entry rapid floor read (`plan_entry`).
     pub(super) entry_floor_radius: f64,
+    /// Row 22: as `ClearZLevelContext::fresh_top`.
+    pub(super) fresh_top: Option<f64>,
     /// The stay-down distance inside which `plan_entry` writes a keep-down
     /// stock proof. `0.0` writes none.
     pub(super) stay_down_mm: f64,
@@ -730,6 +736,7 @@ impl<'a> ClearZLevelContext<'a> {
             probe: self.probe,
             stock_to_leave: self.stock_to_leave,
             entry_floor_radius: self.entry_floor_radius,
+            fresh_top: self.fresh_top,
             stay_down_mm: self.stay_down_mm,
             centre_clip: self.centre_clip,
             keep_down_route: self.keep_down_route,
@@ -926,7 +933,7 @@ fn stamp_emitted_segment(
         }
         Adaptive3dSegment::RapidWithFloor {
             entry,
-            rapid_floor_z,
+            rapid_floor,
             contact_z,
             core_top_z,
             bore,
@@ -934,10 +941,10 @@ fn stamp_emitted_segment(
             ..
         } => {
             // Toolpath: rapid descent from safe_z (or a keep-down link) down
-            // to ~rapid_floor_z (cleared air, no stamp), then the style entry
+            // to ~rapid_floor (cleared air, no stamp), then the style entry
             // from there to entry. `descent_start_z` is the emitter's own
             // descent floor, so we don't stamp BELOW entry.z
-            // (which would happen if rapid_floor_z < entry.z, e.g. previous
+            // (which would happen if rapid_floor < entry.z, e.g. previous
             // pass already cut DEEPER than this entry — clearing function
             // sampled the post-stamp top).
             //
@@ -950,7 +957,7 @@ fn stamp_emitted_segment(
                 drape.cutter,
                 drape.stock_to_leave,
             );
-            let descent_floor = descent_start_z(Some(*rapid_floor_z), safe_z, entry.z);
+            let descent_floor = descent_start_z(Some(*rapid_floor), safe_z, entry.z);
             let start = P3::new(entry.x, entry.y, descent_floor);
             // P22b: a helix bore stamps the moves the emitter writes for it
             // (`path::emit_bore_helix`, the floor lap included) with the cut
@@ -965,7 +972,12 @@ fn stamp_emitted_segment(
                     &frame,
                     entry,
                     descent_floor,
-                    (*rapid_floor_z, true, Some(*contact_z), *core_top_z),
+                    (
+                        rapid_floor.z,
+                        rapid_floor.measured,
+                        Some(*contact_z),
+                        *core_top_z,
+                    ),
                     *radius,
                     *pitch,
                     0.0,
@@ -991,7 +1003,12 @@ fn stamp_emitted_segment(
                     &frame,
                     entry,
                     descent_floor,
-                    (*rapid_floor_z, true, Some(*contact_z), *core_top_z),
+                    (
+                        rapid_floor.z,
+                        rapid_floor.measured,
+                        Some(*contact_z),
+                        *core_top_z,
+                    ),
                     *legs,
                     rule.angle_deg,
                     0.0,
@@ -1181,14 +1198,17 @@ fn plan_entry(
     };
     // G-BOARDRAPID: an entry into unknown space below the stock bottom keeps
     // its rapid above the bottom. The contact start does not move.
-    let rapid_floor_z =
-        rapid_floor_z.max(material_stock.rapid_limit_z(entry.x, entry.y, floor_radius, entry.z));
+    let rapid_floor = RapidFloor {
+        z: rapid_floor_z.max(material_stock.rapid_limit_z(entry.x, entry.y, floor_radius, entry.z)),
+        // Row 22: the read of the wood, before the limit.
+        measured: crate::dressup::top_is_measured(rapid_floor_z, drape.fresh_top),
+    };
     // P22-0c-3: the wood under the core disc, for the static plunge check.
     let core_top_z = crate::tool::body::core_of(drape.cutter).and_then(|core| {
         crate::stock::contact::core_material_top(material_stock, &core, entry.x, entry.y)
     });
     let reads = EntryReads {
-        rapid_floor_z,
+        rapid_floor,
         contact_z,
         core_top_z,
         bore,
@@ -1200,7 +1220,7 @@ fn plan_entry(
     }
     Some(Adaptive3dSegment::RapidWithFloor {
         entry,
-        rapid_floor_z,
+        rapid_floor,
         contact_z,
         core_top_z,
         stay_down,
@@ -1212,7 +1232,7 @@ fn plan_entry(
 /// The reads of one entry that its style emitter takes
 /// (`path::segments_to_toolpath`, the `RapidWithFloor` arm).
 struct EntryReads {
-    rapid_floor_z: f64,
+    rapid_floor: RapidFloor,
     contact_z: f64,
     core_top_z: Option<f64>,
     bore: EntryBore,
@@ -1235,13 +1255,13 @@ fn emit_style_entry(
     tolerance: f64,
     drape: &StampDrape<'_>,
 ) -> Option<Option<crate::compute::tool_config::NonCentreCuttingRefusal>> {
-    let descent_floor = descent_start_z(Some(reads.rapid_floor_z), safe_z, entry.z);
+    let descent_floor = descent_start_z(Some(reads.rapid_floor), safe_z, entry.z);
     if descent_floor <= entry.z + 1e-6 {
         return None;
     }
     let tops = (
-        reads.rapid_floor_z,
-        true,
+        reads.rapid_floor.z,
+        reads.rapid_floor.measured,
         Some(reads.contact_z),
         reads.core_top_z,
     );
@@ -2446,6 +2466,7 @@ pub(super) fn waterline_cleanup(
         // (`path.rs::entry_floor_radius`, G-WLENTRYDISC). A waterline
         // contour gets no keep-down link.
         entry_floor_radius,
+        fresh_top: ctx.fresh_top,
         stay_down_mm: 0.0,
         centre_clip: ctx.centre_clip,
         keep_down_route: super::KeepDownRoute::Off,
@@ -5324,6 +5345,7 @@ mod board_rapid_tests {
             probe: None,
             stock_to_leave: 0.0,
             entry_floor_radius: 3.0,
+            fresh_top: None,
             stay_down_mm: 0.0,
             centre_clip: None,
             keep_down_route: KeepDownRoute::Off,
@@ -5333,12 +5355,12 @@ mod board_rapid_tests {
             ramp: None,
         };
         let entry = P3::new(x, 20.0, -6.0);
-        let Some(Adaptive3dSegment::RapidWithFloor { rapid_floor_z, .. }) =
+        let Some(Adaptive3dSegment::RapidWithFloor { rapid_floor, .. }) =
             plan_entry(&stock, 3.0, None, entry, TOP + 5.0, 0.1, &drape)
         else {
             panic!("the entry has a rapid floor");
         };
-        rapid_floor_z
+        rapid_floor.z
     }
 
     #[test]
@@ -5458,6 +5480,7 @@ mod entry_end_tests {
             probe: params.geometry.gouge_probe.as_deref(),
             stock_to_leave: params.depth.stock_to_leave,
             entry_floor_radius: radius,
+            fresh_top: None,
             stay_down_mm: 0.0,
             centre_clip: None,
             keep_down_route: KeepDownRoute::Off,

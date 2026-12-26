@@ -661,22 +661,42 @@ fn fold_that_holds_the_dwell(
 /// its conservative stock read.
 pub const ENTRY_CONTACT_CLEARANCE: f64 = 0.5;
 
+/// Row 22 (cut safety 2026-12-26): is the stock read `read` a measure of the
+/// stock top? `fresh_top` is the nominal top of a stock that the op built
+/// itself; `None` for a stock of before the op.
+///
+/// A read of a fresh prism is a number of the job, not a measure, until this
+/// op cut the wood lower there. The grid holds its tops as `f32`, so the
+/// compare with the nominal top in `f32` is exact and needs no slack.
+///
+/// One rule for the two doors that read an own stock: `apply_entry` and the
+/// adaptive3d planner (`clearing.rs::plan_entry`).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the grid holds its tops as f32, so the nominal top takes the same rounding"
+)]
+pub(crate) fn top_is_measured(read: f64, fresh_top: Option<f64>) -> bool {
+    fresh_top.is_none_or(|nominal| read < f64::from(nominal as f32))
+}
+
 /// The shared first half of a helix or ramp entry (operator rulings
 /// 2026-09-24 and 2026-09-25): go down through AIR with straight moves only,
 /// and return the Z the helix or ramp starts at.
 ///
 /// - `safety.stock_top` (`material_top`) is the highest the material can
-///   stand under the entry. `stock_top_measured` says it is a stock read (the planner's or the op's replayed
-///   stock), not the nominal stock top.
+///   stand under the entry. `stock_top_measured` says that it is a measure
+///   ([`top_is_measured`]), not the nominal stock top.
 /// - A rapid goes down to `material_top + ENTRY_CONTACT_CLEARANCE` on a
 ///   measured top. On a nominal top the rapid stops at `+ ENTRY_CLEARANCE`
 ///   (real stock can be thicker than nominal). A straight feed then goes
 ///   down to `material_top + contact_clearance` (the operation's
 ///   `entry_clearance_mm`), where the helix or ramp starts and takes
-///   everything below. A clearance above the rapid floor starts the helix
-///   where the rapid stopped. `contact_top` (`core_contact_top` for a tool
-///   with a core), when the caller has a closer read than the conservative
-///   `material_top`, sets the start instead.
+///   everything below. On a top that the caller read, measured or nominal
+///   (row 22), a larger clearance does not lift the start: it is never higher
+///   than `ENTRY_CONTACT_CLEARANCE` above the highest top. `contact_top`
+///   (`core_contact_top` for a tool with a core), when the caller has a
+///   closer read than the conservative `material_top`, sets the start
+///   instead.
 /// - At or below the target there is no material: the same straight moves
 ///   go down to the target. Then it returns `None`: the entry is done.
 /// - G-BOARDRAPID: a target in unknown space below the stock bottom keeps
@@ -709,7 +729,15 @@ fn rapid_to_entry_top(
     let contact = if air {
         end.z
     } else {
-        contact_top.unwrap_or(material_top).max(end.z) + contact_clearance.max(0.0)
+        let start = contact_top.unwrap_or(material_top).max(end.z) + contact_clearance.max(0.0);
+        // Row 22: a read of the nominal top (`contact_top` states a read).
+        // Its rapid stops higher than on a measured top; the start does not
+        // go up with it.
+        if measured || safety.contact_top.is_none() {
+            start
+        } else {
+            start.min(top + ENTRY_CONTACT_CLEARANCE)
+        }
     };
     let rapid_floor = if measured {
         top + ENTRY_CONTACT_CLEARANCE

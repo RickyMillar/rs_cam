@@ -4668,6 +4668,7 @@ impl ContextFixture {
             min_cutting_radius: p.geometry.min_cutting_radius,
             min_region_cut_length_mm: p.linking.min_region_cut_length_mm,
             entry_floor_radius: p.geometry.tool_radius,
+            fresh_top: None,
             entry_bore: None,
             entry_ramp: None,
             stay_down_mm: 0.0,
