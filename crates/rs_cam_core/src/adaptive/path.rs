@@ -69,6 +69,48 @@ pub(crate) fn turn_bound(stepover: f64, cell_size: f64) -> f64 {
 /// slot may go out at the capped feed too ([`LinkLoad::admits_capped`]).
 pub(crate) const FULL_SLOT_LOAD: f64 = 1.0;
 
+/// The part of the material below which the planner states a region cut.
+/// Lowered from 0.005 to 0.001, so that the mop chases the thin islands
+/// between the outermost reach of the spiral and the boundary band.
+const RESIDUE_DONE_FRACTION: f64 = 0.001;
+
+/// Row 16b: the material that `segments`, the plan of `polygon` with
+/// `params`, leaves within the reach of the tool. `None` when the planner
+/// states the region cut ([`RESIDUE_DONE_FRACTION`]).
+///
+/// The stamps are those of the plan: the hole at each entry, and the swept
+/// capsule along each link and cut.
+pub(super) fn material_left(
+    polygon: &Polygon2,
+    params: &AdaptiveParams,
+    segments: &[AdaptiveSegment],
+) -> Option<crate::stock::dexel::MaterialMask> {
+    let cell = planner_cell_size(params.tool_radius, params.tolerance);
+    let mut setup = super::geodesic::PieceSetup::new(polygon, params, cell)?;
+    let grid = &mut setup.grid;
+    let mut here: Option<P2> = None;
+    for segment in segments {
+        match segment {
+            AdaptiveSegment::Marker(_) => {}
+            AdaptiveSegment::Rapid(p) => {
+                setup.link_load.stamp_entry(grid, *p);
+                here = Some(*p);
+            }
+            AdaptiveSegment::Link(p) => {
+                grid.clear_segment(here.unwrap_or(*p), *p, params.tool_radius);
+                here = Some(*p);
+            }
+            AdaptiveSegment::Cut(path) => {
+                for p in path {
+                    grid.clear_segment(here.unwrap_or(*p), *p, params.tool_radius);
+                    here = Some(*p);
+                }
+            }
+        }
+    }
+    grid.reachable_material(&setup.mask, params.tool_radius, RESIDUE_DONE_FRACTION)
+}
+
 // ── Link vs retract ────────────────────────────────────────────────────
 
 /// Check if the straight line from `from` to `to` is safe to traverse at
@@ -2286,9 +2328,6 @@ pub(crate) fn mop_residue_into_segments(
     const MAX_PATCHES: usize = 400;
     const MAX_PATCHES_WITHIN_PASS_LOAD: usize = 20_000;
     const MAX_STEPS_PER_PATCH: usize = 600;
-    // Lowered from 0.005 → 0.001 so the mop chases thin islands left
-    // between the spiral's outermost reach and the boundary band.
-    const RESIDUE_DONE_FRACTION: f64 = 0.001;
     let max_link_dist = tool_radius * 6.0;
 
     let mut segments: Vec<AdaptiveSegment> = Vec::new();
@@ -2838,7 +2877,6 @@ fn contour_parallel_segments(
     start_pos: Option<P2>,
 ) -> Result<Vec<AdaptiveSegment>, Cancelled> {
     const MAX_LOOPS: usize = 120;
-    const RESIDUE_DONE_FRACTION: f64 = 0.001;
     // Overlap factor < 1.0 makes consecutive offset loops overlap so
     // thin rings between the spiral's outermost reach and the boundary
     // band don't survive as uncleared islands. 0.85 → 15% overlap.

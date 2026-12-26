@@ -187,6 +187,7 @@ pub fn pass_engagement_limit(stepover: f64, tool_radius: f64) -> f64 {
 }
 
 /// Parameters for adaptive clearing.
+#[derive(Clone)]
 pub struct AdaptiveParams {
     pub tool_radius: f64,
     pub stepover: f64,
@@ -366,8 +367,65 @@ pub fn adaptive_toolpath_structured_annotated_traced_with_cancel(
     cancel: &dyn CancelCheck,
     debug: Option<&ToolpathDebugContext>,
 ) -> Result<(Toolpath, Vec<AdaptiveRuntimeAnnotation>), Cancelled> {
+    let segments = planned_segments(polygon, params, cancel, debug)?;
+    Ok(emit_planned(polygon, params, &segments, debug))
+}
+
+/// Row 16b: [`adaptive_toolpath_structured_annotated_traced_with_cancel`]
+/// for a tool that does not cut at its centre, whatever entry style the job
+/// states (row 16f).
+///
+/// The plan with the helix of `params` enters only where the helix has room,
+/// so it leaves a narrow arm or a narrow part uncut. More plans cut the wood
+/// that is left in reach. They keep no room for a helix; the entry pass
+/// then cuts the helix where it has room, else the ramp, else the plunge
+/// with its warning. They end when the region is cut or when a plan cuts no
+/// wood. Where the helix has no room at all, such a plan is the full plan
+/// of the job.
+pub(crate) fn adaptive_toolpath_with_helix_fallback(
+    polygon: &Polygon2,
+    params: &AdaptiveParams,
+    cancel: &dyn CancelCheck,
+    debug: Option<&ToolpathDebugContext>,
+) -> Result<(Toolpath, Vec<AdaptiveRuntimeAnnotation>), Cancelled> {
+    let mut no_room = AdaptiveParams {
+        entry_helix_radius: 0.0,
+        ..params.clone()
+    };
+    let mut segments = planned_segments(polygon, params, cancel, debug)?;
+    let cuts = segments
+        .iter()
+        .any(|segment| matches!(segment, AdaptiveSegment::Cut(_)));
+    if !cuts {
+        let segments = planned_segments(polygon, &no_room, cancel, debug)?;
+        return Ok(emit_planned(polygon, &no_room, &segments, debug));
+    }
+    let mut left = path::material_left(polygon, params, &segments);
+    while let Some(wood) = left {
+        let cells = wood.standing_count();
+        no_room.standing_material = Some(std::sync::Arc::new(wood));
+        let more = planned_segments(polygon, &no_room, cancel, debug)?;
+        left = path::material_left(polygon, &no_room, &more);
+        if left
+            .as_ref()
+            .is_some_and(|wood| wood.standing_count() >= cells)
+        {
+            break;
+        }
+        segments.extend(more);
+    }
+    Ok(emit_planned(polygon, params, &segments, debug))
+}
+
+/// The plan of one piece: the passes, then the cleanup of `params`.
+fn planned_segments(
+    polygon: &Polygon2,
+    params: &AdaptiveParams,
+    cancel: &dyn CancelCheck,
+    debug: Option<&ToolpathDebugContext>,
+) -> Result<Vec<AdaptiveSegment>, Cancelled> {
     let segments = adaptive_segments_with_debug(polygon, params, cancel, debug, None)?;
-    let segments = match params.cleanup_strategy {
+    Ok(match params.cleanup_strategy {
         CleanupStrategy::Legacy => segments,
         CleanupStrategy::ResidueMop | CleanupStrategy::ContourParallelNarrow => {
             apply_residue_mop_cleanup(polygon, params, &segments)
@@ -375,18 +433,27 @@ pub fn adaptive_toolpath_structured_annotated_traced_with_cancel(
         CleanupStrategy::ContourParallelHybrid => {
             path::apply_contour_parallel_residue_cleanup(polygon, params, &segments)
         }
-    };
+    })
+}
+
+/// The moves of a plan, with its annotations.
+fn emit_planned(
+    polygon: &Polygon2,
+    params: &AdaptiveParams,
+    segments: &[AdaptiveSegment],
+    debug: Option<&ToolpathDebugContext>,
+) -> (Toolpath, Vec<AdaptiveRuntimeAnnotation>) {
     // Under the 2D rule a simplified chord stays inside the region the
     // planner read.
     let region = (params.keep_down_links == KeepDownLinks::WithinPassLoad)
         .then(|| search::ToolCentreRegion::new(polygon, params.tool_radius));
-    let (tp, annotations) = segments_to_toolpath(&segments, params, region.as_ref());
+    let (tp, annotations) = segments_to_toolpath(segments, params, region.as_ref());
     if let Some(debug_ctx) = debug {
         for annotation in &annotations {
             debug_ctx.add_annotation(annotation.move_index, annotation.event.label());
         }
     }
-    Ok((tp, annotations))
+    (tp, annotations)
 }
 
 /// The outline of each piece of the machinable region of `outline`
@@ -1558,6 +1625,107 @@ mod tests {
             "Nearby material should be very close, got dist={:.1}",
             dist
         );
+    }
+
+    /// The nearest material cell of the whole grid that `keep` accepts.
+    fn nearest_of_all(
+        grid: &MaterialGrid,
+        from: P2,
+        keep: impl Fn(P2) -> bool,
+    ) -> Option<(f64, f64)> {
+        let mut best: Option<(f64, (f64, f64))> = None;
+        for (i, _) in grid
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| **cell == CELL_MATERIAL)
+        {
+            let x = grid.origin_x + (i % grid.cols) as f64 * grid.cell_size;
+            let y = grid.origin_y + (i / grid.cols) as f64 * grid.cell_size;
+            let d_sq = (x - from.x).powi(2) + (y - from.y).powi(2);
+            if keep(P2::new(x, y)) && best.is_none_or(|(b, _)| d_sq < b) {
+                best = Some((d_sq, (x, y)));
+            }
+        }
+        best.map(|(_, at)| at)
+    }
+
+    /// G-ADAPTREACH (A-3): the search starts at XY zero, and it finds the
+    /// nearest cell of a region at each distance from there.
+    #[test]
+    fn the_search_finds_a_region_far_from_its_start() {
+        let zero = P2::new(0.0, 0.0);
+        for (x, y) in [(30.0, 0.0), (0.0, 100.0), (-80.0, 0.0), (900.0, -900.0)] {
+            let region = Polygon2::rectangle(x, y, x + 18.0, y + 17.0);
+            let grid = MaterialGrid::from_polygon(&region, 0.5);
+            let found = grid.find_nearest_material(zero.x, zero.y);
+            assert!(found.is_some(), "the region at ({x}, {y}) is lost");
+            assert_eq!(found, nearest_of_all(&grid, zero, |_| true));
+        }
+    }
+
+    /// G-ADAPTREACH: the scan without a limit runs only when the limited
+    /// scan finds nothing. The limited box holds `corner` in its corner, and
+    /// `beside` lies nearer, one cell outside the box. The answer stays
+    /// `corner`, so a program that was good before keeps its bytes.
+    #[test]
+    fn a_cell_in_the_limited_box_stays_the_answer() {
+        let mut grid = MaterialGrid::from_polygon(&Polygon2::rectangle(0.0, 0.0, 40.0, 40.0), 0.5);
+        let limit = grid.cols.max(grid.rows) as f64 * grid.cell_size * 1.5;
+        grid.cells.fill(CELL_CLEARED);
+        let at = |grid: &MaterialGrid, row: usize, col: usize| {
+            P2::new(
+                grid.origin_x + col as f64 * grid.cell_size,
+                grid.origin_y + row as f64 * grid.cell_size,
+            )
+        };
+        let (row, col) = (grid.rows - 1, grid.cols - 4);
+        let (corner, beside) = (at(&grid, row, col), at(&grid, 0, col + 3));
+        let cols = grid.cols;
+        grid.cells[row * cols + col] = CELL_MATERIAL;
+        grid.cells[col + 3] = CELL_MATERIAL;
+        let inset = 0.5 * grid.cell_size;
+        let from = P2::new(corner.x - limit + inset, corner.y - limit + inset);
+        assert_eq!(
+            nearest_of_all(&grid, from, |_| true),
+            Some((beside.x, beside.y)),
+            "the fixture: the nearer cell is outside the box"
+        );
+        assert_eq!(
+            grid.find_nearest_material(from.x, from.y),
+            Some((corner.x, corner.y))
+        );
+    }
+
+    /// The endpoint search gives the nearest material cell that is off each
+    /// earlier endpoint, also in a region far from its start, and nothing
+    /// when each cell is near an endpoint.
+    #[test]
+    fn the_endpoint_search_keeps_off_the_endpoints() {
+        use super::search::{EndpointGrid, nearest_material_off_endpoints};
+        let zero = P2::new(0.0, 0.0);
+        let near = 7.5; // 3 x the radius of a 5 mm cutter, as the planner uses
+        for x in [0.0, 100.0] {
+            let region = Polygon2::rectangle(x, 0.0, x + 18.0, 17.0);
+            let grid = MaterialGrid::from_polygon(&region, 0.5);
+            let first = grid.find_nearest_material(zero.x, zero.y).unwrap();
+            let endpoint = P2::new(first.0, first.1);
+            let mut visited = EndpointGrid::new(near);
+            visited.insert(endpoint);
+            let off = |p: P2| (p.x - endpoint.x).hypot(p.y - endpoint.y) >= near;
+            let expected = nearest_of_all(&grid, zero, off);
+            assert!(expected.is_some(), "the region is wider than the circle");
+            assert_eq!(
+                nearest_material_off_endpoints(&grid, zero, &visited),
+                expected
+            );
+            let mut everywhere = EndpointGrid::new(50.0);
+            everywhere.insert(endpoint);
+            assert_eq!(
+                nearest_material_off_endpoints(&grid, zero, &everywhere),
+                None
+            );
+        }
     }
 
     #[test]

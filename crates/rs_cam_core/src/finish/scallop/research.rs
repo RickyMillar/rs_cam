@@ -20,47 +20,13 @@ use tracing::info;
 
 use super::ring_generation::{
     RingLiftCtx, closest_kept_point_idx, generate_scallop_rings_with_cancel, refine_connector,
-    rotate_ring,
+    rotate_ring, scallop_cascade_ring_bound,
 };
 use super::{
     RingSource, ScallopDirection, ScallopParams, ScallopReport, ScallopRuntimeAnnotation,
     ScallopRuntimeEvent, ScallopStepoverPolicy, ScallopStepoverTrace, ScallopStop,
     StepoverGeometry,
 };
-
-/// Which stepover the ring cascade's `max_rings` safety cap is budgeted from.
-///
-/// PR-8c research seam (H3). The shipped budget is
-/// [`Self::FlatGroundStepover`] and no production caller passes anything
-/// else — every entry point above resolves to it, so this enum adds no
-/// behaviour and changes no default. It exists because Checkpoint B's ruling
-/// asked for the alternative to be MEASURED before anyone argues about it,
-/// and the alternative cannot be measured without a way to select it.
-///
-/// See `CHECKPOINT_B_EVIDENCE.md` §3.1 finding 3 and the dated
-/// "max_rings experiment" addendum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScallopRingBudget {
-    /// **Shipped.** `stepover_from_scallop_flat(cusp_r, height)`, floored at
-    /// `cusp_r * 0.05` — the WIDEST spacing the cusp target allows, so the
-    /// budget under-counts on any sloped ground. The cap then truncates the
-    /// cascade and the loop warns.
-    FlatGroundStepover,
-    /// Budget from [`crate::surface::reach::suggested_offset_stepover_mm`] at the
-    /// cutter's own shallow-rest working half-width — the number PR-6a made
-    /// canonical for "how far apart may two passes of this cutter sit".
-    ///
-    /// This is Checkpoint B's "derive the budget from the SELECTED stepover"
-    /// read consistently with the reach policy rather than as the loop's
-    /// `cusp_r * 0.05` clamp FLOOR, which is the naive cap raise v3 measured
-    /// at +92% time and 34× over-cut.
-    ReachPolicyStepover,
-    /// The naive raise, kept as the CONTROL: budget from the loop's own
-    /// clamp floor, the smallest stepover it can ever select. This is what
-    /// v3 measured; it is here so the experiment reproduces that result on
-    /// the Checkpoint B fixtures instead of citing it.
-    LoopClampFloor,
-}
 
 /// The resolution policy the iso-field rings generate on: the CUSP quarter
 /// (field detail scales with the cusp radius, not the shank). The iso-field
@@ -118,10 +84,6 @@ pub fn scallop_toolpath_iso_field_with_cancel(
         debug,
         boundary_regions,
         scallop_iso_field_generation_resolution(cutter, params.tolerance),
-        // Inert for the field (nothing to truncate); the completing choice
-        // is stated anyway so a future cascade fallback cannot silently
-        // reintroduce the truncation class.
-        ScallopRingBudget::LoopClampFloor,
         policy,
         RingLink::RingOrder {
             ceiling: link_ceiling,
@@ -131,49 +93,11 @@ pub fn scallop_toolpath_iso_field_with_cancel(
     Ok((tp, annotations, report))
 }
 
-/// [`scallop_toolpath_structured_annotated_with_resolution`](super::scallop_toolpath_structured_annotated_with_resolution) with the ring
-/// budget selected by the caller.
-///
-/// **Research seam, not a production entry point** (PR-8c). Passing
-/// [`ScallopRingBudget::FlatGroundStepover`] reproduces the shipped path
-/// exactly — that is what the wrapper above does.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is a separate input that the callers supply"
-)]
-pub fn scallop_toolpath_structured_annotated_with_resolution_and_ring_budget(
-    mesh: &TriangleMesh,
-    index: &SpatialIndex,
-    cutter: &dyn MillingCutter,
-    params: &ScallopParams,
-    debug: Option<&ToolpathDebugContext>,
-    boundary_regions: Option<&RegionSet<'_>>,
-    resolution: FinishResolutionPolicy,
-    ring_budget: ScallopRingBudget,
-    cancel: &dyn CancelCheck,
-) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), ScallopStop> {
-    let (tp, anns, report, _trace) = scallop_toolpath_research(
-        mesh,
-        index,
-        cutter,
-        params,
-        debug,
-        boundary_regions,
-        resolution,
-        ring_budget,
-        ScallopStepoverPolicy::SHIPPED,
-        cancel,
-    )?;
-    Ok((tp, anns, report))
-}
-
-/// The M4 research entry point: ring budget **and** stepover policy selectable,
-/// with the cascade's per-iteration decisions returned alongside the toolpath.
+/// The M4 research entry point: stepover policy selectable, with the
+/// cascade's per-iteration decisions returned alongside the toolpath.
 ///
 /// **Research seam, not a production entry point.** Passing
-/// [`ScallopRingBudget::FlatGroundStepover`] and
-/// [`ScallopStepoverPolicy::SHIPPED`] reproduces the shipped path exactly —
-/// that is what the wrapper above does, and
+/// [`ScallopStepoverPolicy::SHIPPED`] reproduces the shipped path exactly, and
 /// `scallop_candidates_m4::shipped_policy_reproduces_the_shipped_fingerprint`
 /// asserts it byte for byte.
 #[expect(
@@ -188,7 +112,6 @@ pub fn scallop_toolpath_research(
     debug: Option<&ToolpathDebugContext>,
     boundary_regions: Option<&RegionSet<'_>>,
     resolution: FinishResolutionPolicy,
-    ring_budget: ScallopRingBudget,
     stepover_policy: ScallopStepoverPolicy,
     cancel: &dyn CancelCheck,
 ) -> Result<
@@ -208,7 +131,6 @@ pub fn scallop_toolpath_research(
         debug,
         boundary_regions,
         resolution,
-        ring_budget,
         stepover_policy,
         RingLink::RingOrder { ceiling: None },
         cancel,
@@ -244,7 +166,6 @@ pub(crate) fn scallop_toolpath_research_with_link(
     debug: Option<&ToolpathDebugContext>,
     boundary_regions: Option<&RegionSet<'_>>,
     resolution: FinishResolutionPolicy,
-    ring_budget: ScallopRingBudget,
     stepover_policy: ScallopStepoverPolicy,
     link: RingLink<'_>,
     cancel: &dyn CancelCheck,
@@ -265,10 +186,11 @@ pub(crate) fn scallop_toolpath_research_with_link(
     // accumulated in lockstep with it in the region loop below.
     let mut untouched_mm2 = 0.0_f64;
     let mut standing_mm2 = 0.0_f64;
-    // Physical extent (heightmap padding / grid coverage) keeps the FULL
-    // tool radius; all cusp/stepover math uses the cusp-forming radius
-    // (tip sphere for tapered tools — see `cusp_radius`).
-    let tool_radius = cutter.envelope_radius_mm();
+    // G-SEEDRING: see `ScallopReport::capped_chords`.
+    let mut capped_chords = 0_usize;
+    let mut offset_failures = 0_usize;
+    // All cusp/stepover math uses the cusp-forming radius (tip sphere for
+    // tapered tools — see `cusp_radius`).
     let cusp_r = cutter.cusp_radius_mm();
     let bbox = &mesh.bbox;
 
@@ -291,14 +213,6 @@ pub(crate) fn scallop_toolpath_research_with_link(
     )?;
     let surface_hm = &surface.heightmap;
     let slope_map = &surface.slope_map;
-
-    // Kept alongside the shared heightmap builder above (which derives the
-    // same values internally) because `max_rings` below still needs the raw
-    // extent — not just the resulting grid.
-    let origin_x = bbox.min.x - tool_radius;
-    let origin_y = bbox.min.y - tool_radius;
-    let extent_x = bbox.max.x + tool_radius;
-    let extent_y = bbox.max.y + tool_radius;
 
     // Outer boundary: mesh footprint as a rectangle, sampled densely enough
     // for polygon offset to work correctly. Point spacing = stepover.
@@ -347,69 +261,26 @@ pub(crate) fn scallop_toolpath_research_with_link(
         Polygon2::new(pts)
     };
 
-    // Max rings, budgeted from the FLAT-ground stepover — which is the
-    // WIDEST spacing the cusp target allows, so this under-counts whenever
-    // the terrain has slope. That is a known, deliberate compromise. When
-    // it bites with interior left, the cascade refuses
-    // (`ScallopStop::RingLimit`, operator ruling 2026-12-07).
+    // G-RINGBUDGET (2026-12-21): each region's ring limit is a BOUND, derived
+    // from the clamp floor of the ring step and the region's own extent
+    // (`scallop_cascade_ring_bound`). A correct cascade cannot reach it; one
+    // that does refuses (`ScallopStop::RingLimit`, operator ruling
+    // 2026-12-07).
     //
-    // Why it is not simply raised (measured, wanaka ×2, 2026-07-28):
-    // budgeting instead from the loop's own `cusp_r * 0.05` clamp floor —
-    // the smallest stepover it can select — is correct in principle and
-    // does fill the ~28 mm block of standing material this cap was leaving
-    // in the middle of the part. But it is far WORSE overall, because the
-    // cap was masking a deeper flaw rather than causing one:
-    //
-    //   * `ring_stepover` takes the MIN across samples on a ring, so a
-    //     single steep sample sets the advance for the WHOLE ring. On
-    //     terrain every large ring touches steep ground, so the cascade
-    //     crawls at the worst-case rate.
-    //   * Uncapped, that produced thousands of rings at ~25 µm spacing.
-    //     Op B went 38 896 s -> 74 731 s (+92%) while removing LESS
-    //     material, and deep over-cut columns went 937 -> 32 221 (34x)
-    //     because dense rings mean short chords, and `refine_chord` never
-    //     probes a chord shorter than `2 * probe_step`.
-    //
-    // So the real fix is in `ring_stepover` (per-segment advance instead
-    // of min-across-ring, or a physically sensible floor) plus chord
-    // refinement — not here. Until then this cap stays, and a truncated
-    // cascade FAILS the op (operator ruling 2026-12-07). The iso-field arm
-    // has no cap and is the operator's way out.
-    //
-    // PR-8c: which stepover this is budgeted from is now selectable so the
-    // Checkpoint B ruling's alternative can be MEASURED. Production passes
-    // `FlatGroundStepover` and the arithmetic below is byte-identical to what
-    // it always was.
-    let clamp_floor = cusp_r * 0.05;
-    let min_stepover = match ring_budget {
-        ScallopRingBudget::FlatGroundStepover => {
-            crate::finish::scallop_math::stepover_from_scallop_flat(cusp_r, params.scallop_height)
-                .max(clamp_floor)
-        }
-        // The reach policy's own answer for "how far apart may two passes of
-        // this cutter sit", evaluated at the shallow-rest depth where its
-        // cusp floor binds — the same reference PR-6a uses for a fan it has
-        // not measured a depth for yet.
-        ScallopRingBudget::ReachPolicyStepover => {
-            crate::surface::reach::suggested_offset_stepover_mm(cutter, 0.0).max(clamp_floor)
-        }
-        ScallopRingBudget::LoopClampFloor => clamp_floor,
-    };
-    let max_extent = (extent_x - origin_x).max(extent_y - origin_y);
-    let max_rings = ((max_extent / min_stepover) * 0.5).ceil() as usize + 10;
-
-    info!(
-        max_rings = max_rings,
-        min_stepover = format!("{:.3}", min_stepover),
-        "Generating scallop rings"
-    );
+    // History. The limit was budgeted from the flat-ground stepover, the
+    // WIDEST step the cusp target allows. On relief each ring steps less, so
+    // that limit truncated correct cascades: on wanaka a whole-board tier
+    // refused with 154 rings and 4 914 mm² uncut, and the planner forced the
+    // iso field on such a tier (G-RINGLIMIT). An earlier measurement
+    // (wanaka, 2026-07-28, before the arc cascade) held the floor budget back
+    // because the uncapped cascade crawled; the evidence for this change is
+    // in `planning/territory_finish_2026-12-20/ringbudget_fix_2026-12-21.md`.
 
     // P2.3: scan the machining-boundary regions instead of the hardcoded
     // mesh-bbox rectangle when they're available. A single region is used
     // directly as the ring boundary; multiple disjoint regions each get an
-    // independent ring set (still bounded by the same `max_rings` safety
-    // valve — it's an upper bound on ring count, not an exact prediction, so
-    // reusing it per-region is safe). `None`/empty falls back to exactly the
+    // independent ring set, each with the ring bound of its own extent.
+    // `None`/empty falls back to exactly the
     // one hardcoded-rectangle boundary generated above, so the ring output
     // is byte-identical to pre-P2.3 behavior in that case.
     let region_boundaries: Vec<Polygon2> = match boundary_regions {
@@ -424,9 +295,14 @@ pub(crate) fn scallop_toolpath_research_with_link(
     // is recorded rather than re-derived, because the direction flip below
     // reverses the list and a re-derivation would have to know that.
     let mut ring_region: Vec<usize> = Vec::new();
+    // G-SEEDEDGE: whether each ring is a seed ring (a region exterior or
+    // hole, see `RingCascadeMetrics::seed_rings`), parallel to `rings`.
+    let mut ring_is_seed: Vec<bool> = Vec::new();
     let region_total = region_boundaries.len().max(1);
     for (region_index, region_boundary) in region_boundaries.iter().enumerate() {
         check_cancel(cancel)?;
+        let max_rings = scallop_cascade_ring_bound(region_boundary, cusp_r);
+        info!(region_index, max_rings, "Generating scallop rings");
         let (region_rings, region_metrics) = generate_scallop_rings_with_cancel(
             region_boundary,
             mesh,
@@ -453,10 +329,13 @@ pub(crate) fn scallop_toolpath_research_with_link(
             ScallopStop::Cancelled => ScallopStop::Cancelled,
         })?;
         ring_region.extend(std::iter::repeat_n(region_index, region_rings.len()));
+        ring_is_seed.extend((0..region_rings.len()).map(|k| k < region_metrics.seed_rings));
         rings.extend(region_rings);
         uncut_core_mm2 += region_metrics.uncut_core_mm2;
         untouched_mm2 += region_metrics.untouched_mm2;
         standing_mm2 += region_metrics.standing_mm2;
+        capped_chords += region_metrics.capped_chords;
+        offset_failures += region_metrics.offset_failures;
     }
 
     info!(rings = rings.len(), "Scallop rings generated");
@@ -474,6 +353,8 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 // The link stage sits below this early return, so it never
                 // ran. `None` = not measured, per the field's contract.
                 relink: None,
+                capped_chords,
+                offset_failures,
             },
             trace,
             crate::trace::produced::AirborneLinks::default(),
@@ -485,6 +366,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
     if matches!(params.direction, ScallopDirection::InsideOut) {
         rings.reverse();
         ring_region.reverse();
+        ring_is_seed.reverse();
     }
 
     // Slope confinement
@@ -503,14 +385,21 @@ pub(crate) fn scallop_toolpath_research_with_link(
     let region_ok = |p: &P3| -> bool {
         boundary_regions.is_none_or(|regions| regions.contains(&P2::new(p.x, p.y)))
     };
-    let keep_point = |pt: &(P3, bool)| -> bool {
+    //
+    // G-SEEDEDGE: `seed` is true for a seed ring. A seed ring IS the region
+    // boundary, so its points lie exactly on a region edge, and
+    // `RegionSet::contains` is half-open there: it kept the bottom and left
+    // edges and dropped the top and right edges, which then stayed uncut.
+    // A seed point skips `region_ok`; coverage and the slope band still
+    // apply.
+    let keep_point = |pt: &(P3, bool), seed: bool| -> bool {
         let (p, covered) = pt;
         *covered
             && (!use_slope_filter
                 || slope_map
                     .angle_at_world(p.x, p.y)
                     .is_some_and(|a| a >= slope_from_rad && a <= slope_to_rad))
-            && region_ok(p)
+            && (seed || region_ok(p))
     };
 
     // Convert rings to toolpath
@@ -588,7 +477,9 @@ pub(crate) fn scallop_toolpath_research_with_link(
             // pre-P2.3 this still plunged to the ring's rotation start,
             // which for an off-footprint boundary corner meant diving on a
             // rim-contact Z (see `ring_to_3d`).
-            let Some(start_idx) = closest_kept_point_idx(ring, &anchor, |pt| keep_point(pt)) else {
+            let seed = ring_is_seed.get(i).copied().unwrap_or(false);
+            let Some(start_idx) = closest_kept_point_idx(ring, &anchor, |pt| keep_point(pt, seed))
+            else {
                 continue;
             };
             let rotated = rotate_ring(ring, start_idx);
@@ -607,7 +498,7 @@ pub(crate) fn scallop_toolpath_research_with_link(
             // is kept by construction, so the first run starts at 0).
             let idx_runs = crate::geometry::point_runs::split_run_ranges(
                 &rotated,
-                |_, pt: &(P3, bool)| keep_point(pt),
+                |_, pt: &(P3, bool)| keep_point(pt, seed),
                 1,
             );
             for (run_idx, (s, e)) in idx_runs.into_iter().enumerate() {
@@ -630,7 +521,8 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 // surface, or that leaves the keep predicate, retracts.
                 let connector = if helical_link {
                     refine_connector(anchor, run_first, &connector_ctx)
-                        .filter(|pts| pts.iter().all(|&p| keep_point(&(p, true))))
+                        // A connector is never a seed ring: it must stay inside the region.
+                        .filter(|pts| pts.iter().all(|&p| keep_point(&(p, true), false)))
                 } else {
                     None
                 };
@@ -691,10 +583,11 @@ pub(crate) fn scallop_toolpath_research_with_link(
                 continue;
             }
             let region_index = ring_region.get(ring_idx).copied().unwrap_or(0);
+            let seed = ring_is_seed.get(ring_idx).copied().unwrap_or(false);
 
             let runs = crate::geometry::point_runs::split_runs(
                 ring,
-                |_, pt: &(P3, bool)| keep_point(pt),
+                |_, pt: &(P3, bool)| keep_point(pt, seed),
                 crate::geometry::point_runs::RunTopology::Closed,
                 3,
             );
@@ -915,6 +808,8 @@ pub(crate) fn scallop_toolpath_research_with_link(
         // proxy for it.
         ring_count: annotations.len(),
         relink: relink_totals,
+        capped_chords,
+        offset_failures,
     };
     Ok((tp, annotations, report, trace, airborne_links))
 }

@@ -6,6 +6,7 @@
 //! ([`super::UnifiedFinishOp`], W6.4) and the
 //! parameter/report types they read stay in the parent.
 
+use crate::feeds::entry_rule::EntryPlungeFeed;
 use crate::finish::finish_planner::FinishBand;
 use crate::finish::finish_setup::FinishSurface;
 use crate::finish::scallop::ScallopRuntimeAnnotation;
@@ -15,7 +16,9 @@ use crate::finish::surface_link::{
 use crate::geo::{P2, P3};
 use crate::geometry::region_set::RegionSet;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
-use crate::machine::kinematics::{LinkKinematics, retract_link_time, surface_link_time};
+use crate::machine::kinematics::{
+    LinkKinematics, move_length, retract_link_time, surface_link_time,
+};
 use crate::mesh::{SpatialIndex, TriangleMesh};
 use crate::polygon::Polygon2;
 use crate::surface::dropcutter::{
@@ -552,7 +555,8 @@ pub(super) fn candidate_floor(
 /// 1. `digest_moves` gives each fed move the command
 ///    `(feed_rate / 60).max(1e-6).min(max_feed_mm_s)`, with
 ///    `max_feed_mm_s = (max_feed_mm_min / 60).max(1e-6)`. `v_cap` below is
-///    that value.
+///    that value. A leg of the plunge class takes `min(feed_rate, plunge)`
+///    (entry feeds stage 5), so its command is at most `v_cap` too.
 /// 2. `solve_move` calls `trapezoidal_time` with the ceiling of
 ///    `cruise_ceiling`, which only lowers the command, so `v_cmd <= v_cap`.
 ///    `trapezoidal_time` clamps `v_in` and `v_out` to `v_cmd`, and its peak
@@ -664,6 +668,9 @@ pub(super) fn choose_link(
             from,
             &costed_path,
             params.feed_rate,
+            // Entry feeds stage 5: a landing leg costs at the op plunge
+            // rate, as the machine runs it.
+            EntryPlungeFeed::of_op_plunge_rate(Some(params.plunge_rate)).ok(),
             &lk.kinematics,
             lk.max_feed_mm_min,
             lk.rapid_feed_mm_min,
@@ -775,9 +782,9 @@ pub(super) fn rest_grid_index(grid: &RestGrid, x: f64, y: f64) -> Option<usize> 
 }
 
 /// Total length (mm) of `tp`'s `FinishingCut` moves — each move's
-/// contribution is the distance from the PRECEDING move's target (rapid,
-/// plunge, or another cut) to its own, so a cut immediately following a
-/// plunge/link still counts the segment actually cut. Used for the crease
+/// contribution is the path ([`move_length`]) from the PRECEDING move's
+/// target (rapid, plunge, or another cut) to its own, so a cut immediately
+/// following a plunge/link still counts the segment actually cut. Used for the crease
 /// node's `crease_path_length_mm` telemetry instead of reaching into
 /// `pencil::PencilPath`'s private fields.
 pub(super) fn cutting_length_mm(tp: &Toolpath) -> f64 {
@@ -787,10 +794,7 @@ pub(super) fn cutting_length_mm(tp: &Toolpath) -> f64 {
         if mv.intent == MoveIntent::FinishingCut
             && let Some(p) = prev
         {
-            total += ((mv.target.x - p.x).powi(2)
-                + (mv.target.y - p.y).powi(2)
-                + (mv.target.z - p.z).powi(2))
-            .sqrt();
+            total += move_length(&p, &mv.target, mv.move_type);
         }
         prev = Some(mv.target);
     }
