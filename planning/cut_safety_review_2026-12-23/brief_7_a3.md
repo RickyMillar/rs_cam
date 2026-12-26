@@ -1,6 +1,6 @@
 # Brief: row 7, stage S1 (A-3): 2D Adaptive leaves a whole pocket uncut
 
-Base: the commits of rows 16k and 22 (`git log -2`). Do not start before them. Read first: root `CLAUDE.md`,
+Base: HEAD, with `crates/` clean (`cli_5d` and `g_5d` are its programs). Rows 16k and 22 are parked and are not in the tree. Read first: root `CLAUDE.md`,
 `crates/rs_cam_core/src/adaptive/CLAUDE.md` if it is there, and `design_7_8_clearing_2d.md`: section 2 S1, section 3 rows
 S1.1 and S1.2, section 4 S1, section 5, section 7 A-3, and the lead rulings. Do only S1.
 
