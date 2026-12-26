@@ -443,6 +443,7 @@ mod tests {
                 bottom_z: -depth,
                 retract_z: 0.0,
             }],
+            holes_left_out: 0,
             hole_source: HoleSource::ModelDerived,
             tool_profile: ToolProfile::StandardTwist,
             tool_diameter_mm: diameter,

@@ -49,6 +49,7 @@
 use crate::dexel_stock::{LayerProbe, TriDexelStock};
 use crate::geo::P3;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
+use crate::machine::kinematics::move_length;
 use crate::stock::radial_profile::LUT_SAMPLES;
 use crate::tool::MillingCutter;
 use crate::toolpath::{MoveIntent, MoveType, Toolpath};
@@ -327,12 +328,6 @@ fn arc_point(start: P3, end: P3, i: f64, j: f64, clockwise: bool, t: f64) -> P3 
     )
 }
 
-/// The 3D length of an arc.
-fn arc_length(start: P3, end: P3, i: f64, j: f64, clockwise: bool) -> f64 {
-    let (_, sweep, radius) = arc_sweep(start, end, i, j, clockwise);
-    (radius * sweep).hypot(end.z - start.z)
-}
-
 /// The start of move `index`: the target of the move before it. The first
 /// move of a toolpath has no start; its target stands in.
 fn move_start(finish: &Toolpath, index: usize) -> Option<P3> {
@@ -450,7 +445,7 @@ fn pieces_of_move(
         }
         MoveType::ArcCW { i, j, .. } | MoveType::ArcCCW { i, j, .. } => {
             let clockwise = matches!(mv.move_type, MoveType::ArcCW { .. });
-            let m = piece_count(arc_length(start, end, i, j, clockwise), spacing_mm);
+            let m = piece_count(move_length(&start, &end, mv.move_type), spacing_mm);
             let points: Vec<P3> = (0..=m)
                 .map(|k| {
                     let t = if k == m { 1.0 } else { k as f64 / m as f64 };
@@ -1027,11 +1022,14 @@ pub fn order_by_place(runs: &[RunEnds], from: Option<(f64, f64)>) -> Vec<(usize,
 
 /// The 3D length of one extra-cut move.
 fn extra_move_length(mv: &ExtraMove) -> f64 {
-    match mv.shape {
-        ExtraShape::Line => (mv.end - mv.start).norm(),
-        ExtraShape::ArcCw { i, j } => arc_length(mv.start, mv.end, i, j, true),
-        ExtraShape::ArcCcw { i, j } => arc_length(mv.start, mv.end, i, j, false),
-    }
+    // The feed of the shape is not read.
+    let feed_rate = 0.0;
+    let move_type = match mv.shape {
+        ExtraShape::Line => MoveType::Linear { feed_rate },
+        ExtraShape::ArcCw { i, j } => MoveType::ArcCW { i, j, feed_rate },
+        ExtraShape::ArcCcw { i, j } => MoveType::ArcCCW { i, j, feed_rate },
+    };
+    move_length(&mv.start, &mv.end, move_type)
 }
 
 /// Append the plain form of one run: a rapid at `safe_z` to over the run

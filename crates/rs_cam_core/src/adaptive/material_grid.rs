@@ -464,6 +464,41 @@ impl MaterialGrid {
         }
     }
 
+    /// The cells that hold material and that a cutter of `radius` can touch
+    /// from a centre in `machinable`, as a mask for
+    /// [`Self::seed_from_material_mask`]. `None` when they are fewer than
+    /// `done_fraction` of the part.
+    pub(super) fn reachable_material(
+        &self,
+        machinable: &[bool],
+        radius: f64,
+        done_fraction: f64,
+    ) -> Option<MaterialMask> {
+        let material: Vec<bool> = self
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(idx, &cell)| {
+                let x = self.origin_x + (idx % self.cols) as f64 * self.cell_size;
+                let y = self.origin_y + (idx / self.cols) as f64 * self.cell_size;
+                cell == CELL_MATERIAL
+                    && self
+                        .nearest_machinable_within(machinable, x, y, radius)
+                        .is_some()
+            })
+            .collect();
+        let count = material.iter().filter(|m| **m).count();
+        (count as f64 >= done_fraction * self.total_solid as f64 && count > 0).then(|| {
+            MaterialMask::from_lattice(
+                self.origin_x,
+                self.origin_y,
+                self.cell_size,
+                self.cols,
+                material,
+            )
+        })
+    }
+
     /// Count the fraction of total material cells that remain uncut. O(1).
     pub fn material_fraction(&self) -> f64 {
         if self.total_solid == 0 {
@@ -534,6 +569,13 @@ impl MaterialGrid {
 
     /// [`Self::find_nearest_material`] over the material cells whose index
     /// `keep` accepts.
+    ///
+    /// The last scan has no limit. The start can lie outside the grid (the
+    /// first search of the 2D planner starts at XY zero), so a limit from the
+    /// size of the grid loses all of a region that lies farther away (A-3,
+    /// G-ADAPTREACH). The scan at `max_radius` stays before it: its box is a
+    /// square, so the cell that it finds in a corner can be farther than a
+    /// cell beside the box. A search that found a cell keeps that cell.
     pub(super) fn find_nearest_material_where(
         &self,
         x: f64,
@@ -551,8 +593,8 @@ impl MaterialGrid {
             }
             radius *= 2.0;
         }
-        // Final full scan as fallback
         self.find_nearest_material_in_radius(x, y, max_radius, &keep)
+            .or_else(|| self.find_nearest_material_in_radius(x, y, f64::INFINITY, &keep))
     }
 
     /// The cell index of the lattice point at world `(x, y)`, if on the grid.

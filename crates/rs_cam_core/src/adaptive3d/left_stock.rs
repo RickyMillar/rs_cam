@@ -57,6 +57,15 @@ pub enum LeftWhy {
     /// planner cell plus the cut tolerance inside its outline
     /// (`level_contour::strip_pass`). The outline is the band.
     NoLine,
+    /// G-CENTRECUT (operator rule 2026-12-19): the tool does not cut at its
+    /// centre, and no ramp or helix entry takes its core to the level floor
+    /// there (`clearing::plan_entry`). The outline is the bowl round a
+    /// refused first entry (`clearing::entry_bowl`), an outline that a bowl
+    /// does not shrink (`clearing::requeue_without_bowl`), or the box,
+    /// grown by the tool radius, of the cut points that a later refused
+    /// entry skips (`LevelSink::reenter_cut`). Each lower level leaves the
+    /// part under it.
+    NoCoreEntry,
 }
 
 /// P44: why a place still holds stock at the end of the plan.
@@ -84,6 +93,10 @@ pub enum PlaceWhy {
     /// reason replaces the reason of that record, which is not why the rim
     /// stands. A record only: it moves no tool.
     LineMargin,
+    /// G-CENTRECUT: the tool does not cut at its centre, and no ramp or
+    /// helix entry takes its core to the level floor there
+    /// (`LeftWhy::NoCoreEntry`).
+    NoCoreEntry,
 }
 
 /// P44: one place where the tool fits and stock stands at the end of the
@@ -519,7 +532,7 @@ fn places(
             let mut count = 0usize;
             let (mut tallest, mut tallest_at) = (0.0f32, (row0, col0));
             // The reasons on the cells of the place, by count.
-            let mut whys = [0usize; 4];
+            let mut whys = [0usize; 5];
             let mut all_rim = true;
             while let Some((row, col)) = stack.pop() {
                 count += 1;
@@ -538,6 +551,7 @@ fn places(
                     Some(LeftWhy::NoField) => whys[1] += 1,
                     Some(LeftWhy::ShortGroup) => whys[2] += 1,
                     Some(LeftWhy::NoLine) => whys[3] += 1,
+                    Some(LeftWhy::NoCoreEntry) => whys[4] += 1,
                     None => {}
                 }
                 for dr in [-1isize, 0, 1] {
@@ -561,7 +575,13 @@ fn places(
             let area_mm2 = count as f64 * cell * cell;
             let why = if whys.iter().any(|&n| n > 0) {
                 let most = whys.iter().copied().max().unwrap_or(0);
-                if all_rim {
+                // G-CENTRECUT: a refused entry is the cause of the place
+                // when one cell of the place holds it. The other reasons
+                // on the place follow from it: the plan round a bowl
+                // loses its centre, so its ring can have no field.
+                if whys[4] > 0 {
+                    PlaceWhy::NoCoreEntry
+                } else if all_rim {
                     PlaceWhy::LineMargin
                 } else if whys[0] == most {
                     PlaceWhy::ShortForecast

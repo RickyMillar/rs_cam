@@ -31,12 +31,11 @@ use crate::trace::debug_trace::ToolpathDebugContext;
 
 pub(crate) use research::{RingLink, scallop_toolpath_research_with_link};
 pub use research::{
-    ScallopRingBudget, scallop_iso_field_generation_resolution,
-    scallop_toolpath_iso_field_with_cancel, scallop_toolpath_research,
-    scallop_toolpath_structured_annotated_with_resolution_and_ring_budget,
+    scallop_iso_field_generation_resolution, scallop_toolpath_iso_field_with_cancel,
+    scallop_toolpath_research,
 };
 use ring_generation::decimate_ring_polygon;
-pub use ring_generation::generate_scallop_rings;
+pub use ring_generation::{generate_scallop_rings, ring_step_floor_mm, scallop_cascade_ring_bound};
 
 /// Direction for scallop contouring.
 #[derive(
@@ -796,6 +795,16 @@ pub struct RingCascadeMetrics {
     pub untouched_mm2: f64,
     /// See [`ScallopReport::standing_mm2`].
     pub standing_mm2: f64,
+    /// See [`ScallopReport::capped_chords`].
+    pub capped_chords: usize,
+    /// See [`ScallopReport::offset_failures`].
+    pub offset_failures: usize,
+    /// G-SEEDEDGE: how many rings at the front of the ring list are seed
+    /// rings (the region exterior and its holes, lifted as they are). They
+    /// lie ON the region boundary, so the emission does not send them
+    /// through the region containment test. Not summed into
+    /// [`ScallopReport`]: it is an index into this region's ring list.
+    pub seed_rings: usize,
 }
 
 /// One boundary region's lifted rings, paired with what the cascade found
@@ -807,11 +816,12 @@ pub type RingCascade = (Vec<Vec<(P3, bool)>>, RingCascadeMetrics);
 /// with region interior left (operator ruling 2026-12-07: a truncated
 /// cascade fails the op; it never ships a partial path).
 ///
-/// The cap is budgeted from the flat-ground stepover. On terrain the
-/// per-ring stepover shrinks, so a large region can run out of rings. The
-/// iso-field rings (`iso_field = true`) have no cap and cover the region by
-/// construction. The fields keep the measurement, so an instrument can still
-/// read the truncated area from the `Err`.
+/// The production cap is a bound (`scallop_cascade_ring_bound`,
+/// G-RINGBUDGET): a correct cascade on any relief ends inside it, so the
+/// refusal means that an offset made no progress, or that a caller passed a
+/// smaller cap. The iso-field rings (`iso_field = true`) have no cap and
+/// cover the region by construction. The fields keep the measurement, so an
+/// instrument can still read the truncated area from the `Err`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RingLimitReached {
     /// The op that ran the cascade. It sets the advice of the message.
@@ -995,6 +1005,24 @@ pub struct ScallopReport {
     ///
     /// Report-only: no gate consumes it.
     pub relink: Option<crate::finish::unified_finish::RelinkTotals>,
+    /// G-SEEDRING: ring chords that the depth cap of the chord refinement
+    /// (`surface::chord_refine::CHORD_REFINE_MAX_DEPTH`) stopped while a
+    /// piece still failed the chord tolerance, summed over every ring of
+    /// every boundary region. Such a piece ships as a straight feed that can
+    /// pass under the drop-cutter surface. A coverage gap is not counted
+    /// (the run-splitter retracts around it); see `refine_ring_chords` in
+    /// `finish/scallop/ring_generation.rs` for the exact rule.
+    ///
+    /// `0` is the normal value: every ring (the seed ring included) carries
+    /// the ring sample bound, so a chord is short and the cap binds only on
+    /// a cliff. A finding, never a refusal (operator rule: never refuse a
+    /// job; findings warn).
+    pub capped_chords: usize,
+    /// G-RINGDROP: ring offsets that FAILED rather than collapsed, summed
+    /// over the regions. A lost loop ends its branch of the cascade, so
+    /// surface can stay uncut there. It goes on
+    /// [`crate::compute::toolpath_stats::ToolpathStats::offset_library_failures`].
+    pub offset_failures: usize,
 }
 
 impl ScallopReport {
@@ -1238,7 +1266,6 @@ pub fn scallop_toolpath_structured_annotated_with_cancel_and_stage(
         debug,
         boundary_regions,
         scallop_generation_resolution(cutter, params.tolerance),
-        ScallopRingBudget::FlatGroundStepover,
         ScallopStepoverPolicy::SHIPPED,
         link_stage.map_or(RingLink::RingOrder { ceiling: None }, RingLink::Stage),
         cancel,
@@ -1272,7 +1299,7 @@ pub fn scallop_toolpath_structured_annotated_with_resolution(
     resolution: FinishResolutionPolicy,
     cancel: &dyn CancelCheck,
 ) -> Result<(Toolpath, Vec<ScallopRuntimeAnnotation>, ScallopReport), ScallopStop> {
-    scallop_toolpath_structured_annotated_with_resolution_and_ring_budget(
+    let (tp, anns, report, _trace) = scallop_toolpath_research(
         mesh,
         index,
         cutter,
@@ -1280,9 +1307,10 @@ pub fn scallop_toolpath_structured_annotated_with_resolution(
         debug,
         boundary_regions,
         resolution,
-        ScallopRingBudget::FlatGroundStepover,
+        ScallopStepoverPolicy::SHIPPED,
         cancel,
-    )
+    )?;
+    Ok((tp, anns, report))
 }
 
 #[cfg(test)]
