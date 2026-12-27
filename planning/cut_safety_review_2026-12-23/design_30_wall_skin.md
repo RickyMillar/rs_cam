@@ -377,3 +377,7 @@ Each second cuts real wood.
    This ruling is for the small pockets. For a gate program or one of the five jobs, "slower than HEAD" stays a stop.
 9. A skin that stays because a helix has no room and no link holds must be measured. The finding for uncut wood names it when it is a piece
    that the finding covers today; do not add a new finding in this stage.
+10. Operator, 2026-12-27: "yes" to the added time of rows 29 and 30 in these jobs: `slot` +2m29s, `i_slot` +5m29s, `riv2_geo` +1m28s,
+    `k10` +57 s, `k95` +102 s (`fix_30_report.md` 10.3). The approval is for these jobs and these causes. If a later repair makes one of
+    them clearly slower than this, the lead tells the operator. It does not cover the skin in the finished part of `base` or the core
+    finding of `k95`: these two still stop the commit.
