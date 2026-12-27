@@ -381,3 +381,5 @@ Each second cuts real wood.
     `k10` +57 s, `k95` +102 s (`fix_30_report.md` 10.3). The approval is for these jobs and these causes. If a later repair makes one of
     them clearly slower than this, the lead tells the operator. It does not cover the skin in the finished part of `base` or the core
     finding of `k95`: these two still stop the commit.
+11. Operator, 2026-12-27: "1 second is fine", for repair C (row 16h part 1): a ramp of the 18 mm bit can take up to 1 s more
+    in small shapes. The approval is for this repair.
