@@ -80,7 +80,7 @@
 //! entries whose mesh has been dropped are swept on every insert, so a closed
 //! model's index is released at the next generation rather than held for the
 //! life of the process. Each entry holds at most one index, one silhouette,
-//! one transformed mesh and one flat-region item set, so the ceiling is a constant multiple of
+//! two transformed meshes and one flat-region item set, so the ceiling is a constant multiple of
 //! `CAPACITY` — it cannot grow with the number of toolpaths, generations or
 //! fixpoint rounds, which is the leak the naive version of this would have.
 //!
@@ -89,6 +89,12 @@
 //! rather than retaining two ~111 MB copies. Setups are generated
 //! setup-major in practice, so the alternation is rare and the memory bound is
 //! worth more than the hit rate.
+//!
+//! The stock-relative copy (Top, 0 degrees: only the stock origin moves the
+//! mesh) has its own slot, also one deep. The GUI simulation reads it for the
+//! deviation colours on each run, and generation never asks for it
+//! (`SetupTransformInfo::needs_transform`). In one slot, a turned setup and
+//! the simulation would each evict the copy of the other.
 //!
 //! # The instrument
 //!
@@ -145,13 +151,16 @@ impl TransformKey {
     }
 }
 
-/// The four memoised products of one mesh. They are built independently, so
+/// The memoised products of one mesh. They are built independently, so
 /// an entry can hold any subset of them.
 #[derive(Default)]
 struct Entry {
     index: Option<Arc<SpatialIndex>>,
     silhouette: Option<Arc<Vec<Polygon2>>>,
     transformed: Option<(TransformKey, Arc<TriangleMesh>)>,
+    /// The same, for the transform that moves the mesh by the stock origin
+    /// only.
+    stock_relative: Option<(TransformKey, Arc<TriangleMesh>)>,
     /// The flat regions of the mesh as `Face` items, bound to
     /// `SourceRef::ToolpathModel` (geometry selection P4.7).
     flat_regions: Option<Arc<ItemSet>>,
@@ -430,10 +439,14 @@ pub fn peek_flat_regions(mesh: &Arc<TriangleMesh>) -> Option<Arc<ItemSet>> {
 #[must_use]
 pub fn cached_transform(mesh: &Arc<TriangleMesh>, info: &SetupTransformInfo) -> Arc<TriangleMesh> {
     let key = TransformKey::new(info);
+    let turned = info.needs_transform();
     if let Some(hit) = get(mesh, |entry| {
-        entry
-            .transformed
-            .as_ref()
+        let slot = if turned {
+            &entry.transformed
+        } else {
+            &entry.stock_relative
+        };
+        slot.as_ref()
             .filter(|(k, _)| *k == key)
             .map(|(_, m)| Arc::clone(m))
     }) {
@@ -449,7 +462,14 @@ pub fn cached_transform(mesh: &Arc<TriangleMesh>, info: &SetupTransformInfo) -> 
         "geom cache build"
     );
     let stored = Arc::clone(&built);
-    put(mesh, move |entry| entry.transformed = Some((key, stored)));
+    put(mesh, move |entry| {
+        let slot = if turned {
+            &mut entry.transformed
+        } else {
+            &mut entry.stock_relative
+        };
+        *slot = Some((key, stored));
+    });
     built
 }
 
@@ -692,6 +712,41 @@ mod tests {
         assert!(!Arc::ptr_eq(&a, &b), "a rotation change must miss");
         // And re-asking for the rotated one hits.
         assert!(Arc::ptr_eq(&b, &cached_transform(&mesh, &rotated)));
+    }
+
+    /// Row 46: the simulation asks for the stock-relative copy on each run,
+    /// and generation asks for the copy of a turned setup. Neither asks the
+    /// other to build again.
+    #[test]
+    fn a_turned_setup_keeps_the_stock_relative_copy_g_devframe() {
+        use crate::compute::transform::{FaceUp, ZRotation};
+        let mesh = Arc::new(make_test_flat(20.0));
+        let moved = SetupTransformInfo {
+            face_up: FaceUp::Top,
+            z_rotation: ZRotation::Deg0,
+            stock_x: 100.0,
+            stock_y: 80.0,
+            stock_z: 20.0,
+            stock_origin_x: 5.0,
+            stock_origin_y: -4.0,
+            stock_origin_z: 3.0,
+        };
+        let turned = SetupTransformInfo {
+            z_rotation: ZRotation::Deg90,
+            ..moved
+        };
+        let a = cached_transform(&mesh, &moved);
+        let b = cached_transform(&mesh, &turned);
+        assert!(Arc::ptr_eq(&a, &cached_transform(&mesh, &moved)));
+        assert!(Arc::ptr_eq(&b, &cached_transform(&mesh, &turned)));
+        let (before, after) = (mesh.bbox.min, a.bbox.min);
+        assert_eq!(after - before, crate::geo::V3::new(-5.0, 4.0, -3.0));
+        // Another origin is another copy.
+        let other = SetupTransformInfo {
+            stock_origin_x: 6.0,
+            ..moved
+        };
+        assert!(!Arc::ptr_eq(&a, &cached_transform(&mesh, &other)));
     }
 
     #[test]

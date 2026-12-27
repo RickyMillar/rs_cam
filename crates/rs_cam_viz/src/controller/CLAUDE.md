@@ -24,7 +24,7 @@
 
 ## Sentries
 
-- `cargo test -p rs_cam_viz -q --lib` with `g_genplan`, `g_rapidframe`, `g_cachekeys`, `pin_edit_one_door_p5`, `d11`, `p4_7`, `p4_8`, `p4_9`, `p4_d`, `f096`, `g_roughcov`, `a_model_change_in_the_panel_drops_the_lost_picks_r7b`, `only_its_own_carve_closes_a_prefix_step_p2`, `run_book_runs_on_the_job_lane_runbook`.
+- `cargo test -p rs_cam_viz -q --lib` with `g_genplan`, `g_rapidframe`, `g_cachekeys`, `g_devframe`, `g_holderstate`, `pin_edit_one_door_p5`, `d11`, `p4_7`, `p4_8`, `p4_9`, `p4_d`, `f096`, `g_roughcov`, `a_model_change_in_the_panel_drops_the_lost_picks_r7b`, `only_its_own_carve_closes_a_prefix_step_p2`, `run_book_runs_on_the_job_lane_runbook`.
 - `--test <name>`: `model_refresh_invalidates_results_g_rescalestale`, `apply_contract_a3`, `effects_are_stamped_wp19`, `generate_all_fixpoint_parity`, `feeds_apply_drops_result_n13`, `a_no_op_feeds_apply_stales_nothing_b19`, `one_apply_feeds_funnel_for_every_surface_f114`.
 
 History and reasons: `planning/folder_notes/rs_cam_viz__controller.md`.

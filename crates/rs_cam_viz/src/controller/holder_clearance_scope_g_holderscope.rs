@@ -734,3 +734,218 @@ mod the_holder_check_reads_the_setup_frame_g_holderframe {
         }
     }
 }
+
+mod the_holder_check_refuses_an_old_path_g_holderstate {
+    //! G-HOLDERSTATE (row 47). After a turn of its setup an op is out of
+    //! date: the GUI still draws the old path, and the check gives the mesh
+    //! of the NEW setup. The two are not in one frame, so the answer is wrong.
+    //! The check refuses such an op. An answer that lands after the turn is
+    //! not shown as an answer.
+
+    use std::sync::Arc;
+
+    use rs_cam_core::compute::transform::ZRotation;
+    use rs_cam_core::session::{Command, ProjectSession, SetSetupRotationArgs};
+
+    use super::super::holder_clearance_staleness_g_holderstale::{
+        ScriptedLane, Verdict, report_for,
+    };
+    use super::holder_strike_project::{LONG_STICKOUT, turn, turned_generated, turned_project};
+    use crate::compute::{CollisionResult, ComputeMessage};
+    use crate::controller::AppController;
+    use crate::ui::AppEvent;
+    use crate::ui::readiness::{CheckStatus, holder_clearance_check};
+
+    /// Setup 0 of the project: Top, 0 degrees.
+    const OP: usize = 0;
+
+    /// Land the path of op `OP` of `source`, as the lane does.
+    fn land_path(controller: &mut AppController<ScriptedLane>, source: &ProjectSession) {
+        let result = source.result_at(OP).expect("the op is generated");
+        controller
+            .compute
+            .drained
+            .push(ComputeMessage::Toolpath(Box::new(
+                crate::compute::worker::ComputeResult {
+                    toolpath_id: source.toolpath_configs()[OP].id,
+                    revision: None,
+                    result: Ok(crate::state::toolpath::ToolpathResult {
+                        annotated: Arc::clone(result.annotated()),
+                        stats: Default::default(),
+                        debug_trace: None,
+                        semantic_trace: None,
+                        debug_trace_path: None,
+                        drill_op: None,
+                        lineage: Arc::new(rs_cam_core::trace::lineage::Lineage::unrecorded()),
+                    }),
+                    debug_trace: None,
+                    semantic_trace: None,
+                    debug_trace_path: None,
+                },
+            )));
+        controller.drain_compute_results();
+    }
+
+    fn generated() -> AppController<ScriptedLane> {
+        let mut controller = AppController::with_backend(ScriptedLane::default());
+        controller
+            .state
+            .replace_session(turned_project(LONG_STICKOUT));
+        land_path(&mut controller, &turned_generated(LONG_STICKOUT));
+        controller
+    }
+
+    fn turn_to_180(controller: &mut AppController<ScriptedLane>) {
+        let _ = controller
+            .apply(Command::SetSetupRotation(SetSetupRotationArgs {
+                setup_index: OP,
+                z_rotation: ZRotation::Deg180,
+            }))
+            .expect("the session takes the rotation");
+    }
+
+    /// The path of op `OP` with its setup at 180 degrees.
+    fn generated_at_180() -> ProjectSession {
+        let mut session = turned_project(LONG_STICKOUT);
+        turn(&mut session, OP, ZRotation::Deg180);
+        session
+            .generate_toolpath(OP, &std::sync::atomic::AtomicBool::new(false))
+            .expect("the turned op generates");
+        session
+    }
+
+    fn land_strike(controller: &mut AppController<ScriptedLane>) {
+        let toolpath_id = controller.state.session().toolpath_configs()[OP].id;
+        controller
+            .compute
+            .drained
+            .push(ComputeMessage::Collision(Ok(CollisionResult {
+                toolpath_id,
+                report: report_for(Verdict::Colliding),
+                positions: vec![[1.0, 2.0, 3.0]],
+            })));
+        controller.drain_compute_results();
+    }
+
+    fn notices(controller: &AppController<ScriptedLane>) -> Vec<String> {
+        controller
+            .notifications()
+            .iter()
+            .map(|notice| notice.message.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_button_refuses_a_turned_op_until_it_is_generated_g_holderstate() {
+        let mut controller = generated();
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        assert_eq!(controller.compute.collision_submits, 1, "the control");
+
+        turn_to_180(&mut controller);
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        assert_eq!(
+            controller.compute.collision_submits, 1,
+            "the path is in the frame of 0 degrees and the mesh is not"
+        );
+        let shown = notices(&controller);
+        assert!(
+            shown.iter().any(|text| text.contains("Generate it first")),
+            "{shown:?}"
+        );
+
+        land_path(&mut controller, &generated_at_180());
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        assert_eq!(controller.compute.collision_submits, 2, "it answers again");
+    }
+
+    /// A disabled op keeps its result, and the check still examines it. A turn
+    /// makes that result old, and the word "disabled" must not hide it.
+    #[test]
+    fn a_turned_disabled_op_is_refused_too_g_holderstate() {
+        let mut controller = generated();
+        let id = controller.state.session().toolpath_configs()[OP].id;
+        controller.handle_internal_event(AppEvent::ToggleToolpathEnabled(id));
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        assert_eq!(controller.compute.collision_submits, 1, "the control");
+        turn_to_180(&mut controller);
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        assert_eq!(controller.compute.collision_submits, 1);
+    }
+
+    #[test]
+    fn an_answer_that_lands_after_the_turn_is_not_shown_g_holderstate() {
+        let mut control = generated();
+        control.handle_internal_event(AppEvent::RunCollisionCheck);
+        land_strike(&mut control);
+        assert_eq!(control.holder_positions.len(), 1, "the control");
+        assert!(
+            notices(&control)
+                .iter()
+                .any(|text| text.contains("holder clearance issues"))
+        );
+
+        let mut controller = generated();
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        turn_to_180(&mut controller);
+        land_strike(&mut controller);
+        let shown = notices(&controller);
+        assert!(
+            !shown
+                .iter()
+                .any(|text| text.contains("holder clearance issues")),
+            "{shown:?}"
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|text| text.contains("changed during the check")),
+            "{shown:?}"
+        );
+        assert!(
+            controller.holder_positions.is_empty(),
+            "a marker is an answer"
+        );
+        assert_ne!(holder_clearance_check(&controller.state), CheckStatus::Pass);
+    }
+
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn the_mcp_check_refuses_a_turned_op_and_a_late_answer_g_holderstate() {
+        use crate::mcp_bridge::{McpResponse, PendingMcpCompute};
+        use tokio::sync::oneshot;
+
+        fn ask(controller: &mut AppController<ScriptedLane>) -> oneshot::Receiver<McpResponse> {
+            let (tx, rx) = oneshot::channel();
+            controller.request_collision_check_for_mcp(OP, tx);
+            rx
+        }
+        fn answer(rx: &mut oneshot::Receiver<McpResponse>) -> serde_json::Value {
+            let text = rx
+                .try_recv()
+                .expect("the caller has an answer")
+                .result
+                .expect("the answer is a JSON reply");
+            serde_json::from_str(&text).expect("the reply parses")
+        }
+
+        let mut controller = generated();
+        controller.pending_mcp = Some(PendingMcpCompute::new());
+
+        let mut late = ask(&mut controller);
+        turn_to_180(&mut controller);
+        land_strike(&mut controller);
+        let reply = answer(&mut late);
+        assert!(reply["error"].is_string(), "{reply}");
+        assert!(reply.get("collision_count").is_none(), "{reply}");
+
+        let reply = answer(&mut ask(&mut controller));
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains("Generate it first"), "{reply}");
+
+        land_path(&mut controller, &generated_at_180());
+        let mut fresh = ask(&mut controller);
+        land_strike(&mut controller);
+        let reply = answer(&mut fresh);
+        assert_eq!(reply["collision_count"], 1, "{reply}");
+    }
+}

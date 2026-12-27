@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rs_cam_core::geo::BoundingBox3;
+use rs_cam_core::geo::{BoundingBox3, P3};
 use rs_cam_core::session::{HolderCheckStamp, ToolpathConfig};
 
 use rs_cam_core::compute::simulate::{
@@ -8,8 +8,10 @@ use rs_cam_core::compute::simulate::{
     group_stock_cut_direction,
 };
 use rs_cam_core::compute::tool_config::ToolConfig;
+use rs_cam_core::compute::transform::{FaceUp, ZRotation};
 
 use crate::compute::{CollisionRequest, ComputeBackend, ComputeLane, SimulationRequest};
+use crate::state::freshness::{FreshnessState, freshness_at};
 use crate::state::simulation::HolderCheckScope;
 use crate::state::toolpath::ToolpathId;
 
@@ -412,12 +414,20 @@ impl<B: ComputeBackend> AppController<B> {
 
         // The GUI is the one viewer surface (mesh on request): its run
         // builds the display mesh and, with a mesh model, the deviations.
-        let deviation_model = self
-            .state
-            .session()
+        // Row 46: the model goes in the frame of `SimReads::Viewer`, which
+        // is the world moved by the stock origin.
+        let session = self.state.session();
+        let deviation_model = session
             .models()
             .iter()
-            .find_map(|m| m.mesh.clone());
+            .find_map(|m| m.mesh.as_ref())
+            .map(|mesh| {
+                if stock_bbox.min == P3::origin() {
+                    return Arc::clone(mesh);
+                }
+                let frame = session.setup_transform_info(FaceUp::Top, ZRotation::Deg0);
+                rs_cam_core::maps::geom_cache::cached_transform(mesh, &frame)
+            });
 
         let machine = self.state.session().machine();
         let max_feed_mm_min = machine.max_feed_mm_min.max(1.0);
@@ -703,14 +713,28 @@ impl<B: ComputeBackend> AppController<B> {
     /// operation examines none of the job and cannot read as the job's.
     pub(crate) fn request_collision_check(&mut self) {
         let count = self.state.session().toolpath_configs().len();
-        // The first toolpath with a result and a matching tool and model.
-        let target = (0..count).find_map(|index| self.holder_check_target(index).ok());
+        // The first toolpath with a current result and a matching tool and
+        // model. With none, an out-of-date toolpath gives the reason (row 47).
+        let mut out_of_date = None;
+        let mut target = None;
+        for index in 0..count {
+            match self.holder_check_target(index) {
+                Ok(found) => {
+                    target = Some(found);
+                    break;
+                }
+                Err(HolderCheckRefusal::OutOfDate(text)) => {
+                    out_of_date.get_or_insert(text);
+                }
+                Err(HolderCheckRefusal::NoInput(_)) => {}
+            }
+        }
         let Some(target) = target else {
-            tracing::warn!("No toolpath with STL mesh available for collision check");
-            self.push_notification(
-                "No toolpath with STL mesh available for collision check".into(),
-                super::super::Severity::Warning,
-            );
+            let text = out_of_date.unwrap_or_else(|| {
+                "No toolpath with STL mesh available for collision check".to_owned()
+            });
+            tracing::warn!("{text}");
+            self.push_notification(text, super::super::Severity::Warning);
             return;
         };
         if let Err(text) = self.submit_holder_check(target) {
@@ -747,10 +771,12 @@ impl<B: ComputeBackend> AppController<B> {
                     .to_owned(),
             )
         } else {
-            self.holder_check_target(index).and_then(|target| {
-                let toolpath_id = target.toolpath_id;
-                self.submit_holder_check(target).map(|()| toolpath_id)
-            })
+            self.holder_check_target(index)
+                .map_err(HolderCheckRefusal::into_text)
+                .and_then(|target| {
+                    let toolpath_id = target.toolpath_id;
+                    self.submit_holder_check(target).map(|()| toolpath_id)
+                })
         };
         match started {
             Ok(toolpath_id) => {
@@ -776,18 +802,25 @@ impl<B: ComputeBackend> AppController<B> {
 
     /// The inputs of a holder check of the toolpath at `index`, or the
     /// reason why it cannot run.
-    fn holder_check_target(&self, index: usize) -> Result<HolderCheckTarget, String> {
+    ///
+    /// Row 47: the mesh is in the frame of the setup NOW, so an out-of-date
+    /// path is refused. `freshness_at` holds that rule. Its word `Disabled`
+    /// hides the answer, so a disabled toolpath reads the core cache, as
+    /// `freshness_at` does.
+    fn holder_check_target(&self, index: usize) -> Result<HolderCheckTarget, HolderCheckRefusal> {
         let session = self.state.session();
-        let tc = session
-            .toolpath_configs()
-            .get(index)
-            .ok_or_else(|| format!("Collision check refused: no toolpath at index {index}"))?;
-        let refuse = |why: &str| {
+        let tc = session.toolpath_configs().get(index).ok_or_else(|| {
+            HolderCheckRefusal::NoInput(format!(
+                "Collision check refused: no toolpath at index {index}"
+            ))
+        })?;
+        let text = |why: &str| {
             format!(
                 "Collision check refused: toolpath {index} '{}' {why}",
                 tc.name
             )
         };
+        let refuse = |why: &str| HolderCheckRefusal::NoInput(text(why));
         let annotated = self
             .state
             .gui
@@ -796,6 +829,15 @@ impl<B: ComputeBackend> AppController<B> {
             .and_then(|rt| rt.run.result())
             .map(|result| Arc::clone(&result.annotated))
             .ok_or_else(|| refuse("has no result. Generate it first."))?;
+        let current = freshness_at(session, &self.state.gui, index).is_some_and(|state| {
+            state.is_current()
+                || (state == FreshnessState::Disabled && session.result_at(index).is_some())
+        });
+        if !current {
+            return Err(HolderCheckRefusal::OutOfDate(text(
+                "is out of date. Generate it first.",
+            )));
+        }
         let tool = session
             .tools()
             .iter()
@@ -900,6 +942,22 @@ impl<B: ComputeBackend> AppController<B> {
             stock: Some(stock),
         });
         Ok(())
+    }
+}
+
+/// Why a holder check cannot run. Each value is the full text.
+enum HolderCheckRefusal {
+    /// An input is absent: the toolpath, its result, its tool or its mesh.
+    NoInput(String),
+    /// The project changed after the generation (row 47).
+    OutOfDate(String),
+}
+
+impl HolderCheckRefusal {
+    fn into_text(self) -> String {
+        match self {
+            Self::NoInput(text) | Self::OutOfDate(text) => text,
+        }
     }
 }
 
@@ -1295,5 +1353,66 @@ mod release_for_new_run_m1 {
             controller.state.simulation.results.is_some(),
             "a refusal must leave the view simulation alone"
         );
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+mod the_deviation_model_is_copied_once_g_devframe {
+    use rs_cam_core::compute::StockConfig;
+    use rs_cam_core::maps::geom_cache::cached_transform;
+    use rs_cam_core::mesh::{TriangleMesh, make_test_flat};
+    use rs_cam_core::session::{LoadedModel, ProjectSessionBuilder};
+
+    use super::*;
+
+    /// Row 46: the simulation request holds the model itself for a stock at
+    /// the world origin. For another stock it holds ONE moved copy: a second
+    /// run, and a turned setup that generates between the runs, copy nothing.
+    #[test]
+    fn each_run_takes_the_same_copy_g_devframe() {
+        for origin_x in [0.0, 5.0] {
+            let mesh = Arc::new(make_test_flat(20.0));
+            let mut builder = ProjectSessionBuilder::new().stock(StockConfig {
+                origin_x,
+                origin_y: 0.0,
+                origin_z: 0.0,
+                auto_from_model: false,
+                ..StockConfig::default()
+            });
+            let _ = builder.add_model(LoadedModel {
+                id: rs_cam_core::ids::ModelId::from_raw(0),
+                path: std::path::PathBuf::from("flat.stl"),
+                name: "Flat".to_owned(),
+                kind: None,
+                mesh: Some(Arc::clone(&mesh)),
+                items: Default::default(),
+                enriched_mesh: None,
+                units: None,
+                winding_report: None,
+                load_error: None,
+                import_options: Default::default(),
+                import_report: None,
+                drawing: Default::default(),
+            });
+            let mut controller = AppController::new();
+            controller.state.replace_session(builder.build());
+            let taken = || -> Arc<TriangleMesh> {
+                let stock_bbox = build_world_stock_bbox(controller.state.session());
+                let request = controller.core_simulation_request(Vec::new(), stock_bbox);
+                Arc::clone(request.reads.deviation_model().expect("a mesh model"))
+            };
+            let first = taken();
+            assert_eq!(Arc::ptr_eq(&first, &mesh), origin_x == 0.0);
+            let turned = controller
+                .state
+                .session()
+                .setup_transform_info(FaceUp::Top, ZRotation::Deg90);
+            let _ = cached_transform(&mesh, &turned);
+            assert!(Arc::ptr_eq(&first, &taken()), "origin X {origin_x}");
+        }
     }
 }

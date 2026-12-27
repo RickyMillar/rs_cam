@@ -471,3 +471,321 @@ fn submit_toolpath_compute_self_referential_boundary_resolves_mcp_waiter() {
         "resolved MCP waiter should be removed from the pending map"
     );
 }
+
+/// Row 46: the deviation colours of the GUI viewer. The button "Run
+/// Simulation" submits to the REAL worker. Each program cuts its model
+/// exactly, so each deviation is zero. A stock-relative composite mesh
+/// against a model in another frame gives the offset between the frames.
+mod the_deviation_model_is_in_the_stock_frame {
+    use std::time::{Duration, Instant};
+
+    use rs_cam_core::compute::StockConfig;
+    use rs_cam_core::compute::transform::{FaceUp, Pt, ZRotation};
+    use rs_cam_core::mesh::TriangleMesh;
+    use rs_cam_core::ops::drill_op::OpData;
+    use rs_cam_core::session::{SetSimulationResolutionArgs, SimulationResolution};
+    use rs_cam_core::trace::toolpath_spans::AnnotatedToolpath;
+
+    use crate::compute::ThreadedComputeBackend;
+
+    use super::*;
+
+    /// The stock and the box of the model (mm).
+    const SIZE: [f64; 3] = [40.0, 30.0, 20.0];
+    /// The pocket of the top face: X 0 to 16, Y 0 to 12, floor at Z 14.
+    const TOP: [f64; 3] = [16.0, 12.0, 14.0];
+    /// The pocket of the bottom face: X 26 to 40, Y 18 to 30, floor at Z 6.
+    const BOTTOM: [f64; 3] = [26.0, 18.0, 6.0];
+    /// The tool radius and the simulation cell (mm).
+    const RADIUS: f64 = 3.0;
+    const CELL: f64 = 0.5;
+    /// A vertex counts when it is this far from each wall (mm). Then it is
+    /// on a floor or on a face, and not on the fillet that the round tool
+    /// leaves in the corner.
+    const FROM_WALL: f64 = RADIUS / 2.0;
+
+    /// One setup of a program: it cuts the pocket of the face that is up.
+    type Turn = (FaceUp, ZRotation);
+
+    /// The model at `origin`: closed boxes that together are the stock less
+    /// the pockets that `turns` cut.
+    fn model(origin: [f64; 3], turns: &[Turn]) -> TriangleMesh {
+        const FACETS: [[u32; 3]; 12] = [
+            [0, 2, 3],
+            [0, 3, 1],
+            [4, 5, 7],
+            [4, 7, 6],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 6, 7],
+            [2, 7, 3],
+            [0, 4, 6],
+            [0, 6, 2],
+            [1, 3, 7],
+            [1, 7, 5],
+        ];
+        let [x, y, z] = SIZE;
+        let cut = |face: FaceUp| turns.iter().any(|(up, _)| *up == face);
+        let top = if cut(FaceUp::Top) { TOP[2] } else { z };
+        let bottom = if cut(FaceUp::Bottom) { BOTTOM[2] } else { 0.0 };
+        let boxes = [
+            ([0.0, 0.0, 0.0], [TOP[0], TOP[1], top]),
+            ([0.0, TOP[1], 0.0], [TOP[0], y, z]),
+            ([TOP[0], 0.0, 0.0], [BOTTOM[0], y, z]),
+            ([BOTTOM[0], 0.0, 0.0], [x, BOTTOM[1], z]),
+            ([BOTTOM[0], BOTTOM[1], bottom], [x, y, z]),
+        ];
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        for (lo, hi) in boxes {
+            let base = u32::try_from(vertices.len()).expect("a small mesh");
+            for corner in 0..8 {
+                let at = |axis: usize| {
+                    let side = if corner >> axis & 1 == 0 { lo } else { hi };
+                    side[axis] + origin[axis]
+                };
+                vertices.push(P3::new(at(0), at(1), at(2)));
+            }
+            triangles.extend(FACETS.map(|facet| facet.map(|i| base + i)));
+        }
+        TriangleMesh::from_raw(vertices, triangles)
+    }
+
+    /// The rows that cut the pocket of `face`, stock-relative.
+    fn rows(face: FaceUp) -> Vec<P3> {
+        let [x, y, z] = SIZE;
+        let top = face == FaceUp::Top;
+        let (out, wall, first, floor, clear) = if top {
+            (-2.0 * RADIUS, TOP[0] - RADIUS, 0.0, TOP[2], z + 5.0)
+        } else {
+            (
+                x + 2.0 * RADIUS,
+                BOTTOM[0] + RADIUS,
+                BOTTOM[1] + RADIUS,
+                BOTTOM[2],
+                -5.0,
+            )
+        };
+        let last = if top { TOP[1] - RADIUS } else { y };
+        let steps = (last - first).round() as usize;
+        let mut points = vec![P3::new(out, first, clear), P3::new(out, first, floor)];
+        for i in 0..=steps {
+            let row = first + i as f64;
+            points.extend([out, wall, out].map(|px| P3::new(px, row, floor)));
+        }
+        points.push(P3::new(out, last, clear));
+        points
+    }
+
+    /// The largest deviation (mm) on the faces and the floors, after "Run
+    /// Simulation" of the program of `turns` on a stock at `origin`.
+    fn largest_deviation(origin: [f64; 3], turns: &[Turn]) -> f32 {
+        let mut stock = StockConfig {
+            x: SIZE[0],
+            y: SIZE[1],
+            z: Some(SIZE[2]),
+            origin_x: origin[0],
+            origin_y: origin[1],
+            origin_z: origin[2],
+            auto_from_model: false,
+            ..StockConfig::default()
+        };
+        rs_cam_core::compute::fixture_values::fill_unset_stock(&mut stock);
+        let mut tool = ToolConfig::test_default(ToolId::from_raw(1), ToolType::EndMill);
+        tool.diameter = 2.0 * RADIUS;
+        let mut builder = ProjectSessionBuilder::new().stock(stock).tool(tool);
+        let model_id = builder.add_model(LoadedModel {
+            id: rs_cam_core::ids::ModelId::from_raw(0),
+            path: std::path::PathBuf::from("part.stl"),
+            name: "Part".to_owned(),
+            kind: Some(ModelKind::Stl),
+            mesh: Some(Arc::new(model(origin, turns))),
+            items: Default::default(),
+            enriched_mesh: None,
+            units: Some(ModelUnits::Millimeters),
+            winding_report: None,
+            load_error: None,
+            import_options: Default::default(),
+            import_report: None,
+            drawing: Default::default(),
+        });
+        for (i, (face_up, _)) in turns.iter().enumerate() {
+            let setup = if i == 0 {
+                assert_eq!(*face_up, FaceUp::Top, "the first setup is a Top setup");
+                0
+            } else {
+                builder.add_setup(format!("Setup {i}"), *face_up)
+            };
+            let config = ToolpathConfig {
+                shoe: Default::default(),
+                feeds_lock: Default::default(),
+                id: ToolpathId::from_raw(i),
+                name: format!("Op {i}"),
+                enabled: true,
+                operation: rs_cam_core::compute::fixture_values::fixture_op(
+                    rs_cam_core::compute::catalog::OperationType::Adaptive3d,
+                ),
+                dressups: Default::default(),
+                heights: Default::default(),
+                tool_id: Some(ToolId::from_raw(1)),
+                model_id,
+                pre_gcode: None,
+                post_gcode: None,
+                boundary: Default::default(),
+                boundary_inherit: true,
+                stock_source: Default::default(),
+                coolant: Default::default(),
+                debug_options: Default::default(),
+                feeds_provenance: Default::default(),
+                rest_analysis: Default::default(),
+                planner_origin: None,
+            };
+            let _ = builder.add_toolpath(setup, config).expect("a new op");
+        }
+        let mut controller = AppController::with_backend(ThreadedComputeBackend::new());
+        controller.state.replace_session(builder.build());
+        for (setup_index, (_, z_rotation)) in turns.iter().enumerate() {
+            let _ = controller
+                .apply(Command::SetSetupRotation(SetSetupRotationArgs {
+                    setup_index,
+                    z_rotation: *z_rotation,
+                }))
+                .expect("the session takes the rotation");
+        }
+        let _ = controller
+            .apply(Command::SetSimulationResolution(
+                SetSimulationResolutionArgs {
+                    resolution: SimulationResolution::Fixed(CELL),
+                },
+            ))
+            .expect("the session takes the cell");
+
+        for (index, (face_up, z_rotation)) in turns.iter().enumerate() {
+            let info = controller
+                .state
+                .session()
+                .setup_transform_info(*face_up, *z_rotation);
+            // An identity setup emits in the world frame, and a turned
+            // setup in its own frame.
+            let emitted = |p: P3| {
+                let world = info.stock_rel_to_world(Pt::new(p));
+                if info.needs_transform() {
+                    info.world_to_local(world).into_inner()
+                } else {
+                    world.into_inner()
+                }
+            };
+            let mut toolpath = Toolpath::new();
+            for (i, p) in rows(*face_up).into_iter().enumerate() {
+                if i == 0 {
+                    toolpath.rapid_to(emitted(p));
+                } else {
+                    toolpath.feed_to(emitted(p), 1000.0);
+                }
+            }
+            let revision = controller.state.session().toolpath_revision_at(index);
+            let _ = controller
+                .apply(Command::AdoptResult(AdoptResultArgs {
+                    index,
+                    revision,
+                    result: Box::new(ToolpathComputeResult {
+                        op_data: OpData::Toolpath(Arc::new(AnnotatedToolpath::new(toolpath))),
+                        ..core_result()
+                    }),
+                }))
+                .expect("the session takes the result");
+        }
+
+        controller.handle_internal_event(AppEvent::RunSimulation);
+        let start = Instant::now();
+        while controller
+            .state
+            .simulation
+            .playback
+            .display_deviations
+            .is_none()
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the worker gives the deviations"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            controller.drain_compute_results();
+        }
+
+        let simulation = &controller.state.simulation;
+        let mesh = &simulation.results.as_ref().expect("the run landed").mesh;
+        let deviations = simulation
+            .playback
+            .display_deviations
+            .as_ref()
+            .expect("read above");
+        assert_eq!(mesh.vertices.len(), 3 * deviations.len());
+        let clear_of = |v: f64, walls: [f64; 4]| walls.iter().all(|w| (v - w).abs() > FROM_WALL);
+        let mut floors = [0_usize; 2];
+        let mut largest = 0.0_f32;
+        for (vertex, deviation) in mesh.vertices.as_chunks::<3>().0.iter().zip(deviations) {
+            let [x, y, z] = [vertex[0], vertex[1], vertex[2]].map(f64::from);
+            if clear_of(x, [0.0, TOP[0], BOTTOM[0], SIZE[0]])
+                && clear_of(y, [0.0, TOP[1], BOTTOM[1], SIZE[1]])
+            {
+                floors[0] += usize::from((z - TOP[2]).abs() < CELL);
+                floors[1] += usize::from((z - BOTTOM[2]).abs() < CELL);
+                if deviation.abs() > largest.abs() {
+                    largest = *deviation;
+                }
+            }
+        }
+        for (floor, face) in floors.into_iter().zip([FaceUp::Top, FaceUp::Bottom]) {
+            let is_cut = turns.iter().any(|(up, _)| *up == face);
+            assert_eq!(floor > 100, is_cut, "{face:?}: {floor} floor vertices");
+        }
+        largest
+    }
+
+    /// The simulated Z is an `f32`, so an exact cut has this error or less.
+    const EXACT: f32 = 1e-3;
+
+    /// a. An identity setup, with an origin on each axis alone and on all.
+    #[test]
+    fn an_exact_cut_has_no_deviation_at_any_stock_origin_g_devframe() {
+        let found: Vec<([f64; 3], f32)> = [
+            [0.0, 0.0, 0.0],
+            [5.0, 0.0, 0.0],
+            [0.0, -4.0, 0.0],
+            [0.0, 0.0, 3.0],
+            [5.0, -4.0, 3.0],
+        ]
+        .into_iter()
+        .map(|origin| {
+            let turns = [(FaceUp::Top, ZRotation::Deg0)];
+            (origin, largest_deviation(origin, &turns))
+        })
+        .collect();
+        assert!(found.iter().all(|(_, d)| d.abs() <= EXACT), "{found:?}");
+    }
+
+    /// b. A turned setup, and a second setup that is flipped (and turned).
+    #[test]
+    fn an_exact_cut_has_no_deviation_in_turned_and_flipped_setups_g_devframe() {
+        let found: Vec<(Vec<Turn>, f32)> = [
+            vec![(FaceUp::Top, ZRotation::Deg90)],
+            vec![(FaceUp::Top, ZRotation::Deg180)],
+            vec![
+                (FaceUp::Top, ZRotation::Deg0),
+                (FaceUp::Bottom, ZRotation::Deg0),
+            ],
+            vec![
+                (FaceUp::Top, ZRotation::Deg180),
+                (FaceUp::Bottom, ZRotation::Deg90),
+            ],
+        ]
+        .into_iter()
+        .map(|turns| {
+            let deviation = largest_deviation([5.0, -4.0, 3.0], &turns);
+            (turns, deviation)
+        })
+        .collect();
+        assert!(found.iter().all(|(_, d)| d.abs() <= EXACT), "{found:?}");
+    }
+}

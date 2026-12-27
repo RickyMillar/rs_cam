@@ -1290,6 +1290,10 @@ impl<B: ComputeBackend> AppController<B> {
     /// revision. It is stamped with the edit counter the check was
     /// SUBMITTED at (G-HOLDERSTALE, F2.12), so an edit made while the
     /// lane worked withdraws the verdict rather than folding into it.
+    ///
+    /// Row 47: an answer that lands after such an edit is not shown as an
+    /// answer: no count, no marker, and an error for the MCP caller. The
+    /// report stays, and the row reads it as out of date.
     fn adopt_collision_result(
         &mut self,
         result: Result<crate::compute::CollisionResult, ComputeError>,
@@ -1297,7 +1301,16 @@ impl<B: ComputeBackend> AppController<B> {
         match result {
             Ok(collision) => {
                 let count = collision.report.collisions.len();
-                if count == 0 {
+                let late = self.state.simulation.submitted_collision_epoch
+                    != Some(self.state.session().simulation_epoch());
+                if late {
+                    let text = "The project changed during the check. The holder clearance \
+                                answer is out of date. Check again.";
+                    tracing::warn!("{text}");
+                    #[cfg(feature = "mcp")]
+                    self.notify_mcp_collision_error(text);
+                    self.push_notification(text.to_owned(), super::super::Severity::Warning);
+                } else if count == 0 {
                     tracing::info!("No holder clearance issues detected");
                     self.push_notification(
                         "No holder clearance issues detected".into(),
@@ -1362,17 +1375,19 @@ impl<B: ComputeBackend> AppController<B> {
                 let mcp_toolpath_id = collision.toolpath_id;
 
                 // P22-0c-3 (Q6): the zone kind of each holder marker.
-                self.collision_zones = collision
-                    .report
-                    .collisions
-                    .iter()
-                    .map(|event| event.segment.as_str())
-                    .collect();
+                self.collision_zones.clear();
+                self.holder_positions.clear();
+                if !late {
+                    let events = &collision.report.collisions;
+                    self.collision_zones
+                        .extend(events.iter().map(|event| event.segment.as_str()));
+                    self.holder_positions = collision.positions;
+                }
                 self.state.simulation.checks.collision_report = Some(collision.report);
-                self.holder_positions = collision.positions;
                 self.rebuild_collision_markers();
 
-                // Notify pending MCP collision request
+                // Notify pending MCP collision request. A late answer gave
+                // its error above, so no caller waits here.
                 #[cfg(feature = "mcp")]
                 self.notify_mcp_collision_complete(
                     mcp_toolpath_id,

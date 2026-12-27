@@ -22,6 +22,8 @@ are `maps::tier_map::compute_tier_map` and `maps::reach_map::compute_reach_map`.
 - A cache key holds the mesh identity and the tool shape key (GUI: `ReachRequestKey`).
 - `reach_map_for_mesh`, `stats`, `reset_stats`, `cache_len`, `clear`, `bvh_stats`,
   `bvh_cache_len` and `clear_bvh` are `test-support` doors, not product API.
+- `geom_cache::cached_transform` keeps two copies of one mesh: the stock-relative one (the deviation model) and the one of the
+  last turned setup. With one slot the two evict each other (`--lib a_turned_setup_keeps_the_stock_relative_copy_g_devframe`).
 - A map states its grid once, as `map.grid` (`ReachMap.grid` is flattened).
 - The flute-reach pass reads `MountedBody::first_above_flutes` and calls `stock::collision::body_segment_penetration_mm`.
   It reports; it never moves a cell out of a tier.
