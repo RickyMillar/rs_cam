@@ -393,7 +393,9 @@ pub(super) struct ClearZLevelContext<'a> {
     /// F-038: minimum forecast horizontal cutting length (mm) a marching-
     /// squares region must produce in its 2D adaptive sub-pass before the
     /// slice commits an entry plunge to it. Set to 0.0 to
-    /// disable. See `clear_z_level_slice` for the apply site.
+    /// disable. See `clear_one_region` for the apply site. Row 34: on
+    /// remaining stock the wood of the cut counts too
+    /// (`level_contour::contour_cut_worth_mm`).
     pub(super) min_region_cut_length_mm: f64,
     /// The disc radius of an entry's rapid floor read; see
     /// `path.rs::entry_floor_radius`.
@@ -4225,37 +4227,33 @@ fn clear_one_region(
     // moved the outline inside by the tool radius plus 0.25 mm: a second
     // inset by the tool radius, which read a slot region of any length as 0.
     if ctx.min_region_cut_length_mm > 0.0 {
-        let inset_polygons_forecast = crate::polygon::offset_polygon(
-            region_polygon,
-            super::level_contour::contour_line_inset(
-                sink.material_stock.z_grid.cell_size,
+        let cell = sink.material_stock.z_grid.cell_size;
+        let line_rings =
+            super::level_contour::contour_line_rings(region_polygon, cell, ctx.cut_tolerance);
+        let mut forecast_mm: f64 = line_rings
+            .iter()
+            .map(|ring| crate::geo::polyline_length_2d(ring))
+            .sum();
+        // Row 34: a short line can remove much wood (a pocket a little wider
+        // than the tool). On remaining stock the forecast is the worth of
+        // the line, the same read as the run filter of the region contour.
+        if ctx.one_pass.on && forecast_mm < ctx.min_region_cut_length_mm {
+            let lines = super::level_contour::contour_line_points(
+                &line_rings,
+                cell,
                 ctx.cut_tolerance,
-            ),
-        );
-        let mut forecast_mm: f64 = 0.0;
-        for inset in &inset_polygons_forecast {
-            if inset.exterior.len() >= 3 {
-                let mut path_2d = inset.exterior.clone();
-                if path_2d.len() >= 2
-                    && (path_2d[0].x - path_2d[path_2d.len() - 1].x).abs() < 1e-9
-                    && (path_2d[0].y - path_2d[path_2d.len() - 1].y).abs() < 1e-9
-                {
-                    path_2d.pop();
-                }
-                forecast_mm += crate::geo::polyline_length_2d(&path_2d);
-            }
-            for hole in &inset.holes {
-                if hole.len() < 3 {
-                    continue;
-                }
-                let mut path_2d = hole.clone();
-                if path_2d.len() >= 2
-                    && (path_2d[0].x - path_2d[path_2d.len() - 1].x).abs() < 1e-9
-                    && (path_2d[0].y - path_2d[path_2d.len() - 1].y).abs() < 1e-9
-                {
-                    path_2d.pop();
-                }
-                forecast_mm += crate::geo::polyline_length_2d(&path_2d);
+                lift,
+            );
+            let worth_mm = super::level_contour::contour_cut_worth_mm(
+                ctx,
+                sink.material_stock,
+                forecast_mm,
+                &lines,
+            );
+            // Under the dial the forecast stays the line length: the dry
+            // run below adds lengths, not wood.
+            if worth_mm >= ctx.min_region_cut_length_mm {
+                forecast_mm = worth_mm;
             }
         }
         // Quick exit: if even the perimeter alone clears the bar, skip

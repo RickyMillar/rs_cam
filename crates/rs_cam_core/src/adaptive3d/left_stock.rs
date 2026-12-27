@@ -41,6 +41,8 @@ use super::stock_top_z_at;
 pub enum LeftWhy {
     /// The F-038 forecast of the region is under
     /// `min_region_cut_length_mm`, or (P44) a run of a region contour is.
+    /// Row 34: on remaining stock the cut also removes too little wood
+    /// (`level_contour::contour_cut_worth_mm`).
     ShortForecast,
     /// Geodesic Adaptive: the field does not fit in the piece (research
     /// C38 section 16). P44: a region where no piece gets a plan is cut by

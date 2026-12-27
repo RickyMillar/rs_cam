@@ -1924,8 +1924,10 @@ pub struct Adaptive3dConfig {
     /// adaptive walk) before the planner commits an entry plunge to it.
     /// Regions whose forecast cut length is below this threshold are dropped
     /// — the entry plunge + tiny cut + retract would otherwise spend more
-    /// cycle time on travel than on material removal. Default 5.0 mm matches
-    /// the Wanaka Back Rough measurement (90/149 plunges cut ≤ 10 mm pre-fix).
+    /// cycle time on travel than on material removal.
+    ///
+    /// Row 34: on remaining stock a shorter cut stays when it removes as much
+    /// wood (plan area) as a cut of this length at one stepover does.
     #[serde(default = "default_min_region_cut_length_mm")]
     #[param(min = 0.0)]
     pub min_region_cut_length_mm: f64,

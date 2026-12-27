@@ -1371,7 +1371,7 @@ pub(super) enum ContourRule {
     /// disc more than one planner cell above the cutter
     /// (`WallRead::disc_top`), a material cell of the level or not. No test
     /// of the wall height: the contour is the only cut of the region. A run
-    /// shorter than
+    /// whose worth ([`contour_cut_worth_mm`]) is under
     /// `min_region_cut_length_mm` is not cut (the operator dial of F-038)
     /// and is recorded (`LeftWhy::ShortForecast`).
     Region,
@@ -1386,6 +1386,69 @@ pub(super) enum ContourRule {
 /// forecast read this ONE value.
 pub(super) fn contour_line_inset(cell: f64, cut_tolerance: f64) -> f64 {
     cell + cut_tolerance.max(0.0)
+}
+
+/// The worth (mm) of a cut along `lines`, for `min_region_cut_length_mm`
+/// (row 34). It is the larger of:
+///
+/// - `line_mm`, the length of the lines, and
+/// - the plan area of the wood that the disc removes along the lines, over
+///   `stepover`: the length of a cut of one stepover that removes the same
+///   area.
+///
+/// A cell counts when its centre is inside the disc of a point and its
+/// stock top is more than one planner cell above the cutter surface there
+/// (the progress rule of [`contour_rounds`]). It counts one time, so give
+/// the lines of one cut together, with points one planner cell apart. A
+/// short line in a pocket a little wider than the tool removes much wood; a
+/// short line along a thin crescent does not.
+///
+/// The stock is read only for a line under the dial, and only on remaining
+/// stock (`OnePass::on`): on a fresh block the worth is the line length.
+pub(super) fn contour_cut_worth_mm(
+    ctx: &ClearZLevelContext<'_>,
+    stock: &TriDexelStock,
+    line_mm: f64,
+    lines: &[Vec<P3>],
+) -> f64 {
+    if line_mm >= ctx.min_region_cut_length_mm || !ctx.one_pass.on || ctx.stepover <= 0.0 {
+        return line_mm;
+    }
+    let grid = &stock.z_grid;
+    let cs = grid.cell_size;
+    let r = ctx.tool_radius;
+    let r_sq = r * r;
+    // The cells of an axis whose centre is within the tool radius of `v`.
+    let span = |v: f64, origin: f64, n: usize| -> std::ops::Range<usize> {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to 0..=n before the cast"
+        )]
+        let clamp = |i: f64| i.clamp(0.0, n as f64) as usize;
+        clamp(((v - r - origin) / cs).ceil())..clamp(((v + r - origin) / cs).floor() + 1.0)
+    };
+    let mut cut: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    for p in lines.iter().flatten() {
+        for row in span(p.y, grid.origin_v, grid.rows) {
+            let dv = grid.origin_v + row as f64 * cs - p.y;
+            for col in span(p.x, grid.origin_u, grid.cols) {
+                let du = grid.origin_u + col as f64 * cs - p.x;
+                let d_sq = du * du + dv * dv;
+                if d_sq > r_sq {
+                    continue;
+                }
+                let profile = ctx
+                    .lut
+                    .height_at_dist_sq(d_sq.min(ctx.lut.radius_sq()))
+                    .unwrap_or(0.0);
+                if stock_top_z_at(stock, row, col) > p.z + profile + cs {
+                    cut.insert((row, col));
+                }
+            }
+        }
+    }
+    line_mm.max(cut.len() as f64 * cs * cs / ctx.stepover)
 }
 
 /// P44: the region contour of a level. A region of the level whose plan
@@ -1464,17 +1527,60 @@ thread_local! {
         const { std::cell::Cell::new(false) };
 }
 
-/// P44: the length (mm) of the contour line of `region` (each ring of its
-/// outline moved inside by [`contour_line_inset`]): the least length that
-/// the plan of the region cuts. 0: the region has no room for the line.
+/// P44: the contour line of `region`: each ring of its outline moved inside
+/// by [`contour_line_inset`], with no repeat of its first point at the end.
+/// Empty: the region has no room for the line.
+pub(super) fn contour_line_rings(
+    region: &crate::polygon::Polygon2,
+    cell: f64,
+    cut_tolerance: f64,
+) -> Vec<Vec<P2>> {
+    crate::polygon::offset_polygon(region, contour_line_inset(cell, cut_tolerance))
+        .iter()
+        .flat_map(polygon_rings)
+        .map(|ring| {
+            let mut ring = ring.to_vec();
+            if let [first, .., last] = ring.as_slice()
+                && (first.x - last.x).abs() < 1e-9
+                && (first.y - last.y).abs() < 1e-9
+            {
+                ring.pop();
+            }
+            ring
+        })
+        .collect()
+}
+
+/// The points of `rings` ([`contour_line_rings`]) as the region contour
+/// walks them: simplified by `cut_tolerance`, then one planner cell apart,
+/// each at the Z that `lift` gives.
+pub(super) fn contour_line_points(
+    rings: &[Vec<P2>],
+    cell: f64,
+    cut_tolerance: f64,
+    lift: impl Fn(P2) -> P3,
+) -> Vec<Vec<P3>> {
+    rings
+        .iter()
+        .map(|ring| {
+            resample_ring(&simplified_ring(ring, cut_tolerance), cell)
+                .into_iter()
+                .map(&lift)
+                .collect()
+        })
+        .collect()
+}
+
+/// P44: the length (mm) of the contour line of `region`
+/// ([`contour_line_rings`], each ring closed): the least length that the
+/// plan of the region cuts. 0: the region has no room for the line.
 pub(super) fn contour_line_length(
     region: &crate::polygon::Polygon2,
     cell: f64,
     cut_tolerance: f64,
 ) -> f64 {
-    crate::polygon::offset_polygon(region, contour_line_inset(cell, cut_tolerance))
+    contour_line_rings(region, cell, cut_tolerance)
         .iter()
-        .flat_map(polygon_rings)
         .map(|ring| {
             ring.iter()
                 .zip(ring.iter().cycle().skip(1))
@@ -2415,11 +2521,21 @@ fn contour_rounds(
                     };
                 }
             }
+            // Row 34: the wood of the run counts too. A run of the strip pass
+            // keeps the length alone: its band has its own bound.
+            let run_worth_mm = |run: &Vec<P3>| {
+                let line_mm = crate::geo::polyline_length(run);
+                if strip.is_some() {
+                    line_mm
+                } else {
+                    contour_cut_worth_mm(ctx, material_stock, line_mm, std::slice::from_ref(run))
+                }
+            };
             for run in standing_runs(&path, &flags) {
                 // P44: the operator dial of F-038 on a region contour: a run
-                // under the least cut length is not worth its entry.
+                // whose worth is under the dial is not worth its entry.
                 if contour == ContourRule::Region
-                    && crate::geo::polyline_length(&run) < ctx.min_region_cut_length_mm
+                    && run_worth_mm(&run) < ctx.min_region_cut_length_mm
                 {
                     if let Some(outline) = run_box(&run, cell) {
                         ctx.unplanned

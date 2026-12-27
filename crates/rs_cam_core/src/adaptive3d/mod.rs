@@ -276,13 +276,11 @@ pub struct Adaptive3dDepth {
 pub struct Adaptive3dLinking {
     /// Region ordering strategy (default: Global for backward compat).
     pub region_ordering: RegionOrdering,
-    /// F-038: minimum total horizontal cutting length (mm) a marching-squares
-    /// region must produce in its 2D adaptive sub-pass before the planner
-    /// commits an entry plunge to it. GeodesicAdaptive strategy only. Regions
-    /// whose forecast cut length (perimeter-sweep + 2D adaptive walk) is
-    /// below this threshold are dropped at plan time, eliminating the
-    /// "perimeter micro-plunge" fragmentation the Wanaka Back Rough .nc
-    /// exhibited (149 plunges, 90 of which cut <= 10 mm). Default 5.0 mm.
+    /// F-038: the least worth (mm) of a region or of a region contour run.
+    /// The planner drops a cut under it and records the wood that stays
+    /// (`LeftWhy::ShortForecast`). The worth is the forecast cut length. Row
+    /// 34: on remaining stock a shorter cut stays when it removes as much
+    /// wood (`level_contour::contour_cut_worth_mm`). 0.0 disables the drop.
     pub min_region_cut_length_mm: f64,
     /// F-038b: maximum XY distance to attempt a keep-tool-down link
     /// between cut groups instead of retract-rapid-plunge. `None` means

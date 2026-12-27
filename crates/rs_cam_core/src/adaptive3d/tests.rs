@@ -3324,6 +3324,31 @@ fn a_small_region_is_cut_when_no_dial_drops_it_p44() {
 /// Returns the deepest simulated sample, the highest stock on the centre
 /// line of the slot (Y 24.5, X 16..44) after the simulation, and the record.
 fn slot_fixture_p44(min_cut_mm: f64) -> (f64, f64, Option<LeftStock>) {
+    let (deepest, sim_stock, left) = pocket_plate_p44(min_cut_mm, |_, _| 10.0);
+    // X 16..44 at Y 24.4.
+    let highest = highest_stock_p44(&sim_stock, 80..=220, 122..=122);
+    (deepest, highest, left)
+}
+
+/// The highest stock top of the cells `cols` x `rows` (0.2 mm a cell from
+/// X 0, Y 0) of the plate of [`pocket_plate_p44`].
+fn highest_stock_p44(
+    stock: &TriDexelStock,
+    cols: std::ops::RangeInclusive<usize>,
+    rows: std::ops::RangeInclusive<usize>,
+) -> f64 {
+    rows.flat_map(|row| cols.clone().map(move |col| (row, col)))
+        .map(|(row, col)| stock_top_z_at(stock, row, col))
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// The plate of [`slot_fixture_p44`] with the remaining stock top
+/// `top(x, y)`: the deepest simulated sample, the stock after the
+/// simulation, and the record.
+fn pocket_plate_p44(
+    min_cut_mm: f64,
+    top: impl Fn(f64, f64) -> f64,
+) -> (f64, TriDexelStock, Option<LeftStock>) {
     let mesh = make_pocket_plate(
         60,
         60,
@@ -3332,7 +3357,9 @@ fn slot_fixture_p44(min_cut_mm: f64) -> (f64, f64, Option<LeftStock>) {
     let si = SpatialIndex::build(&mesh, 10.0);
     let cutter = flat_cutter();
     let (cell, n) = (0.2, 301usize);
-    let tops = vec![10.0f64; n * n];
+    let tops: Vec<f64> = (0..n * n)
+        .map(|i| top((i % n) as f64 * cell, (i / n) as f64 * cell))
+        .collect();
     let stock = make_stock_with_cells(n, n, 0.0, 0.0, cell, -10.0, &tops);
     let mut params = default_params();
     params.clearing_strategy = ClearingStrategy3d::GeodesicAdaptive;
@@ -3367,11 +3394,7 @@ fn slot_fixture_p44(min_cut_mm: f64) -> (f64, f64, Option<LeftStock>) {
         .iter()
         .map(|s| s.axial_engagement_mm)
         .fold(0.0, f64::max);
-    let row = 122; // Y 24.4
-    let highest = (80..=220) // X 16..44
-        .map(|col| stock_top_z_at(&sim_stock, row, col))
-        .fold(f64::NEG_INFINITY, f64::max);
-    (deepest, highest, out.left_stock)
+    (deepest, sim_stock, out.left_stock)
 }
 
 /// P44 (H1, H3): a slot that the tool fits in is cut to its floor, one
@@ -3414,9 +3437,9 @@ fn a_slot_narrower_than_the_field_is_cut_to_its_floor_p44() {
 /// P44 (H2): the F-038 forecast reads a region in its own frame. With the
 /// dial at 15 mm the slot is cut (its contour line is about 70 mm long;
 /// the forecast before P44 moved the outline inside by the tool radius
-/// again and read 0). The square pocket is dropped by the dial (its line is
-/// under 15 mm at each level), and the record names it with that reason.
-/// Seen red with H2 reverted alone (the slot stands at Z 10.00).
+/// again and read 0). Seen red with H2 reverted alone (the slot stands at
+/// Z 10.00). The square pocket of the plate has its own test
+/// (`a_pocket_with_a_short_line_and_much_wood_is_cut_row34`).
 #[test]
 fn the_forecast_reads_a_slot_region_in_its_own_frame_p44() {
     let (deepest, highest, left) = slot_fixture_p44(15.0);
@@ -3425,14 +3448,73 @@ fn the_forecast_reads_a_slot_region_in_its_own_frame_p44() {
         "the centre line of the slot stands at Z {highest:.2} ({left:?})"
     );
     assert!(deepest <= 3.5 + 1e-6, "{deepest:.2}");
-    let left = left.expect("the square pocket is dropped");
-    let place = left
+}
+
+/// The place of `left` in the square pocket of [`pocket_plate_p44`].
+fn square_pocket_place_row34(left: Option<&LeftStock>) -> Option<&LeftPlace> {
+    left?
         .places
         .iter()
         .find(|p| p.lo[0] >= 9.0 && p.hi[0] <= 19.0 && p.lo[1] >= 39.0 && p.hi[1] <= 49.0)
-        .expect("the square pocket is a place");
+}
+
+/// Row 34, stage 1: a region with a short contour line and much wood is
+/// cut. The square pocket (8 x 8 mm, a tool of 6.35 mm) has a contour line
+/// under the dial of 15 mm at each level, and a cut there removes more than
+/// 30 mm2 of wood (15 mm at the stepover of 2 mm). Before row 34 the pocket
+/// stood full, 9.5 mm above the plan floor. Two readers must agree: the
+/// F-038 forecast and the run filter of the region contour.
+#[test]
+fn a_pocket_with_a_short_line_and_much_wood_is_cut_row34() {
+    let (deepest, sim_stock, left) = pocket_plate_p44(15.0, |_, _| 10.0);
+    // X 12..16, Y 42..46: the middle of the pocket.
+    let highest = highest_stock_p44(&sim_stock, 60..=80, 210..=230);
+    assert!(
+        highest <= 0.5 + 0.3,
+        "the middle of the pocket stands at Z {highest:.2}; the floor of the plan is 0.5 \
+         ({left:?})"
+    );
+    assert!(
+        deepest <= 3.0 + 0.5 + 1e-6,
+        "a sample cuts {deepest:.2} mm deep; one Depth/Pass and the clearance are 3.5 mm"
+    );
+    assert!(
+        square_pocket_place_row34(left.as_ref())
+            .is_none_or(|place| place.why != PlaceWhy::ShortForecast),
+        "the pocket is cut, so the dial does not drop it: {left:?}"
+    );
+}
+
+/// Row 34, stage 1, the control: a thin crescent of wood in the square
+/// pocket stays, and the record names it (`ShortForecast`). The wood is
+/// 1 mm wide and 1.6 mm long (X 13.4..14.4, Y 43.2..44.8), in the area that
+/// the tool centre can reach; the rest of the pocket is at the plan floor.
+/// The disc covers 31.7 mm2, more than the 30 mm2 of the dial, but the cut
+/// removes 2.2 mm2 of wood. The wood starts at Z 7: the cleanup contour of
+/// the walls, which does not read the dial, takes wood above that level.
+#[test]
+fn a_thin_crescent_stays_dropped_row34() {
+    let outside = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+    let (_, sim_stock, left) = pocket_plate_p44(15.0, |x, y| {
+        // The walls of the plate slope over 1 mm, so the stock does too.
+        let wall = outside(x, 10.0, 18.0).max(outside(y, 40.0, 48.0));
+        let wood = outside(x, 13.4, 14.4).max(outside(y, 43.2, 44.8)) < 1e-9;
+        if wood {
+            7.0
+        } else {
+            (0.5 + 10.0 * wall).min(10.0)
+        }
+    });
+    // X 13.6..14.2, Y 43.4..44.6: the wood.
+    let highest = highest_stock_p44(&sim_stock, 68..=71, 217..=223);
+    assert!(
+        highest >= 7.0 - 1e-6,
+        "the crescent stands at Z {highest:.2}; a cut there is not worth its entry ({left:?})"
+    );
+    let left = left.expect("the crescent is dropped");
+    let place = square_pocket_place_row34(Some(&left)).expect("the crescent is a place");
     assert_eq!(place.why, PlaceWhy::ShortForecast, "{left:?}");
-    assert!(place.tallest_mm > 9.0, "{left:?}");
+    assert!(place.tallest_mm > 6.0, "{left:?}");
     let text = crate::compute::toolpath_stats::RoughLeftStockFinding {
         left: left.clone(),
         regions_published: false,
