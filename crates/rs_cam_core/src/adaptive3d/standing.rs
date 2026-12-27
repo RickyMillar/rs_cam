@@ -48,6 +48,14 @@ impl Standing {
             .copied()
             .unwrap_or(false)
     }
+
+    /// Whether the read of [`standing_cells`] found stock at the cell. A
+    /// caller can grow or shrink `padded`; this stays the read.
+    pub(super) fn stands(&self, row: usize, col: usize) -> bool {
+        // `height` has the layout of the grid, with no border.
+        let cols = self.padded_cols.saturating_sub(2);
+        col < cols && self.height.get(row * cols + col).is_some_and(|&h| h > 0.0)
+    }
 }
 
 /// The highest value of `values` in the window of `half` cells each side,

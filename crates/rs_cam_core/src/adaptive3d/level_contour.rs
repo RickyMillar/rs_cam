@@ -920,6 +920,9 @@ struct WallPoint {
     /// The strip top of the round that last cut this point; `+inf` before
     /// its first cut. `WallRule::FreshStock`: the Z of its one cut.
     cut_from: f64,
+    /// `false`: the contour never cuts here (row 35: the line of a floor
+    /// step takes only the points beside the step).
+    takes_part: bool,
 }
 
 /// The read of one wall-pass point on the planner stock.
@@ -1290,6 +1293,7 @@ pub(super) fn region_wall_pass(
         cursor,
         &mut Vec::new(),
         None,
+        None,
     )
 }
 
@@ -1377,6 +1381,7 @@ pub(super) fn region_contour_pass(
         segments,
         cursor,
         &mut shipped,
+        None,
         None,
     );
     // A region is cut when a run of its line shipped (the line stands
@@ -1667,12 +1672,13 @@ pub(super) fn strip_pass(
     if standing.count == 0 || cell <= 0.0 {
         return none;
     }
-    let outlines = |standing: &super::standing::Standing, stock: &TriDexelStock| {
+    let (padded_rows, padded_cols) = (standing.padded_rows, standing.padded_cols);
+    let outlines = |padded: &[bool], stock: &TriDexelStock| {
         crate::polygon::detect_containment(
             crate::geometry::contour_extract::marching_squares_bool_grid(
-                &standing.padded,
-                standing.padded_rows,
-                standing.padded_cols,
+                padded,
+                padded_rows,
+                padded_cols,
                 stock.z_grid.origin_u - cell,
                 stock.z_grid.origin_v - cell,
                 cell,
@@ -1691,7 +1697,7 @@ pub(super) fn strip_pass(
     let mut dropped = 0usize;
     if ctx.min_region_cut_length_mm > 0.0 {
         let grid = &material_stock.z_grid;
-        for band in outlines(&standing, material_stock) {
+        for band in outlines(&standing.padded, material_stock) {
             let line = contour_line_length(&band, cell, ctx.cut_tolerance);
             let length = if line > 0.0 {
                 line
@@ -1755,7 +1761,7 @@ pub(super) fn strip_pass(
         }
     }
     grow_open_side(ctx, material_stock, surface_hm, z_level, &mut standing);
-    let bands = outlines(&standing, material_stock);
+    let bands = outlines(&standing.padded, material_stock);
     // A grown band with no room for the line is recorded (none is expected:
     // the growth gives each band the room).
     let mut kept: Vec<&crate::polygon::Polygon2> = Vec::new();
@@ -1773,21 +1779,67 @@ pub(super) fn strip_pass(
         }
     }
     let mut state = StripTops::new(material_stock, segments.len());
-    let stats = contour_rounds(
+    let level = WallLevel {
+        z_level,
+        next_level_z: None,
+    };
+    let mut stats = contour_rounds(
         ctx,
         material_stock,
         surface_hm,
-        WallLevel {
-            z_level,
-            next_level_z: None,
-        },
+        level,
         &kept,
         ContourRule::Region,
         segments,
         cursor,
         &mut Vec::new(),
         Some(&mut state),
+        None,
     );
+    // Row 35: the line of each floor step inside a band, after the edge
+    // lines of the bands. A step that an edge line cut does not stand, so
+    // its points do not ship.
+    let mut step_runs = 0usize;
+    if let Some(steps) = floor_steps(ctx, material_stock, surface_hm, z_level, &standing) {
+        let lower = outlines(&steps.lower, material_stock);
+        let mut with_step: Vec<&crate::polygon::Polygon2> = Vec::new();
+        for side in &lower {
+            if !polygon_rings(side).any(|ring| ring.iter().any(|&p| steps.near(p))) {
+                continue;
+            }
+            if contour_line_length(side, cell, ctx.cut_tolerance) > 0.0 {
+                with_step.push(side);
+            } else if super::left_stock::cells_inside(side, material_stock)
+                .iter()
+                .any(|&(row, col)| standing.stands(row, col))
+            {
+                ctx.unplanned
+                    .borrow_mut()
+                    .push(super::left_stock::Unplanned {
+                        z_level,
+                        outline: side.clone(),
+                        why: super::LeftWhy::NoLine,
+                    });
+            }
+        }
+        let more = contour_rounds(
+            ctx,
+            material_stock,
+            surface_hm,
+            level,
+            &with_step,
+            ContourRule::Region,
+            segments,
+            cursor,
+            &mut Vec::new(),
+            Some(&mut state),
+            Some(&steps),
+        );
+        step_runs = more.runs;
+        stats.runs += more.runs;
+        stats.peak_load = stats.peak_load.max(more.peak_load);
+        stats.min_factor = stats.min_factor.min(more.min_factor);
+    }
     let pieces = unleave_cut_pieces(ctx, material_stock, surface_hm, &state);
     tracing::debug!(
         z = z_level,
@@ -1795,6 +1847,7 @@ pub(super) fn strip_pass(
         cut = kept.len(),
         under_the_dial = dropped,
         runs = stats.runs,
+        step_runs,
         peak_load = stats.peak_load,
         "P45 strip pass"
     );
@@ -1807,6 +1860,159 @@ pub(super) fn strip_pass(
         );
     }
     stats
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test control only: no line at a floor step inside a band (the tree
+    /// before row 35), so that a test can show that its claim needs it.
+    pub(super) static STEP_LINES_OFF_FOR_CONTROL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Row 35: the floor steps inside the bands of the strip pass
+/// ([`floor_steps`]).
+struct FloorSteps {
+    /// The band cells less the upper side of each step (the padded layout
+    /// of `Standing`): the outline of these cells follows each step on its
+    /// lower side.
+    lower: Vec<bool>,
+    /// The cells of `lower` that touch the upper side of a step.
+    foot: Vec<bool>,
+    padded_cols: usize,
+    origin_u: f64,
+    origin_v: f64,
+    cell: f64,
+    /// The line of a step stands at most this far from a foot cell: the
+    /// line inset plus one planner cell.
+    reach: f64,
+}
+
+impl FloorSteps {
+    /// Whether `p` is beside a step: a foot cell is in reach.
+    fn near(&self, p: P2) -> bool {
+        // The padded grid has one cell of border, so its index is one more.
+        let range = |v: f64, origin: f64| -> std::ops::RangeInclusive<usize> {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "floored at 0 before the cast; `get` refuses an index past the grid"
+            )]
+            let at = |v: f64| ((v - origin) / self.cell + 1.0).max(0.0) as usize;
+            at(v - self.reach)..=at(v + self.reach) + 1
+        };
+        range(p.y, self.origin_v).any(|row| {
+            range(p.x, self.origin_u).any(|col| {
+                col < self.padded_cols
+                    && self
+                        .foot
+                        .get(row * self.padded_cols + col)
+                        .is_some_and(|&foot| foot)
+                    && {
+                        let x = self.origin_u + (col as f64 - 1.0) * self.cell;
+                        let y = self.origin_v + (row as f64 - 1.0) * self.cell;
+                        (x - p.x).hypot(y - p.y) <= self.reach
+                    }
+            })
+        })
+    }
+}
+
+/// Row 35: find the floor steps INSIDE the bands of `standing`. The contour
+/// of a band follows only its edge. Where the strip cells of two floors
+/// touch, one band spans both floors, and the wall between them is not at
+/// an edge: with no line there, the strip on the lower side stays.
+///
+/// A step is two neighbour cells of a band whose level floors differ by
+/// more than one planner cell (the test of [`grow_open_side`]). The line
+/// belongs to the lower side: the wood at the wall of the step stands in
+/// the disc of a centre there. `None`: no band has a step.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "each index is inside the padded grid: row < rows + 2 and col < cols + 2"
+)]
+fn floor_steps(
+    ctx: &ClearZLevelContext<'_>,
+    stock: &TriDexelStock,
+    surface_hm: &SurfaceHeightmap,
+    z_level: f64,
+    standing: &super::standing::Standing,
+) -> Option<FloorSteps> {
+    #[cfg(test)]
+    if STEP_LINES_OFF_FOR_CONTROL.with(std::cell::Cell::get) {
+        return None;
+    }
+    let grid = &stock.z_grid;
+    let (rows, cols, cell) = (grid.rows, grid.cols, grid.cell_size);
+    let pc = standing.padded_cols;
+    let mut upper = vec![false; standing.padded.len()];
+    let mut foot = vec![false; standing.padded.len()];
+    let mut any = false;
+    for row in 0..rows {
+        for col in 0..cols {
+            let i = (row + 1) * pc + (col + 1);
+            if !standing.padded[i] {
+                continue;
+            }
+            let own = centre_floor(ctx, surface_hm, z_level, row, col);
+            // Each pair of neighbours once: the four neighbours that follow
+            // in the order of the grid.
+            for (dr, dc) in [(0usize, 1isize), (1, -1), (1, 0), (1, 1)] {
+                let r2 = row + dr;
+                let Some(c2) = col.checked_add_signed(dc).filter(|&v| v < cols) else {
+                    continue;
+                };
+                let j = (r2 + 1) * pc + (c2 + 1);
+                if r2 >= rows || !standing.padded[j] {
+                    continue;
+                }
+                let other = centre_floor(ctx, surface_hm, z_level, r2, c2);
+                if other > own + cell {
+                    foot[i] = true;
+                    upper[j] = true;
+                    any = true;
+                } else if own > other + cell {
+                    foot[j] = true;
+                    upper[i] = true;
+                    any = true;
+                }
+            }
+        }
+    }
+    if !any {
+        return None;
+    }
+    // A cell between two steps (a steep slope) is an upper side: it has no
+    // room for a line.
+    let mut lower = standing.padded.clone();
+    for ((low, foot), &up) in lower.iter_mut().zip(&mut foot).zip(&upper) {
+        *low = *low && !up;
+        *foot = *foot && !up;
+    }
+    Some(FloorSteps {
+        lower,
+        foot,
+        padded_cols: pc,
+        origin_u: grid.origin_u,
+        origin_v: grid.origin_v,
+        cell,
+        reach: contour_line_inset(cell, ctx.cut_tolerance) + cell,
+    })
+}
+
+/// The level floor of the tool centre at a cell of the level grid.
+fn centre_floor(
+    ctx: &ClearZLevelContext<'_>,
+    surface_hm: &SurfaceHeightmap,
+    z_level: f64,
+    row: usize,
+    col: usize,
+) -> f64 {
+    super::intended_floor::level_floor_z(
+        surface_hm.z_or_bbox_floor_at(row, col),
+        ctx.stock_to_leave,
+        z_level,
+    )
 }
 
 /// P46: what [`unleave_cut_pieces`] did.
@@ -1881,13 +2087,7 @@ fn grow_open_side(
     let grid = &stock.z_grid;
     let (rows, cols, cs) = (grid.rows, grid.cols, grid.cell_size);
     let pc = standing.padded_cols;
-    let floor = |row: usize, col: usize| {
-        super::intended_floor::level_floor_z(
-            surface_hm.z_or_bbox_floor_at(row, col),
-            ctx.stock_to_leave,
-            z_level,
-        )
-    };
+    let floor = |row: usize, col: usize| centre_floor(ctx, surface_hm, z_level, row, col);
     // The cells to grow: the line margin twice plus one cell, less the one
     // cell that the band has.
     let steps = crate::util::steps::steps(2.0 * contour_line_inset(cs, ctx.cut_tolerance), cs)
@@ -1938,7 +2138,8 @@ fn grow_open_side(
 
 /// The rounds of a contour along `regions` ([`region_wall_pass`] has the
 /// rules of the wall pass; [`ContourRule`] says what differs for a region
-/// contour). `shipped` gets the first point of each run that ships.
+/// contour). `shipped` gets the first point of each run that ships. With
+/// `steps` (row 35) only the points beside a floor step take part.
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input that the callers supply"
@@ -1954,6 +2155,7 @@ fn contour_rounds(
     cursor: &mut PlannerCursor,
     shipped: &mut Vec<P2>,
     mut strip: Option<&mut StripTops>,
+    steps: Option<&FloorSteps>,
 ) -> LevelContourStats {
     let WallLevel {
         z_level,
@@ -2009,12 +2211,14 @@ fn contour_rounds(
     for ring in lines.iter().flat_map(polygon_rings) {
         let ring = simplified_ring(ring, ctx.cut_tolerance);
         let pts = resample_ring(&ring, cell);
-        if pts.len() >= 3 {
+        let takes_part = |p: P2| steps.is_none_or(|steps| steps.near(p));
+        if pts.len() >= 3 && pts.iter().any(|&p| takes_part(p)) {
             rings.push(
                 pts.into_iter()
                     .map(|xy| WallPoint {
                         xy,
                         cut_from: f64::INFINITY,
+                        takes_part: takes_part(xy),
                     })
                     .collect(),
             );
@@ -2030,7 +2234,8 @@ fn contour_rounds(
             for wp in ring.iter() {
                 let p = wp.xy;
                 let floor = super::clearing::lift_to_level(ctx, surface_hm, z_level, p).z;
-                let inside_clip = ctx.centre_clip.is_none_or(|clip| clip.contains(p.x, p.y));
+                let inside_clip =
+                    wp.takes_part && ctx.centre_clip.is_none_or(|clip| clip.contains(p.x, p.y));
                 let read = if inside_clip {
                     wall_read(
                         ctx,

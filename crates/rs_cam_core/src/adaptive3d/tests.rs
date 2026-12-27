@@ -4481,17 +4481,37 @@ fn wall_strip_fixture_p45(sliver: bool) -> (f64, f64, f64) {
     let out =
         adaptive_3d_toolpath_output_with_cancel(&mesh, &si, &cutter, &params, &|| false, None)
             .expect("not cancelled");
-    // The point-sample replay on the nodes.
-    let (r, tol) = (params.geometry.tool_radius, params.geometry.tolerance);
     let mut nodes = tops;
+    let deepest = replay_on_nodes(&out.toolpath.moves, &mut nodes, n, (-35.0, cell), &params);
+    let row = 175; // Y 0
+    let highest = (0..n)
+        .filter(|&col| (8.0 - 1e-9..=9.4).contains(&xy(col)))
+        .map(|col| nodes[row * n + col])
+        .fold(f64::NEG_INFINITY, f64::max);
+    (deepest, highest, ray_top_before)
+}
+
+/// The point-sample replay of the emitted moves on `n` by `n` nodes (`frame`
+/// is the first coordinate and the spacing of both axes): it lowers `nodes`
+/// and returns the deepest cut of a node by one fed move. The rule of the
+/// read is in the text of [`wall_strip_fixture_p45`].
+fn replay_on_nodes(
+    moves: &[crate::toolpath::Move],
+    nodes: &mut [f64],
+    n: usize,
+    (origin, cell): (f64, f64),
+    params: &Adaptive3dParams,
+) -> f64 {
+    let (r, tol) = (params.geometry.tool_radius, params.geometry.tolerance);
+    let xy = |i: usize| origin + i as f64 * cell;
     let mut deepest = 0.0f64;
     let mut pos: Option<P3> = None;
     let index = |v: f64, up: bool| -> usize {
-        let i = (v + 35.0) / cell;
+        let i = (v - origin) / cell;
         let i = if up { i.ceil() } else { i.floor() };
         i.clamp(0.0, (n - 1) as f64) as usize
     };
-    for m in &out.toolpath.moves {
+    for m in moves {
         let (a, b) = (pos.unwrap_or(m.target), m.target);
         pos = Some(b);
         if matches!(m.move_type, crate::toolpath::MoveType::Rapid) {
@@ -4538,12 +4558,136 @@ fn wall_strip_fixture_p45(sliver: bool) -> (f64, f64, f64) {
             }
         }
     }
-    let row = 175; // Y 0
-    let highest = (0..n)
-        .filter(|&col| (8.0 - 1e-9..=9.4).contains(&xy(col)))
-        .map(|col| nodes[row * n + col])
-        .fold(f64::NEG_INFINITY, f64::max);
-    (deepest, highest, ray_top_before)
+    deepest
+}
+
+/// Row 35 test fixture: a pocket (Z 0, X to 10) beside a narrow shelf (Z
+/// 7.5, X 10 to 11.5) under a high wall (Z 12). A strip 2 mm wide and 6 mm
+/// tall stands at the pocket wall, and a strip 3 mm tall stands on the shelf
+/// from `shelf_from` to the high wall. No tool centre is over a strip, so
+/// only the strip pass cuts them. The centre floor steps by 7.5 mm between
+/// the pocket side (X to 6.825) and the shelf side (X to 8.325).
+///
+/// Returns the deepest cut of a node by one fed move, the highest stock of
+/// the pocket strip on the line Y 0 between X 8.0 and 9.4, and the highest
+/// stock on the shelf there between X 10.2 and 11.
+fn shelf_strip_fixture_row35(shelf_from: f64) -> (f64, f64, f64) {
+    let (wall_x, shelf_x, shelf_z, top) = (10.0, 11.5, 7.5, 12.0);
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    // One strip of the profile along Y per (x, z) pair.
+    let profile = [
+        (-40.0, 0.0),
+        (wall_x, 0.0),
+        (wall_x, shelf_z),
+        (shelf_x, shelf_z),
+        (shelf_x, top),
+        (40.0, top),
+    ];
+    for (i, &(x, z)) in profile.iter().enumerate() {
+        vertices.push(P3::new(x, -40.0, z));
+        vertices.push(P3::new(x, 40.0, z));
+        if i > 0 {
+            let k = 2 * i as u32;
+            triangles.push([k - 2, k, k + 1]);
+            triangles.push([k - 2, k + 1, k - 1]);
+        }
+    }
+    let mesh = TriangleMesh::from_raw(vertices, triangles);
+    let si = SpatialIndex::build(&mesh, 10.0);
+    let cutter = flat_cutter();
+    let (cell, n) = (0.2, 351usize);
+    let xy = |i: usize| -35.0 + i as f64 * cell;
+    let mut tops = vec![0.0f64; n * n];
+    for row in 0..n {
+        for col in 0..n {
+            let (x, y) = (xy(col), xy(row));
+            let strips = (-10.0..=10.0).contains(&y);
+            tops[row * n + col] = if x > shelf_x {
+                top
+            } else if x > wall_x {
+                if strips && x >= shelf_from {
+                    shelf_z + 3.0
+                } else {
+                    shelf_z
+                }
+            } else if strips && x >= 8.0 - 1e-9 {
+                6.0
+            } else if (-20.0..=-5.0).contains(&x) && (-12.0..=12.0).contains(&y) {
+                3.0
+            } else {
+                0.0
+            };
+        }
+    }
+    let mut params = default_params();
+    params.clearing_strategy = ClearingStrategy3d::GeodesicAdaptive;
+    params.linking.one_pass_hold = OnePassHold::RemainingStock {
+        link_kinematics: None,
+    };
+    params.depth.stock_top_z = top;
+    params.initial_stock = Some(make_stock_with_cells(
+        n, n, -35.0, -35.0, cell, -10.0, &tops,
+    ));
+    let out =
+        adaptive_3d_toolpath_output_with_cancel(&mesh, &si, &cutter, &params, &|| false, None)
+            .expect("not cancelled");
+    let mut nodes = tops;
+    let deepest = replay_on_nodes(&out.toolpath.moves, &mut nodes, n, (-35.0, cell), &params);
+    let highest = |lo: f64, hi: f64| {
+        (0..n)
+            .filter(|&col| (lo - 1e-9..=hi + 1e-9).contains(&xy(col)))
+            .map(|col| nodes[175 * n + col]) // Y 0
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    (deepest, highest(8.0, 9.4), highest(10.2, 11.0))
+}
+
+/// Row 35: the strip pass gives a line to a floor step INSIDE a band. The
+/// strip on the shelf makes the shelf cells stand up to the step, so the
+/// cells of the two floors are one band, and the edge of the band is not at
+/// the pocket wall. The control (no step line): the pocket strip keeps its
+/// 6 mm.
+#[test]
+fn a_strip_at_a_floor_step_inside_a_band_is_cut_row35() {
+    let (deepest, pocket, shelf) = shelf_strip_fixture_row35(10.0);
+    super::level_contour::STEP_LINES_OFF_FOR_CONTROL.with(|c| c.set(true));
+    let (_, control, _) = shelf_strip_fixture_row35(10.0);
+    super::level_contour::STEP_LINES_OFF_FOR_CONTROL.with(|c| c.set(false));
+    assert!(
+        pocket <= 0.5 + 0.3,
+        "the pocket strip stands at Z {pocket:.2} between X 8.0 and 9.4; the floor is 0.5"
+    );
+    assert!(
+        (7.5..=7.5 + 0.5 + 0.3).contains(&shelf),
+        "the shelf stands at Z {shelf:.2}; its floor is 8.0 and the part is at 7.5"
+    );
+    assert!(
+        deepest <= 3.0 + 0.5 + 1e-6,
+        "a move cuts a node {deepest:.2} mm deep; one Depth/Pass and the clearance are 3.5 mm"
+    );
+    assert!(
+        control >= 6.0 - 1e-6,
+        "the control: with no step line the strip keeps its height: {control:.2}"
+    );
+}
+
+/// Row 35, the second case: the strip on the shelf is thin, so the cells of
+/// the two floors stay apart and make two bands. The edge line of the
+/// pocket band cuts the pocket strip, and the step lines add nothing.
+#[test]
+fn two_bands_at_a_floor_step_need_no_step_line_row35() {
+    let with = shelf_strip_fixture_row35(11.2);
+    super::level_contour::STEP_LINES_OFF_FOR_CONTROL.with(|c| c.set(true));
+    let control = shelf_strip_fixture_row35(11.2);
+    super::level_contour::STEP_LINES_OFF_FOR_CONTROL.with(|c| c.set(false));
+    assert!(
+        with.1 <= 0.5 + 0.3,
+        "the pocket strip stands at Z {:.2} between X 8.0 and 9.4; the floor is 0.5",
+        with.1
+    );
+    assert!(with.0 <= 3.0 + 0.5 + 1e-6, "{:.2} mm deep", with.0);
+    assert_eq!(with, control, "the step lines change nothing here");
 }
 
 /// P45: a rough on remaining stock cuts the strip that stands beside a wall
