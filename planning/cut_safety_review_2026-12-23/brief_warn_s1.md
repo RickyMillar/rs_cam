@@ -1,5 +1,11 @@
 # Brief: warnings stage S1, a program that nobody simulated says so (row 21)
 
+**Update of 2026-12-27.** The base is `master` after row 5l. The "before" CLI is
+`~/.cache/rs_cam_lead_scratch_2026-12/lead/cut/speed/cli_r5l`, the "before" programs are in `g_r5l` beside it. Line numbers
+of the design can have moved: find each site by its name. Known reds now, all from before this row: viz
+`no_surface_matches_a_limit_p29_10`, `g_readylimits` (1), `b6` `a_thin_chip...`; core `--lib` as below. A test that is not
+in this list and not in `triage.md` is yours. Nobody else changes code while you work.
+
 Base: the last commit of rows 15c, 15e and 17 (`git log -1`). Read first: root `CLAUDE.md`,
 `crates/rs_cam_core/src/diagnostics/CLAUDE.md`, `session/CLAUDE.md`, and `design_21_missing_warnings.md`: section 2 "S1",
 section 3 (S1.1 to S1.3), section 4 "S1", section 5, section 7, section 11 and the lead rulings.

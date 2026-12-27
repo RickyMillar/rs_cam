@@ -44,7 +44,7 @@ use crate::tool::body::CoreZone;
 use super::clearing::{AreaMask, ClearZLevelContext, PlannerCursor, cell_has_material};
 use super::intended_floor::level_floor_z;
 use super::level_contour::{
-    LevelContourStats, MATERIAL_MARGIN_MM, StripHold, StripTops, WallRule, emit_run,
+    LevelContourStats, MATERIAL_MARGIN_MM, RunStart, StripHold, StripTops, WallRule, emit_run,
     hold_shipped_chords, run_feed_cap, strip_z,
 };
 use super::path::Adaptive3dSegment;
@@ -53,7 +53,7 @@ use super::{Adaptive3dRuntimeEvent, stock_top_z_at};
 /// The largest distance between two places that are the same place: the
 /// rounding of the arithmetic, far under the last digit of the G-code
 /// (0.001 mm).
-const SAME_PLACE_MM: f64 = 1e-6;
+pub(super) const SAME_PLACE_MM: f64 = 1e-6;
 
 /// The chords that the cuts of this pass fed, over all levels of the plan.
 ///
@@ -948,7 +948,7 @@ pub(super) fn complete_level(
                 emit_run(
                     ctx,
                     material_stock,
-                    entry,
+                    RunStart::Entry(entry),
                     path,
                     cap,
                     segments,

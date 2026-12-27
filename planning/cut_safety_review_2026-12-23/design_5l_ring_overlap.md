@@ -435,3 +435,12 @@ ends at nearly the same Z each time. A deeper pocket gives a higher wedge.
 6. Depth of "Back rest 6 mm" in the rim wood (6.75 mm in the emulation, 6.00 mm today). Accepted in step 8 only when all
    three are true in the real run: the depth is at most 6.75 mm; the wood per mm of path at that place is below the largest
    value of the same operation today; and the operation gets no new warning. If one is false, stop.
+7. **Results of the real code are accepted (2026-12-27).** `base` op 01: 1845 to 1821 s. Full program: 597m39s to 597m09s.
+   The four defect lines are gone. 21 of 22 gate programs are byte-identical.
+8. Decision A, the bay tip at X 514.4..520.4, Y 120.4..124.2: accepted. The lead replayed the 6 mm bit there. The wall of
+   the bay stands up to 0.7 mm further in, over about 6 mm. Before, the steps of a helix entry cut that place by accident
+   (levels 0.5 mm apart). It is no thin strip. Wood over 1 mm above the target: 307 places before and after, +0.16 %. The
+   places themselves belong to row 34.
+9. Decision B: `a_rough_takes_one_pass_per_layer`, "plateau, core / GeodesicAdaptive", deepest layer 6.98 to 7.02 mm. The
+   widest deep cut falls from 1.06 to 0.50 mm. The new value goes on the list for the operator with the other moved values.
+10. Decision C is row 43 of `QUEUE.md`.

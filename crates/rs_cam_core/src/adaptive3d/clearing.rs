@@ -1336,7 +1336,7 @@ fn core_entry_refused(
 /// `path.rs::default_max_link_dist`; `is_clear_path_3d` admits a bite of one
 /// Depth/Pass (a side entry cuts like a cut); a link that goes down must go
 /// through air (`link_footprint_ok`).
-fn side_link_ok(
+pub(super) fn side_link_ok(
     ctx: &ClearZLevelContext<'_>,
     material_stock: &TriDexelStock,
     surface_hm: &SurfaceHeightmap,

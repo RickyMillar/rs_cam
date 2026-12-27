@@ -25,8 +25,9 @@ use crate::surface::slope::SurfaceHeightmap;
 use super::centre_clip::CentreClip;
 use super::clearing::{
     ClearZLevelContext, PlannerCursor, StepLoadCutter, capped_step_factor, polygon_rings,
-    push_segment_with_stamp, shipped_cut_path, step_load_on,
+    push_segment_with_stamp, shipped_cut_path, side_link_ok, step_load_on,
 };
+use super::complete_level::SAME_PLACE_MM;
 use super::path::{Adaptive3dSegment, PriorStockTops};
 use super::{Adaptive3dRuntimeEvent, stock_has_material_above, stock_top_z_at};
 
@@ -518,6 +519,7 @@ pub(super) fn level_contour_pass(
     emit_runs(
         ctx,
         material_stock,
+        surface_hm,
         runs.into_iter().zip(factors).collect(),
         cell,
         segments,
@@ -585,8 +587,56 @@ pub(super) fn run_feed_cap(
     (peak > ceiling).then_some(factor)
 }
 
+/// How the tool reaches the first point of a run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum RunStart {
+    /// Retract, then the entry of the operation at this point.
+    Entry(P3),
+    /// Feed to `first` at depth. `climb`: first go up in place to `first.z`.
+    Link { climb: Option<P3>, first: P3 },
+}
+
+/// Row 5l: how the tool reaches `first`, the first point of a run.
+///
+/// A tool with a centre core goes down along its own cut, at most the slope
+/// of its core. A new entry before each wall line then puts the first part of
+/// the line above the level, and the line stops where it starts: a wedge of
+/// wood stays under that part. So such a tool feeds to `first` at depth when
+/// it already stands at or under that height and the planner's link gate
+/// ([`side_link_ok`]) admits the move. Every other case takes the entry of the
+/// operation.
+///
+/// The gate reads the tool position of the cursor. After a boundary clip
+/// (`clip_gap`) or a refused entry (`core_blocked`) the tool is not there.
+fn run_start(
+    ctx: &ClearZLevelContext<'_>,
+    material_stock: &TriDexelStock,
+    surface_hm: &SurfaceHeightmap,
+    cursor: &PlannerCursor,
+    first: P3,
+) -> RunStart {
+    let entry = RunStart::Entry(first);
+    if crate::tool::body::core_of(ctx.cutter).is_none() || cursor.clip_gap || cursor.core_blocked {
+        return entry;
+    }
+    let Some(at) = cursor.tool_pos else {
+        return entry;
+    };
+    let from = P3::new(at.x, at.y, first.z);
+    if at.z <= first.z + SAME_PLACE_MM && side_link_ok(ctx, material_stock, surface_hm, from, first)
+    {
+        RunStart::Link {
+            climb: (at.z < first.z - SAME_PLACE_MM).then_some(from),
+            first,
+        }
+    } else {
+        entry
+    }
+}
+
 /// Emit the contour runs `left` (each with its feed cap), nearest end
-/// first, through the planner's one segment door: an entry, then the cut
+/// first, through the planner's one segment door: an entry or a link at
+/// depth ([`run_start`]; the strip pass always takes an entry), then the cut
 /// between `FeedCapStart` and `FeedCapEnd` when it has a cap. The C4
 /// contour and the P42 wall pass both call it, so a run of either is
 /// planned, stamped and capped by one code path.
@@ -597,6 +647,7 @@ pub(super) fn run_feed_cap(
 fn emit_runs(
     ctx: &ClearZLevelContext<'_>,
     material_stock: &mut TriDexelStock,
+    surface_hm: &SurfaceHeightmap,
     mut left: Vec<(Vec<P3>, Option<f64>)>,
     cell: f64,
     segments: &mut Vec<Adaptive3dSegment>,
@@ -650,14 +701,17 @@ fn emit_runs(
         }
         // P45: the strip pass holds the one-pass Z along the chords that
         // ship, in the order and from the start point that ship.
-        if let Some(hold) = hold {
+        let start = if let Some(hold) = hold {
             let stock: &TriDexelStock = material_stock;
             path = hold_shipped_chords(ctx, path, cell, |[_, p, _]| strip_z(ctx, stock, hold, p).0);
-        }
+            RunStart::Entry(first)
+        } else {
+            run_start(ctx, material_stock, surface_hm, cursor, first)
+        };
         emit_run(
             ctx,
             material_stock,
-            first,
+            start,
             path,
             cap,
             segments,
@@ -667,8 +721,8 @@ fn emit_runs(
     }
 }
 
-/// Emit one run through the planner's one segment door: the entry at
-/// `entry`, then the cut between `FeedCapStart` and `FeedCapEnd` when it has
+/// Emit one run through the planner's one segment door: the moves of
+/// `start`, then the cut between `FeedCapStart` and `FeedCapEnd` when it has
 /// a cap. [`emit_runs`] and `complete_level::complete_level` call it.
 #[expect(
     clippy::too_many_arguments,
@@ -677,7 +731,7 @@ fn emit_runs(
 pub(super) fn emit_run(
     ctx: &ClearZLevelContext<'_>,
     material_stock: &mut TriDexelStock,
-    entry: P3,
+    start: RunStart,
     path: Vec<P3>,
     cap: Option<f64>,
     segments: &mut Vec<Adaptive3dSegment>,
@@ -685,18 +739,27 @@ pub(super) fn emit_run(
     stats: &mut LevelContourStats,
 ) {
     let drape = ctx.stamp_drape();
-    push_segment_with_stamp(
-        segments,
-        material_stock,
-        ctx.lut,
-        ctx.tool_radius,
-        cursor,
-        Adaptive3dSegment::Rapid(entry),
-        ctx.safe_z,
-        ctx.cut_tolerance,
-        ctx.min_cutting_radius,
-        &drape,
-    );
+    let moves = match start {
+        RunStart::Entry(entry) => [None, Some(Adaptive3dSegment::Rapid(entry))],
+        RunStart::Link { climb, first } => [
+            climb.map(Adaptive3dSegment::Link),
+            Some(Adaptive3dSegment::Link(first)),
+        ],
+    };
+    for segment in moves.into_iter().flatten() {
+        push_segment_with_stamp(
+            segments,
+            material_stock,
+            ctx.lut,
+            ctx.tool_radius,
+            cursor,
+            segment,
+            ctx.safe_z,
+            ctx.cut_tolerance,
+            ctx.min_cutting_radius,
+            &drape,
+        );
+    }
     if let Some(factor) = cap {
         segments.push(Adaptive3dSegment::Marker(
             Adaptive3dRuntimeEvent::FeedCapStart {
@@ -2400,6 +2463,7 @@ fn contour_rounds(
         emit_runs(
             ctx,
             material_stock,
+            surface_hm,
             capped,
             cell,
             segments,
@@ -2735,6 +2799,7 @@ mod tests {
         super::emit_runs(
             &ctx,
             &mut stock,
+            &surface,
             vec![(run, None)],
             0.2,
             &mut segments,
@@ -2915,5 +2980,134 @@ mod tests {
         assert!(super::keeps_to_region(
             &stock, &surface, 0.0, &mask, near_edge, z, reach
         ));
+    }
+
+    /// Row 5l: the 6 mm tool of the fixture, with a core of 2 mm or not.
+    fn tool_5l(core: bool) -> crate::tool::ToolDefinition {
+        use crate::compute::tool_config::{
+            CentreCutting, NonCentreCuttingGeometry, ToolConfig, ToolFact, ToolId, ToolType,
+        };
+        let mut tool = ToolConfig::test_default(ToolId::from_raw(0), ToolType::EndMill);
+        tool.diameter = 6.0;
+        tool.set_cutting_length(ToolFact::Stated(25.0));
+        tool.set_stickout(ToolFact::Stated(45.0));
+        tool.set_shank_diameter(ToolFact::Stated(6.0));
+        tool.set_flute_count(ToolFact::Stated(2));
+        tool.set_centre_cutting(ToolFact::Stated(if core {
+            CentreCutting::No(NonCentreCuttingGeometry {
+                centre_core_diameter_mm: 2.0,
+                blade_protrusion_mm: 0.25,
+            })
+        } else {
+            CentreCutting::Yes
+        }));
+        crate::compute::cutter::build_cutter(&tool).expect("a valid tool")
+    }
+
+    /// The start of a run at [`FIRST_5L`] on a floor at Z 0, with one cell
+    /// `tall` high in the middle of the way. `cursor` is where the tool is.
+    fn start_5l(core: bool, tall: f64, cursor: &super::PlannerCursor) -> super::RunStart {
+        let fixture = super::super::tests::ContextFixture::new();
+        let cutter = tool_5l(core);
+        let mut ctx = fixture.ctx();
+        ctx.cutter = &cutter;
+        // Over the 10 mm of the way.
+        ctx.max_link_dist = 6.0 * ctx.tool_radius;
+        let (mut stock, surface) = one_tall_cell_p46((10.0, 10.0));
+        let (row, col) = stock.z_grid.world_to_cell(10.0, 10.0).expect("a cell");
+        stock.z_grid.ray_mut(row, col).subtract_above(tall as f32);
+        super::run_start(&ctx, &stock, &surface, cursor, FIRST_5L)
+    }
+
+    const FIRST_5L: P3 = P3::new(15.0, 10.0, 0.0);
+
+    /// A tool that stands at the other end of the way, at `z`.
+    fn cursor_5l(z: f64) -> super::PlannerCursor {
+        let at = Some(P3::new(5.0, 10.0, z));
+        super::PlannerCursor {
+            last_pos: at,
+            tool_pos: at,
+            ..super::PlannerCursor::default()
+        }
+    }
+
+    #[test]
+    fn a_core_tool_on_the_level_links_to_its_run_5l() {
+        assert_eq!(
+            start_5l(true, 0.0, &cursor_5l(0.0)),
+            super::RunStart::Link {
+                climb: None,
+                first: FIRST_5L
+            }
+        );
+    }
+
+    /// Wood up to one Depth/Pass (3 mm) on the way is a side entry.
+    #[test]
+    fn a_core_tool_links_through_one_depth_per_pass_5l() {
+        assert!(matches!(
+            start_5l(true, 3.0, &cursor_5l(0.0)),
+            super::RunStart::Link { .. }
+        ));
+    }
+
+    #[test]
+    fn a_core_tool_under_the_start_goes_up_in_place_first_5l() {
+        assert_eq!(
+            start_5l(true, 0.0, &cursor_5l(-1.0)),
+            super::RunStart::Link {
+                climb: Some(P3::new(5.0, 10.0, 0.0)),
+                first: FIRST_5L
+            }
+        );
+    }
+
+    #[test]
+    fn a_core_tool_over_the_start_takes_an_entry_5l() {
+        assert_eq!(
+            start_5l(true, 0.0, &cursor_5l(1.0)),
+            super::RunStart::Entry(FIRST_5L)
+        );
+    }
+
+    #[test]
+    fn wood_over_one_depth_per_pass_on_the_way_gives_an_entry_5l() {
+        assert_eq!(
+            start_5l(true, 9.0, &cursor_5l(0.0)),
+            super::RunStart::Entry(FIRST_5L)
+        );
+    }
+
+    /// The tool is not at the position of the cursor after a boundary clip or
+    /// a refused entry, and a plan starts with no position.
+    #[test]
+    fn a_tool_that_is_not_at_its_cursor_takes_an_entry_5l() {
+        for cursor in [
+            super::PlannerCursor {
+                clip_gap: true,
+                ..cursor_5l(0.0)
+            },
+            super::PlannerCursor {
+                core_blocked: true,
+                ..cursor_5l(0.0)
+            },
+            super::PlannerCursor {
+                tool_pos: None,
+                ..cursor_5l(0.0)
+            },
+        ] {
+            assert_eq!(
+                start_5l(true, 0.0, &cursor),
+                super::RunStart::Entry(FIRST_5L)
+            );
+        }
+    }
+
+    #[test]
+    fn a_centre_cutting_tool_keeps_its_entry_5l() {
+        assert_eq!(
+            start_5l(false, 0.0, &cursor_5l(0.0)),
+            super::RunStart::Entry(FIRST_5L)
+        );
     }
 }
