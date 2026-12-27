@@ -112,11 +112,11 @@ fn board(cs: f64, state: impl Fn(f64, f64) -> Cell) -> TriDexelStock {
     stock
 }
 
-/// A wall face parallel to Y at `face_x`: full height at and past the face,
+/// A wall face parallel to Y at `face_x`: full height past the face,
 /// a partly cut cell where the face crosses the square, floor elsewhere.
 fn wall_state(face_x: f64, cs: f64) -> impl Fn(f64, f64) -> Cell {
     move |x, _y| {
-        if x >= face_x {
+        if x - 0.5 * cs >= face_x {
             Cell::Full
         } else if x + 0.5 * cs > face_x {
             Cell::Sliver

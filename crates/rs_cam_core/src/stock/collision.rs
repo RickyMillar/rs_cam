@@ -8,6 +8,7 @@
 //! (`ZoneProbe::on_mesh`) is tested at every sample of every cutting move.
 //! The mesh top under a zone is the drop of a flat disc of the zone radius.
 
+use crate::dexel_stock::FootprintWood;
 use crate::geo::P3;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
 use crate::mesh::{SpatialIndex, TriangleMesh};
@@ -582,9 +583,13 @@ pub fn check_rapid_collisions_against_stock(
 }
 
 /// Clearance slack of the HIGH channel of the live rapid check, expressed in
-/// dexel cells. It opens a candidate; it is not the verdict (row 5d). A
-/// sample below the high channel less this slack goes to the exact footprint
-/// read (`TriDexelStock::wood_in_footprint`), which has no tolerance.
+/// dexel cells. It has ONE reader: the arm of
+/// [`RapidClearanceCheck::verdict`] for wood whose height is not known
+/// (`FootprintWood::Unknown`, a cell that an earlier toolpath cut in part).
+/// A sample less than this slack under the high channel is undecided there,
+/// not a strike. Known wood has no tolerance, and neither has the candidate
+/// (row 23): with this slack on the candidate, rim wood lower than 2.207
+/// cells over the tip gave no line.
 ///
 /// [`crate::dexel_stock::TriDexelStock::max_clearance_tip_z_for_profile`] errs
 /// HIGH by construction, and its own docs name the three over-reaches that
@@ -604,8 +609,8 @@ pub fn check_rapid_collisions_against_stock(
 /// either 0 or a FULL wall height at the rim. No Z slack repairs that error,
 /// so the footprint read decides, and a larger slack only hides contacts.
 /// It also blinded the check to a tip up to 2.207 cells into
-/// material under the whole footprint, so it applies to the high channel
-/// only. The low channel ([`RapidClearanceCheck::verdict`]) reads the cells
+/// material under the whole footprint, so it never applies to the low
+/// channel. That channel ([`RapidClearanceCheck::verdict`]) reads the cells
 /// wholly inside the footprint, errs low, and needs only a float epsilon.
 ///
 /// It scales with the grid, so it is never hardcoded to one resolution —
@@ -646,7 +651,7 @@ pub struct RapidClearanceCheck<'a> {
     /// probe keeps the full disc (G-SIMCORE, P22-0b).
     lut: RadialProfileLUT,
     hits: Vec<RapidCollision>,
-    undecided: Vec<RapidCollision>,
+    undecided: Vec<UndecidedRapidMove>,
 }
 
 /// What the live rapid check says of one rapid (row 5d).
@@ -654,12 +659,25 @@ pub struct RapidClearanceCheck<'a> {
 pub enum RapidVerdict {
     /// No sample of the rapid meets wood.
     Clear,
-    /// The high channel charges a cell at the tool edge, and no sub-sample
-    /// inside the tool disc holds wood. Wood narrower than the sub-sample
-    /// pitch can stand there, so this is not a clear rapid.
+    /// The high channel charges a cell at the tool edge, and the sub-samples
+    /// inside the tool disc hold no known wood. This is not a clear rapid:
+    /// [`UndecidedWhy`] says what can stand there.
     Undecided(UndecidedRapid),
     /// The tool enters wood.
     Strike,
+}
+
+/// Why the cell cannot decide a rapid (row 23).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndecidedWhy {
+    /// No sub-sample inside the tool disc holds wood. Wood narrower than the
+    /// sub-sample pitch can stand at the tool edge.
+    NarrowWood,
+    /// A cell inside the tool disc holds wood, and gives only a limit for its
+    /// height at the tool. Three causes: an earlier toolpath cut a part of
+    /// the cell; a curved tool reads its own cut; added material reaches past
+    /// the block edge.
+    UnknownHeight,
 }
 
 /// An undecided rapid. Only [`RapidClearanceCheck::verdict`] makes one (the
@@ -669,6 +687,29 @@ pub enum RapidVerdict {
 pub struct UndecidedRapid {
     start: P3,
     end: P3,
+    why: UndecidedWhy,
+}
+
+impl UndecidedRapid {
+    /// Why the cell cannot decide this rapid.
+    #[must_use]
+    pub const fn why(self) -> UndecidedWhy {
+        self.why
+    }
+}
+
+/// An undecided rapid as a run records it. It is a type of its own: it is
+/// no [`RapidCollision`], and no collision list takes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndecidedRapidMove {
+    /// Index of the move in its toolpath.
+    pub move_index: usize,
+    /// Start position of the rapid.
+    pub start: P3,
+    /// End position of the rapid.
+    pub end: P3,
+    /// Why the cell cannot decide it.
+    pub why: UndecidedWhy,
 }
 
 /// K5 ReachFlute (feeds contract P7): a fed move where wood stands over the
@@ -824,10 +865,16 @@ impl<'a> RapidClearanceCheck<'a> {
     /// Per sample, first strike wins:
     ///
     /// - below the LOW channel: a strike;
-    /// - below the HIGH channel less its tolerance, with wood in the exact
-    ///   footprint (`TriDexelStock::wood_in_footprint`): a strike;
-    /// - the same with no wood in the footprint: undecided. The scan goes
-    ///   on, because a later sample can strike.
+    /// - below the HIGH channel (float slack only): a candidate, and the
+    ///   exact footprint (`TriDexelStock::wood_in_footprint`) decides it:
+    ///   - known wood: a strike;
+    ///   - wood of a height that is not known: a strike when the sample is
+    ///     also below the high channel less its tolerance, else undecided
+    ///     ([`UndecidedWhy::UnknownHeight`]);
+    ///   - no wood: undecided ([`UndecidedWhy::NarrowWood`]).
+    ///
+    /// The scan goes on after an undecided sample, because a later sample can
+    /// strike. A rapid with both reasons gives `UnknownHeight`.
     ///
     /// `radius` is the ENVELOPE radius the walk stamps with, so the probe disc
     /// and the removal it is checked against are the same size.
@@ -853,7 +900,7 @@ impl<'a> RapidClearanceCheck<'a> {
             return RapidVerdict::Clear;
         }
 
-        let mut verdict = RapidVerdict::Clear;
+        let mut why = None;
         let tolerance = rapid_clearance_tolerance_mm(stock.z_grid.cell_size);
         let dist = (xy_dist_sq + dz * dz).sqrt();
         let n_steps = (dist / 1.0).ceil().max(1.0) as usize;
@@ -864,9 +911,9 @@ impl<'a> RapidClearanceCheck<'a> {
             let pz = start.z + t * dz;
             // Two channels (G-RAPIDPLUNGETOL). LOW: the cells wholly inside
             // the footprint, erring low — below it the tip is in material,
-            // however shallow. HIGH: every visited cell, erring high, less
-            // the tolerance: a candidate for the side strikes that low
-            // cannot see. The sub-samples in the footprint decide it.
+            // however shallow. HIGH: every visited cell, erring high: a
+            // candidate for the side strikes that low cannot see. The
+            // sub-samples in the footprint decide it.
             let Some((low, high)) =
                 stock.clearance_bounds_for_profile(px, py, radius, self.cutter, &self.lut)
             else {
@@ -875,14 +922,22 @@ impl<'a> RapidClearanceCheck<'a> {
             if low.is_some_and(|low| pz < low - low_channel_epsilon_mm(low)) {
                 return RapidVerdict::Strike;
             }
-            if pz < high - tolerance {
-                if stock.wood_in_footprint(px, py, pz, radius, self.cutter) {
-                    return RapidVerdict::Strike;
+            if pz < high - low_channel_epsilon_mm(high) {
+                match stock.wood_in_footprint(px, py, pz, radius, self.cutter) {
+                    FootprintWood::Known => return RapidVerdict::Strike,
+                    FootprintWood::Unknown if pz < high - tolerance => {
+                        return RapidVerdict::Strike;
+                    }
+                    FootprintWood::Unknown => why = Some(UndecidedWhy::UnknownHeight),
+                    FootprintWood::None => {
+                        why.get_or_insert(UndecidedWhy::NarrowWood);
+                    }
                 }
-                verdict = RapidVerdict::Undecided(UndecidedRapid { start, end });
             }
         }
-        verdict
+        why.map_or(RapidVerdict::Clear, |why| {
+            RapidVerdict::Undecided(UndecidedRapid { start, end, why })
+        })
     }
 
     /// Does the tool's own earlier cut prove that this undecided rapid
@@ -903,7 +958,7 @@ impl<'a> RapidClearanceCheck<'a> {
         moves: &[crate::toolpath::Move],
         move_index: usize,
     ) -> bool {
-        let UndecidedRapid { start, end } = rapid;
+        let UndecidedRapid { start, end, .. } = rapid;
         let same_xy = |a: P3, b: P3| {
             (a.x - b.x).abs() <= low_channel_epsilon_mm(b.x)
                 && (a.y - b.y).abs() <= low_channel_epsilon_mm(b.y)
@@ -939,21 +994,22 @@ impl<'a> RapidClearanceCheck<'a> {
 
     /// Record a rapid that the cell cannot decide.
     fn record_undecided(&mut self, move_index: usize, rapid: UndecidedRapid) {
-        self.undecided.push(RapidCollision {
+        self.undecided.push(UndecidedRapidMove {
             move_index,
             start: rapid.start,
             end: rapid.end,
+            why: rapid.why,
         });
     }
 
     /// The undecided rapids recorded so far. They are not hits.
     #[must_use]
-    pub fn undecided(&self) -> &[RapidCollision] {
+    pub fn undecided(&self) -> &[UndecidedRapidMove] {
         &self.undecided
     }
 
     /// Take the undecided rapids.
-    pub(crate) fn take_undecided(&mut self) -> Vec<RapidCollision> {
+    pub(crate) fn take_undecided(&mut self) -> Vec<UndecidedRapidMove> {
         std::mem::take(&mut self.undecided)
     }
 

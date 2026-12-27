@@ -209,14 +209,19 @@ impl ToolpathCell {
 }
 
 /// The top of one sub-sample of a cell, as the running toolpath left it
-/// ([`DexelGrid::sub_sample_tops`]).
+/// ([`DexelGrid::sub_sample_tops`]). A reader names the three cases: a
+/// height that is only a limit is not a height (row 23).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SubSampleTop {
-    /// The running toolpath did not cut this sub-sample, or no replay record
-    /// says that it did. The cell knows only its sliver-safe bound there:
-    /// read [`DexelGrid::conservative_top_at`], not the ray (an earlier
-    /// toolpath can leave a sliver above the ray mean).
+    /// The running toolpath did not cut this sub-sample, and the earlier
+    /// replays left the cell whole: [`DexelGrid::conservative_top_at`] is
+    /// the top of the wood.
     Uncut,
+    /// The running toolpath did not cut this sub-sample, and an earlier
+    /// toolpath cut a part of the cell. The cell keeps no shape of that cut:
+    /// [`DexelGrid::conservative_top_at`] is only an upper limit, and the
+    /// ray top is a mean that a sliver can stand over.
+    Unknown,
     /// The running toolpath cut this sub-sample down to this height.
     Cut(f32),
 }
@@ -1150,33 +1155,42 @@ impl DexelGrid {
     /// ([`Self::begin_toolpath`]).
     ///
     /// Only a level below the base of the record is a cut. Each other
-    /// reading is [`SubSampleTop::Uncut`]: no record, an empty ray at the
-    /// start, a level at the base, and a record of a cut from the low side
-    /// (its levels go up from the base). A cell without levels has all 16
-    /// sub-samples at the ray top.
+    /// sub-sample reads the start of the toolpath, one answer per cell:
+    /// [`SubSampleTop::Uncut`] when the ray stood at its sliver-safe bound
+    /// then, else [`SubSampleTop::Unknown`]. The start top is the base of the
+    /// record. It is the ray top with no record, with a record of a cut from
+    /// the low side (its levels go up from the base), and on a ray that the
+    /// toolpath did not cut. A cell without levels has all 16 sub-samples at
+    /// the ray top.
     #[must_use]
     pub fn sub_sample_tops(&self, row: usize, col: usize) -> [SubSampleTop; 16] {
         let idx = row * self.cols + col;
-        let Some(cell) = self.toolpath_cells.get(idx) else {
-            return [SubSampleTop::Uncut; 16];
+        let cell = self.toolpath_cells.get(idx);
+        let ray_top = self.top_z_at(row, col).unwrap_or(f32::NAN);
+        // `f32::max` ignores a NaN: no record, or an empty ray.
+        let start = cell.map_or(f32::NAN, |cell| cell.base).max(ray_top);
+        let not_cut = if start >= self.conservative_top_at(row, col) {
+            SubSampleTop::Uncut
+        } else {
+            SubSampleTop::Unknown
+        };
+        let Some(cell) = cell else {
+            return [not_cut; 16];
         };
         let top = |level: f32| {
             if level < cell.base {
                 SubSampleTop::Cut(level)
             } else {
-                SubSampleTop::Uncut
+                not_cut
             }
         };
         if cell.slot == NO_SLOT {
-            return match self.top_z_at(row, col) {
-                Some(level) => [top(level); 16],
-                None => [SubSampleTop::Uncut; 16],
-            };
+            return [top(ray_top); 16];
         }
         self.toolpath_pools
             .get(band_of(idx, self.cols))
             .and_then(|pool| pool.levels.get(cell.slot as usize))
-            .map_or([SubSampleTop::Uncut; 16], |levels| levels.map(top))
+            .map_or([not_cut; 16], |levels| levels.map(top))
     }
 
     /// The slot of the top segment at cell, or `None` if the ray is empty.
@@ -3011,8 +3025,22 @@ mod tests {
         assert_eq!(g.sub_sample_tops(0, 0), [SubSampleTop::Cut(2.0); 16]);
         assert_eq!(g.sub_sample_tops(1, 1), uncut, "another cell");
         // A new toolpath starts at the ray it finds: nothing of it is a cut.
+        // The earlier one cut this cell in two parts, so the bound (5.0)
+        // stands over the ray (2.0): the height is not known (row 23).
         g.begin_toolpath(true);
-        assert_eq!(g.sub_sample_tops(0, 0), uncut);
+        assert_eq!(g.sub_sample_tops(0, 0), [SubSampleTop::Unknown; 16]);
+        assert_eq!(g.sub_sample_tops(1, 1), uncut, "a cell left whole");
+        // A cut of the running toolpath in that cell is known again.
+        stamp(&mut g, 1.0, 0x000F);
+        let tops = g.sub_sample_tops(0, 0);
+        assert_eq!(&tops[..4], &[SubSampleTop::Cut(1.0); 4]);
+        assert_eq!(&tops[4..], &[SubSampleTop::Unknown; 12]);
+        g.end_toolpath();
+        assert_eq!(
+            g.sub_sample_tops(0, 0),
+            [SubSampleTop::Unknown; 16],
+            "no record, and the bound stands over the ray"
+        );
         // A cut from the low side names no top.
         g.begin_toolpath(false);
         assert_eq!(g.sub_sample_tops(1, 1), uncut);

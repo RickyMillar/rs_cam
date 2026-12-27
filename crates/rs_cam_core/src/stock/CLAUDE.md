@@ -26,12 +26,12 @@ Entry: `sim_triage::SimulationTriage`.
 - `crosses_standing_material`: a stepped op is read against its realised step + one cell (`commanded_step_mm`), never its median bite.
 - `rough_leaves_islands`: target = `adaptive3d::intended_floor_grid` (never a copy) eroded by the tool disc; no centre in reach = not compared; `cell > stock to leave` abstains.
 - A cone table reads `max(sqrt(q)-r_tip,0)/t` exactly; only `radial_form` decides it.
-- Rapid check: the high channel opens a candidate; the 16 samples in the tool disc decide (`wood_in_footprint`); an `Uncut` sample reads `conservative_top`. `Undecided` = an information line, no hit; only `own_cut_proves_clear` drops it. Never enlarge the slack: rim wood under 2.207 cells over the tip is unseen.
+- Rapid check: the high channel opens a candidate; the 16 samples in the tool disc decide (`wood_in_footprint`); known wood is a strike, no tolerance. Only `Unknown` has the slack. `Undecided` = an information line, no hit; only `own_cut_proves_clear` drops it.
 - Rapids test the zones above the flutes; one no wider than the envelope is shadowed.
 
 ## Sentries (`cargo test -p rs_cam_core -q <args>`)
 
 - `--lib -- storage_tests` (`dexel_storage_tests.rs`); `--test` material_per_segment_s1, added_material_cuts_as_stock_s6, measurability_abstention_r8, narration_denominator_and_hints_d7, air_cut_one_time_base_g_airdenom, engagement_denominator_m3, a_fresh_stock_pass_at_its_own_depth_is_not_an_overcut_g_overcutref, a_link_through_stock_is_flagged_g_linkplough (`link_cuts_stock`), a_rough_island_above_the_stock_to_leave_is_flagged_g_roughcov, thin_wood_that_stays_is_named_per_setup_row34.
-- `--test` a_rapid_beside_a_wall_reads_the_samples_g_rapidrim, rapid_check_catches_real_side_strikes_g_rapid6497, rapid_check_catches_shallow_plunges_g_rapidplungetol, a_body_zone_meets_the_stock_p22_0c; `--features test-support --test one_contact_finding_on_every_surface_p22_0c`.
+- `--test` a_rapid_beside_a_wall_reads_the_samples_g_rapidrim, a_rapid_reads_known_wood_with_no_tolerance_g_rapidrim2, rapid_check_catches_real_side_strikes_g_rapid6497, rapid_check_catches_shallow_plunges_g_rapidplungetol, a_body_zone_meets_the_stock_p22_0c; `--features test-support --test one_contact_finding_on_every_surface_p22_0c`.
 
 History: `planning/folder_notes/rs_cam_core__stock.md`.

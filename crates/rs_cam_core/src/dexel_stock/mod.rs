@@ -62,7 +62,7 @@ pub use whole_path::{StampDispatch, StampDispatchStats};
 use stamping::{stamp_point_on_grid, stamp_segment_on_grid};
 
 use crate::geo::{BoundingBox3, P3};
-use crate::stock::dexel::{DexelAxis, DexelGrid, SubSampleTop, ray_top};
+use crate::stock::dexel::{DexelAxis, DexelGrid, DexelSegment, SubSampleTop, ray_top};
 use crate::stock::material_slot::MaterialSlotTable;
 use crate::stock::radial_profile::RadialProfileLUT;
 
@@ -83,6 +83,31 @@ pub struct DrillRemovalReport {
     /// The drill axis was not this grid's Z axis (a lateral `FaceUp`), so
     /// nothing was removed. See `apply_drill_op`'s "Lateral setups abstain".
     pub unrepresentable_axis: bool,
+}
+
+/// Whose wood can stand at a place of a cell ([`TriDexelStock::wood_place`]).
+enum WoodPlace {
+    /// The whole place is in the block: the wood of the cell stands there.
+    Block,
+    /// A part of the place is outside the block, in a cell with added
+    /// material up to this Z.
+    Added(f64),
+    /// A part of the place is outside the block, and the cell has no added
+    /// material.
+    Outside,
+}
+
+/// The wood in the exact footprint of a tool, and whether its height is
+/// known ([`TriDexelStock::wood_in_footprint`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FootprintWood {
+    /// No sub-sample in the footprint holds wood over the cutter.
+    None,
+    /// Wood can stand over the cutter, but the cell gives only an upper
+    /// limit for its height at the sub-sample.
+    Unknown,
+    /// Wood of a known height stands over the cutter.
+    Known,
 }
 
 // ── TriDexelStock ───────────────────────────────────────────────────────
@@ -762,6 +787,12 @@ impl TriDexelStock {
     /// `z'` (the table is non-decreasing in radius). `low` is `None` when no
     /// inside cell holds material.
     ///
+    /// A square that reaches past the block counts for its added material
+    /// only (row 23, `wood_place`). `ray_top` is the mean over the whole
+    /// square. A cut along the edge takes the part in the block and leaves
+    /// the part outside it, so the mean then shows wood that is not there.
+    /// The footprint read (`wood_in_footprint`) decides these cells.
+    ///
     /// Returns `None` exactly when [`Self::max_clearance_tip_z_for_profile`]
     /// does.
     pub fn clearance_bounds_for_profile(
@@ -834,10 +865,18 @@ impl TriDexelStock {
                 if let (Some(lut), Some(inner_r)) = (lut, inner_r) {
                     let far = dist + half_diag;
                     if far <= inner_r
-                        && let Some(top) = grid.ray_at(row * grid.cols + col).and_then(ray_top)
+                        && let Some(ray) = grid.ray_at(row * grid.cols + col)
+                        && let Some(top) = ray_top(ray).map(f64::from)
                         && let Some(h) = lut.height_at_dist_sq((far * far).min(lut.radius_sq()))
+                        // Only a cell that raises `low` asks for its place.
+                        && low.is_none_or(|m| top - h > m)
+                        && let Some(top) = match self.wood_place(ray, cell_x, cell_y, 0.5 * cs) {
+                            WoodPlace::Block => Some(top),
+                            WoodPlace::Added(added) => Some(top.min(added)),
+                            WoodPlace::Outside => None,
+                        }
                     {
-                        let floor = f64::from(top) - h;
+                        let floor = top - h;
                         low = Some(low.map_or(floor, |m: f64| m.max(floor)));
                     }
                 }
@@ -855,6 +894,32 @@ impl TriDexelStock {
         max_tip_z.map(|high| (low, high))
     }
 
+    /// **Whose wood can stand here?** The one owner of the block extent for
+    /// the rapid check: the low channel asks for a cell square, the footprint
+    /// read asks for a sub-sample (`half` = 0).
+    ///
+    /// The cell centres start on the block edge, so the edge cells of a whole
+    /// ray reach past the block. The square of half side `half` at `(x, y)`
+    /// is in the block when no part of it is past the edge, with the float
+    /// slack. A square across the edge is not (see
+    /// [`Self::clearance_bounds_for_profile`]). `ray` is the ray of the cell
+    /// that holds the square.
+    fn wood_place(&self, ray: &[DexelSegment], x: f64, y: f64, half: f64) -> WoodPlace {
+        let block = &self.stock_bbox;
+        let holds = |at: f64, min: f64, max: f64| {
+            let half = half - crate::stock::collision::low_channel_epsilon_mm(at);
+            at - half >= min && at + half <= max
+        };
+        if holds(x, block.min.x, block.max.x) && holds(y, block.min.y, block.max.y) {
+            return WoodPlace::Block;
+        }
+        // The grid is as wide as the first block, but its edge cells can
+        // hold added material past the block.
+        ray.iter()
+            .rfind(|s| !s.material.is_stock())
+            .map_or(WoodPlace::Outside, |s| WoodPlace::Added(f64::from(s.exit)))
+    }
+
     /// **Does wood stand in the exact footprint of the tool?** The verdict of
     /// the live rapid check on a sample that its high channel opened (row 5d,
     /// G-RAPIDRIM).
@@ -869,12 +934,25 @@ impl TriDexelStock {
     /// slack of the low channel.
     ///
     /// - A sub-sample that the running toolpath did not cut reads
-    ///   `conservative_top`: what an earlier toolpath left there is not
-    ///   known, so the read stays high.
+    ///   `conservative_top`. That is the wood top in a cell that the earlier
+    ///   replays left whole ([`FootprintWood::Known`]). In a cell that an
+    ///   earlier toolpath cut in part it is only a limit
+    ///   ([`FootprintWood::Unknown`]), so the read stays high.
     /// - A sub-sample that it cut reads its level. The stamp takes that level
     ///   from the tool height at the cell centre, so the read takes the
     ///   higher of the two tool heights: a tool that goes back into its own
-    ///   cut reads at or below the cut.
+    ///   cut reads at or below the cut. For the same reason such a cut leaves
+    ///   sub-samples uncut that a curved tool did cut: an uncut sub-sample
+    ///   that only the lower of the two heights clears is
+    ///   [`FootprintWood::Unknown`].
+    /// - A cut level at or under the bottom of the material is a sub-sample
+    ///   that is cut through (`union_cut_height_above` stops the level at that
+    ///   bottom). It holds no wood, also for a tip below the block (row 23).
+    /// - A sub-sample outside the block holds no wood of the block
+    ///   (`wood_place`). Added material can stand there, but the grid does
+    ///   not keep where it ends: it reads [`FootprintWood::Unknown`].
+    ///
+    /// The scan stops at the first known wood. Unknown wood does not stop it.
     pub(crate) fn wood_in_footprint(
         &self,
         px: f64,
@@ -882,7 +960,7 @@ impl TriDexelStock {
         pz: f64,
         radius: f64,
         cutter: &dyn crate::tool::MillingCutter,
-    ) -> bool {
+    ) -> FootprintWood {
         let grid = &self.z_grid;
         let cs = grid.cell_size;
         // The sub-samples of a cell lie less than half a cell from its centre.
@@ -896,8 +974,9 @@ impl TriDexelStock {
             grid.cols,
             grid.rows,
         ) else {
-            return false;
+            return FootprintWood::None;
         };
+        let mut found = FootprintWood::None;
         let r_sq = radius * radius;
         let below = |top: f64, h: f64| {
             let need = top - h;
@@ -906,10 +985,17 @@ impl TriDexelStock {
         for row in row_min..=row_max {
             for col in col_min..=col_max {
                 let bound = f64::from(grid.conservative_top_at(row, col));
-                if bound <= pz || grid.top_z_at(row, col).is_none() {
+                if bound <= pz {
                     continue;
                 }
+                let ray = grid.ray(row, col);
+                let Some(bottom) = ray.first().map(|s| s.enter) else {
+                    continue;
+                };
                 let (cell_x, cell_y) = grid.cell_to_world(row, col);
+                // Only the samples of a cell across the edge ask for their place.
+                let place = self.wood_place(ray, cell_x, cell_y, 0.5 * cs);
+                let whole = matches!(place, WoodPlace::Block);
                 let (du, dv) = (cell_x - px, cell_y - py);
                 let h_centre = cutter.height_at_radius((du * du + dv * dv).sqrt().min(radius));
                 let points = stamping::SUBSAMPLE_OFFSETS_FRAC.iter().flat_map(|&v_off| {
@@ -926,19 +1012,40 @@ impl TriDexelStock {
                     let Some(h) = cutter.height_at_radius(d_sq.sqrt().min(radius)) else {
                         continue;
                     };
-                    let wood = match top {
-                        SubSampleTop::Uncut => below(bound, h),
-                        SubSampleTop::Cut(level) => {
-                            below(f64::from(level), h_centre.map_or(h, |c| c.max(h)))
-                        }
+                    let level = match top {
+                        SubSampleTop::Uncut | SubSampleTop::Unknown => bound,
+                        SubSampleTop::Cut(level) if level > bottom => f64::from(level),
+                        SubSampleTop::Cut(_) => continue,
                     };
-                    if wood {
-                        return true;
+                    if !whole {
+                        match self.wood_place(ray, px + x, py + y, 0.0) {
+                            WoodPlace::Block => {}
+                            WoodPlace::Added(added) => {
+                                if below(level.min(added), h) {
+                                    found = FootprintWood::Unknown;
+                                }
+                                continue;
+                            }
+                            WoodPlace::Outside => continue,
+                        }
+                    }
+                    // The stamp takes the tool height at the cell centre.
+                    let own_cut = !below(level, h_centre.map_or(h, |c| c.max(h)));
+                    match top {
+                        SubSampleTop::Uncut | SubSampleTop::Cut(_) if !own_cut => {
+                            return FootprintWood::Known;
+                        }
+                        SubSampleTop::Uncut | SubSampleTop::Unknown => {
+                            if below(level, h) {
+                                found = FootprintWood::Unknown;
+                            }
+                        }
+                        SubSampleTop::Cut(_) => {}
                     }
                 }
             }
         }
-        false
+        found
     }
 
     /// Clear all material above `z` at the given cell on the Z-grid.
@@ -1198,19 +1305,35 @@ mod tests {
         // The playback walk keeps its record until the next toolpath.
         let wood =
             |s: &TriDexelStock, y: f64, z: f64| s.wood_in_footprint(15.0, y, z, 3.0, &cutter);
-        assert!(!wood(&stock, 10.07, 5.0), "the own cut holds no wood");
-        assert!(!wood(&stock, 10.07, 5.5), "nor 0.5 mm above its floor");
-        assert!(wood(&stock, 10.07, 4.9), "the floor is wood below the cut");
-        assert!(
+        let (none, known) = (FootprintWood::None, FootprintWood::Known);
+        assert_eq!(wood(&stock, 10.07, 5.0), none, "the own cut holds no wood");
+        assert_eq!(wood(&stock, 10.07, 5.5), none, "nor 0.5 mm above its floor");
+        assert_eq!(
+            wood(&stock, 10.07, 4.9),
+            known,
+            "the floor is wood below the cut"
+        );
+        assert_eq!(
             wood(&stock, 10.07 + cs / 4.0, 5.5),
+            known,
             "a wall entry of cell / 4"
         );
-        assert!(
-            !wood(&stock, 10.07 + cs / 4.0, 10.0),
+        assert_eq!(
+            wood(&stock, 10.07 + cs / 4.0, 10.0),
+            none,
             "no wood above the block"
         );
         stock.z_grid.end_toolpath();
-        assert!(wood(&stock, 10.07, 5.5), "no record: the bound decides");
+        assert_eq!(
+            wood(&stock, 10.07, 5.5),
+            FootprintWood::Unknown,
+            "no record: the bound decides"
+        );
+        assert_eq!(
+            wood(&stock, 10.07 + 2.0 * cs, 5.5),
+            known,
+            "no record, but a cell that is whole stands in the disc"
+        );
     }
 
     // ── Basic construction ──────────────────────────────────────────────

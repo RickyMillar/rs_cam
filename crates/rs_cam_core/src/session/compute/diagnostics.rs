@@ -2042,9 +2042,7 @@ impl ProjectSession {
                 kind: VerdictKind::RapidRimUndecided,
                 headline: format!("NOTE: TP{} '{}': {}", tc.id, tc.name, row.text),
                 offender_toolpath_ids: vec![tc.id],
-                fix_hint: "Not a collision: no wood was found inside the tool. Simulate with a \
-                           smaller cell, or look at the rapid beside the wall."
-                    .to_owned(),
+                fix_hint: row.hint.to_owned(),
                 evidence: VerdictEvidence {
                     move_index: Some(row.first.move_index),
                     z_value: Some(row.first.end.z),

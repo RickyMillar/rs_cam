@@ -21,7 +21,9 @@ use crate::geo::{BoundingBox3, P3};
 use crate::ids::ToolpathId;
 use crate::interrupt::Cancelled;
 use crate::mesh::{SpatialIndex, TriangleMesh};
-use crate::stock::collision::{RapidCollision, check_rapid_collisions_against_stock};
+use crate::stock::collision::{
+    RapidCollision, UndecidedRapidMove, UndecidedWhy, check_rapid_collisions_against_stock,
+};
 use crate::stock::dexel_mesh::dexel_stock_to_mesh_strided;
 use crate::stock::radial_profile::RadialProfileLUT;
 use crate::stock::simulation_cut::{
@@ -1081,7 +1083,7 @@ fn thin_wood_readings(
 #[derive(Debug, Clone)]
 pub struct ToolpathUndecidedRapid {
     pub toolpath_id: ToolpathId,
-    pub rapid: RapidCollision,
+    pub rapid: UndecidedRapidMove,
 }
 
 /// Row 5d: the information line of the undecided rapids of toolpath `id` in
@@ -1090,6 +1092,9 @@ pub struct ToolpathUndecidedRapid {
 ///
 /// The stated width is the sub-sample pitch of the stamps: the footprint
 /// read (`TriDexelStock::wood_in_footprint`) sees no wood narrower than it.
+/// Row 23: a rapid at wood of an unknown height
+/// ([`UndecidedWhy::UnknownHeight`]) has another cause, so the line names it
+/// and gives the count of each cause.
 #[must_use]
 pub fn undecided_rapid_row(
     all: &[ToolpathUndecidedRapid],
@@ -1097,9 +1102,15 @@ pub fn undecided_rapid_row(
     frame: ContactFrame,
     cell_mm: Option<f64>,
 ) -> Option<UndecidedRapidRow> {
-    let mut hits = all.iter().filter(|hit| hit.toolpath_id == id);
-    let first = hits.next()?.rapid.clone();
-    let count = 1 + hits.count();
+    let hits = || all.iter().filter(|hit| hit.toolpath_id == id);
+    let first = hits().next()?.rapid.clone();
+    let count = hits().count();
+    let unknown = hits()
+        .filter(|hit| match hit.rapid.why {
+            UndecidedWhy::UnknownHeight => true,
+            UndecidedWhy::NarrowWood => false,
+        })
+        .count();
     let feature = match cell_mm {
         // Rounded up to 0.01 mm: the text never states less than the pitch.
         Some(cell) => format!(
@@ -1108,19 +1119,46 @@ pub fn undecided_rapid_row(
         ),
         None => "wood at the tool edge".to_owned(),
     };
-    let text = crate::limits::resolution::note_text(
-        "Rapid beside a wall",
-        &format!(
-            "not decided on {count} rapid{}, first at {}",
-            if count == 1 { "" } else { "s" },
-            frame.text(first.end)
-        ),
-        &feature,
-        cell_mm,
-        None,
-        "a smaller cell lowers this limit in proportion",
+    let effect = format!(
+        "not decided on {count} rapid{}, first at {}",
+        if count == 1 { "" } else { "s" },
+        frame.text(first.end)
     );
-    Some(UndecidedRapidRow { count, first, text })
+    let unknown_text = "a cell at the tool edge holds wood, but the height of the wood at the \
+                        tool is not known";
+    let needs = "a smaller cell lowers this limit in proportion";
+    let note = |effect: &str| {
+        crate::limits::resolution::note_text(
+            "Rapid beside a wall",
+            effect,
+            &feature,
+            cell_mm,
+            None,
+            needs,
+        )
+    };
+    let text = if unknown == 0 {
+        note(&effect)
+    } else if unknown == count {
+        format!("Rapid beside a wall: {effect}: {unknown_text}; {needs}")
+    } else {
+        note(&format!(
+            "{effect}: on {unknown} of them {unknown_text}; on the others"
+        ))
+    };
+    let hint = if unknown == 0 {
+        "Not a collision: no wood was found inside the tool. Simulate with a smaller cell, or \
+         look at the rapid beside the wall."
+    } else {
+        "The simulation cannot show that this rapid is clear. Simulate with a smaller cell, or \
+         look at the rapid beside the wall."
+    };
+    Some(UndecidedRapidRow {
+        count,
+        first,
+        text,
+        hint,
+    })
 }
 
 /// The answer of [`undecided_rapid_row`].
@@ -1129,9 +1167,11 @@ pub struct UndecidedRapidRow {
     /// The number of undecided rapids of the toolpath.
     pub count: usize,
     /// The first one.
-    pub first: RapidCollision,
+    pub first: UndecidedRapidMove,
     /// The information line.
     pub text: String,
+    /// What to do about it.
+    pub hint: &'static str,
 }
 
 /// P22-0c-4: one shank, holder or shoe contact

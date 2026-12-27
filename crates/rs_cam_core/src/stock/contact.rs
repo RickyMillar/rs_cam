@@ -32,7 +32,7 @@ use crate::tool::body::{ContactKind, ContactRadius, ContactZone, CoreZone, Mount
 
 use super::collision::{
     BodyContact, ContactMotion, FluteOverreach, NonCentreCuttingDescent, RapidClearanceCheck,
-    RapidCollision, low_channel_epsilon_mm,
+    RapidCollision, UndecidedRapidMove, low_channel_epsilon_mm,
 };
 
 /// A solid that a contact zone can meet: the material tops on a grid of
@@ -987,7 +987,7 @@ pub struct WalkFindings {
     pub rapids: Vec<RapidCollision>,
     /// Row 5d: the rapids beside a wall that the cell cannot decide. They
     /// are not hits: an information line names them.
-    pub undecided_rapids: Vec<RapidCollision>,
+    pub undecided_rapids: Vec<UndecidedRapidMove>,
     /// The core contacts.
     pub core: Vec<NonCentreCuttingDescent>,
     /// The flute-top contacts.
