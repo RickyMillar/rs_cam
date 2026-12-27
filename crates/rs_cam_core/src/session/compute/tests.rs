@@ -1546,6 +1546,7 @@ fn diagnostics_ranks_verdicts_by_severity() {
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
         undecided_rapids: Vec::new(),
+        thin_wood: Vec::new(),
     });
 
     let diag = s.diagnostics();
@@ -1623,6 +1624,7 @@ fn diagnostics_rapid_collision_verdict_carries_evidence() {
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
         undecided_rapids: Vec::new(),
+        thin_wood: Vec::new(),
     });
 
     let diag = s.diagnostics();

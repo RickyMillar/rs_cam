@@ -94,6 +94,7 @@ fn land_run_with_rapids_on_second(
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
                 undecided_rapids: Vec::new(),
+                thin_wood: Vec::new(),
             },
             playback_data: Vec::new(),
             cut_trace_path: None,

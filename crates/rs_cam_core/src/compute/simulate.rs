@@ -1046,6 +1046,33 @@ pub struct SimulationResult {
     /// and one information line per toolpath names it
     /// ([`undecided_rapid_row`]).
     pub undecided_rapids: Vec<ToolpathUndecidedRapid>,
+    /// Row 34, stage 2: the thin, tall wood on the last stock of each group
+    /// that carved a toolpath, in run order. It is a part of the run record
+    /// because a GUI session keeps no checkpoint. One caution per setup
+    /// names it (`stock::sim_triage::thin_wood_diagnostic`).
+    pub thin_wood: Vec<crate::stock::standing_islands::ThinWoodReading>,
+}
+
+/// The [`SimulationResult::thin_wood`] of a run. The retention rule keeps
+/// the last stock of each group (`SimReadsKind::kept_grids`).
+fn thin_wood_readings(
+    boundaries: &[SimBoundary],
+    checkpoints: &[Arc<SimCheckpointMesh>],
+) -> Vec<crate::stock::standing_islands::ThinWoodReading> {
+    use crate::stock::standing_islands::{ThinWoodOutcome, ThinWoodReading, measure_thin_wood};
+    checkpoints
+        .chunk_by(|a, b| a.group_ordinal == b.group_ordinal)
+        .filter_map(<[_]>::last)
+        .filter_map(|last| {
+            Some(ThinWoodReading {
+                after: boundaries.get(last.boundary_index)?.id,
+                outcome: last
+                    .stock
+                    .held()
+                    .map_or(ThinWoodOutcome::NoStock, |stock| measure_thin_wood(stock)),
+            })
+        })
+        .collect()
 }
 
 /// Row 5d: one undecided rapid
@@ -3341,6 +3368,9 @@ where
     // boundaries, so a memo resume gives the same list as a full replay.
     let obstacle_collisions = obstacle_collisions(request, &obstacle_views, &boundaries);
 
+    set_phase("Find thin wood");
+    let thin_wood = thin_wood_readings(&boundaries, &checkpoints);
+
     let result = SimulationResult {
         display,
         total_moves,
@@ -3360,6 +3390,7 @@ where
         flute_overreach,
         body_contacts,
         undecided_rapids,
+        thin_wood,
     };
     // RETENTION edit 0: the end state. The S5 store above took the pending
     // snapshot, so the line does not see it.

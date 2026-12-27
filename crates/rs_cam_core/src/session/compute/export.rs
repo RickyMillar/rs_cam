@@ -6,7 +6,7 @@
 use tracing::instrument;
 
 use crate::session::ProjectSession;
-use crate::session::verdict::danger_to_act_on;
+use crate::session::verdict::{danger_to_act_on, setup_of};
 use crate::stock::collision::HolderCollisionCheck;
 use crate::stock::simulation_cut::SimulationCutTrace;
 
@@ -47,22 +47,23 @@ fn current_finding_row(
     } else {
         finding.message.clone()
     };
-    crate::gcode::ExportWarning::new(id, label, detail).map(|row| row.of_toolpath(op))
+    crate::gcode::ExportWarning::new(id, label, detail)
+        .map(|row| row.of_toolpath(op).of_setup(setup_of(finding)))
 }
 
 /// The text between two details of one folded row.
 const DETAIL_JOIN: &str = "; ";
 
-/// THE door into the rows of the walk: one row per `(id, op)`, so the
-/// header names a finding one time. A second row of the same key adds its
-/// detail to the first row. When one detail holds the text of the other
-/// (two checks can report one fact), the longer text stands alone.
+/// THE door into the rows of the walk: one row per `(id, op, setup)`, so
+/// the header names a finding one time, and names each setup of a setup
+/// finding (row 34, stage 2). A second row of the same key adds its detail
+/// to the first row. When one detail holds the text of the other (two checks
+/// can report one fact), the longer text stands alone.
 fn fold_in(rows: &mut Vec<crate::gcode::ExportWarning>, row: Option<crate::gcode::ExportWarning>) {
     let Some(row) = row else { return };
-    let Some(held) = rows
-        .iter_mut()
-        .find(|held| held.id == row.id && held.toolpath_id == row.toolpath_id)
-    else {
+    let Some(held) = rows.iter_mut().find(|held| {
+        held.id == row.id && held.toolpath_id == row.toolpath_id && held.setup_id == row.setup_id
+    }) else {
         rows.push(row);
         return;
     };

@@ -498,6 +498,7 @@ fn adopt_core_simulation(
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
         undecided_rapids: Vec::new(),
+        thin_wood: Vec::new(),
     };
     let epoch = session.simulation_epoch();
     let _ = session

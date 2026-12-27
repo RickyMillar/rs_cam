@@ -53,6 +53,7 @@ impl SimulationState {
                 flute_contacts: Vec::new(),
                 body_contacts: Vec::new(),
                 undecided_rapids: Vec::new(),
+                thin_wood: Vec::new(),
                 collision_report: None,
                 min_safe_stickout: None,
                 checked_at_epoch: None,

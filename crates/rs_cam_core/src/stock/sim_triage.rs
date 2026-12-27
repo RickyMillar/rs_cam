@@ -49,7 +49,7 @@ use crate::diagnostics::{
     Category, Confidence, Diagnostic, DiagnosticEvidence, DiagnosticId, DiagnosticState, Scope,
     Severity, Source, ids,
 };
-use crate::ids::ToolpathId;
+use crate::ids::{SetupId, ToolpathId};
 use crate::machine::kinematic_utilization::ToolpathKinematicUtilization;
 use crate::stock::collision::{AttributedRapidCollision, HolderCollisionCheck};
 use crate::stock::sim_measurability::MeasurabilityReport;
@@ -142,6 +142,10 @@ impl<T> Bounded<T> {
 pub struct DedupKey {
     pub id: DiagnosticId,
     pub toolpath_id: Option<ToolpathId>,
+    /// The setup of a setup finding (row 34, stage 2): the findings of two
+    /// setups are two entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_id: Option<SetupId>,
     pub region: Option<(SpanId, RegionSpanRole)>,
     pub semantic_item_id: Option<u64>,
     /// `(floor(x/B), floor(y/B), floor(z/B))`, `B = max(4 x diameter, 10 mm)`.
@@ -664,6 +668,7 @@ impl SimulationTriage {
                 dedup_key: DedupKey {
                     id: DiagnosticId::from(ids::PROJECT_AIR_CUT_HIGH),
                     toolpath_id: Some(h.toolpath_id),
+                    setup_id: None,
                     region,
                     semantic_item_id: h.semantic_item_id,
                     bucket: spatial_bucket(h.representative_position, bucket_mm),
@@ -767,6 +772,7 @@ fn rest_slower_than_fresh_finding(
         dedup_key: DedupKey {
             id: DiagnosticId::from(ids::PROJECT_REST_SLOWER_THAN_FRESH),
             toolpath_id: Some(toolpath_id),
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],
@@ -1055,6 +1061,7 @@ fn standing_material_finding(
         dedup_key: DedupKey {
             id: DiagnosticId::from(ids::PROJECT_CROSSES_STANDING_MATERIAL),
             toolpath_id: Some(toolpath_id),
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],
@@ -1096,6 +1103,120 @@ fn standing_material_finding(
             min_radial_engagement: worst_sample.engagement.radial_woc_fraction,
             sample_count: over,
         },
+    })
+}
+
+/// Row 34, stage 2: the thin, tall wood that stays at the end of a setup.
+///
+/// * Places: one caution. The text gives the count and the tallest places up
+///   to [`ADVISORY_CAP_PER_TOOLPATH`], in the G-code frame, then "N more". It
+///   names the last operation that the run carved, so a run of a part of the
+///   setup is plain. It does not name an operation as the cause.
+/// * Not measured: one note with the state `NotApplicable` and the text NOT
+///   MEASURED. No surface can read it as "none".
+/// * A measured zero: `None`.
+pub(crate) fn thin_wood_diagnostic(
+    reading: &crate::stock::standing_islands::ThinWoodReading,
+    (setup_id, setup): (SetupId, &str),
+    after: &str,
+    frame: crate::compute::simulate::ContactFrame,
+) -> Option<Diagnostic> {
+    use crate::stock::standing_islands::{
+        THIN_WOOD_MIN_HEIGHT_MM, THIN_WOOD_OPEN_RADIUS_MM, ThinWoodOutcome,
+    };
+    let width_mm = 2.0 * THIN_WOOD_OPEN_RADIUS_MM;
+    let (state, severity, message, evidence) = match &reading.outcome {
+        ThinWoodOutcome::Measured { places } => {
+            let tallest = places.first()?;
+            let count = places.len();
+            let (noun, verb) = if count == 1 {
+                ("place", "stays")
+            } else {
+                ("places", "stay")
+            };
+            let mut message = format!(
+                "Setup '{setup}': {count} {noun} of thin, tall wood {verb} after '{after}' \
+                 (more than {THIN_WOOD_MIN_HEIGHT_MM:.1} mm tall, less than {width_mm:.0} mm \
+                 wide). The wood can break or vibrate. The tallest, in the G-code frame: "
+            );
+            let shown: Vec<String> = places
+                .iter()
+                .take(ADVISORY_CAP_PER_TOOLPATH)
+                .map(|place| {
+                    let [x, y, z] = place.peak;
+                    let at = frame.to_program(crate::geo::P3::new(x, y, z));
+                    format!(
+                        "{:.1} mm tall, {:.1} mm wide, {:.1} mm2 at X{:.1} Y{:.1} Z{:.1}",
+                        place.height_mm, place.width_mm, place.area_mm2, at.x, at.y, at.z
+                    )
+                })
+                .collect();
+            message.push_str(&shown.join("; "));
+            let hidden = count - shown.len();
+            if hidden > 0 {
+                message.push_str(&format!("; and {hidden} more"));
+            }
+            message.push('.');
+            let evidence = DiagnosticEvidence::GeometryCompare {
+                lhs_label: "tallest thin wood".to_owned(),
+                lhs_value: tallest.height_mm,
+                rhs_label: "height limit for thin wood".to_owned(),
+                rhs_value: THIN_WOOD_MIN_HEIGHT_MM,
+                unit: "mm".to_owned(),
+            };
+            (
+                DiagnosticState::Current,
+                Severity::Caution,
+                message,
+                Some(evidence),
+            )
+        }
+        ThinWoodOutcome::NotMeasurable { cell_mm } => (
+            DiagnosticState::NotApplicable,
+            Severity::Hint,
+            format!(
+                "Setup '{setup}': {}.",
+                crate::limits::resolution::note_text(
+                    "thin, tall wood",
+                    "NOT MEASURED",
+                    &format!("wood less than {width_mm:.0} mm wide"),
+                    Some(*cell_mm),
+                    None,
+                    &format!(
+                        "a cell of {:.2} mm or less shows it",
+                        0.5 * THIN_WOOD_OPEN_RADIUS_MM
+                    ),
+                )
+            ),
+            None,
+        ),
+        ThinWoodOutcome::NoStock => (
+            DiagnosticState::NotApplicable,
+            Severity::Hint,
+            format!(
+                "Setup '{setup}': thin, tall wood: NOT MEASURED: the run kept no stock after \
+                 '{after}'."
+            ),
+            None,
+        ),
+    };
+    let id = ids::PROJECT_THIN_WOOD_STAYS;
+    Some(Diagnostic {
+        id: DiagnosticId::from(id),
+        scope: Scope::Setup { id: setup_id },
+        category: Category::Quality,
+        severity,
+        confidence: Confidence::Verified,
+        state,
+        source: Source::Simulation,
+        face: crate::diagnostics::presentation::face(id),
+        anchor: crate::diagnostics::presentation::anchor(id),
+        message,
+        evidence,
+        fix: None,
+        supersedes: vec![],
+        group: None,
+        suppressed_diagnostics: vec![],
     })
 }
 
@@ -1194,6 +1315,7 @@ pub(crate) fn rough_coverage_finding(
         dedup_key: DedupKey {
             id: DiagnosticId::from(ids::PROJECT_ROUGH_LEAVES_ISLANDS),
             toolpath_id: Some(toolpath_id),
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],
@@ -1487,6 +1609,7 @@ fn entry_load_finding(trace: &SimulationCutTrace, toolpath_id: ToolpathId) -> Op
         dedup_key: DedupKey {
             id: DiagnosticId::from(ids::PROJECT_ENTRY_LOAD),
             toolpath_id: Some(toolpath_id),
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],
@@ -1783,6 +1906,7 @@ fn link_cut_finding(
         dedup_key: DedupKey {
             id: DiagnosticId::from(ids::PROJECT_LINK_CUTS_STOCK),
             toolpath_id: Some(toolpath_id),
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],
@@ -1887,6 +2011,7 @@ pub fn plunge_class_finding(util: &ToolpathKinematicUtilization) -> Option<Findi
         dedup_key: DedupKey {
             id: DiagnosticId::from(ids::PROJECT_PLUNGE_CLASS_LOAD),
             toolpath_id: Some(toolpath_id),
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],
@@ -2000,6 +2125,7 @@ fn collision_finding(
         dedup_key: DedupKey {
             id: DiagnosticId::from(id),
             toolpath_id,
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             // Class A is dedup-exempt. The ordinal guarantees that even two
@@ -2054,6 +2180,12 @@ fn spatial_bucket(position: [f64; 3], edge_mm: f64) -> [i64; 3] {
     ]
 }
 
+/// Row 34, stage 2: the "not measured" case of the thin wood. It is a
+/// statement about the simulation: a note in the list, not an action.
+fn is_not_measured_note(d: &Diagnostic) -> bool {
+    d.id.as_str() == ids::PROJECT_THIN_WOOD_STAYS && d.state == DiagnosticState::NotApplicable
+}
+
 /// Class B: the finding of one diagnostic the rest of the system acts on,
 /// or `None` for an abstention or a collision that class A holds. The key
 /// carries the cut group (P29-10 10c): a headline finding and a group
@@ -2070,9 +2202,10 @@ fn action_finding(d: &Diagnostic) -> Option<Finding> {
         // Already represented, per-event, in `safety`.
         return None;
     }
-    let toolpath_id = match d.scope {
-        Scope::Toolpath { id } => Some(id),
-        Scope::Project | Scope::Setup { .. } | Scope::Tool { .. } => None,
+    let (toolpath_id, setup_id) = match d.scope {
+        Scope::Toolpath { id } => (Some(id), None),
+        Scope::Setup { id } => (None, Some(id)),
+        Scope::Project | Scope::Tool { .. } => (None, None),
     };
     // P22-0c-3 (one finding, every surface): a contact of the one
     // contact kernel (the core, the flute top) is physical damage
@@ -2080,6 +2213,8 @@ fn action_finding(d: &Diagnostic) -> Option<Finding> {
     // frame from the project verdict.
     let class = if is_contact_finding(d.id.as_str()) {
         TriageClass::Safety
+    } else if is_not_measured_note(d) {
+        TriageClass::Advisory
     } else {
         TriageClass::Action
     };
@@ -2088,6 +2223,7 @@ fn action_finding(d: &Diagnostic) -> Option<Finding> {
         dedup_key: DedupKey {
             id: d.id.clone(),
             toolpath_id,
+            setup_id,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],
@@ -2133,12 +2269,20 @@ fn dedup(findings: Vec<Finding>) -> Vec<Finding> {
 /// Apply the per-toolpath cap before the project cap, so one pathological
 /// toolpath cannot consume the whole project budget and hide every other
 /// toolpath's advisories.
+///
+/// A "not measured" note comes first and has no cap (row 34, stage 2). A run
+/// has at most one per setup, and a note that a cap removes reads as "none".
 fn cap_per_toolpath(findings: Vec<Finding>, cap: usize) -> Vec<Finding> {
+    let not_measured = |f: &Finding| is_not_measured_note(&f.diagnostic);
     let mut sorted = findings;
     sorted.sort_by(|a, b| {
-        b.worst
-            .wasted_runtime_s
-            .total_cmp(&a.worst.wasted_runtime_s)
+        not_measured(b)
+            .cmp(&not_measured(a))
+            .then_with(|| {
+                b.worst
+                    .wasted_runtime_s
+                    .total_cmp(&a.worst.wasted_runtime_s)
+            })
             .then_with(|| b.occurrences.cmp(&a.occurrences))
             .then_with(|| a.worst.move_index.cmp(&b.worst.move_index))
     });
@@ -2146,7 +2290,7 @@ fn cap_per_toolpath(findings: Vec<Finding>, cap: usize) -> Vec<Finding> {
     sorted.retain(|f| {
         let n = per_tp.entry(f.dedup_key.toolpath_id).or_insert(0);
         *n += 1;
-        *n <= cap
+        *n <= cap || not_measured(f)
     });
     sorted
 }
@@ -2456,6 +2600,7 @@ mod tests {
             dedup_key: DedupKey {
                 id: DiagnosticId::from(ids::PROJECT_AIR_CUT_HIGH),
                 toolpath_id: Some(ToolpathId::from_raw(1)),
+                setup_id: None,
                 region: None,
                 semantic_item_id: None,
                 bucket: [0, 0, 0],
@@ -2506,6 +2651,7 @@ mod tests {
                     dedup_key: DedupKey {
                         id: DiagnosticId::from(ids::PROJECT_AIR_CUT_HIGH),
                         toolpath_id: Some(ToolpathId::from_raw(tp)),
+                        setup_id: None,
                         region: None,
                         semantic_item_id: Some(i),
                         bucket: [i as i64, 0, 0],
@@ -2788,6 +2934,41 @@ mod tests {
         ));
         assert!(t.actions.is_empty());
         assert!(t.is_clear());
+    }
+
+    /// Row 34, stage 2: 60 air-cut notes do not push a "not measured" note
+    /// out of the list, and a job of more setups than the cap keeps each
+    /// note.
+    #[test]
+    fn a_cap_never_hides_a_not_measured_note_row34() {
+        use crate::stock::standing_islands::{ThinWoodOutcome, ThinWoodReading};
+        const SETUPS: usize = ADVISORY_CAP_PER_TOOLPATH + 2;
+        let notes: Vec<Finding> = (0..SETUPS)
+            .filter_map(|setup| {
+                let reading = ThinWoodReading {
+                    after: ToolpathId::from_raw(setup),
+                    outcome: ThinWoodOutcome::NotMeasurable { cell_mm: 0.8 },
+                };
+                let d = thin_wood_diagnostic(
+                    &reading,
+                    (SetupId::from_raw(setup), "Back"),
+                    "Pocket",
+                    crate::compute::simulate::ContactFrame::EMISSION,
+                )?;
+                action_finding(&d)
+            })
+            .collect();
+        assert_eq!(notes.len(), SETUPS);
+        assert!(notes.iter().all(|n| n.class == TriageClass::Advisory));
+        let mut air = notes[0].clone();
+        air.diagnostic.id = DiagnosticId::from(ids::PROJECT_AIR_CUT_HIGH);
+        air.dedup_key.id = air.diagnostic.id.clone();
+        air.worst.wasted_runtime_s = 5.0;
+        let mut list = vec![air; 60];
+        list.extend(notes);
+        let kept = cap_per_toolpath(dedup(list), ADVISORY_CAP_PER_TOOLPATH);
+        let first: Vec<&str> = kept.iter().map(|f| f.diagnostic.id.as_str()).collect();
+        assert_eq!(first, vec![ids::PROJECT_THIN_WOOD_STAYS; SETUPS]);
     }
 
     // ── G-ENTRYLOAD ────────────────────────────────────────────────────

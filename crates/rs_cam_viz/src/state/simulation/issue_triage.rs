@@ -215,6 +215,7 @@ impl SimulationState {
             flute_contacts: &self.checks.flute_contacts,
             body_contacts: &self.checks.body_contacts,
             undecided_rapids: &self.checks.undecided_rapids,
+            thin_wood: &self.checks.thin_wood,
             cut_trace: self.results.as_ref().and_then(|r| r.cut_trace.as_deref()),
             // Row 6c, S2: the session holds the holder checks. The gated door
             // reads them.
@@ -291,6 +292,7 @@ impl SimulationState {
             flute_contacts,
             body_contacts,
             undecided_rapids,
+            thin_wood,
             // The load report stamp holds the trace identity.
             cut_trace: _,
             holder_collisions: _,
@@ -347,6 +349,7 @@ impl SimulationState {
         (flute_contacts.as_ptr() as usize, flute_contacts.len()).hash(&mut hasher);
         (body_contacts.as_ptr() as usize, body_contacts.len()).hash(&mut hasher);
         (undecided_rapids.as_ptr() as usize, undecided_rapids.len()).hash(&mut hasher);
+        (thin_wood.as_ptr() as usize, thin_wood.len()).hash(&mut hasher);
         resolution_mm.map(f64::to_bits).hash(&mut hasher);
         hasher.finish()
     }

@@ -20,10 +20,19 @@
 //! Falsifier: remove the memo assignment in the drain
 //! (`controller/events/compute.rs`), and arm 1 reads `RunNotStored`, not an
 //! island.
+//!
+//! Row 34, stage 2: the thin wood of a setup is in the run record, so the
+//! view, the session and the program header read it although the session
+//! copy holds no checkpoint. Falsifier: remove the copy of `thin_wood` in
+//! the drain (the view) or in `core_simulation_from_lane` (the session).
 
 use rs_cam_core::compute::simulate::SimCheckpointMesh;
 use rs_cam_core::dexel_stock::TriDexelStock;
-use rs_cam_core::stock::standing_islands::{RoughCoverageAbstention, RoughCoverageOutcome};
+use rs_cam_core::diagnostics::ids::PROJECT_THIN_WOOD_STAYS;
+use rs_cam_core::stock::sim_triage::TriageClass;
+use rs_cam_core::stock::standing_islands::{
+    RoughCoverageAbstention, RoughCoverageOutcome, ThinWood, ThinWoodOutcome, ThinWoodReading,
+};
 
 use super::*;
 
@@ -106,6 +115,15 @@ fn land_run(
     controller: &mut AppController<ScriptedBackend>,
     checkpoints: Vec<Arc<SimCheckpointMesh>>,
 ) -> ToolpathId {
+    land_run_with(controller, checkpoints, Vec::new())
+}
+
+/// [`land_run`] with the thin wood that the lane measured.
+fn land_run_with(
+    controller: &mut AppController<ScriptedBackend>,
+    checkpoints: Vec<Arc<SimCheckpointMesh>>,
+    thin_wood: Vec<ThinWoodReading>,
+) -> ToolpathId {
     let toolpath = controller.state.session().toolpath_configs()[0].id;
     controller.handle_internal_event(AppEvent::RunSimulation);
     controller
@@ -146,6 +164,7 @@ fn land_run(
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
                 undecided_rapids: Vec::new(),
+                thin_wood,
             },
             playback_data: Vec::new(),
             cut_trace_path: None,
@@ -220,4 +239,74 @@ fn a_gui_run_with_no_checkpoint_for_the_rough_abstains_g_roughcov() {
         reading.outcome,
         RoughCoverageOutcome::NotMeasurable(RoughCoverageAbstention::NoCheckpoint)
     );
+}
+
+/// The class and the text of the thin wood findings of the triage that the
+/// Warnings tab draws, after a check that the session answers the same.
+fn thin_wood_rows(controller: &mut AppController<ScriptedBackend>) -> Vec<(TriageClass, String)> {
+    let rows = |triage: &rs_cam_core::stock::sim_triage::SimulationTriage| {
+        triage
+            .findings()
+            .filter(|f| f.diagnostic.id.as_str() == PROJECT_THIN_WOOD_STAYS)
+            .map(|f| (f.class, f.diagnostic.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    // The view caches the triage, so a new run must change its key.
+    let simulation = std::mem::take(&mut controller.state.simulation);
+    let view = rows(&simulation.cached_simulation_triage(controller.state.session()));
+    controller.state.simulation = simulation;
+    let session = rows(&controller.state.session().triage());
+    assert_eq!(view, session, "the view and the session");
+    view
+}
+
+#[test]
+fn the_view_the_session_and_the_header_read_one_thin_wood_row34() {
+    let mut controller = rough_controller();
+    let after = controller.state.session().toolpath_configs()[0].id;
+    let place = ThinWood {
+        height_mm: 7.4,
+        width_mm: 1.4,
+        area_mm2: 15.0,
+        peak: [1.0, 2.0, 0.0],
+    };
+    let reading = |outcome| vec![ThinWoodReading { after, outcome }];
+    let warned = |controller: &AppController<ScriptedBackend>| {
+        let session = controller.state.session();
+        session
+            .export_warnings(&[0], &[], &session.tool_load_report_for(None), None)
+            .iter()
+            .filter(|w| w.id == PROJECT_THIN_WOOD_STAYS)
+            .count()
+    };
+
+    let places = vec![place];
+    let outcome = ThinWoodOutcome::Measured { places };
+    let _ = land_run_with(&mut controller, Vec::new(), reading(outcome));
+    let rows = thin_wood_rows(&mut controller);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, TriageClass::Action);
+    assert!(rows[0].1.contains("7.4 mm tall, 1.4 mm wide"), "{rows:?}");
+    assert_eq!(warned(&controller), 1);
+
+    let outcome = ThinWoodOutcome::NotMeasurable { cell_mm: 0.8 };
+    let _ = land_run_with(&mut controller, Vec::new(), reading(outcome));
+    let rows = thin_wood_rows(&mut controller);
+    assert_eq!(rows.len(), 1, "a new run gives a new list: {rows:?}");
+    assert_eq!(rows[0].0, TriageClass::Advisory);
+    assert!(rows[0].1.contains("NOT MEASURED"), "{rows:?}");
+    assert_eq!(warned(&controller), 0, "the header names findings only");
+
+    // The key of the cached triage holds the list: with no other change
+    // between the two reads, the second read is a new build.
+    let mut simulation = std::mem::take(&mut controller.state.simulation);
+    let named = |simulation: &crate::state::simulation::SimulationState| {
+        simulation
+            .cached_simulation_triage(controller.state.session())
+            .findings()
+            .any(|f| f.diagnostic.id.as_str() == PROJECT_THIN_WOOD_STAYS)
+    };
+    assert!(named(&simulation));
+    simulation.checks.thin_wood = Vec::new();
+    assert!(!named(&simulation), "a stale triage");
 }

@@ -252,6 +252,10 @@ pub struct ProjectEvidence<'a> {
     /// (`SimulationResult::undecided_rapids`). The project diagnostics give
     /// one information line per toolpath.
     pub undecided_rapids: &'a [crate::compute::simulate::ToolpathUndecidedRapid],
+    /// Row 34, stage 2: the thin, tall wood at the end of each setup
+    /// (`SimulationResult::thin_wood`). The project findings and the triage
+    /// give one caution per setup.
+    pub thin_wood: &'a [crate::stock::standing_islands::ThinWoodReading],
     pub cut_trace: Option<&'a crate::stock::simulation_cut::SimulationCutTrace>,
     /// Per-toolpath holder/shank collision outcomes, supplied by the
     /// caller from its most recent dedicated collision check. Empty =
@@ -304,6 +308,7 @@ impl<'a> ProjectEvidence<'a> {
             flute_contacts: &sim.flute_overreach,
             body_contacts: &sim.body_contacts,
             undecided_rapids: &sim.undecided_rapids,
+            thin_wood: &sim.thin_wood,
             cut_trace: sim.cut_trace.as_deref(),
             holder_collisions: Vec::new(),
             resolution_mm: Some(sim.column_grid_cell_mm),

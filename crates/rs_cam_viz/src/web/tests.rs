@@ -442,6 +442,41 @@ fn export_page(server: &Server, from_the_tool: &str) {
     assert_eq!(view["project"]["post"], "grbl");
 }
 
+/// Row 34, stage 2: the page reads the thin wood from the triage of
+/// `get_diagnostics`. A cell too wide to show such wood is a note.
+#[test]
+fn the_page_reads_that_thin_wood_was_not_measured_row34() {
+    let server = Server::with_a_job();
+    server.tool("generate_all", &json!({}));
+    server.tool("run_simulation", &json!({ "args": { "resolution": 1.0 } }));
+    let triage = server.tool("get_diagnostics", &json!({}))["triage"].clone();
+    let is_thin_wood = |row: &&Value| {
+        row["diagnostic"]["id"] == rs_cam_core::diagnostics::ids::PROJECT_THIN_WOOD_STAYS
+    };
+    let notes: Vec<&Value> = triage["advisories"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(is_thin_wood)
+        .collect();
+    assert_eq!(notes.len(), 1, "one note for the one setup: {triage}");
+    let note = &notes[0]["diagnostic"];
+    assert_eq!(note["scope"]["kind"], "setup");
+    assert!(
+        note["message"].as_str().unwrap().contains("NOT MEASURED"),
+        "{note}"
+    );
+    for list in ["safety", "actions"] {
+        assert!(
+            !triage[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| is_thin_wood(&r))
+        );
+    }
+}
+
 #[test]
 fn undo_covers_the_person_and_the_agent() {
     let server = Server::with_a_job();

@@ -28,7 +28,7 @@ use crate::diagnostics::{
     Consequence, Danger, Diagnostic, DiagnosticId, DiagnosticState, RowKind, Scope, Severity, ids,
 };
 use crate::gcode::ExportWarning;
-use crate::ids::ToolpathId;
+use crate::ids::{SetupId, ToolpathId};
 use crate::stock::simulation_cut::SimulationCutTrace;
 
 /// The verdict of one op, or of the project. Worst first: `Ord` is the
@@ -104,6 +104,9 @@ pub struct VerdictFinding {
     pub id: DiagnosticId,
     /// The op that the finding is about; `None` for a project finding.
     pub op: Option<ToolpathId>,
+    /// The setup that the finding is about; `None` for a finding of an op
+    /// or of the project. The findings of two setups are two findings.
+    pub setup: Option<SetupId>,
     /// `Some` for a to-act-on finding (a warn row with current evidence);
     /// `None` for a note.
     pub danger: Option<Danger>,
@@ -235,10 +238,10 @@ pub struct VerdictCounts {
     pub ops_stale: usize,
     /// The ops with run state `Ready` or `Waiting`.
     pub ops_not_generated: usize,
-    /// The to-act-on findings, one per `(id, op)`, of the `Done` ops and of
+    /// The to-act-on findings, one per `(id, op, setup)`, of the `Done` ops and of
     /// the project only (the count rule).
     pub to_act_on: usize,
-    /// The notes, one per `(id, op)`, of the `Done` ops and of the project
+    /// The notes, one per `(id, op, setup)`, of the `Done` ops and of the project
     /// only (the count rule).
     pub notes: usize,
     /// `to_act_on` per danger, in [`Danger::ALL`] order.
@@ -285,7 +288,7 @@ pub struct VerdictReport {
     /// One row per op, in session order. A disabled op reads `Off`.
     pub ops: Vec<OpReport>,
     /// The findings, joined with the export rows and deduped on
-    /// `(id, op)`. The order is: the verdict of the op, then
+    /// `(id, op, setup)`. The order is: the verdict of the op, then
     /// `list_rank` of the danger (Machine, Part, Tool), then the severity
     /// with the worst first.
     pub findings: VerdictFindings,
@@ -390,6 +393,14 @@ pub(in crate::session) fn danger_to_act_on(d: &Diagnostic) -> Option<Danger> {
     }
 }
 
+/// The setup of a finding with the scope of a setup.
+pub(in crate::session) fn setup_of(d: &Diagnostic) -> Option<SetupId> {
+    match d.scope {
+        Scope::Setup { id } => Some(id),
+        Scope::Project | Scope::Toolpath { .. } | Scope::Tool { .. } => None,
+    }
+}
+
 /// The verdict of one op, from its run state and its findings. Strict:
 /// the first row that matches wins.
 fn op_verdict(run: &RunState, to_act_on: usize, notes: usize) -> OpVerdict {
@@ -433,8 +444,8 @@ fn first_line(message: &str) -> String {
     message.lines().next().unwrap_or_default().trim().to_owned()
 }
 
-/// The findings deduped on `(id, op)`. A to-act-on finding replaces a note
-/// of the same `(id, op)`: no surface shows as a note a finding that the
+/// The findings deduped on `(id, op, setup)`. A to-act-on finding replaces
+/// a note of the same key: no surface shows as a note a finding that the
 /// export warns on.
 #[derive(Default)]
 struct FindingSet {
@@ -446,7 +457,7 @@ impl FindingSet {
         match self
             .items
             .iter_mut()
-            .find(|f| f.id == finding.id && f.op == finding.op)
+            .find(|f| f.id == finding.id && f.op == finding.op && f.setup == finding.setup)
         {
             Some(held) => {
                 if held.danger.is_none() && finding.danger.is_some() {
@@ -464,6 +475,7 @@ impl FindingSet {
         self.add(VerdictFinding {
             id: d.id.clone(),
             op,
+            setup: setup_of(d),
             danger: match class {
                 Class::ToActOn(danger) => Some(danger),
                 Class::Note => None,
@@ -503,7 +515,7 @@ struct OpInput {
     blocked_by: Option<String>,
 }
 
-/// The severity of an export row that no diagnostic of the same `(id, op)`
+/// The severity of an export row that no diagnostic of the same key
 /// gives. The export names the row, and the `Critical` definition is
 /// "action required before run" (`diagnostics::Severity`). The value only
 /// orders the list.
@@ -524,11 +536,16 @@ fn assemble(
         let held_severity = set
             .items
             .iter()
-            .find(|f| f.id.as_str() == warning.id && f.op == warning.toolpath_id)
+            .find(|f| {
+                f.id.as_str() == warning.id
+                    && f.op == warning.toolpath_id
+                    && f.setup == warning.setup_id
+            })
             .map(|f| f.severity);
         set.add(VerdictFinding {
             id: DiagnosticId::from(warning.id),
             op: warning.toolpath_id,
+            setup: warning.setup_id,
             danger: Some(warning.danger),
             severity: held_severity.unwrap_or(EXPORT_ROW_SEVERITY),
             face: warning.face.clone(),
@@ -705,14 +722,18 @@ impl ProjectSession {
     }
 
     /// The project findings of `evidence`: the second source of
-    /// [`Self::verdict_findings`]. The export walk reads the same list.
+    /// [`Self::verdict_findings`]. The export walk reads the same list. The
+    /// thin wood of each setup is the last part (row 34, stage 2).
     pub(in crate::session) fn project_findings(
         &self,
         evidence: &ProjectEvidence<'_>,
     ) -> Vec<Diagnostic> {
-        crate::diagnostics::adapters::from_project_diagnostics::diagnostics_from_project(
-            &self.diagnostics_with_evidence(evidence),
-        )
+        let mut found =
+            crate::diagnostics::adapters::from_project_diagnostics::diagnostics_from_project(
+                &self.diagnostics_with_evidence(evidence),
+            );
+        found.extend(self.thin_wood_findings(evidence));
+        found
     }
 
     /// **S1C: the cheap half of the verdict.** Join `findings`
@@ -840,6 +861,7 @@ mod tests {
         VerdictFinding {
             id: DiagnosticId::from(id),
             op: op.map(tp),
+            setup: None,
             danger,
             severity: Severity::Caution,
             face: crate::diagnostics::presentation::face(id),

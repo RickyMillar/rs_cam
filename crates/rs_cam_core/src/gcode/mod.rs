@@ -120,6 +120,10 @@ pub struct ExportWarning {
     /// ([`crate::session::ProjectSession::verdict_report`]) groups the rows
     /// by this id, not by the name.
     pub toolpath_id: Option<crate::ids::ToolpathId>,
+    /// The id of the setup the finding is about; `None` when the finding
+    /// is about an op or the project. The rows of two setups are two rows
+    /// (row 34, stage 2).
+    pub setup_id: Option<crate::ids::SetupId>,
     /// What the finding can damage, from the id's row.
     pub danger: crate::diagnostics::Danger,
     /// The short face of the id (`diagnostics::presentation::face`).
@@ -139,6 +143,7 @@ impl ExportWarning {
             id,
             toolpath: toolpath.into(),
             toolpath_id: None,
+            setup_id: None,
             danger,
             face: crate::diagnostics::presentation::face(id),
             detail,
@@ -170,6 +175,14 @@ impl ExportWarning {
     #[must_use]
     pub fn of_toolpath(mut self, id: Option<crate::ids::ToolpathId>) -> Self {
         self.toolpath_id = id;
+        self
+    }
+
+    /// This warning with the setup id `id` (`None`: the finding is not
+    /// about a setup).
+    #[must_use]
+    pub fn of_setup(mut self, id: Option<crate::ids::SetupId>) -> Self {
+        self.setup_id = id;
         self
     }
 

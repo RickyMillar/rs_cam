@@ -259,6 +259,13 @@ diag_ids! {
     /// carries its area, height, width and whether it touches a wall. See
     /// [`crate::stock::standing_islands::measure_rough_coverage`].
     pub const PROJECT_ROUGH_LEAVES_ISLANDS: &str = "project.rough_leaves_islands" => warn(Danger::Part);
+    /// Row 34, stage 2 (2026-12-28). Wood that is more than 1.5 mm tall and
+    /// less than 2 mm wide stands on the last stock of a setup. It can break
+    /// or vibrate. The finding has the scope of the setup and names no
+    /// operation as the cause. A cell too wide to show such wood gives the
+    /// same id with the state `NotApplicable`: a note, never a zero. See
+    /// [`crate::stock::standing_islands::measure_thin_wood`].
+    pub const PROJECT_THIN_WOOD_STAYS: &str = "project.thin_wood_stays" => warn(Danger::Part);
     /// Phase 4 (2026-09-07). The plunge-class BACKSTOP: a vertical-dominant fed
     /// descent in the EMITTED motion runs faster in Z than the operation's own
     /// `plunge_rate`. Measured by [`crate::machine::kinematic_utilization`] on the stored

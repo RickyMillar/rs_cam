@@ -1416,6 +1416,9 @@ pub struct SimulationChecks {
     /// Row 5d: the rapids that the cell of the last simulation cannot decide
     /// (`SimulationResult::undecided_rapids`). They are not collisions.
     pub undecided_rapids: Vec<rs_cam_core::compute::simulate::ToolpathUndecidedRapid>,
+    /// Row 34, stage 2: the thin, tall wood at the end of each setup of the
+    /// last simulation (`SimulationResult::thin_wood`).
+    pub thin_wood: Vec<rs_cam_core::stock::standing_islands::ThinWoodReading>,
     /// Full collision report from last dedicated collision check.
     pub collision_report: Option<CollisionReport>,
     /// Min safe stickout from last collision check.
@@ -1936,6 +1939,7 @@ impl SimulationState {
         self.checks.flute_contacts = Vec::new();
         self.checks.body_contacts = Vec::new();
         self.checks.undecided_rapids = Vec::new();
+        self.checks.thin_wood = Vec::new();
     }
 }
 

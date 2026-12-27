@@ -308,6 +308,7 @@ fn queued_simulation_naming(ids: &[ToolpathId]) -> ComputeMessage {
             flute_overreach: Vec::new(),
             body_contacts: Vec::new(),
             undecided_rapids: Vec::new(),
+            thin_wood: Vec::new(),
         },
         playback_data: Vec::new(),
         cut_trace_path: None,

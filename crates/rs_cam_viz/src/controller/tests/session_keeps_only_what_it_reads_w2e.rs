@@ -112,6 +112,7 @@ fn land_run(controller: &mut AppController<ScriptedBackend>, artifacts: &LaneArt
                 flute_overreach: Vec::new(),
                 body_contacts: Vec::new(),
                 undecided_rapids: Vec::new(),
+                thin_wood: Vec::new(),
             },
             playback_data: Vec::new(),
             cut_trace_path: None,

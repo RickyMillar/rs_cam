@@ -174,6 +174,7 @@ fn simulation_with_prior_stock(for_toolpath: ToolpathId) -> SimulationResult {
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
         undecided_rapids: Vec::new(),
+        thin_wood: Vec::new(),
     }
 }
 

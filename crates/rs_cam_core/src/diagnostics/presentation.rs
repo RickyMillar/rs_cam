@@ -402,6 +402,7 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         OP,
         "Roughing leaves islands of stock",
     ),
+    (ids::PROJECT_THIN_WOOD_STAYS, NOTE, "Thin, tall wood stays"),
     (
         ids::PROJECT_PLUNGE_CLASS_LOAD,
         f("plunge_rate"),

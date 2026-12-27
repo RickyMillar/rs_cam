@@ -106,6 +106,7 @@ fn adopt_an_empty_simulation(session: &mut ProjectSession) {
         flute_overreach: Vec::new(),
         body_contacts: Vec::new(),
         undecided_rapids: Vec::new(),
+        thin_wood: Vec::new(),
     };
     let epoch = session.simulation_epoch();
     let _ = session

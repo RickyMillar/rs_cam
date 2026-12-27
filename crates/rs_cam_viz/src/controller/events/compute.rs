@@ -950,6 +950,7 @@ impl<B: ComputeBackend> AppController<B> {
                 // Row 5d: the rapids that the cell cannot decide.
                 self.state.simulation.checks.undecided_rapids =
                     simulation.core.undecided_rapids.clone();
+                self.state.simulation.checks.thin_wood = simulation.core.thin_wood.clone();
 
                 self.state.simulation.playback.display_deviations = display_deviations;
                 self.state.simulation.playback.display_mesh = None;
@@ -3049,5 +3050,6 @@ fn core_simulation_from_lane(
         body_contacts: core.body_contacts.clone(),
         // Row 5d: the diagnostics read these.
         undecided_rapids: core.undecided_rapids.clone(),
+        thin_wood: core.thin_wood.clone(),
     }
 }

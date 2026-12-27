@@ -23,6 +23,7 @@ fn finding(class: TriageClass, id: &str, message: &str) -> Finding {
         dedup_key: DedupKey {
             id: DiagnosticId::from(id),
             toolpath_id: Some(ToolpathId::from_raw(1)),
+            setup_id: None,
             region: None,
             semantic_item_id: None,
             bucket: [0, 0, 0],

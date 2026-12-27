@@ -546,13 +546,15 @@ fn triage_from_parts(
         &crate::machine::kinematic_utilization::ToolpathKinematicUtilization,
     >,
     rough_coverage: &[crate::stock::standing_islands::RoughCoverageReading],
+    thin_wood: Vec<crate::diagnostics::Diagnostic>,
 ) -> crate::stock::sim_triage::SimulationTriage {
     use crate::stock::sim_triage::{SimulationTriage, TriageInputs, commanded_step_mm};
 
-    let diagnostics =
+    let mut diagnostics =
         crate::diagnostics::adapters::from_project_diagnostics::diagnostics_from_project(
             project_diagnostics,
         );
+    diagnostics.extend(thin_wood);
     let measurability = crate::stock::sim_measurability::MeasurabilityReport::from_trace(
         trace,
         evidence.resolution_mm,
@@ -1238,7 +1240,33 @@ impl ProjectSession {
             project_diagnostics,
             &kinematics,
             &rough_coverage,
+            self.thin_wood_findings(evidence),
         )
+    }
+
+    /// Row 34, stage 2: the thin wood of `evidence`, one finding for each
+    /// setup that has some, and one note for each setup that was not
+    /// measured. The verdict, the export header and the triage read it, so
+    /// each surface shows one text. A reading whose toolpath left the
+    /// project gives nothing.
+    pub(in crate::session) fn thin_wood_findings(
+        &self,
+        evidence: &ProjectEvidence<'_>,
+    ) -> Vec<crate::diagnostics::Diagnostic> {
+        evidence
+            .thin_wood
+            .iter()
+            .filter_map(|reading| {
+                let setup = self.setups.get(self.setup_of_toolpath_id(reading.after)?)?;
+                let (_, after) = self.find_toolpath_config_by_id(reading.after)?;
+                crate::stock::sim_triage::thin_wood_diagnostic(
+                    reading,
+                    (setup.id, &setup.name),
+                    &after.name,
+                    self.contact_frame_of(reading.after),
+                )
+            })
+            .collect()
     }
 
     /// [`Self::simulation_triage`] that takes the kinematic readings from
@@ -1307,6 +1335,7 @@ impl ProjectSession {
             project_diagnostics,
             &kinematics,
             &rough_coverage,
+            self.thin_wood_findings(evidence),
         )
     }
 

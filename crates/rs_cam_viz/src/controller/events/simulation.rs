@@ -1100,6 +1100,7 @@ mod release_for_new_run_m1 {
             flute_overreach: Vec::new(),
             body_contacts: Vec::new(),
             undecided_rapids: Vec::new(),
+            thin_wood: Vec::new(),
         };
         let epoch = controller.state.session().simulation_epoch();
         let _ = controller
