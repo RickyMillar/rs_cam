@@ -369,8 +369,8 @@ fn a_pin_drill_keeps_its_holes_g_boundaryhole() {
 }
 
 /// A Bore: the boundary takes the right circle, and it keeps a part of a
-/// circle on its edge. The full loss has a note; a clipped helix still cuts,
-/// so it has none. Two bores of different size on one centre stay apart.
+/// circle on its edge. The full loss has this note; a clipped helix still cuts,
+/// so it has the note of G-BOREPART. Two bores of different size on one centre stay apart.
 #[test]
 fn a_bore_outside_the_boundary_is_in_the_header_g_boundaryhole() {
     let circles = |circles: &[([f64; 2], f64)]| {

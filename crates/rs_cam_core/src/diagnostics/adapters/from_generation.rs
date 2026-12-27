@@ -120,7 +120,8 @@ fn feasibility(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic
 /// cut at its centre straight into stock deeper than its blade protrusion.
 /// Before ruling Q6 generation refused; now the toolpath keeps the plunge
 /// and this `Critical` finding names it. Row 16a: the holes of a drill op
-/// give the same finding. Silent when nothing plunged.
+/// give the same finding; so do the bored holes with a post under the core
+/// (row 16d). Silent when nothing plunged.
 fn non_centre_cutting_plunge(toolpath_id: ToolpathId, stats: &ToolpathStats) -> Vec<Diagnostic> {
     let Some(plunge) = stats.non_centre_cutting_plunge else {
         return Vec::new();

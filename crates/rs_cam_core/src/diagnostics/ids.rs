@@ -424,7 +424,9 @@ diag_ids! {
     /// drawing out. It cut the closed loops; the open paths are not cut.
     /// P3.7: also a face at the top under "each picked face" (no material
     /// to cut); the op cut the other faces. G-HEADERWARN: also a hole of a
-    /// Drill with no stock over it.
+    /// Drill with no stock over it. G-BOUNDARYHOLE: also a hole outside the
+    /// machining boundary. G-BOREPART: also a hole of a Bore that the
+    /// boundary cuts in part.
     pub const GEOM_SELECTION_NOTE: &str = "geom.selection_note" => warn(Danger::Part);
     /// G-HEADERWARN (C-6): the obstacle step lifted the tool over an obstacle
     /// where the op cuts. The program leaves that wood, or does not drill
@@ -660,7 +662,9 @@ diag_ids! {
     pub const SAFETY_CUTS_INTO_MODEL: &str = "safety.cuts_into_model" => warn(Danger::Part);
     /// G-CENTRECUT (SAFETY): an entry had to plunge a tool that does not
     /// cut at its centre straight into stock deeper than its blade
-    /// protrusion (`Produced::non_centre_cutting_refusal`).
+    /// protrusion (`Produced::non_centre_cutting_refusal`). Rows 16a and
+    /// 16d: also the holes of a drill op, and the bored holes with a post
+    /// under the core or with a helix that is too steep (`CoreDescent`).
     pub const SAFETY_NON_CENTRE_CUTTING_PLUNGE: &str = "safety.non_centre_cutting_plunge" => warn(Danger::Tool);
     /// G-CENTRECUT (SAFETY): the simulation shows wood under the centre core
     /// of a tool that does not cut at its centre, higher over the tip than

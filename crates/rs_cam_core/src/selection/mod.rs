@@ -49,11 +49,11 @@ pub use op_items::{
     op_items, open_sides_radius, stock_growth,
 };
 pub use outline::{PART_OUTLINE_LABEL, part_outline_item, part_outline_ring};
-pub(crate) use refusal::outside_boundary_text;
 pub use refusal::{
     EdgeRefusal, ItemRef, NO_OPEN_SIDE_TEXT, NoteCause, PART_FREE_TEXT, RefusalCause,
     SelectionNote, SelectionRefusal, kind_not_cut_reason, kind_noun,
 };
+pub(crate) use refusal::{cut_in_part_text, outside_boundary_text};
 pub use resolve::{
     ExcludedItem, LostPick, MatchedBy, MeshFaces, ModelFrame, ResolveScope, ResolvedItem,
     ResolvedSelection, SelectionFrame, SetupFrame, face_in_setup_frame, item_z_in_setup_frame,

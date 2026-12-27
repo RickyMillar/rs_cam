@@ -270,6 +270,14 @@ pub enum NoteCause {
         /// The XY of the hole centre, in the setup frame.
         at: [f64; 2],
     },
+    /// G-BOREPART (cut safety row 6f): the clip to the machining boundary
+    /// takes a part of this hole of a Bore out of the program, and the op
+    /// cuts the rest (`compute::execute::boundary_loss`). One note for each
+    /// hole.
+    CutInPart {
+        /// The XY of the hole centre, in the setup frame.
+        at: [f64; 2],
+    },
     /// "Cut past open sides" (operator ruling 2026-10-23): the setting is
     /// on, and no side of any face of the op is open (a wall stands at
     /// each side), so the pocket stays inside each face
@@ -300,24 +308,56 @@ const NAMED_HOLE_PLACES: usize = 5;
 /// The text of the [`NoteCause::OutsideBoundary`] notes of one op: the holes
 /// at `places` (setup frame).
 pub(crate) fn outside_boundary_text(places: &[[f64; 2]]) -> String {
-    let named: Vec<String> = places
-        .iter()
-        .take(NAMED_HOLE_PLACES)
-        .map(|[x, y]| format!("X{x:.3} Y{y:.3}"))
-        .collect();
     let (what, them) = if places.len() == 1 {
         ("1 hole is not cut: it is".to_owned(), "it")
     } else {
         let count = places.len();
         (format!("{count} holes are not cut: they are"), "them")
     };
+    boundary_text(
+        &format!("{what} outside the machining boundary"),
+        places,
+        them,
+    )
+}
+
+/// The text of the [`NoteCause::CutInPart`] notes of one op: the holes at
+/// `places` (setup frame).
+pub(crate) fn cut_in_part_text(places: &[[f64; 2]]) -> String {
+    let (what, them) = if places.len() == 1 {
+        (
+            "1 hole is cut in part: a part of it is".to_owned(),
+            "all of it",
+        )
+    } else {
+        let count = places.len();
+        (
+            format!("{count} holes are cut in part: a part of each is"),
+            "all of them",
+        )
+    };
+    boundary_text(
+        &format!("{what} outside the machining boundary"),
+        places,
+        them,
+    )
+}
+
+/// One fact `what` of the machining boundary on the holes at `places` (setup
+/// frame), and the way to cut `them`.
+fn boundary_text(what: &str, places: &[[f64; 2]], them: &str) -> String {
+    let named: Vec<String> = places
+        .iter()
+        .take(NAMED_HOLE_PLACES)
+        .map(|[x, y]| format!("X{x:.3} Y{y:.3}"))
+        .collect();
     let which = if places.len() > NAMED_HOLE_PLACES {
         format!("The first {NAMED_HOLE_PLACES}, in the setup frame")
     } else {
         "In the setup frame".to_owned()
     };
     format!(
-        "{what} outside the machining boundary. {which}: {}. The boundary has its offset and its \
+        "{what}. {which}: {}. The boundary has its offset and its \
          containment, and it leaves out each obstacle. To cut {them}, change the boundary or move \
          the obstacle.",
         named.join(", ")
@@ -338,6 +378,7 @@ impl SelectionNote {
             NoteCause::StopsShort { ends, .. } => {
                 format!("{ends} edge ends stop short of a wall")
             }
+            NoteCause::CutInPart { .. } => "1 hole is cut in part".to_owned(),
             NoteCause::KindNotServed
             | NoteCause::AtTheTop { .. }
             | NoteCause::HoleFit { .. }
@@ -433,6 +474,9 @@ impl fmt::Display for SelectionNote {
         }
         if let NoteCause::OutsideBoundary { at } = self.cause {
             return f.write_str(&outside_boundary_text(&[at]));
+        }
+        if let NoteCause::CutInPart { at } = self.cause {
+            return f.write_str(&cut_in_part_text(&[at]));
         }
         if let NoteCause::AtTheTop { floor_z, top_z } = self.cause {
             return write!(

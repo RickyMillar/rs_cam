@@ -372,6 +372,9 @@ pub(crate) struct FeasibilityInputs<'a> {
     /// The holes of `drill_hole_depths`, in the same order. The CentreCut
     /// rule judges each one (row 16a).
     pub drill_holes: &'a [crate::ops::drill_op::DrillHole],
+    /// The holes that the emitted moves of a Bore cut. The CentreCut rule
+    /// judges each one (row 16d). Empty for every other op.
+    pub bored_holes: &'a [crate::compute::execute::BoredHole],
     /// The stock that stands when the op starts, when it cuts the remaining
     /// stock; `None` on fresh stock.
     pub standing_stock: Option<&'a crate::dexel_stock::TriDexelStock>,
@@ -408,6 +411,23 @@ fn fact_text(fact: RuleFact, value: f64, kind: FactKind) -> String {
             format!("{} {} mm, {}", fact.label(), mm(value), kind.label())
         }
     }
+}
+
+/// One record for the holes `deep` of an op: the deepest hole, as the
+/// descent that `of_count` makes of their count. `None` with no hole.
+fn deepest_hole(
+    deep: &[crate::compute::tool_config::NonCentreCuttingRefusal],
+    of_count: impl Fn(usize) -> crate::compute::tool_config::CoreDescent,
+) -> Option<crate::compute::tool_config::NonCentreCuttingRefusal> {
+    deep.iter()
+        .copied()
+        .reduce(|a, b| if b.depth_mm > a.depth_mm { b } else { a })
+        .map(
+            |deepest| crate::compute::tool_config::NonCentreCuttingRefusal {
+                descent: of_count(deep.len()),
+                ..deepest
+            },
+        )
 }
 
 impl FeasibilityInputs<'_> {
@@ -509,38 +529,127 @@ impl FeasibilityInputs<'_> {
                 core.plunge_refusal(top, crate::geo::P3::new(x, y, hole.bottom_z))
             })
             .collect();
-        let count = deep.len();
-        deep.into_iter()
-            .reduce(|a, b| if b.depth_mm > a.depth_mm { b } else { a })
-            .map(
-                |deepest| crate::compute::tool_config::NonCentreCuttingRefusal {
-                    descent: crate::compute::tool_config::CoreDescent::DrillHoles { count },
-                    ..deepest
-                },
-            )
+        deepest_hole(&deep, |count| {
+            crate::compute::tool_config::CoreDescent::DrillHoles { count }
+        })
+    }
+
+    /// Row 16d: the holes of a Bore that put wood under the core, as one
+    /// record: the deepest hole and the counts. `None` for every other op and
+    /// tool. A hole is one for each of two reasons:
+    ///
+    /// - A post. The tool centre goes down on a circle of radius `r`, and the
+    ///   blades cut from the core radius `c` outward. So no turn cuts the
+    ///   disc of radius `c - r` at the centre of the hole, at any pitch: the
+    ///   core goes down onto it. The size of the hole does not decide it; `r`
+    ///   does. A disc of [`CAD_ROUNDING_MM`](crate::selection::CAD_ROUNDING_MM)
+    ///   or less is a rounding of the drawing, not a post.
+    /// - A steep helix. Its emitted pitch is over the limit of the circle
+    ///   ([`max_helix_pitch_mm`](crate::tool::body::CoreZone::max_helix_pitch_mm)),
+    ///   so the core gets to the wood of its path before the blades cut it.
+    ///
+    /// Each reason needs wood deeper than the blade protrusion
+    /// ([`Self::bored_wood`]).
+    pub(crate) fn bore_refusal(
+        &self,
+    ) -> Option<crate::compute::tool_config::NonCentreCuttingRefusal> {
+        let core = self.body.core()?;
+        let mut deep = Vec::new();
+        let mut posts = 0;
+        let mut steep: Option<crate::compute::tool_config::SteepHelix> = None;
+        for hole in self.bored_holes {
+            let r = hole.descent_radius_mm;
+            let post_mm = core.radius_mm - r;
+            let post = (post_mm > crate::selection::CAD_ROUNDING_MM)
+                .then(|| self.bored_wood(&core, hole, post_mm))
+                .flatten();
+            let max_pitch_mm = core.max_helix_pitch_mm(r, crate::ops::bore::STEPS_PER_TURN);
+            let too_steep = hole
+                .pitch_mm
+                .filter(|p| {
+                    *p > max_pitch_mm + crate::compute::tool_config::NON_CENTRE_CUTTING_TOL_MM
+                })
+                .and_then(|p| Some((p, self.bored_wood(&core, hole, core.radius_mm + r)?)));
+            posts += usize::from(post.is_some());
+            if let Some((pitch_mm, _)) = too_steep {
+                let count = steep.map_or(0, |s| s.count) + 1;
+                let lowest = steep.filter(|s| s.max_pitch_mm <= max_pitch_mm).unwrap_or(
+                    crate::compute::tool_config::SteepHelix {
+                        count,
+                        pitch_mm,
+                        max_pitch_mm,
+                    },
+                );
+                steep = Some(crate::compute::tool_config::SteepHelix { count, ..lowest });
+            }
+            deep.extend(post.or(too_steep.map(|(_, wood)| wood)));
+        }
+        deepest_hole(&deep, |count| {
+            crate::compute::tool_config::CoreDescent::BoreHoles {
+                count,
+                posts,
+                steep,
+            }
+        })
+    }
+
+    /// The wood of a bored hole in the disc of `radius_mm` at its centre, as
+    /// a record when it is deeper than the blade protrusion.
+    ///
+    /// The wood stands from its top on that disc (the standing stock, else
+    /// the stock top) down to the floor of the hole, or to the stock bottom
+    /// where the hole goes through. So an open pilot hole of that size gives
+    /// `None`, and so does a disc that is off the stock.
+    fn bored_wood(
+        &self,
+        core: &crate::tool::body::CoreZone,
+        hole: &crate::compute::execute::BoredHole,
+        radius_mm: f64,
+    ) -> Option<crate::compute::tool_config::NonCentreCuttingRefusal> {
+        let b = self.stock_bbox;
+        let [x, y] = hole.at;
+        let off_stock = (x - x.clamp(b.min.x, b.max.x)).hypot(y - y.clamp(b.min.y, b.max.y));
+        if off_stock >= radius_mm {
+            return None;
+        }
+        let disc = crate::tool::body::CoreZone { radius_mm, ..*core };
+        let top = self
+            .standing_stock
+            .and_then(|stock| crate::stock::contact::core_material_top(stock, &disc, x, y))
+            .unwrap_or(b.max.z);
+        let foot = hole.floor_z.max(b.min.z);
+        core.plunge_refusal(top, crate::geo::P3::new(x, y, foot))
     }
 
     /// K5 CentreCut (P7 C): the row of the G-CENTRECUT records, so the
     /// lineage lists the rule where it fires. The entry plunge of an entry
-    /// emitter, each `StraightPlunge` descent and each drill hole deeper
-    /// than the protrusion. The surfaces print the G-CENTRECUT row
-    /// (`safety.non_centre_cutting_plunge`), not this one.
+    /// emitter, each `StraightPlunge` descent, each drill hole and each bored
+    /// hole with wood under the core deeper than the protrusion. The surfaces print the
+    /// G-CENTRECUT row (`safety.non_centre_cutting_plunge`), not this one.
     fn centre_cut(&self) -> Option<RuleResult> {
         let straight = self.straight_plunge_refusals();
-        let drill = self.drill_refusal();
+        let holes: Vec<_> = self
+            .drill_refusal()
+            .into_iter()
+            .chain(self.bore_refusal())
+            .collect();
         let deepest = straight
             .iter()
             .chain(self.entry_plunge.as_ref())
-            .chain(drill.as_ref())
+            .chain(&holes)
             .max_by(|a, b| a.depth_mm.total_cmp(&b.depth_mm))?;
-        let holes = drill.map_or(0, |d| match d.descent {
-            crate::compute::tool_config::CoreDescent::Entry => 1,
-            crate::compute::tool_config::CoreDescent::DrillHoles { count } => count,
-        });
+        let hole_count: usize = holes
+            .iter()
+            .map(|h| match h.descent {
+                crate::compute::tool_config::CoreDescent::Entry => 1,
+                crate::compute::tool_config::CoreDescent::DrillHoles { count }
+                | crate::compute::tool_config::CoreDescent::BoreHoles { count, .. } => count,
+            })
+            .sum();
         // Row 16c: the entry pass of a `StraightPlunge` op keeps the plunge
         // that it refuses, so the scan above counts that plunge already.
         let entry = usize::from(straight.is_empty() && self.entry_plunge.is_some());
-        let count = straight.len() + entry + holes;
+        let count = straight.len() + entry + hole_count;
         Some(RuleResult {
             rule: PhysicalRule::CentreCut,
             fact: self.tool.centre_cutting_fact().kind(),
@@ -866,6 +975,7 @@ mod tests {
             depth_bases: &[],
             drill_hole_depths: &[],
             drill_holes: &[],
+            bored_holes: &[],
             standing_stock: None,
             entry_contract: crate::compute::catalog::EntryContract::DescentIsCut,
             entry_plunge: None,

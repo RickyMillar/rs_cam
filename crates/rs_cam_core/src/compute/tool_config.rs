@@ -402,8 +402,8 @@ pub struct NonCentreCuttingGeometry {
     pub blade_protrusion_mm: f64,
 }
 
-/// What goes straight down in a [`NonCentreCuttingRefusal`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What goes down onto wood under the core in a [`NonCentreCuttingRefusal`].
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CoreDescent {
     /// One entry of a cut.
     Entry,
@@ -413,6 +413,31 @@ pub enum CoreDescent {
         /// once, whatever number of pecks it takes.
         count: usize,
     },
+    /// The holes of a Bore that put wood under the core (row 16d): the hole
+    /// has a post, or its helix is too steep, or both. The record names the
+    /// deepest one.
+    BoreHoles {
+        /// How many holes there are. A hole with the two facts counts once.
+        count: usize,
+        /// How many of them have a post higher than the blade protrusion.
+        posts: usize,
+        /// The holes with a helix that is too steep. `None` when each helix
+        /// keeps its limit.
+        steep: Option<SteepHelix>,
+    },
+}
+
+/// The bored holes whose helix goes down more per turn than the core
+/// permits (`CoreZone::max_helix_pitch_mm`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SteepHelix {
+    /// How many holes have such a helix.
+    pub count: usize,
+    /// The emitted pitch (mm per turn) of the hole with the lowest limit.
+    pub pitch_mm: f64,
+    /// The limit (mm per turn) of that hole. It is the lowest one, so a
+    /// pitch of this value is good for each hole.
+    pub max_pitch_mm: f64,
 }
 
 impl CoreDescent {
@@ -422,21 +447,26 @@ impl CoreDescent {
         match self {
             Self::Entry => "Entry plunge",
             Self::DrillHoles { .. } => "Drill plunge",
+            Self::BoreHoles { .. } => "Bored hole",
         }
     }
 }
 
 /// G-CENTRECUT: an entry builder could not keep a non-centre-cutting tool
 /// inside its limits. It had to plunge straight into stock deeper than the
-/// blade protrusion. A drill op always plunges at its holes (row 16a). K6
+/// blade protrusion. A drill op always plunges at its holes (row 16a). A
+/// Bore whose circle is smaller than the core goes round a post that no
+/// blade cuts, and a helix that is too steep puts the core on wood before
+/// the blades cut it (row 16d). K6
 /// (ruling Q6): a warning, not a refusal; the job records it
 /// (`ToolpathStats::non_centre_cutting_plunge`,
 /// `safety.non_centre_cutting_plunge`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NonCentreCuttingRefusal {
-    /// What goes down: an entry, or the holes of a drill op.
+    /// What goes down: an entry, or the holes of a drill op or a Bore.
     pub descent: CoreDescent,
-    /// The plunge target, in the emission frame.
+    /// The plunge target, in the emission frame. For a Bore: the centre of
+    /// the hole, at the foot of the post.
     pub at: crate::geo::P3,
     /// How far the plunge goes into stock (mm).
     pub depth_mm: f64,
@@ -461,6 +491,63 @@ impl std::fmt::Display for NonCentreCuttingRefusal {
                  below the centre). Use a drill or a centre-cutting tool",
                 self.depth_mm, self.at.x, self.at.y, self.at.z, self.max_plunge_depth_mm
             ),
+            CoreDescent::BoreHoles { posts, steep, .. } => self.fmt_bore_holes(f, posts, steep),
+        }
+    }
+}
+
+impl NonCentreCuttingRefusal {
+    /// The text of [`CoreDescent::BoreHoles`]: the post, the steep helix, or
+    /// both. A lower pitch does not remove a post, so only the steep helix
+    /// alone gives the pitch to use.
+    fn fmt_bore_holes(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        posts: usize,
+        steep: Option<SteepHelix>,
+    ) -> std::fmt::Result {
+        write!(f, "the tool does not cut at its centre, and ")?;
+        if posts > 0 {
+            write!(
+                f,
+                "it leaves a post under its centre in {posts} bored hole(s), so it goes down \
+                 onto wood. "
+            )?;
+        }
+        if let Some(SteepHelix {
+            count,
+            pitch_mm,
+            max_pitch_mm,
+        }) = steep
+        {
+            let (start, end) = if posts > 0 {
+                ("The helix is also", "")
+            } else {
+                ("the helix is", ", so its centre goes onto wood")
+            };
+            write!(
+                f,
+                "{start} too steep in {count} bored hole(s): it goes down {pitch_mm:.2} mm per \
+                 turn where this tool permits {max_pitch_mm:.2} mm{end}. "
+            )?;
+        }
+        write!(
+            f,
+            "The deepest is {:.2} mm deep at X{:.3} Y{:.3} Z{:.3} (the blades stand {:.2} mm \
+             below the centre). ",
+            self.depth_mm, self.at.x, self.at.y, self.at.z, self.max_plunge_depth_mm
+        )?;
+        match steep {
+            Some(helix) if posts == 0 => write!(
+                f,
+                "Use a pitch of {:.2} mm or less, or a centre-cutting tool",
+                helix.max_pitch_mm
+            ),
+            Some(_) => write!(
+                f,
+                "Use a centre-cutting tool, or a smaller tool with a lower pitch"
+            ),
+            None => write!(f, "Use a centre-cutting tool or a smaller tool"),
         }
     }
 }

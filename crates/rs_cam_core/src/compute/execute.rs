@@ -728,7 +728,7 @@ pub(crate) mod standing_material;
 mod territory;
 mod volumetric;
 
-pub(crate) use bore::generate_bore;
+pub(crate) use bore::{BoredHole, bored_holes, generate_bore};
 pub(crate) use boundary_loss::HolesBeforeClip;
 pub(crate) use clearing_2d::{
     generate_adaptive, generate_face, generate_pocket, generate_profile, generate_trace,

@@ -1324,7 +1324,10 @@ impl BuriedCurveFinding {
 /// - a hole with no stock over it (`NoteCause::NoStock`): one note per
 ///   hole, from the Drill adapter (G-HEADERWARN);
 /// - a hole outside the machining boundary (`NoteCause::OutsideBoundary`):
-///   one note per hole, from the boundary clip (G-BOUNDARYHOLE).
+///   one note per hole, from the boundary clip (G-BOUNDARYHOLE);
+/// - a hole of a Bore that the machining boundary cuts in part
+///   (`NoteCause::CutInPart`): one note per hole, from the boundary clip
+///   (G-BOREPART).
 ///
 /// Other skipped kinds (a loop in a Drill, a point in a Pocket) are
 /// expected: `OpItems::skipped_by_kind` counts them, and they give no
@@ -1338,7 +1341,8 @@ pub struct SelectionNoteFinding {
     /// The notes of the op, in the order of the steps: the open paths and
     /// the misfit circles (the view, then the hole fit), then the faces at
     /// the top, then the holes with no stock, then the holes outside the
-    /// machining boundary. Never empty on a recorded finding.
+    /// machining boundary, then the holes that it cuts in part. Never empty
+    /// on a recorded finding.
     pub notes: Vec<crate::selection::SelectionNote>,
 }
 
@@ -1348,15 +1352,21 @@ impl SelectionNoteFinding {
     /// cut of this op: the text then does not say that other items are cut.
     #[must_use]
     pub fn message(&self, cuts: bool) -> String {
-        let places: Vec<[f64; 2]> = self.outside_boundary().collect();
+        let outside: Vec<[f64; 2]> = self.outside_boundary().collect();
+        let in_part: Vec<[f64; 2]> = self.notes.iter().filter_map(cut_in_part_place).collect();
         let mut notes: Vec<String> = self
             .notes
             .iter()
-            .filter(|note| outside_boundary_place(note).is_none())
+            .filter(|note| {
+                outside_boundary_place(note).is_none() && cut_in_part_place(note).is_none()
+            })
             .map(ToString::to_string)
             .collect();
-        if !places.is_empty() {
-            notes.push(crate::selection::outside_boundary_text(&places));
+        if !outside.is_empty() {
+            notes.push(crate::selection::outside_boundary_text(&outside));
+        }
+        if !in_part.is_empty() {
+            notes.push(crate::selection::cut_in_part_text(&in_part));
         }
         let rest = if cuts {
             "The other items are cut."
@@ -1381,6 +1391,15 @@ impl SelectionNoteFinding {
 /// note.
 fn outside_boundary_place(note: &crate::selection::SelectionNote) -> Option<[f64; 2]> {
     if let crate::selection::NoteCause::OutsideBoundary { at } = note.cause {
+        Some(at)
+    } else {
+        None
+    }
+}
+
+/// The place of a [`NoteCause::CutInPart`](crate::selection::NoteCause) note.
+fn cut_in_part_place(note: &crate::selection::SelectionNote) -> Option<[f64; 2]> {
+    if let crate::selection::NoteCause::CutInPart { at } = note.cause {
         Some(at)
     } else {
         None

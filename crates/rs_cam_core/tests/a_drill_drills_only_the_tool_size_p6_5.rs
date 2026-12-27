@@ -213,6 +213,7 @@ fn fit_notes(s: &ProjectSession) -> Vec<([i64; 2], HoleFit, usize)> {
                     | NoteCause::AtAWall
                     | NoteCause::NoStock
                     | NoteCause::OutsideBoundary { .. }
+                    | NoteCause::CutInPart { .. }
                     | NoteCause::NoOpenSide
                     | NoteCause::FreesThePart => None,
                 })

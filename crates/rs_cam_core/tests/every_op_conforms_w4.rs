@@ -126,7 +126,7 @@ fn threshold() -> f32 {
 /// What one generation gave.
 enum Outcome {
     /// The adopted toolpath and its spans.
-    Done(AnnotatedToolpath),
+    Done(Box<AnnotatedToolpath>),
     /// The session refused. Kept whole, so a check can read the variant.
     Refused(SessionError),
     /// The generation panicked. The text is the panic payload.
@@ -175,7 +175,7 @@ fn generate(session: &mut ProjectSession, index: usize) -> Outcome {
             .generate_toolpath(index, &cancel)
             .map(|r| AnnotatedToolpath::clone(r.annotated()))
     })) {
-        Ok(Ok(at)) => Outcome::Done(at),
+        Ok(Ok(at)) => Outcome::Done(Box::new(at)),
         Ok(Err(e)) => Outcome::Refused(e),
         Err(payload) => Outcome::Panicked(panic_text(payload.as_ref())),
     }

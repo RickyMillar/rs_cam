@@ -1026,6 +1026,20 @@ impl JobPhases<'_, '_> {
             &self.inputs.emission_stock_bbox,
             &self.inputs.heights,
         );
+        // Row 16d: only the core rule reads the bored holes.
+        let bored_holes = if self.inputs.tool_def.body().core().is_some() {
+            crate::compute::execute::bored_holes(
+                &self.inputs.operation,
+                &self.inputs.selection,
+                crate::selection::OpTool {
+                    cutter: &self.inputs.tool_def,
+                    config: &self.inputs.tool,
+                },
+                &annotated.toolpath,
+            )
+        } else {
+            Vec::new()
+        };
         let inputs = FeasibilityInputs {
             toolpath: &annotated.toolpath,
             tool: &self.inputs.tool,
@@ -1034,6 +1048,7 @@ impl JobPhases<'_, '_> {
             depth_bases: &depth_bases,
             drill_hole_depths,
             drill_holes,
+            bored_holes: &bored_holes,
             standing_stock: self.gen_initial_stock,
             entry_contract: self.context.entry_contract,
             entry_plunge: annotated.produced.non_centre_cutting_refusal,
@@ -1042,11 +1057,15 @@ impl JobPhases<'_, '_> {
         // K5 CentreCut (P7 C): a `StraightPlunge` descent deeper than the
         // protrusion is the G-CENTRECUT warning, recorded as the entry
         // plunge is (the first one stands). Row 16a: so are the holes of a
-        // drill op.
+        // drill op. Row 16d: so are the holes of a Bore with a
+        // post or a helix that is too steep.
         if let Some(first) = inputs.straight_plunge_refusals().first() {
             findings.record(first);
         }
         if let Some(holes) = inputs.drill_refusal() {
+            findings.record(&holes);
+        }
+        if let Some(holes) = inputs.bore_refusal() {
             findings.record(&holes);
         }
         let report = assess(&inputs);
@@ -1222,7 +1241,8 @@ impl JobPhases<'_, '_> {
                     | crate::compute::config::BoundarySource::DerivedRestRegions { .. }
                     | crate::compute::config::BoundarySource::Selection { .. }
             );
-            // G-BOUNDARYHOLE: the clip can take a hole out of the program.
+            // G-BOUNDARYHOLE: the clip can take a hole out of the program,
+            // or a part of a bored hole (row 6f).
             let holes = crate::compute::execute::HolesBeforeClip::of(
                 &self.inputs.operation,
                 &self.inputs.selection,

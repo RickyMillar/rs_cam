@@ -604,7 +604,7 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
     (
         ids::GEOM_SELECTION_NOTE,
         OP,
-        "Some selected items are not cut",
+        "Selected items not cut, or cut in part",
     ),
     (
         ids::GEOM_OBSTACLE_REMOVED_CUT,

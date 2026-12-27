@@ -20,15 +20,61 @@
 use crate::compute::catalog::{OperationConfig, RestUse};
 use crate::geo::{BoundingBox3, P2, P3};
 use crate::ops::bore::{BoreHole, BoreParams, bore_toolpath};
-use crate::selection::KEY_MATCH_EPS_MM;
+use crate::selection::{KEY_MATCH_EPS_MM, OpTool, ResolvedSelection, SetupFrame};
 use crate::tool::MillingCutter;
+use crate::toolpath::Toolpath;
 
+use super::boundary_loss::{cut_holes, cut_moves};
 use super::shared::{generated_with_cut_run_spans, with_depth_run_annotation};
 use super::standing_material::{ColumnTop, column_top};
 use super::{ExecutionContext, GeneratedToolpath, OperationError, Prepared};
 
 /// The span label of a bore.
 const SPAN_LABEL: &str = "Bore";
+
+/// One hole that the emitted moves of a Bore cut.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BoredHole {
+    /// The XY of the centre, in the emission frame.
+    pub at: [f64; 2],
+    /// The radius (mm) of the circle that the tool centre goes down on:
+    /// `centre_radius` less the finish allowance.
+    pub descent_radius_mm: f64,
+    /// The pitch (mm per turn) of the emitted helix. The kernel goes down in
+    /// whole turns, so it is the pitch of the op or less. `None` when no cut
+    /// goes down in a turn.
+    pub pitch_mm: Option<f64>,
+    /// The lowest Z of the cuts of the hole.
+    pub floor_z: f64,
+}
+
+/// Row 16d: the holes that `toolpath` cuts, for the core rule of the
+/// feasibility stage. It reads the emitted moves, so a hole that the
+/// boundary or an obstacle takes out is not one. Empty for every op other
+/// than a Bore.
+pub(crate) fn bored_holes(
+    op: &OperationConfig,
+    selection: &ResolvedSelection<SetupFrame>,
+    tool: OpTool<'_>,
+    toolpath: &Toolpath,
+) -> Vec<BoredHole> {
+    if !matches!(op, OperationConfig::Bore(_)) {
+        return Vec::new();
+    }
+    let cuts = cut_moves(toolpath);
+    cut_holes(op, selection, tool)
+        .iter()
+        .filter_map(|hole| {
+            let floor_z = hole.cuts_in(&cuts).map(|c| c.end.z).reduce(f64::min)?;
+            Some(BoredHole {
+                at: hole.at,
+                descent_radius_mm: hole.descent_radius_mm,
+                pitch_mm: hole.descent_pitch_mm(&cuts),
+                floor_z,
+            })
+        })
+        .collect()
+}
 
 /// Bore family adapter: the fitted circles of the op's selection.
 pub(crate) fn generate_bore(
