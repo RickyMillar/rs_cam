@@ -83,6 +83,7 @@ fn every_former_refusal_warns_k6() {
         (ids::LOAD_CHIPLOAD_UNMODELED, Danger::Tool),
         (ids::DRILL_CHIP_WELDING, Danger::Tool),
         (ids::EXPORT_OP_LEFT_OUT, Danger::Part),
+        (ids::EXPORT_NOT_SIMULATED, Danger::Machine),
         (ids::PROJECT_HOLDER_COLLISION, Danger::Machine),
         (ids::PRECOND_BURIED_FACE, Danger::Part),
         (ids::COMPAT_TOOL_KIND_REFUSED, Danger::Part),

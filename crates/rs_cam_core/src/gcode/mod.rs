@@ -145,6 +145,26 @@ impl ExportWarning {
         })
     }
 
+    /// G-NOTSIM (queue row 21): the one row that says that `names`, the
+    /// toolpaths of the program with no current simulation, are not checked.
+    /// `None` when `names` is empty. `emitted` is the count of the toolpaths
+    /// that the program holds. `feed_caps_wait` adds the sentence of the
+    /// feed modulation. The session walk and the CLI job file both call it.
+    #[must_use]
+    pub fn not_simulated(names: &[&str], emitted: usize, feed_caps_wait: bool) -> Option<Self> {
+        let label = label_of_ops(names)?;
+        let mut detail = format!(
+            "{} of {emitted} toolpaths {} no current simulation. Rapid moves, the holder and \
+             the cutting loads are not checked.",
+            names.len(),
+            if names.len() == 1 { "has" } else { "have" },
+        );
+        if feed_caps_wait {
+            detail.push_str(" The feed caps did not run.");
+        }
+        Self::new(crate::diagnostics::ids::EXPORT_NOT_SIMULATED, label, detail)
+    }
+
     /// This warning with the toolpath id `id` (`None`: no toolpath owns
     /// the finding).
     #[must_use]
@@ -165,6 +185,18 @@ impl ExportWarning {
             self.face
         )
     }
+}
+
+/// The label of one row that concerns `names`: the name, or
+/// `<first> and N more`. `None` with no name.
+#[must_use]
+pub(crate) fn label_of_ops(names: &[&str]) -> Option<String> {
+    let (first, more) = names.split_first()?;
+    Some(if more.is_empty() {
+        (*first).to_owned()
+    } else {
+        format!("{first} and {} more", more.len())
+    })
 }
 
 /// The text a surface prints for the export warnings: a count line, then
@@ -826,6 +858,10 @@ pub struct LoadWarningRow {
     pub toolpath: crate::ids::ToolpathId,
     pub id: &'static str,
     pub detail: String,
+    /// The row has no verdict only because the simulation is missing or
+    /// stale. The export walk leaves it out when `export.not_simulated`
+    /// names its toolpath.
+    pub awaits_simulation: bool,
 }
 
 /// K6: what the load half of an export names: the warning rows and the
@@ -877,6 +913,7 @@ pub fn exceedance_findings(
                 toolpath: *id,
                 id: finding,
                 detail: format!("toolpath {id}: {row}"),
+                awaits_simulation: false,
             });
         }
         for status in criteria
@@ -1007,6 +1044,13 @@ pub fn unmodeled_findings(
                     status.kind.label(),
                     unmodeled_clause(status)
                 ),
+                awaits_simulation: matches!(
+                    status.unmodeled_reason,
+                    Some(
+                        crate::tool_load::UnmodeledReason::SimulationRequired
+                            | crate::tool_load::UnmodeledReason::StaleSimulation
+                    )
+                ),
             });
         }
     }
@@ -1037,9 +1081,9 @@ pub fn load_findings(report: &crate::tool_load::ToolLoadReport) -> LoadFindings 
 /// `warnings` are the findings the caller judged (K6); the session door
 /// ([`crate::session::ProjectSession::export_program`]) passes
 /// `export_warnings`, and the CLI job-file pipeline, which has no session,
-/// passes none. Each prints one comment after `Statement::Preamble`
-/// ([`ExportWarning::header_line`]); with none the program is
-/// byte-identical to the program before K6.
+/// passes the one row [`ExportWarning::not_simulated`]. Each prints one
+/// comment after `Statement::Preamble` ([`ExportWarning::header_line`]);
+/// with none the program is byte-identical to the program before K6.
 ///
 /// `safe_z` is the inter-setup retract of a [`ExportPhases::Setups`]
 /// program (the overlay's `safe_z_override` wins). A

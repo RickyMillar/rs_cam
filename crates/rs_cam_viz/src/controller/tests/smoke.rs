@@ -240,8 +240,8 @@ fn controller_save_open_and_export_smoke() {
         lineage: std::sync::Arc::new(rs_cam_core::trace::lineage::Lineage::unrecorded()),
     });
 
-    // K6 (ruling Q6): this smoke test never simulates, so every load row
-    // reads Unmodeled(SimulationRequired). The export goes ahead and warns.
+    // K6 (ruling Q6): this smoke test never simulates, so the export goes
+    // ahead and one warning says that the program is not simulated.
     let rs_cam_core::gcode::ExportedGcode {
         gcode,
         machine_safety: _,
@@ -252,8 +252,10 @@ fn controller_save_open_and_export_smoke() {
     } = controller.export_gcode_reporting().expect("export gcode");
     assert!(gcode.contains("G"));
     assert!(
-        warnings.iter().any(|w| w.id.ends_with(".unmodeled")),
-        "the export names the unmodelled load rows: {warnings:?}"
+        warnings
+            .iter()
+            .any(|w| w.id == rs_cam_core::diagnostics::ids::EXPORT_NOT_SIMULATED),
+        "the export says that no simulation checked it: {warnings:?}"
     );
     assert!(feeds_cautions.is_empty(), "nothing here was modulated");
 

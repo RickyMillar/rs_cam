@@ -3,11 +3,9 @@
 import { useEffect, useState } from 'react';
 import { host } from '../api/client';
 import type { ExportView, SaveResult, Snapshot } from '../api/types';
-import { toActOn, useDiagnostics } from '../findings/diagnostics';
-import { byKind } from '../findings/FindingList';
 import { fileName, plural } from '../lib/format';
 import { attempt } from '../state/act';
-import { placeOf, useSnap } from '../state/server';
+import { useSnap } from '../state/server';
 import { closeDialog } from '../state/ui';
 import { Browser } from '../shell/FileDialog';
 import { Message, Switch, type Tone } from '../ui/controls';
@@ -15,24 +13,33 @@ import { Dialog } from '../ui/Dialog';
 import { refreshExport, useExport } from './data';
 import { isCalm } from './ExportPanel';
 
-const MOST = 6;
-
 type Reason = [tone: Tone, text: string];
+type Warning = ExportView['files'][number]['warnings'][number];
 
-function useReasons(snap: Snapshot, view: ExportView | null): Reason[] {
-  const rows = toActOn(useDiagnostics(snap).data);
+/** The engine did not judge it. Each other warning is a verdict. */
+const isUnjudged = (w: Warning) => w.id === 'export.not_simulated' || w.id.endsWith('.unmodeled');
+
+/** One line per warning of the file headers. The toolpaths with the same warning share the line. */
+function headerReasons(snap: Snapshot, view: ExportView): Reason[] {
+  const lines = new Map<string, { tone: Tone; face: string; names: Set<string> }>();
+  for (const w of view.files.flatMap((f) => f.warnings)) {
+    const name = snap.toolpaths.find((t) => t.id === w.toolpath_id)?.name;
+    const face = name === undefined ? w.detail : w.face;
+    const key = `${w.id} ${face}`;
+    const line = lines.get(key) ?? { tone: isUnjudged(w) ? 'warn' : 'bad', face, names: new Set<string>() };
+    if (name !== undefined) line.names.add(name);
+    lines.set(key, line);
+  }
+  return [...lines.values()].map(({ tone, face, names }) => [tone, names.size ? `${[...names].join(', ')}: ${face}` : face]);
+}
+
+function reasonsOf(snap: Snapshot, view: ExportView | null): Reason[] {
   if (!view) return [];
   const on = snap.toolpaths.filter((t) => t.enabled);
-  const left = on.filter((t) => t.next_action !== 'none');
   const out: Reason[] = [];
-  if (left.length === on.length) out.push(['bad', 'No toolpath is current, so the program cuts nothing.']);
-  else if (left.length) out.push(['warn', `Not in the files: ${left.map((t) => t.name).join(', ')}`]);
-  if (snap.sim.status !== 'current') out.push(['warn', 'The simulation is not current, so the engine did not check the collisions.']);
-  else
-    for (const k of byKind(rows)) {
-      const ids = [...new Set(k.rows.map((r) => r.diagnostic.scope.id).filter((id) => id !== undefined))];
-      out.push(['bad', ids.length ? `${k.face}: ${ids.map((id) => placeOf(snap, id)).join(', ')}` : k.face]);
-    }
+  if (on.every((t) => t.next_action !== 'none')) out.push(['bad', 'No toolpath is current, so the program cuts nothing.']);
+  out.push(...headerReasons(snap, view));
+  for (const text of new Set(view.files.flatMap((f) => f.cautions))) out.push(['warn', text]);
   for (const f of view.files)
     for (const q of f.findings) if (q.severity !== 'info') out.push([q.severity === 'error' ? 'bad' : 'warn', `${f.name}, line ${q.line}: ${q.text}`]);
   if (view.options.dry_run) out.push(['warn', 'Dry run is on. The program cuts nothing.']);
@@ -49,7 +56,7 @@ export function ExportDialog() {
   const [error, setError] = useState('');
   const [done, setDone] = useState<Extract<SaveResult, { outcome: 'written' }> | null>(null);
   const view = read.data;
-  const reasons = useReasons(snap, view);
+  const reasons = reasonsOf(snap, view);
 
   if (done) return <Done paths={done.paths} books={done.run_books} />;
   if (!view || read.old) {
@@ -97,12 +104,11 @@ export function ExportDialog() {
       {view.error && <Message tone="bad">{view.error}</Message>}
       {reasons.length > 0 && (
         <div className="rq">
-          {reasons.slice(0, MOST).map(([tone, text]) => (
-            <Message tone={tone} key={text}>
+          {reasons.map(([tone, text], i) => (
+            <Message tone={tone} key={`${i} ${text}`}>
               {text}
             </Message>
           ))}
-          {reasons.length > MOST && <p className="hint">and {reasons.length - MOST} more in Readiness</p>}
         </div>
       )}
       {there.length > 0 && <Message tone="warn">{`${there.join(', ')} ${there.length === 1 ? 'is' : 'are'} there already. The export replaces ${there.length === 1 ? 'it' : 'them'}.`}</Message>}

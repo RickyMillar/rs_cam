@@ -692,6 +692,11 @@ diag_ids! {
     /// An enabled op has no current result, so the export leaves it out
     /// (G-EXPORTSKIP, G-STALEXPORT).
     pub const EXPORT_OP_LEFT_OUT: &str = "export.op_left_out" => warn(Danger::Part);
+    /// G-NOTSIM (queue row 21): one or more emitted ops have no current
+    /// simulation, so nothing checked their rapid moves, the holder and the
+    /// cutting loads (`gcode::ExportWarning::not_simulated`, the one writer
+    /// of the row). One warning per program. A warning, never a refusal.
+    pub const EXPORT_NOT_SIMULATED: &str = "export.not_simulated" => warn(Danger::Machine);
     /// Review 2026-11-15 F4 (was P30-2 `export.stated_feed_over_limit`): an
     /// emitted op with no current measured verdict (no simulation that is
     /// fresh for it) has a stated row that exceeds with a gating tone,

@@ -839,6 +839,11 @@ pub const TABLE: &[(&str, Anchor, &str)] = &[
         "Left out of the export: no current result",
     ),
     (
+        ids::EXPORT_NOT_SIMULATED,
+        PROJECT,
+        "Not simulated: rapids, holder and loads not checked",
+    ),
+    (
         ids::EXPORT_STATED_CUT_OVER_LIMIT,
         OP,
         "Stated cut over a limit: no measured gate",

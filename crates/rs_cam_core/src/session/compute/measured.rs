@@ -295,6 +295,23 @@ impl ProjectSession {
             })
     }
 
+    /// G-NOTSIM (queue row 21): the toolpaths of `emitted` with no current
+    /// simulation, in the order of `emitted`. No simulation and a stale one
+    /// take the same path ([`Self::sim_trace_is_fresh_for`]). A drill op
+    /// counts too: nothing checked its rapid moves.
+    #[must_use]
+    pub fn ops_not_simulated(
+        &self,
+        emitted: &[usize],
+        trace: Option<&SimulationCutTrace>,
+    ) -> Vec<usize> {
+        emitted
+            .iter()
+            .copied()
+            .filter(|&idx| !trace.is_some_and(|t| self.sim_trace_is_fresh_for(t, idx)))
+            .collect()
+    }
+
     /// Build a `ToolLoadReport` from a `ProjectSession`. Delegates each
     /// toolpath to `tool_load::evaluate_toolpath` (the single verdict
     /// assembly site), which runs all three criteria: `chipload` and

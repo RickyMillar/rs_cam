@@ -13,9 +13,11 @@
 //! - the rewrite follows the session post config;
 //! - the machine-safety pass reads the program BEFORE the rewrite, so the
 //!   findings are the same with the rewrite on or off;
-//! - K6 (ruling Q6): no load row refuses; each unmodelled row is a warning
-//!   with its id in the result and in the program header, and no warning
-//!   names an override (none exists);
+//! - K6 (ruling Q6): no load row refuses; a program with no simulation has
+//!   one warning that says so (`export.not_simulated`), with its id in the
+//!   result and in the program header, and no warning names an override
+//!   (none exists). A load with no model under a current simulation keeps
+//!   its own row: `a_program_with_no_simulation_says_so_g_notsim`;
 //! - the validator reads the canned-cycle fact from the post data (F214).
 
 #![expect(
@@ -157,20 +159,21 @@ fn the_safety_pass_reads_the_program_before_the_rewrite() {
 }
 
 /// K6: no simulation runs here, so every trace-reading gate is
-/// unmodelled. The export writes the program and warns on each row; the
-/// header names each warning, and no text names an override.
+/// unmodelled. The export writes the program, and one row says that no
+/// simulation checked it; the header names each warning, and no text names
+/// an override.
 #[test]
 fn an_unmodelled_load_warns_and_the_header_names_it_k6() {
     let exported = session(false)
         .export_gcode_checked(None)
         .expect("no simulation: the export still writes the program");
-    let unmodelled: Vec<_> = exported
+    let not_simulated = exported
         .warnings
         .iter()
-        .filter(|w| w.id.ends_with(".unmodeled"))
-        .collect();
-    assert!(!unmodelled.is_empty(), "{:?}", exported.warnings);
-    for warning in &unmodelled {
+        .filter(|w| w.id == rs_cam_core::diagnostics::ids::EXPORT_NOT_SIMULATED)
+        .count();
+    assert_eq!(not_simulated, 1, "{:?}", exported.warnings);
+    for warning in &exported.warnings {
         assert!(
             exported.gcode.contains(&warning.header_line()),
             "the header names `{}`:\n{}",

@@ -49,16 +49,46 @@ fn current_finding_row(
     crate::gcode::ExportWarning::new(id, label, detail).map(|row| row.of_toolpath(op))
 }
 
-/// Add `row` when `rows` holds no row of the same `(id, op)`: the diagnosis
-/// of one op can hold an id more than one time.
-fn add_once(rows: &mut Vec<crate::gcode::ExportWarning>, row: Option<crate::gcode::ExportWarning>) {
-    if let Some(row) = row
-        && !rows
-            .iter()
-            .any(|held| held.id == row.id && held.toolpath_id == row.toolpath_id)
-    {
+/// The text between two details of one folded row.
+const DETAIL_JOIN: &str = "; ";
+
+/// THE door into the rows of the walk: one row per `(id, op)`, so the
+/// header names a finding one time. A second row of the same key adds its
+/// detail to the first row. When one detail holds the text of the other
+/// (two checks can report one fact), the longer text stands alone.
+fn fold_in(rows: &mut Vec<crate::gcode::ExportWarning>, row: Option<crate::gcode::ExportWarning>) {
+    let Some(row) = row else { return };
+    let Some(held) = rows
+        .iter_mut()
+        .find(|held| held.id == row.id && held.toolpath_id == row.toolpath_id)
+    else {
         rows.push(row);
+        return;
+    };
+    let prefix = format!("Toolpath '{}': ", row.toolpath);
+    let core = |text: &str| text.strip_prefix(&prefix).unwrap_or(text).to_owned();
+    if holds_words(&held.detail, &core(&row.detail)) {
+        return;
     }
+    if holds_words(&row.detail, &core(&held.detail)) {
+        held.detail = row.detail;
+    } else {
+        held.detail.push_str(DETAIL_JOIN);
+        held.detail.push_str(&row.detail);
+    }
+}
+
+/// `text` holds `part`, and `part` starts and ends there at a word edge
+/// (`13 a` does not hold `3 a`).
+fn holds_words(text: &str, part: &str) -> bool {
+    let edge = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    text.match_indices(part).any(|(at, found)| {
+        edge(text.get(..at).and_then(|before| before.chars().next_back()))
+            && edge(
+                text.get(at + found.len()..)
+                    .and_then(|after| after.chars().next()),
+            )
+    })
 }
 
 impl ProjectSession {
@@ -227,6 +257,7 @@ impl ProjectSession {
         let id_at = |idx: usize| self.toolpath_configs.get(idx).map(|tc| tc.id);
         let mut out: Vec<crate::gcode::ExportWarning> = Vec::new();
         let load = self.export_load_findings(emitted, report);
+        let not_simulated = self.ops_not_simulated(emitted, sim_trace);
         for gate in Gate::ALL {
             // S1C: each row carries the id of its toolpath, so the verdict door
             // groups the rows by id, not by name.
@@ -234,9 +265,8 @@ impl ProjectSession {
                             toolpath_id: Option<crate::ids::ToolpathId>,
                             toolpath: String,
                             detail: String| {
-                if let Some(warning) = crate::gcode::ExportWarning::new(id, toolpath, detail) {
-                    out.push(warning.of_toolpath(toolpath_id));
-                }
+                let row = crate::gcode::ExportWarning::new(id, toolpath, detail);
+                fold_in(&mut out, row.map(|row| row.of_toolpath(toolpath_id)));
             };
             match gate {
                 Gate::HeightRefuses => {
@@ -307,6 +337,26 @@ impl ProjectSession {
                         }
                     }
                 }
+                Gate::NotSimulated => {
+                    // G-NOTSIM: one row per program. The row of one op holds
+                    // the id of that op; a row of more ops is of no op.
+                    let names: Vec<String> = not_simulated.iter().map(|&i| name_at(i)).collect();
+                    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let feed_caps_wait = self.feed_modulation.mode().is_some()
+                        && not_simulated.iter().any(|&i| {
+                            matches!(self.feed_stage(i), Some(crate::session::FeedStage::Planned))
+                        });
+                    let op = match not_simulated.as_slice() {
+                        [only] => id_at(*only),
+                        _ => None,
+                    };
+                    let row = crate::gcode::ExportWarning::not_simulated(
+                        &names,
+                        emitted.len(),
+                        feed_caps_wait,
+                    );
+                    fold_in(&mut out, row.map(|row| row.of_toolpath(op)));
+                }
                 Gate::LoadRowRefuses | Gate::LoadUnmodeled => {
                     let unmodeled = matches!(gate, Gate::LoadUnmodeled);
                     for row in load
@@ -314,6 +364,16 @@ impl ProjectSession {
                         .iter()
                         .filter(|r| r.id.ends_with(".unmodeled") == unmodeled)
                     {
+                        // The row of `Gate::NotSimulated` says it for the op.
+                        // A row that waits for a simulation that IS current
+                        // stays: its evidence was lost.
+                        if row.awaits_simulation
+                            && not_simulated
+                                .iter()
+                                .any(|&i| id_at(i) == Some(row.toolpath))
+                        {
+                            continue;
+                        }
                         push(
                             row.id,
                             Some(row.toolpath),
@@ -424,12 +484,11 @@ impl ProjectSession {
                     // fresh simulation. Open: a stated-point row of a limit
                     // that is not a limit of each cut warns nowhere then.
                     for &idx in emitted {
-                        let cover =
-                            if sim_trace.is_some_and(|t| self.sim_trace_is_fresh_for(t, idx)) {
-                                crate::session::SimulationCover::FreshSimulation
-                            } else {
-                                crate::session::SimulationCover::NoFreshSimulation
-                            };
+                        let cover = if not_simulated.contains(&idx) {
+                            crate::session::SimulationCover::NoFreshSimulation
+                        } else {
+                            crate::session::SimulationCover::FreshSimulation
+                        };
                         if let Some(over) = self.stated_cut_over_a_limit(idx, cover) {
                             push(
                                 ids::EXPORT_STATED_CUT_OVER_LIMIT,
@@ -490,11 +549,11 @@ impl ProjectSession {
                         };
                         for finding in &found {
                             let row = current_finding_row(finding, id_at(idx), name_at(idx));
-                            add_once(&mut out, row);
+                            fold_in(&mut out, row);
                         }
                     }
                     for (finding, op, label) in self.project_findings_of(emitted) {
-                        add_once(&mut out, current_finding_row(&finding, op, label));
+                        fold_in(&mut out, current_finding_row(&finding, op, label));
                     }
                 }
             }
@@ -544,17 +603,13 @@ impl ProjectSession {
                         ..
                     }) = &finding.evidence
                     {
-                        let mut left = ops
+                        let names: Vec<&str> = ops
                             .iter()
-                            .filter(|tc| offender_toolpath_ids.contains(&tc.id));
-                        let Some(first) = left.next() else {
+                            .filter(|tc| offender_toolpath_ids.contains(&tc.id))
+                            .map(|tc| tc.name.as_str())
+                            .collect();
+                        let Some(label) = crate::gcode::label_of_ops(&names) else {
                             continue;
-                        };
-                        let more = left.count();
-                        let label = if more == 0 {
-                            first.name.clone()
-                        } else {
-                            format!("{} and {more} more", first.name)
                         };
                         (None, label)
                     } else {
@@ -815,7 +870,7 @@ mod tests {
         reason = "test: a panic is how a test reports a failure"
     )]
 
-    use super::{add_once, current_finding_row};
+    use super::{current_finding_row, fold_in};
     use crate::diagnostics::{
         Category, Confidence, Diagnostic, DiagnosticId, DiagnosticState, Gate, Scope, Severity,
         Source, ids,
@@ -863,8 +918,8 @@ mod tests {
                     assert_eq!((row.id, row.danger, row.toolpath_id), (*id, danger, op));
                     assert_eq!(row.detail, "Toolpath 'Made op': the made finding");
                     let mut rows = Vec::new();
-                    add_once(&mut rows, Some(row.clone()));
-                    add_once(&mut rows, Some(row));
+                    fold_in(&mut rows, Some(row.clone()));
+                    fold_in(&mut rows, Some(row));
                     assert_eq!(rows.len(), 1, "{id} comes one time");
                 }
                 None => assert_eq!(row, None, "{id} does not warn"),
@@ -914,6 +969,37 @@ mod tests {
                 Some(Gate::LoadRowRefuses)
             };
             assert_eq!(Gate::owner_of(id), expected, "{id}");
+        }
+    }
+
+    /// G-NOTSIM: a second detail of one `(id, op)` goes to the row that
+    /// stands, and a detail that the row holds is not repeated.
+    #[test]
+    fn a_second_detail_joins_the_row_that_stands_g_notsim() {
+        let row = |op: usize, detail: &str| {
+            crate::gcode::ExportWarning::new(ids::LOAD_CHIPLOAD_HIGH, "Op", detail.to_owned())
+                .map(|row| row.of_toolpath(Some(ToolpathId::from_raw(op))))
+        };
+        let mut rows = Vec::new();
+        for (op, detail) in [(1, "13 a"), (1, "b"), (1, "3 a"), (1, "b"), (2, "b")] {
+            fold_in(&mut rows, row(op, detail));
+        }
+        let details: Vec<&str> = rows.iter().map(|r| r.detail.as_str()).collect();
+        assert_eq!(details, ["13 a; b; 3 a", "b"]);
+
+        // Two checks report one fact: the longer text stands alone, in
+        // either order.
+        let (short, long) = (
+            "Toolpath 'Op': over 5 mm",
+            "Toolpath 'Op': TP1: over 5 mm. Fix it.",
+        );
+        for pair in [[short, long], [long, short]] {
+            let mut rows = Vec::new();
+            for detail in pair {
+                fold_in(&mut rows, row(1, detail));
+            }
+            let details: Vec<&str> = rows.iter().map(|r| r.detail.as_str()).collect();
+            assert_eq!(details, [long]);
         }
     }
 

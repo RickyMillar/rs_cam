@@ -28,8 +28,8 @@ use std::collections::BTreeSet;
 use rs_cam_core::diagnostics::ids;
 use rs_cam_core::gcode::{ExportWarning, ExportedGcode};
 use rs_cam_core::limits::{CutKind, EntryKind, LimitId, Tone};
-use rs_cam_core::session::ProjectSession;
 use rs_cam_core::session::run_state::{RunState, toolpath_run_state};
+use rs_cam_core::session::{ProjectSession, SimulationOptions, SimulationResolution};
 use rs_cam_core::tool_load::drill_gates::{
     DrillCycleKind, DrillGateOutcome, DrillGateSeverity, DrillGatesVerdict,
 };
@@ -204,8 +204,14 @@ fn assert_names_each(exported: &ExportedGcode, expected: &[&str], door: &str) {
         "{door}: the header comes before the first motion"
     );
     for warning in &exported.warnings {
+        // `export.not_simulated` is one row for the three emitted ops: its
+        // label is the first op and the count of the others, with no id.
+        let one_row_for_all = warning.id == ids::EXPORT_NOT_SIMULATED
+            && warning.toolpath_id.is_none()
+            && warning.toolpath
+                == format!("{} and 2 more", k6_project::NAMES[k6_project::INVERTED]);
         assert!(
-            k6_project::NAMES.contains(&warning.toolpath.as_str()),
+            one_row_for_all || k6_project::NAMES.contains(&warning.toolpath.as_str()),
             "{door}: the warning names no toolpath of the project: {warning:?}"
         );
     }
@@ -319,7 +325,30 @@ fn only_inverted_exported(apply_suggest: bool) -> (ProjectSession, ExportedGcode
     (session, exported)
 }
 
-/// A project with no `Warn` finding writes no header line.
+/// A simulation of the project as it is now, with the options of the
+/// fixture ([`k6_project::generated_and_simulated`]).
+fn simulate(session: &mut ProjectSession) {
+    let options = SimulationOptions {
+        resolution: SimulationResolution::Fixed(0.5),
+        skip_ids: Vec::new(),
+        use_predicted_feed_in_gates: false,
+        adaptive_feed_modulation: false,
+        modulation_strategy:
+            rs_cam_core::dressup::feed_modulation::ModulationStrategy::ConstrainedMax,
+        modulation_feed_scale: 1.0,
+    };
+    session
+        .run_simulation(
+            &options,
+            &std::sync::atomic::AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
+        .expect("the simulation completes");
+}
+
+/// A project with a current simulation and no `Warn` finding writes no
+/// header line. (With no current simulation the job is not clean: the
+/// program says `export.not_simulated`.)
 ///
 /// The op keeps its ramp entry and takes the speeds of the session's own
 /// Suggest, so no stated row exceeds with the gating tone. Without the
@@ -327,7 +356,15 @@ fn only_inverted_exported(apply_suggest: bool) -> (ProjectSession, ExportedGcode
 /// ([`a_ramp_that_rubs_is_red_in_the_drawer_and_writes_no_export_warning_k6`]).
 #[test]
 fn a_clean_job_writes_no_warning_line_k6() {
-    let (session, exported) = only_inverted_exported(true);
+    let (mut session, _) = only_inverted_exported(true);
+    simulate(&mut session);
+    let trace = session
+        .simulation_result()
+        .and_then(|sim| sim.cut_trace.clone())
+        .expect("the cut trace of the run");
+    let exported = session
+        .export_gcode_checked(Some(&trace))
+        .expect("the export runs");
     // Non-vacuity: the op still ramps, at a stated ramp feed.
     let tc = session
         .toolpath_configs()

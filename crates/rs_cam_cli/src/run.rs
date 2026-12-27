@@ -247,9 +247,9 @@ pub fn run_generic(args: &RunArgs) -> Result<()> {
         }
     }
 
-    // `run` never simulates, so every trace-reading gate reads
-    // `SimulationRequired` (= unmodeled): the export warns on each row and
-    // the program header names them (K6, ruling Q6). F067: the one core
+    // `run` never simulates, so no trace-reading gate judges the op: the
+    // program header holds `export.not_simulated` (K6, ruling Q6; G-NOTSIM),
+    // and each finding that needs no simulation. F067: the one core
     // door, so the machine-safety pass and the rapid rewrite run here as in
     // the GUI.
     let exported = session

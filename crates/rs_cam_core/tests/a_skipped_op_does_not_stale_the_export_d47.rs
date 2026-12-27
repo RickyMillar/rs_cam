@@ -16,11 +16,12 @@
 //!    the export succeeds and emits op 0 only;
 //! 2. the same session with nothing skipped exports with no override too;
 //! 3. the gate is not weaker: an emitted operation edited after the
-//!    simulation still raises stale rows, and the rows name that operation
-//!    only.
+//!    simulation still reads as not simulated, and the row names that
+//!    operation only.
 //!
-//! K6 (feeds contract P2, ruling Q6): no row refuses an export now. A stale
-//! row is an export warning (`load.*.unmodeled`); a skipped enabled op is
+//! K6 (feeds contract P2, ruling Q6): no row refuses an export now. An op
+//! with a stale simulation is in one export warning
+//! (`export.not_simulated`, queue row 21); a skipped enabled op is
 //! left out and named (`export.op_left_out`). Each claim above holds on the
 //! warnings.
 
@@ -39,6 +40,7 @@ use common::tools::endmill_tool_config;
 
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::{Adaptive3dConfig, ClearingStrategy};
+use rs_cam_core::diagnostics::ids::EXPORT_NOT_SIMULATED;
 use rs_cam_core::gcode::{EmitError, ExportedGcode};
 use rs_cam_core::ids::{ToolId, ToolpathId};
 use rs_cam_core::session::{
@@ -126,14 +128,18 @@ fn export(session: &ProjectSession) -> Result<ExportedGcode, EmitError> {
     session.export_gcode_checked(trace)
 }
 
-/// The stale load rows of an export: an unmodelled row whose clause says
-/// the simulation is stale.
-fn stale_rows(exported: &ExportedGcode) -> Vec<String> {
+/// The rows of an export that say an op has no current simulation: the row
+/// `export.not_simulated`, or an unmodelled load row whose clause says the
+/// simulation is stale. Each is the id and the toolpath that it names.
+fn stale_rows(exported: &ExportedGcode) -> Vec<(&'static str, Option<ToolpathId>)> {
     exported
         .warnings
         .iter()
-        .filter(|w| w.id.ends_with(".unmodeled") && w.detail.contains("stale"))
-        .map(|w| w.detail.clone())
+        .filter(|w| {
+            w.id == EXPORT_NOT_SIMULATED
+                || (w.id.ends_with(".unmodeled") && w.detail.contains("stale"))
+        })
+        .map(|w| (w.id, w.toolpath_id))
         .collect()
 }
 
@@ -204,13 +210,14 @@ fn a_skipped_op_does_not_stale_the_export() {
         }))
         .expect("edit op 0");
     generate(&mut skipped, 0);
-    let edited = format!("toolpath {}:", skipped.toolpath_configs()[0].id);
+    let edited = skipped.toolpath_configs()[0].id;
     let exported = skipped
         .export_gcode_checked(Some(&old_trace))
         .expect("no finding refuses the export");
-    let rows = stale_rows(&exported);
-    assert!(
-        !rows.is_empty() && rows.iter().all(|row| row.contains(&edited)),
-        "the stale rows do not name the edited op only: {rows:?}"
+    assert_eq!(
+        stale_rows(&exported),
+        [(EXPORT_NOT_SIMULATED, Some(edited))],
+        "one row names the edited op only: {:?}",
+        exported.warnings
     );
 }

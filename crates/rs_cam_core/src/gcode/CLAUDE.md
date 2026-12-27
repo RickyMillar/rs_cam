@@ -29,7 +29,8 @@ Z-first, and in a setup with an obstacle the toolpath starts at the plane (`a_sn
   session-less job file. K6 (ruling Q6): no finding refuses and no override exists. `EmitError` (inch units,
   bad feed, controller compensation; `EmitError::id`, `emit.*`) is the only refusal. Each `ExportWarning`
   prints one header comment after `Statement::Preamble`: `WARNING <danger> <id> <toolpath>: <face>`; no
-  warning, no line. F051: destructure `LoadPolicyOutcome { advisories }` with no `..`.
+  warning, no line. Two findings of one id and op share one row and one line. Ops with no current simulation share the one
+  row `export.not_simulated` (`ExportWarning::not_simulated`); `cli job` prints the same row for all its ops. F051: destructure `LoadPolicyOutcome { advisories }` with no `..`.
 - F121: the freshness rule and the load-report builder are `ProjectSession` methods (`sim_trace_is_fresh(_for)`,
   `build_tool_load_report`, in `session/compute/measured.rs`). `strip_comments` (`mod.rs`) is the one comment stripper; the validator reads it.
 
@@ -37,7 +38,7 @@ Z-first, and in a setup with an obstacle the toolpath starts at the plane (`a_sn
 
 `cargo test -p rs_cam_core -q --test <name>`: `gcode_phase0_capture`, `post_format_round_trip_p1`,
 `export_honors_coolant_p0d1`, `export_datum_setup_frame`, `gcode_validator_baseline`,
-`one_export_door_runs_every_check_f067`, `a_job_with_each_finding_exports_and_names_it_k6`.
+`one_export_door_runs_every_check_f067`, `a_program_with_no_simulation_says_so_g_notsim`, `a_job_with_each_finding_exports_and_names_it_k6`.
 
 ## Do not
 

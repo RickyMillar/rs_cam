@@ -68,7 +68,11 @@ pub enum Gate {
     CentreCutDescent,
     /// `CriterionStatus::warns_on_export` (S4).
     LoadRowRefuses,
-    /// `gcode::warning_unmodeled` is not empty (T-19).
+    /// G-NOTSIM: an emitted op has no current simulation
+    /// (`ProjectSession::ops_not_simulated`). One row per program.
+    NotSimulated,
+    /// `gcode::warning_unmodeled` is not empty (T-19). A row that only waits
+    /// for a simulation is silent when [`Self::NotSimulated`] names its op.
     LoadUnmodeled,
     /// An enabled op has no current result (G-EXPORTSKIP, G-STALEXPORT).
     NoCurrentResult,
@@ -106,12 +110,13 @@ pub enum Gate {
 
 impl Gate {
     /// Every gate, for the export walk and the tests.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::HeightRefuses,
         Self::GougeWarns,
         Self::CentreCutPlunge,
         Self::CentreCutDescent,
         Self::LoadRowRefuses,
+        Self::NotSimulated,
         Self::LoadUnmodeled,
         Self::NoCurrentResult,
         Self::GuiConfirm,
@@ -154,6 +159,7 @@ impl Gate {
                 ids::DRILL_PECK_ADEQUACY,
                 ids::DRILL_PLUNGE_FEED,
             ],
+            Self::NotSimulated => &[ids::EXPORT_NOT_SIMULATED],
             // `CriterionStatus::finding_id`, the rows with no model.
             Self::LoadUnmodeled => &[
                 ids::LOAD_CHIPLOAD_UNMODELED,

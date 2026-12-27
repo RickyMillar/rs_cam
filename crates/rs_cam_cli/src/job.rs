@@ -52,7 +52,8 @@ use rs_cam_core::{
     compute::{ModelUnits, build_cutter},
     dexel_stock::{StockCutDirection, TriDexelStock},
     gcode::{
-        CoolantMode, ExportPhases, GcodePhase, PhaseTool, PostFormat, WizardOverlay, emit_checked,
+        CoolantMode, ExportPhases, ExportWarning, GcodePhase, PhaseTool, PostFormat, WizardOverlay,
+        emit_checked,
     },
     geo::BoundingBox3,
     session::{
@@ -1028,18 +1029,29 @@ pub(crate) fn job_overlay(job_file: &JobFile) -> WizardOverlay {
 /// and `sweep`).
 ///
 /// F116 (not done): the job-file pipeline has no `ProjectSession`, so it
-/// judges no load and no finding (no warning line), and it runs neither
+/// judges no load and no finding, and it runs neither
 /// the machine-safety pass nor the high-feedrate rewrite: both read the
 /// session (retract plane, machine feed limit, post config).
+///
+/// G-NOTSIM: nothing here checks the rapid moves, the holder or the loads
+/// (`simulate = true` only cuts a preview stock), so each program holds the
+/// one row [`ExportWarning::not_simulated`] of all its operations. The row
+/// goes to stderr too.
 pub(crate) fn emit_job_program(
     phases: &ExportPhases<'_>,
     post: &rs_cam_core::gcode::PostDefinition,
     safe_z: f64,
     overlay: &WizardOverlay,
 ) -> Result<String> {
-    // K6: the job file has no session, so no finding is judged here and
-    // the program header holds no warning line.
-    Ok(emit_checked(phases, post, safe_z, overlay, &[])?)
+    let labels: Vec<&str> = phases.phases().iter().map(|phase| phase.label).collect();
+    let warnings: Vec<ExportWarning> = ExportWarning::not_simulated(&labels, labels.len(), false)
+        .into_iter()
+        .collect();
+    let program = emit_checked(phases, post, safe_z, overlay, &warnings)?;
+    if let Some(report) = rs_cam_core::gcode::warnings_report(&warnings) {
+        eprintln!("{report}");
+    }
+    Ok(program)
 }
 
 /// The emitter phase of one job operation.
