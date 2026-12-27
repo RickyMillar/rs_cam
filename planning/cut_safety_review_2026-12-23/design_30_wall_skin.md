@@ -383,3 +383,6 @@ Each second cuts real wood.
     finding of `k95`: these two still stop the commit.
 11. Operator, 2026-12-27: "1 second is fine", for repair C (row 16h part 1): a ramp of the 18 mm bit can take up to 1 s more
     in small shapes. The approval is for this repair.
+12. **Operator, 2026-12-27 ("yes to boath"):** the pit program of `k5_centrecut` may take 28 s more (6m01s to 6m29s) and leave
+    11.2 mm2 in its corner (before: 2.2 mm2). `a_refused_later_entry_moves_along_its_cut` stays red with its limit of
+    9.99 mm2 until row 41. This holds for this case only.

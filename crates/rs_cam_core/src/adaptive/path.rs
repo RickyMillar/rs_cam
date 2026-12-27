@@ -108,7 +108,10 @@ pub(super) fn material_left(
             }
         }
     }
-    grid.reachable_material(&setup.mask, params.tool_radius, RESIDUE_DONE_FRACTION)
+    let (grid, mask, load) = (&setup.grid, &setup.mask, &setup.link_load);
+    grid.reachable_material(params.tool_radius, RESIDUE_DONE_FRACTION, |i, p| {
+        load.stands_on_lattice(mask, i, p)
+    })
 }
 
 // ── Link vs retract ────────────────────────────────────────────────────
@@ -324,12 +327,22 @@ impl LinkLoad {
         })
     }
 
-    /// True when the cutter centre may stand at `p`: exactly inside the
-    /// machinable region under the 2D rule, else the lattice read.
+    /// True when the cutter centre may stand at `p`: inside the machinable
+    /// region or on its boundary under the 2D rule, else the lattice read.
     fn legal(&self, grid: &MaterialGrid, mask: &[bool], p: P2) -> bool {
         match &self.region {
-            Some(region) => region.contains(&p),
+            Some(region) => region.stands(&p),
             None => grid.is_machinable(mask, p.x, p.y),
+        }
+    }
+
+    /// [`Self::legal`] for the lattice point `p` of the cell `index`. With no
+    /// region the cell states its own mask bit: the read by coordinates can
+    /// round a lattice point into the cell beside it.
+    fn stands_on_lattice(&self, mask: &[bool], index: usize, p: P2) -> bool {
+        match &self.region {
+            Some(region) => region.stands(&p),
+            None => mask.get(index).copied().unwrap_or(false),
         }
     }
 
@@ -394,28 +407,6 @@ impl LinkLoad {
         self.entry_radius <= self.tool_radius || self.entry_hole(p) > self.tool_radius
     }
 
-    /// The legal lattice point nearest `(x, y)` within R whose entry the
-    /// planner models ([`Self::entry_modelled`]).
-    fn helix_entry_near(&self, grid: &MaterialGrid, mask: &[bool], x: f64, y: f64) -> Option<P2> {
-        let r = self.tool_radius;
-        let cell = grid.cell_size;
-        let n = (r / cell).ceil() as i64;
-        let mut best: Option<(f64, P2)> = None;
-        for j in -n..=n {
-            for i in -n..=n {
-                let p = P2::new(x + i as f64 * cell, y + j as f64 * cell);
-                let d = (p.x - x).hypot(p.y - y);
-                if d > r || best.is_some_and(|(b, _)| d >= b) {
-                    continue;
-                }
-                if self.legal(grid, mask, p) && self.entry_modelled(p) {
-                    best = Some((d, p));
-                }
-            }
-        }
-        best.map(|(_, p)| p)
-    }
-
     /// True when a re-entry (retract, rapid, entry) may plunge at `p`: its
     /// helix, if any, stays inside the part.
     fn entry_ok(&self, grid: &MaterialGrid, machinable_mask: &[bool], p: P2) -> bool {
@@ -453,10 +444,11 @@ pub(crate) fn pass_load_for(params: &AdaptiveParams, cell_size: f64) -> PassLoad
 /// from `from` to `to` in steps no longer than a pass step, holding each
 /// step to [`step_within_pass_load`] on the grid as cut up to the previous
 /// step, and clearing the cutter disc as a pass does. Admit the link when
-/// the path stays machinable (the `is_clear_path` sampling) and every step
-/// holds the load; the grid then keeps the stamp, so planner stock is the
-/// emitted geometry. Otherwise restore the grid and return false: the
-/// caller retracts and re-enters. A link through cleared cells reads 0.
+/// the path stays where the cutter may stand ([`LinkLoad::legal`] at each
+/// sample, and no ring of the region crossed) and every step holds the
+/// load; the grid then keeps the stamp, so planner stock is the emitted
+/// geometry. Otherwise restore the grid and return false: the caller
+/// retracts and re-enters. A link through cleared cells reads 0.
 fn feed_link_within_pass_load(
     grid: &mut MaterialGrid,
     mask: &[bool],
@@ -469,8 +461,9 @@ fn feed_link_within_pass_load(
 
 /// [`feed_link_within_pass_load`] to a point the caller knows the cutter
 /// may stand on (a region-boundary contour point, a planner pass point): the
-/// line is not read within two cells of it, where the lattice read of a
-/// point on the region boundary falls outside the region.
+/// line is not read within two cells of it, except its midpoint under the 2D
+/// rule. With no region the lattice read of a point on the boundary can fall
+/// outside.
 fn feed_link_to_legal(
     grid: &mut MaterialGrid,
     mask: &[bool],
@@ -497,27 +490,30 @@ fn feed_link_checked(
     }
     // Under the 2D rule the straight link must not cross the region's
     // boundary anywhere (a chord between two legal samples can cut an
-    // island's inset arc).
-    if load.region.as_ref().is_some_and(|r| r.crossed_by(from, to)) {
+    // island's inset arc). Both ends can stand on that arc, where the chord
+    // touches the ring and crosses nothing: only the midpoint shows the cut.
+    // It is read for each link, also near a `to` that the caller vouches for.
+    let mid = P2::new(0.5 * (from.x + to.x), 0.5 * (from.y + to.y));
+    if let Some(region) = &load.region
+        && (region.crossed_by(from, to) || !load.legal(grid, mask, mid))
+    {
         return false;
     }
-    // The line between the ends is read at all four lattice points around
-    // each sample (a wall-hugging link must not cut the wall); the ends
-    // themselves are where the cutter stands before and after, read as a
-    // pass reads its own positions.
+    // Under the 2D rule the start is not read: the cutter stands there, and
+    // it may stand on the boundary (a wall pass, a wall cell of the mop),
+    // where the exact read is a coin flip. The end is read as a pass reads
+    // its own positions ([`LinkLoad::legal`]). A read on the lattice puts
+    // the line of a low wall in the column outside the region, so the mop
+    // drilled that wall (G-ADAPTWALLDOTS).
+    let first = usize::from(load.region.is_some());
     let n_mask = (len / (grid.cell_size * 2.0)).ceil() as usize;
-    for i in 0..=n_mask {
+    for i in first..=n_mask {
         let t = i as f64 / n_mask.max(1) as f64;
         let (x, y) = (from.x + t * dx, from.y + t * dy);
         if to_is_legal && (to.x - x).hypot(to.y - y) < 2.0 * grid.cell_size {
             continue;
         }
-        let inside = if i == 0 || i == n_mask {
-            grid.is_machinable(mask, x, y)
-        } else {
-            load.legal(grid, mask, P2::new(x, y))
-        };
-        if !inside {
+        if !load.legal(grid, mask, P2::new(x, y)) {
             return false;
         }
     }
@@ -642,13 +638,19 @@ fn emit_capped_walk(
     emit_capped_walk_with(path, grid, mask, load, here, out, false, None)
 }
 
-/// Air steps in a row after which a `cut_only` walk ends its span.
-const CUT_ONLY_MAX_AIR_STEPS: usize = 4;
+/// The length of air, in cells, after which a `cut_only` walk ends its span:
+/// four steps of [`contour_walk_points`] on a straight wall. It is a length
+/// and not a count of steps, because a ring with near vertices (an arc) has
+/// short steps, and a count then lifts the cutter at each small gap
+/// (G-ADAPTWALLSKIN).
+const WALL_AIR_CELLS: f64 = 4.0 * RING_STEP_CELLS;
 
 /// [`emit_capped_walk`]; with `cut_only` a span starts only on a step that
-/// cuts stock and ends after [`CUT_ONLY_MAX_AIR_STEPS`] steps in air, cut
-/// back to its last step in stock (the final wall pass walks the whole
-/// region boundary for the slivers left along it).
+/// cuts stock and ends after [`WALL_AIR_CELLS`] of travel in air, cut back
+/// to its last step in stock (the final wall pass walks the whole region
+/// boundary for the slivers left along it). Such a step cuts stock also
+/// when only sub-points stand in its reach ([`MaterialGrid::segment_cuts`]):
+/// the skin on a wall has no lattice centre, so its width reads zero.
 #[expect(
     clippy::too_many_arguments,
     reason = "not memory safety; the walker's state (grid, cursor, output) and its two mode flags are one call, and a struct for them would be built once per call site."
@@ -670,9 +672,11 @@ fn emit_capped_walk_with(
     let pts = subdivide(path, load.step_len);
     let mut spans = 0usize;
     let mut span: Vec<P2> = Vec::new();
-    // The span length up to its last step in stock, and the air run since.
+    // The span length up to its last step in stock, and the travel in air
+    // since (mm).
     let mut kept_len = 0usize;
-    let mut air_run = 0usize;
+    let mut air_run = 0.0_f64;
+    let max_air = WALL_AIR_CELLS * grid.cell_size;
     let mut was_departing = false;
     // §19.3 Part 4 probe: the last step this walk refused (its end, its
     // reading, and the planned turn it lay on), for the re-entry it causes.
@@ -721,23 +725,24 @@ fn emit_capped_walk_with(
         let holds = reading <= step_pass.ceiling
             || load.admits_turn(a, b)
             || load.admits_capped(grid, a, b, reading);
-        let cuts = reading >= load.pass.presence;
+        let cuts =
+            reading >= load.pass.presence || (cut_only && holds && grid.segment_cuts(a, b, r));
         if !span.is_empty() {
             if holds {
                 grid.clear_segment(a, b, r);
                 span.push(b);
                 if cuts {
                     kept_len = span.len();
-                    air_run = 0;
+                    air_run = 0.0;
                 } else {
-                    air_run += 1;
+                    air_run += (b.x - a.x).hypot(b.y - a.y);
                 }
-                if cut_only && air_run > CUT_ONLY_MAX_AIR_STEPS {
+                if cut_only && air_run > max_air {
                     // The air steps stamped nothing: drop them.
                     span.truncate(kept_len);
                     *here = span.last().copied();
                     flush(&mut span, out, &mut spans);
-                    air_run = 0;
+                    air_run = 0.0;
                 }
             } else {
                 #[cfg(feature = "research")]
@@ -749,7 +754,7 @@ fn emit_capped_walk_with(
                 }
                 *here = span.last().copied();
                 flush(&mut span, out, &mut spans);
-                air_run = 0;
+                air_run = 0.0;
             }
             continue;
         }
@@ -796,12 +801,18 @@ fn emit_capped_walk_with(
             out.push(AdaptiveSegment::Link(a));
         }
         grid.clear_circle(a.x, a.y, r);
-        grid.clear_circle(b.x, b.y, r);
+        if cut_only {
+            // The wall loop reads each sub-point: the scallop between two
+            // discs would start a second span on wood that this one cut.
+            grid.clear_segment(a, b, r);
+        } else {
+            grid.clear_circle(b.x, b.y, r);
+        }
         *here = Some(a);
         span.push(a);
         span.push(b);
         kept_len = span.len();
-        air_run = 0;
+        air_run = 0.0;
     }
     if cut_only {
         span.truncate(kept_len);
@@ -2563,17 +2574,15 @@ pub(crate) fn mop_residue_into_segments(
             last_pos = Some(cur);
         } else if hopped {
             last_pos = Some(cur);
-        } else if link_load.rule == KeepDownLinks::WithinPassLoad
-            && matches!(
-                segments.last(),
-                Some(AdaptiveSegment::Link(_) | AdaptiveSegment::Rapid(_))
-            )
+        } else if link_load.rule == KeepDownLinks::WithinPassLoad && segments.len() > marker_at + 1
         {
-            // The approach is stamped on the grid (a link's walk, or the
-            // plunge a rapid re-enters with): keep it, so the planner stock
-            // stays the emitted path. G-ADAPTPASSLOAD: dropping a plunge
-            // whose first step the load refused left a cutter disc marked
-            // cut that no move cut, and a later step ran into it.
+            // The patch has motion after its marker, and the grid holds its
+            // stamp: the approach (a link's walk, or the plunge a rapid
+            // re-enters with), or the cut out of a plunge hole that no step
+            // within the load follows. Keep it, so the planner stock stays
+            // the emitted path. G-ADAPTPASSLOAD: dropping a plunge whose
+            // first step the load refused left a cutter disc marked cut that
+            // no move cut, and a later step ran into it.
             last_pos = Some(cur);
         } else if link_load.rule == KeepDownLinks::WithinPassLoad {
             // Nothing cut and nothing stamped: drop the approach and the
@@ -2672,8 +2681,10 @@ fn frontier_hop(
 /// Where the next mop patch starts under the 2D pass load
 /// (G-ADAPTPASSLOAD), and how the cutter gets there. The target is the
 /// residue cell nearest `from` that is not in `skip`. The cutter stands
-/// where it can touch that cell (the cell, or the machinable lattice point
-/// nearest it within R), reached by a keep-down link that holds the pass
+/// where it can touch that cell (the lattice point nearest the cell that the
+/// cutter can stand on and cut the cell from,
+/// [`MaterialGrid::nearest_stand`]; for a wall cell it lies on the boundary of
+/// the region), reached by a keep-down link that holds the pass
 /// load; else it re-enters by a retract and an entry at the cell, or at the
 /// nearest point whose entry hole (R plus the helix) reaches the cell and
 /// whose helix stays inside the part. A cell with neither is added to
@@ -2694,11 +2705,9 @@ fn mop_patch_start(
         })?;
         let cell = grid.cell_index(mx, my)?;
         let plunge_only = targets.plunge_only.get(cell).copied().unwrap_or(false);
-        let stand = if grid.is_machinable(mask, mx, my) {
-            Some(P2::new(mx, my))
-        } else {
-            grid.nearest_machinable_within(mask, mx, my, load.tool_radius)
-        };
+        let stand = grid.nearest_stand(mx, my, load.tool_radius, |i, p| {
+            load.stands_on_lattice(mask, i, p)
+        });
         if let (Some(prev), Some(s)) = (last_pos, stand)
             && !plunge_only
         {
@@ -2726,7 +2735,10 @@ fn mop_patch_start(
         // An entry needs room for a helix (a contained helix of radius 0 is
         // a ramp, whose geometry the planner does not model): the nearest
         // point touching the cell whose helix fits.
-        if let Some(p) = load.helix_entry_near(grid, mask, mx, my) {
+        let entry = grid.nearest_stand(mx, my, load.tool_radius, |i, p| {
+            load.stands_on_lattice(mask, i, p) && load.entry_modelled(p)
+        });
+        if let Some(p) = entry {
             return Some((p, Some(AdaptiveSegment::Rapid(p)), cell));
         }
         *targets.skip.get_mut(cell)? = true;
@@ -3081,7 +3093,7 @@ fn rotate_contour_to_nearest(contour: &[P2], target: P2) -> Vec<P2> {
 }
 
 /// Walk a closed contour in world coords, subdividing each edge to
-/// `cell_size * 1.5` and clearing the grid at every step. Returns the
+/// [`RING_STEP_CELLS`] and clearing the grid at every step. Returns the
 /// emitted Cut path (start point repeated at the end to close the loop).
 fn walk_contour_clearing(
     contour: &[P2],
@@ -3095,6 +3107,9 @@ fn walk_contour_clearing(
     }
     path
 }
+
+/// The longest step of a walk along a ring, in cells ([`contour_walk_points`]).
+const RING_STEP_CELLS: f64 = 1.5;
 
 /// The points [`walk_contour_clearing`] visits, without touching a grid.
 fn contour_walk_points(contour: &[P2], cell_size: f64) -> Vec<P2> {
@@ -3115,7 +3130,7 @@ fn contour_walk_points(contour: &[P2], cell_size: f64) -> Vec<P2> {
         let dx = b.x - a.x;
         let dy = b.y - a.y;
         let len = (dx * dx + dy * dy).sqrt();
-        let n_steps = (len / (cell_size * 1.5)).ceil() as usize;
+        let n_steps = (len / (cell_size * RING_STEP_CELLS)).ceil() as usize;
         let steps = n_steps.max(1);
         for j in 1..=steps {
             let t = j as f64 / steps as f64;
@@ -3403,16 +3418,17 @@ impl crate::compute::spans::RuntimeLabel for AdaptiveRuntimeAnnotation {
 
 #[cfg(test)]
 #[expect(
+    clippy::expect_used,
     clippy::indexing_slicing,
     reason = "test code: a panic is how a test reports a failure"
 )]
 mod link_load_tests {
     //! G-ADAPTLINKLOAD: a keep-down link is a pass-load cut or nothing.
     use super::{
-        AdaptiveSegment, LinkLoad, emit_capped_walk_with, feed_link_within_pass_load,
-        mop_residue_into_segments, turn_bound,
+        AdaptiveSegment, LinkLoad, contour_walk_points, emit_capped_walk_with, feed_link_to_legal,
+        feed_link_within_pass_load, mop_residue_into_segments, subdivide, turn_bound,
     };
-    use crate::adaptive::search::compute_engagement;
+    use crate::adaptive::search::{ToolCentreRegion, compute_engagement};
     use crate::adaptive::{KeepDownLinks, MaterialGrid};
     use crate::geo::P2;
     use crate::polygon::{Polygon2, offset_polygon};
@@ -3576,6 +3592,269 @@ mod link_load_tests {
             !grid.is_material(0.0, 4.0),
             "the admitted link must be stamped on the grid"
         );
+    }
+
+    /// The scene of a pocket 18 mm square with its low corner at
+    /// `(corner, corner)`, under the 2D rule: the region is read exactly.
+    fn region_scene(corner: f64, radius: f64) -> (MaterialGrid, Vec<bool>, LinkLoad) {
+        let high = corner + 18.0;
+        region_scene_of(&Polygon2::rectangle(corner, corner, high, high), radius)
+    }
+
+    fn region_scene_of(part: &Polygon2, radius: f64) -> (MaterialGrid, Vec<bool>, LinkLoad) {
+        let cell = radius / 6.0;
+        let mut grid = MaterialGrid::from_polygon(part, cell);
+        grid.keep_fringe(part);
+        let mask = MaterialGrid::build_machinable_mask(
+            &offset_polygon(part, radius)[0],
+            grid.origin_x,
+            grid.origin_y,
+            grid.rows,
+            grid.cols,
+            cell,
+        );
+        let (_, _, load) = scene();
+        let load = LinkLoad {
+            tool_radius: radius,
+            step_len: cell * 3.0,
+            pass: crate::adaptive::search::PassLoad::swept_width(2.0, radius, cell),
+            entry_radius: radius,
+            region: Some(ToolCentreRegion::new(part, radius)),
+            ..load
+        };
+        (grid, mask, load)
+    }
+
+    /// U6, G-ADAPTWALLSKIN: the last wall loop ends a span after a LENGTH of
+    /// air. Extra vertices on the ring add no lift.
+    #[test]
+    fn near_vertices_on_a_wall_do_not_split_the_wall_loop() {
+        let r = 3.0;
+        let (sin, cos) = 20.0_f64.to_radians().sin_cos();
+        let at = |x: f64, y: f64| P2::new(x * cos - y * sin, x * sin + y * cos);
+        let part = Polygon2::new(vec![
+            at(0.0, 0.0),
+            at(40.0, 0.0),
+            at(40.0, 40.0),
+            at(0.0, 40.0),
+        ]);
+        let (mut grid, mask, load) = region_scene_of(&part, r);
+        let ring = load.region.as_ref().expect("a region").pieces()[0]
+            .exterior
+            .clone();
+        // Cut all but a strip of half a cell on each wall, then cut 1 mm of
+        // each 8 mm of the strip on the low wall: gaps of air in the loop.
+        let inner = r + 0.5 * grid.cell_size;
+        let far = 40.0 - inner;
+        for k in 0..=34 {
+            let y = inner + f64::from(k) * (far - inner) / 34.0;
+            grid.clear_segment(at(inner, y), at(far, y), r);
+        }
+        for k in 1..4 {
+            let x = 8.0 * f64::from(k);
+            grid.clear_segment(at(x, r), at(x + 1.0, r), r);
+        }
+        let mut closed = ring.clone();
+        closed.push(ring[0]);
+        let mut near = subdivide(&closed, 0.1);
+        near.pop();
+        assert!(near.len() > 1000, "the fixture must have near vertices");
+        let walk = |contour: &[P2]| {
+            let mut grid = grid.clone();
+            let mut out = Vec::new();
+            let path = contour_walk_points(contour, grid.cell_size);
+            let spans = emit_capped_walk_with(
+                &path, &mut grid, &mask, &load, &mut None, &mut out, true, None,
+            );
+            // The grid is the emitted path: no wood stands where a span cut.
+            for segment in &out {
+                if let AdaptiveSegment::Cut(cut) = segment {
+                    assert!(
+                        cut.windows(2).all(|w| !grid.segment_cuts(w[0], w[1], r)),
+                        "a span leaves its own wood on the grid"
+                    );
+                }
+            }
+            spans
+        };
+        let spans = walk(&ring);
+        assert!(spans > 0, "the loop must cut the strip");
+        assert_eq!(walk(&near), spans);
+    }
+
+    /// G-ADAPTWALLDOTS: at X 12 with a 5 mm bit the lattice puts the line of
+    /// the low wall in the column outside the region. A link along that line
+    /// is admitted all the same: the end is read as a pass reads its points.
+    #[test]
+    fn a_link_along_a_low_wall_that_the_lattice_rounds_out_is_admitted() {
+        let r = 2.5;
+        let (mut grid, mask, load) = region_scene(12.0, r);
+        let x = grid.origin_x + 7.0 * grid.cell_size;
+        let (from, to) = (P2::new(x, 18.0), P2::new(x, 24.0));
+        assert!(
+            !grid.is_machinable(&mask, to.x, to.y),
+            "the fixture must hold the rounding of the lattice"
+        );
+        grid.clear_segment(from, to, r);
+        assert!(feed_link_within_pass_load(
+            &mut grid, &mask, from, to, &load
+        ));
+    }
+
+    /// G-ADAPTWALLDOTS: the cutter stands at the start of a link, so the
+    /// start is not read. On a HIGH wall the exact read says outside.
+    #[test]
+    fn a_link_may_start_on_a_high_wall() {
+        let r = 2.5;
+        let (mut grid, mask, load) = region_scene(5.0, r);
+        let (from, to) = (P2::new(23.0 - r, 14.0), P2::new(14.0, 14.0));
+        assert!(
+            !load
+                .region
+                .as_ref()
+                .is_some_and(|region| region.contains(&from)),
+            "the fixture must start where the exact read says outside"
+        );
+        grid.clear_segment(from, to, r);
+        assert!(feed_link_within_pass_load(
+            &mut grid, &mask, from, to, &load
+        ));
+    }
+
+    /// G-ADAPTWALLDOTS: at some places f64 puts the wall cell 4e-16 mm
+    /// farther than R from the line on which the cutter stands. The mop still
+    /// finds that stand, the link to it is admitted, and the cut takes the
+    /// cell.
+    #[track_caller]
+    fn the_mop_reaches_the_wall_cell(corner: f64, r: f64) {
+        let (mut grid, mask, load) = region_scene(corner, r);
+        // The wall cell is column 1 (the lattice starts one cell outside).
+        let wall = P2::new(
+            grid.origin_x + grid.cell_size,
+            grid.origin_y + 20.0 * grid.cell_size,
+        );
+        let line = grid.origin_x + 7.0 * grid.cell_size;
+        assert!(line - wall.x > r, "the fixture must hold the rounding");
+        let stand = grid
+            .nearest_stand(wall.x, wall.y, r, |i, p| {
+                load.stands_on_lattice(&mask, i, p)
+            })
+            .expect("a stand");
+        assert!((stand.x - line).abs() < 1e-6 && (stand.y - wall.y).abs() < 1e-6);
+        let from = P2::new(stand.x, stand.y + 2.0);
+        // A pass one cell from the wall line leaves one cell of wood on the wall.
+        let pass = stand.x + grid.cell_size;
+        let (high, low) = (P2::new(pass, from.y + r), P2::new(pass, stand.y - r));
+        grid.clear_segment(high, low, r);
+        assert!(grid.is_material(wall.x + 1e-6, wall.y + 1e-6));
+        assert!(feed_link_within_pass_load(
+            &mut grid, &mask, from, stand, &load
+        ));
+        assert!(
+            !grid.is_material(wall.x + 1e-6, wall.y + 1e-6),
+            "the link must cut the wall cell"
+        );
+    }
+
+    #[test]
+    fn the_mop_reaches_the_wall_cell_at_zero_with_a_5_mm_bit() {
+        the_mop_reaches_the_wall_cell(0.0, 2.5);
+    }
+
+    #[test]
+    fn the_mop_reaches_the_wall_cell_at_140_with_a_635_bit() {
+        the_mop_reaches_the_wall_cell(140.0, 3.175);
+    }
+
+    /// G-ADAPTWALLDOTS: the mop emits each move that its stamp cuts. In this
+    /// triangle (pocket 5 of the job `six635`) a patch plunges, cuts out of
+    /// its plunge hole, and then finds no step within the load. Its moves
+    /// stay in the plan, else the grid says "cut" where no move goes.
+    #[test]
+    fn the_mop_emits_the_cut_that_ends_with_its_plunge_hole() {
+        let r = 3.175;
+        let part = Polygon2::new(vec![
+            P2::new(70.0, 60.0),
+            P2::new(95.0, 60.0),
+            P2::new(82.0, 85.0),
+        ]);
+        let (mut grid, mask, load) = region_scene_of(&part, r);
+        let pass = crate::adaptive::search::PassLoad::swept_width(1.2, r, grid.cell_size);
+        let load = LinkLoad { pass, ..load };
+        let mut emitted = grid.clone();
+        let plan = mop_residue_into_segments(&mut grid, &mask, r, load.step_len, None, &load);
+        let mut here = P2::new(0.0, 0.0);
+        for segment in &plan {
+            match segment {
+                AdaptiveSegment::Rapid(p) => {
+                    load.stamp_entry(&mut emitted, *p);
+                    here = *p;
+                }
+                AdaptiveSegment::Link(p) => {
+                    emitted.clear_segment(here, *p, r);
+                    here = *p;
+                }
+                AdaptiveSegment::Cut(path) => {
+                    for p in path {
+                        emitted.clear_segment(here, *p, r);
+                        here = *p;
+                    }
+                }
+                AdaptiveSegment::Marker(_) => {}
+            }
+        }
+        assert!(plan.len() > 10, "the mop must cut the triangle");
+        assert!(
+            emitted.material_count <= grid.material_count,
+            "the plan leaves {} cells of wood and the grid holds {}",
+            emitted.material_count,
+            grid.material_count
+        );
+    }
+
+    /// The admission of a short link whose two ends stand on the inset arc of
+    /// an island, so that the chord between them cuts the island.
+    fn island_chord_admitted(
+        link: fn(&mut MaterialGrid, &[bool], P2, P2, &LinkLoad) -> bool,
+    ) -> bool {
+        let r = 2.5;
+        let island: Vec<P2> = (0..4)
+            .map(|k| f64::from(k) * std::f64::consts::FRAC_PI_2)
+            .map(|a| P2::new(0.1 * a.cos(), -0.1 * a.sin()))
+            .collect();
+        let square = Polygon2::rectangle(-12.0, -12.0, 12.0, 12.0);
+        let part = Polygon2::with_holes(square.exterior, vec![island]);
+        let (mut grid, mask, load) = region_scene_of(&part, r);
+        let region = load.region.as_ref().expect("a region");
+        let ring = &region.pieces()[0].holes[0];
+        let from = ring[0];
+        let to = *ring
+            .iter()
+            .find(|p| (0.5..0.8).contains(&(p.x - from.x).hypot(p.y - from.y)))
+            .expect("a ring point one short link away");
+        grid.clear_circle(from.x, from.y, 3.0 * r);
+        let load_at = |p: P2| load.legal(&grid, &mask, p);
+        assert!(load_at(from) && load_at(to));
+        assert!(!load_at(P2::new(
+            0.5 * (from.x + to.x),
+            0.5 * (from.y + to.y)
+        )));
+        assert!(!region.crossed_by(from, to), "the chord touches the ring");
+        link(&mut grid, &mask, from, to, &load)
+    }
+
+    /// G-ADAPTWALLDOTS: a short chord over an island is refused.
+    #[test]
+    fn a_short_chord_over_an_island_is_refused() {
+        assert!(!island_chord_admitted(feed_link_within_pass_load));
+    }
+
+    /// G-ADAPTWALLDOTS: also where the caller vouches for the end. All
+    /// samples of this link lie within two cells of `to`: only the midpoint
+    /// read refuses it.
+    #[test]
+    fn a_short_chord_over_an_island_to_a_legal_end_is_refused() {
+        assert!(!island_chord_admitted(feed_link_to_legal));
     }
 
     /// Research (C14): the replay walk of a corridor pass that ends with a

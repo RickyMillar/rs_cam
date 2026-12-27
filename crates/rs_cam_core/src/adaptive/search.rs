@@ -3,7 +3,9 @@
 //! Shared by the adaptive main loop in `path.rs` (via `pub(super)` free
 //! functions) and by `mod.rs` tests.
 
-use super::material_grid::{CELL_FRINGE, CELL_MATERIAL, LATTICE_EPS_MM, SUB, sub_offset};
+use super::material_grid::{
+    CELL_FRINGE, CELL_MATERIAL, CELL_WALL, LATTICE_EPS_MM, SUB, sub_offset,
+};
 use super::{
     EngagementMeasure, MaterialGrid, angle_diff, refine_angle_bracket, target_engagement_fraction,
 };
@@ -67,7 +69,12 @@ impl ToolCentreRegion {
             && !self.crossed_by(a, b)
     }
 
-    /// True when the segment `a → b` properly crosses an edge of a ring.
+    /// True when the segment `a → b` properly crosses an edge of a ring: its
+    /// ends lie on opposite sides of the edge, each more than
+    /// [`LATTICE_EPS_MM`] from the line of the edge. An end that f64 puts one
+    /// ulp past a wall touches the wall (G-ADAPTWALLDOTS). A chord between
+    /// two points of an island's inset arc touches at both ends, so each
+    /// caller also reads the midpoint of the segment.
     pub(crate) fn crossed_by(&self, a: P2, b: P2) -> bool {
         let orient = |p: P2, q: P2, r: P2| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
         let (lo_x, hi_x) = (a.x.min(b.x), a.x.max(b.x));
@@ -90,7 +97,9 @@ impl ToolCentreRegion {
                         }
                         let (o1, o2) = (orient(a, b, c), orient(a, b, d));
                         let (o3, o4) = (orient(c, d, a), orient(c, d, b));
-                        o1 * o2 < 0.0 && o3 * o4 < 0.0
+                        // `|o3|` and `|o4|` are distances times the edge length.
+                        let touch = LATTICE_EPS_MM * (d.x - c.x).hypot(d.y - c.y);
+                        o1 * o2 < 0.0 && o3 * o4 < 0.0 && o3.abs() > touch && o4.abs() > touch
                     })
                 })
         })
@@ -202,6 +211,90 @@ pub(crate) fn compute_engagement_arc(
     // fraction of the semicircle to a fraction of the full circle so the
     // value compares directly against α/2π.
     0.5 * (hits as f64 / n as f64)
+}
+
+#[cfg(test)]
+mod region_crossing_tests {
+    //! [`ToolCentreRegion::crossed_by`]: a segment that touches a ring within
+    //! `LATTICE_EPS_MM` crosses nothing (G-ADAPTWALLDOTS).
+
+    use super::ToolCentreRegion;
+    use crate::geo::P2;
+    use crate::polygon::Polygon2;
+
+    fn region(piece: Polygon2) -> ToolCentreRegion {
+        ToolCentreRegion {
+            pieces: vec![piece],
+        }
+    }
+
+    /// The low wall of the square at X 12 + 2.5.
+    const WALL: f64 = 14.5;
+
+    fn square() -> ToolCentreRegion {
+        region(Polygon2::rectangle(WALL, WALL, WALL + 13.0, WALL + 13.0))
+    }
+
+    fn crossed(region: &ToolCentreRegion, a: (f64, f64), b: (f64, f64)) -> bool {
+        let (a, b) = (P2::new(a.0, a.1), P2::new(b.0, b.1));
+        let one = region.crossed_by(a, b);
+        assert_eq!(one, region.crossed_by(b, a), "the direction decides");
+        one
+    }
+
+    #[test]
+    fn an_end_one_ulp_past_a_wall_is_no_crossing() {
+        let (out, inside) = (WALL.next_down(), WALL.next_up());
+        assert!(!crossed(&square(), (out, 18.0), (inside, 24.0)));
+        assert!(!crossed(&square(), (out, 18.0), (20.0, 24.0)));
+        assert!(!crossed(&square(), (out, 18.0), (out, 24.0)));
+    }
+
+    #[test]
+    fn an_end_a_micron_part_past_a_wall_is_a_crossing() {
+        assert!(crossed(&square(), (20.0, 18.0), (WALL - 1e-6, 24.0)));
+        assert!(!crossed(&square(), (20.0, 18.0), (WALL + 1e-6, 24.0)));
+    }
+
+    #[test]
+    fn a_segment_through_a_thin_island_is_a_crossing() {
+        let outer = Polygon2::rectangle(0.0, 0.0, 20.0, 20.0).exterior;
+        // An island 1e-6 mm wide: each side of it is more than the tolerance
+        // from both ends of the segment.
+        let island = vec![
+            P2::new(10.0, 5.0),
+            P2::new(10.0, 15.0),
+            P2::new(10.0 + 1e-6, 15.0),
+            P2::new(10.0 + 1e-6, 5.0),
+        ];
+        let part = region(Polygon2::with_holes(outer, vec![island]));
+        assert!(crossed(&part, (8.0, 9.0), (12.0, 11.0)));
+        assert!(!crossed(&part, (8.0, 2.0), (12.0, 4.0)));
+    }
+
+    #[test]
+    fn a_wall_pass_that_touches_a_corner_is_no_crossing() {
+        // An L: the inner corner is at (10, 10).
+        let part = region(Polygon2::new(vec![
+            P2::new(0.0, 0.0),
+            P2::new(20.0, 0.0),
+            P2::new(20.0, 10.0),
+            P2::new(10.0, 10.0),
+            P2::new(10.0, 20.0),
+            P2::new(0.0, 20.0),
+        ]));
+        // Along the wall Y 10 and past the corner, on the line and one ulp
+        // inside. One ulp outside, the segment still crosses the wall X 10
+        // at the corner: the sides of the ring's own points have no
+        // tolerance.
+        for y in [10.0, 10.0_f64.next_down()] {
+            assert!(!crossed(&part, (18.0, y), (4.0, y)), "at Y {y}");
+        }
+        // Past the corner on a slope, one touch of the corner.
+        assert!(!crossed(&part, (12.0, 8.0), (8.0, 12.0)));
+        // The same slope 0.1 mm into the corner cuts it.
+        assert!(crossed(&part, (12.0, 8.2), (8.2, 12.0)));
+    }
 }
 
 #[cfg(test)]
@@ -705,7 +798,7 @@ pub(crate) fn compute_area_per_mm(
             let idx = row * grid.cols + col;
             match grid.cells[idx] {
                 CELL_MATERIAL if new_point(x, y) => area += cell_area,
-                CELL_FRINGE => {
+                CELL_FRINGE | CELL_WALL => {
                     let bits = grid.fringe_bits(idx);
                     for j in 0..SUB {
                         let py = y + sub_offset(j) * grid.cell_size;
@@ -725,8 +818,9 @@ pub(crate) fn compute_area_per_mm(
 }
 
 /// [`compute_swept_width`] with the fringe's standing sub-points read too
-/// ([`super::material_grid::CELL_FRINGE`]): the slivers the centre lattice
-/// misses. Two such slivers either side of a disc are one wide step on the
+/// ([`super::material_grid::CELL_FRINGE`], and
+/// [`super::material_grid::CELL_WALL`] beside a wall): the slivers the centre
+/// lattice misses. Two such slivers either side of a disc are one wide step on the
 /// stock (G-ADAPTPASSLOAD round 3, measured 0.75 of D in the simulation
 /// on a step the centre lattice read in the band).
 pub(crate) fn compute_swept_width_with_slivers(
@@ -785,9 +879,10 @@ fn swept_width_on(
                 CELL_MATERIAL if dx * dx + dy * dy <= r_sq && !is_swept(cx + dx, cy + dy) => {
                     take(dx, dy);
                 }
-                // A fringe cell's centre is cut; its standing sub-points
-                // are the sliver the centre lattice misses.
-                CELL_FRINGE if slivers => {
+                // The centre of a fringe cell is cut and the centre of a wall
+                // cell is outside the part; their standing sub-points are the
+                // slivers the centre lattice misses.
+                CELL_FRINGE | CELL_WALL if slivers => {
                     let bits = grid.fringe_bits(idx);
                     for j in 0..SUB {
                         let py = dy + sub_offset(j) * grid.cell_size;

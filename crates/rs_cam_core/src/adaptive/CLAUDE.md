@@ -16,9 +16,15 @@
   (0.3626 at s 2, R 3), sub-point slivers <= ceiling + cell/D, at the end and
   at each cell along the step (`measure_step`). No fallback. A move is legal
   only when the whole segment is inside `ToolCentreRegion` (every piece).
+- A point the cutter stands on is read by `LinkLoad::legal` (`ToolCentreRegion::stands`), also a link end and a
+  lattice stand, never by the lattice mask alone. Reach on a fringe grid and `stands` hold `LATTICE_EPS_MM`
+  (f64 rounds a wall line to either side of the region). `crossed_by` holds it too: an end on a ring touches, so
+  each caller also reads the midpoint (a chord on an island arc).
 - Planner stock is the emitted path: a step stamps its capsule, a re-entry
-  R + the contained helix radius (flat lap), emission drops only collinear
+  R + the contained helix radius (flat lap), the mop keeps each patch that moved, emission drops only collinear
   points, no dressup merge; arcs are held inside the region.
+- `CELL_WALL`: centre outside the part, sub-points inside still stand (the skin on a wall, `material_grid.rs`). Never a stand,
+  an entry, a target or a count; only the sliver reads and the last wall loop (`segment_cuts`) see it.
 - Exempt: opt-in slot lines, the steps out of a straight plunge. Adaptive3d
   keeps the historical rule (byte parity). Run order is part of the plan
   (no rapid reorder); a `Rapid` retracts Z-only before XY travel.
@@ -36,7 +42,9 @@
   `adaptive_property_harness`, `contour_spiral_gcode_validity_phase0`, `adaptive3d_emission_byte_parity`,
   `adaptive_plans_every_inset_piece_g_adaptpieces`, `a_core_tool_goes_down_only_beside_its_core_g_coredescent`,
   `a_2d_adaptive_cuts_each_region_wherever_it_lies_g_adaptreach`,
-  `adaptive_goes_down_inside_the_walls_g_adaptentrywall`. Research: `--features research --lib adaptive::research_geodesic`. Geodesic: `geodesic/CLAUDE.md`.
+  `adaptive_goes_down_inside_the_walls_g_adaptentrywall`,
+  `a_2d_adaptive_feeds_along_a_wall_it_does_not_drill_it_g_adaptwalldots`,
+  `a_2d_adaptive_leaves_no_skin_at_a_high_wall_g_adaptwallskin`. Research: `--features research --lib adaptive::research_geodesic`. Geodesic: `geodesic/CLAUDE.md`.
 
 ## Do not
 

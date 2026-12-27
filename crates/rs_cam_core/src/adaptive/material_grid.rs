@@ -1,5 +1,7 @@
 //! 2D material grid for adaptive clearing engagement calculation.
 
+use std::ops::RangeInclusive;
+
 use crate::geo::P2;
 use crate::polygon::Polygon2;
 use crate::stock::dexel::MaterialMask;
@@ -55,6 +57,45 @@ pub(super) const CELL_CLEARED: u8 = 2;
 /// residue targets or the material count; the swept width reads its
 /// standing sub-points ([`super::search::compute_swept_width`]).
 pub(super) const CELL_FRINGE: u8 = 3;
+/// A cell whose centre is outside the part while one or more of its
+/// sub-points inside the part hold stock: the strip between the last
+/// lattice column and a wall (G-ADAPTWALLSKIN). Only a grid with a fringe
+/// has it. It is not material for the count, the residue targets, a stand
+/// or an entry. The sliver reads and the last wall loop
+/// ([`MaterialGrid::segment_cuts`]) see its standing sub-points.
+pub(super) const CELL_WALL: u8 = 4;
+
+/// The squared distance of a point from the segment `a → b`.
+fn segment_dist_sq(a: P2, b: P2) -> impl Fn(f64, f64) -> f64 {
+    let (ux, uy) = (b.x - a.x, b.y - a.y);
+    let len_sq = ux * ux + uy * uy;
+    move |x, y| {
+        let t = if len_sq > 1e-20 {
+            (((x - a.x) * ux + (y - a.y) * uy) / len_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (dx, dy) = (x - a.x - t * ux, y - a.y - t * uy);
+        dx * dx + dy * dy
+    }
+}
+
+/// True for the states that can hold a standing sub-point.
+fn holds_stock(cell: u8) -> bool {
+    matches!(cell, CELL_MATERIAL | CELL_FRINGE | CELL_WALL)
+}
+
+/// The state of a cell after a stamp left `bits` of its sub-points
+/// standing. `centre_cut`: the stamp reached the centre of the cell.
+fn stamped_state(was: u8, centre_cut: bool, bits: u16) -> u8 {
+    if was == CELL_WALL {
+        if bits == 0 { CELL_AIR } else { CELL_WALL }
+    } else if was == CELL_FRINGE || centre_cut {
+        if bits == 0 { CELL_CLEARED } else { CELL_FRINGE }
+    } else {
+        was
+    }
+}
 
 impl MaterialGrid {
     #[expect(
@@ -106,7 +147,10 @@ impl MaterialGrid {
     /// cut becomes [`CELL_FRINGE`] while any sub-point stands and
     /// [`CELL_CLEARED`] when none does. Sub-points outside the part are
     /// never stock, so a cell straddling a wall clears when the cutter
-    /// reaches the wall.
+    /// reaches the wall. A cell beside the part with its centre outside
+    /// becomes [`CELL_WALL`] when it holds such a sub-point. An air cell with
+    /// no material neighbour is not read: the cutter cannot enter a strip
+    /// that narrow, and the part tests cost time.
     #[expect(
         clippy::indexing_slicing,
         reason = "bounded indexing in algorithmic code"
@@ -117,7 +161,8 @@ impl MaterialGrid {
             let y = self.origin_y + row as f64 * self.cell_size;
             for col in 0..self.cols {
                 let idx = row * self.cols + col;
-                if self.cells[idx] == CELL_AIR {
+                let outside = self.cells[idx] == CELL_AIR;
+                if outside && !self.has_material_neighbour(idx) {
                     continue;
                 }
                 let x = self.origin_x + col as f64 * self.cell_size;
@@ -134,9 +179,21 @@ impl MaterialGrid {
                     }
                 }
                 sub[idx] = bits;
+                if outside && bits != 0 {
+                    self.cells[idx] = CELL_WALL;
+                }
             }
         }
         self.sub = Some(sub);
+    }
+
+    /// True when one of the 8 neighbours of the cell at `idx` is material.
+    fn has_material_neighbour(&self, idx: usize) -> bool {
+        let (row, col) = (idx / self.cols, idx % self.cols);
+        (row.saturating_sub(1)..=(row + 1).min(self.rows - 1)).any(|r| {
+            (col.saturating_sub(1)..=(col + 1).min(self.cols - 1))
+                .any(|c| self.cells.get(r * self.cols + c) == Some(&CELL_MATERIAL))
+        })
     }
 
     /// The standing sub-points of the cell at `idx` under a fringe.
@@ -269,6 +326,75 @@ impl MaterialGrid {
         }
     }
 
+    /// The squared distance at which a cutter of `radius` still cuts a point.
+    /// Under a fringe it holds [`LATTICE_EPS_MM`]: a cutter that stands on
+    /// the wall line at R from a wall cell cuts that cell, also where f64
+    /// puts the cell 4e-16 mm too far (G-ADAPTWALLDOTS). The historical grid
+    /// reads R itself.
+    fn reach_sq(&self, radius: f64) -> f64 {
+        let reach = if self.sub.is_some() {
+            radius + LATTICE_EPS_MM
+        } else {
+            radius
+        };
+        reach * reach
+    }
+
+    /// The rows and columns of the cells whose centre can lie within
+    /// `reach` of the segment `a → b`.
+    fn capsule_cells(
+        &self,
+        a: P2,
+        b: P2,
+        reach: f64,
+    ) -> (RangeInclusive<usize>, RangeInclusive<usize>) {
+        let span = |a: f64, b: f64, origin: f64, count: usize| {
+            let min = ((a.min(b) - reach - origin) / self.cell_size)
+                .floor()
+                .max(0.0) as usize;
+            let max =
+                (((a.max(b) + reach - origin) / self.cell_size).ceil() as usize).min(count - 1);
+            min..=max
+        };
+        (
+            span(a.y, b.y, self.origin_y, self.rows),
+            span(a.x, b.x, self.origin_x, self.cols),
+        )
+    }
+
+    /// True when the straight move `a → b` of a cutter of `radius` reaches a
+    /// standing sub-point: it removes wood, also where every lattice centre
+    /// in reach is cut and the width of the move reads zero. It holds the
+    /// reach of the stamp ([`Self::clear_segment`]), so it is false after
+    /// that stamp. False on the historical grid, which has no sub-points.
+    pub(super) fn segment_cuts(&self, a: P2, b: P2, radius: f64) -> bool {
+        let Some(sub) = self.sub.as_ref() else {
+            return false;
+        };
+        let r_sq = self.reach_sq(radius);
+        let reach = radius + 0.5 * std::f64::consts::SQRT_2 * self.cell_size;
+        let dist_sq = segment_dist_sq(a, b);
+        let (rows, cols) = self.capsule_cells(a, b, reach);
+        rows.into_iter().any(|row| {
+            let y = self.origin_y + row as f64 * self.cell_size;
+            cols.clone().any(|col| {
+                let idx = row * self.cols + col;
+                let bits = match (self.cells.get(idx), sub.get(idx)) {
+                    (Some(&cell), Some(&bits)) if holds_stock(cell) => bits,
+                    _ => return false,
+                };
+                let x = self.origin_x + col as f64 * self.cell_size;
+                (0..SUB * SUB).any(|k| {
+                    bits & (1 << k) != 0
+                        && dist_sq(
+                            x + sub_offset(k % SUB) * self.cell_size,
+                            y + sub_offset(k / SUB) * self.cell_size,
+                        ) <= r_sq
+                })
+            })
+        })
+    }
+
     /// The capsule stamp behind [`Self::clear_segment`] (fringe grids).
     #[expect(
         clippy::indexing_slicing,
@@ -281,38 +407,19 @@ impl MaterialGrid {
         radius: f64,
         mut log: Option<&mut Vec<CellChange>>,
     ) {
+        let r_sq = self.reach_sq(radius);
+        let reach = radius + 0.5 * std::f64::consts::SQRT_2 * self.cell_size;
+        let dist_sq = segment_dist_sq(a, b);
+        let (rows, cols) = self.capsule_cells(a, b, reach);
         let Some(sub) = self.sub.as_mut() else {
             return;
         };
-        let r_sq = radius * radius;
-        let reach = radius + 0.5 * std::f64::consts::SQRT_2 * self.cell_size;
-        let (ux, uy) = (b.x - a.x, b.y - a.y);
-        let len_sq = ux * ux + uy * uy;
-        let dist_sq = |x: f64, y: f64| {
-            let t = if len_sq > 1e-20 {
-                (((x - a.x) * ux + (y - a.y) * uy) / len_sq).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let (dx, dy) = (x - a.x - t * ux, y - a.y - t * uy);
-            dx * dx + dy * dy
-        };
-        let col_min = ((a.x.min(b.x) - reach - self.origin_x) / self.cell_size)
-            .floor()
-            .max(0.0) as usize;
-        let col_max = (((a.x.max(b.x) + reach - self.origin_x) / self.cell_size).ceil() as usize)
-            .min(self.cols - 1);
-        let row_min = ((a.y.min(b.y) - reach - self.origin_y) / self.cell_size)
-            .floor()
-            .max(0.0) as usize;
-        let row_max = (((a.y.max(b.y) + reach - self.origin_y) / self.cell_size).ceil() as usize)
-            .min(self.rows - 1);
-        for row in row_min..=row_max {
+        for row in rows {
             let y = self.origin_y + row as f64 * self.cell_size;
-            for col in col_min..=col_max {
+            for col in cols.clone() {
                 let idx = row * self.cols + col;
                 let was = self.cells[idx];
-                if was != CELL_MATERIAL && was != CELL_FRINGE {
+                if !holds_stock(was) {
                     continue;
                 }
                 let x = self.origin_x + col as f64 * self.cell_size;
@@ -332,11 +439,7 @@ impl MaterialGrid {
                         }
                     }
                 }
-                let now = if was == CELL_FRINGE || centre_cut {
-                    if bits == 0 { CELL_CLEARED } else { CELL_FRINGE }
-                } else {
-                    CELL_MATERIAL
-                };
+                let now = stamped_state(was, centre_cut, bits);
                 if now == was && bits == was_bits {
                     continue;
                 }
@@ -363,7 +466,7 @@ impl MaterialGrid {
         radius: f64,
         mut log: Option<&mut Vec<CellChange>>,
     ) {
-        let r_sq = radius * radius;
+        let r_sq = self.reach_sq(radius);
         // Under a fringe a disc reaches the sub-points of cells whose centre
         // lies up to half a cell diagonal outside it.
         let reach = if self.sub.is_some() {
@@ -400,7 +503,7 @@ impl MaterialGrid {
                 }
                 let idx = row * self.cols + col;
                 let was = self.cells[idx];
-                if was != CELL_MATERIAL && was != CELL_FRINGE {
+                if !holds_stock(was) {
                     continue;
                 }
                 let centre_cut = d_sq <= r_sq;
@@ -425,11 +528,7 @@ impl MaterialGrid {
                         }
                     }
                 }
-                let now = if was == CELL_FRINGE || centre_cut {
-                    if bits == 0 { CELL_CLEARED } else { CELL_FRINGE }
-                } else {
-                    CELL_MATERIAL
-                };
+                let now = stamped_state(was, centre_cut, bits);
                 if now == was && bits == was_bits {
                     continue;
                 }
@@ -455,6 +554,11 @@ impl MaterialGrid {
     /// becomes cleared. The mask is the raw stock read of the level, with
     /// no reach filter: the engagement model must see the wood that stands
     /// near a wall. The planner then tracks its own cuts on this grid.
+    ///
+    /// A [`CELL_WALL`] cell stays only beside a cell that the mask leaves
+    /// standing. The mask is read at its nearest cell, which beside a wall
+    /// can be the wood outside the part, so the mask cannot state the strip
+    /// itself; without this rule each rest level walks its walls in air.
     pub fn seed_from_material_mask(&mut self, mask: &MaterialMask) {
         for row in 0..self.rows {
             let y = self.origin_y + row as f64 * self.cell_size;
@@ -470,17 +574,26 @@ impl MaterialGrid {
                 }
             }
         }
+        for idx in 0..self.cells.len() {
+            if self.cells[idx] == CELL_WALL && !self.has_material_neighbour(idx) {
+                self.cells[idx] = CELL_AIR;
+                if let Some(sub) = self.sub.as_mut() {
+                    sub[idx] = 0;
+                }
+            }
+        }
     }
 
     /// The cells that hold material and that a cutter of `radius` can touch
-    /// from a centre in `machinable`, as a mask for
+    /// from a lattice point that `keep` accepts ([`Self::nearest_stand`]), as
+    /// a mask for
     /// [`Self::seed_from_material_mask`]. `None` when they are fewer than
     /// `done_fraction` of the part.
     pub(super) fn reachable_material(
         &self,
-        machinable: &[bool],
         radius: f64,
         done_fraction: f64,
+        keep: impl Fn(usize, P2) -> bool,
     ) -> Option<MaterialMask> {
         let material: Vec<bool> = self
             .cells
@@ -489,10 +602,7 @@ impl MaterialGrid {
             .map(|(idx, &cell)| {
                 let x = self.origin_x + (idx % self.cols) as f64 * self.cell_size;
                 let y = self.origin_y + (idx / self.cols) as f64 * self.cell_size;
-                cell == CELL_MATERIAL
-                    && self
-                        .nearest_machinable_within(machinable, x, y, radius)
-                        .is_some()
+                cell == CELL_MATERIAL && self.nearest_stand(x, y, radius, &keep).is_some()
             })
             .collect();
         let count = material.iter().filter(|m| **m).count();
@@ -528,18 +638,16 @@ impl MaterialGrid {
         }
     }
 
-    /// The machinable lattice point nearest `(x, y)` within `radius`, if
-    /// any: where a cutter of that radius can stand to touch `(x, y)`.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "rows and columns are clamped to the grid before indexing."
-    )]
-    pub(super) fn nearest_machinable_within(
+    /// The lattice point nearest `(x, y)` from which a cutter of `radius`
+    /// cuts `(x, y)` ([`Self::reach_sq`]) and that `keep` accepts. `keep`
+    /// reads the cell index and the point: the caller states where the
+    /// cutter may stand.
+    pub(super) fn nearest_stand(
         &self,
-        mask: &[bool],
         x: f64,
         y: f64,
         radius: f64,
+        keep: impl Fn(usize, P2) -> bool,
     ) -> Option<P2> {
         let col_min = ((x - radius - self.origin_x) / self.cell_size)
             .floor()
@@ -551,17 +659,19 @@ impl MaterialGrid {
             .max(0.0) as usize;
         let row_max = (((y + radius - self.origin_y) / self.cell_size).ceil() as usize)
             .min(self.rows.saturating_sub(1));
+        let reach_sq = self.reach_sq(radius);
         let mut best: Option<(f64, P2)> = None;
         for row in row_min..=row_max {
             let cy = self.origin_y + row as f64 * self.cell_size;
             for col in col_min..=col_max {
-                if !mask[row * self.cols + col] {
-                    continue;
-                }
                 let cx = self.origin_x + col as f64 * self.cell_size;
                 let d_sq = (cx - x) * (cx - x) + (cy - y) * (cy - y);
-                if d_sq <= radius * radius && best.is_none_or(|(b, _)| d_sq < b) {
-                    best = Some((d_sq, P2::new(cx, cy)));
+                if d_sq > reach_sq || best.is_some_and(|(b, _)| d_sq >= b) {
+                    continue;
+                }
+                let p = P2::new(cx, cy);
+                if keep(row * self.cols + col, p) {
+                    best = Some((d_sq, p));
                 }
             }
         }
@@ -663,7 +773,8 @@ impl MaterialGrid {
 
     /// Compute distance-to-boundary for every cell (world units).
     ///
-    /// AIR cells have distance 0; material/cleared cells get their true
+    /// Cells with their centre outside the part (AIR, [`CELL_WALL`]) have
+    /// distance 0; material/cleared cells get their true
     /// **Euclidean** distance to the nearest AIR cell, via the shared
     /// Felzenszwalb EDT in `grid_field`. O(cells).
     ///
@@ -675,7 +786,11 @@ impl MaterialGrid {
     /// all consume this field, so they fired late near angled walls
     /// (algorithm review 2026-06-12, F4).
     pub fn compute_boundary_distances(&self) -> Vec<f64> {
-        let air: Vec<bool> = self.cells.iter().map(|&c| c == CELL_AIR).collect();
+        let air: Vec<bool> = self
+            .cells
+            .iter()
+            .map(|&c| matches!(c, CELL_AIR | CELL_WALL))
+            .collect();
         let mut dist =
             crate::geometry::grid_field::distance_transform_2d(&air, self.rows, self.cols);
         for d in &mut dist {
@@ -749,4 +864,179 @@ pub(super) fn polygon_bbox(pts: &[P2]) -> (f64, f64, f64, f64) {
         y_max = y_max.max(p.y);
     }
     (x_min, y_min, x_max, y_max)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::indexing_slicing,
+    clippy::expect_used,
+    reason = "test code: a panic is how a test reports a failure"
+)]
+mod wall_cell_tests {
+    //! [`CELL_WALL`], the strip between the last lattice column and a wall
+    //! (G-ADAPTWALLSKIN).
+
+    use super::*;
+
+    const R: f64 = 2.0;
+    const CELL: f64 = R / 6.0;
+
+    /// A pocket with its low corner at `low` and its high corner at `high`
+    /// on both axes: the grid before and after it keeps a fringe.
+    fn pocket(low: f64, high: f64) -> (MaterialGrid, MaterialGrid) {
+        let part = Polygon2::rectangle(low, low, high, high);
+        let plain = MaterialGrid::from_polygon(&part, CELL);
+        let mut fringe = plain.clone();
+        fringe.keep_fringe(&part);
+        (plain, fringe)
+    }
+
+    /// The high wall lies 0.1 cell before the centre of column 31. The
+    /// lattice starts one cell before the low wall.
+    fn high_wall_scene() -> (MaterialGrid, MaterialGrid, usize) {
+        let (plain, fringe) = pocket(0.0, 29.9 * CELL);
+        let idx = 15 * fringe.cols + 31;
+        (plain, fringe, idx)
+    }
+
+    /// Every row of cells beside a wall, as `(row, col)`.
+    fn wall_cells(grid: &MaterialGrid) -> Vec<(usize, usize)> {
+        (0..grid.cells.len())
+            .filter(|&i| grid.cells[i] == CELL_WALL)
+            .map(|i| (i / grid.cols, i % grid.cols))
+            .collect()
+    }
+
+    /// U1, a high wall.
+    #[test]
+    fn a_cell_outside_a_high_wall_keeps_its_strip() {
+        let (plain, fringe, idx) = high_wall_scene();
+        assert_eq!(plain.cells[idx], CELL_AIR);
+        assert_eq!(fringe.cells[idx], CELL_WALL);
+        // Sub-points at 0.375 and 0.125 cell before the centre: both lie
+        // inside the wall. Four rows of two.
+        assert_eq!(fringe.fringe_bits(idx).count_ones(), 8);
+        assert_eq!(fringe.material_count, plain.material_count);
+        assert_eq!(fringe.total_solid, plain.total_solid);
+        // The first column is on the low wall and reads inside.
+        assert!(wall_cells(&fringe).iter().all(|&(r, c)| r == 31 || c == 31));
+    }
+
+    /// U1, a low wall that f64 puts one ulp past its lattice column.
+    #[test]
+    fn a_cell_one_ulp_outside_a_low_wall_keeps_its_strip() {
+        let (plain, fringe) = pocket(-0.9, 24.1);
+        let x = plain.origin_x + plain.cell_size;
+        assert!(x < -0.9 && x > -0.9 - 1e-12, "the fixture must round out");
+        let idx = 15 * plain.cols + 1;
+        assert_eq!(plain.cells[idx], CELL_AIR);
+        assert_eq!(fringe.cells[idx], CELL_WALL);
+        assert_eq!(fringe.fringe_bits(idx).count_ones(), 8);
+        assert_eq!(fringe.material_count, plain.material_count);
+    }
+
+    /// U2: a stamp to the wall clears the strip, and a trial puts it back.
+    #[test]
+    fn a_stamp_to_the_wall_makes_the_strip_air_and_a_trial_restores_it() {
+        let (_, mut grid, idx) = high_wall_scene();
+        let before = grid.clone();
+        let y = grid.origin_y + 15.0 * grid.cell_size;
+        let (near, wall) = (28.9 * CELL - R, 29.9 * CELL - R);
+        // One cell off the wall line the strip still stands.
+        grid.clear_segment(P2::new(near, y - 1.0), P2::new(near, y + 1.0), R);
+        assert_eq!(grid.cells[idx], CELL_WALL);
+        assert_eq!(grid.fringe_bits(idx), before.fringe_bits(idx));
+        let held = grid.clone();
+        let mut log = Vec::new();
+        let (a, b) = (P2::new(wall, y - 1.0), P2::new(wall, y + 1.0));
+        grid.clear_segment_logged(a, b, R, &mut log);
+        assert_eq!(grid.cells[idx], CELL_AIR);
+        assert_eq!(grid.fringe_bits(idx), 0);
+        let standing = grid.cells.iter().filter(|&&c| c == CELL_MATERIAL).count();
+        assert_eq!(
+            grid.material_count, standing,
+            "the strip is not in the material count"
+        );
+        grid.restore_cleared(&log);
+        assert_eq!(grid.cells, held.cells);
+        assert_eq!(grid.sub, held.sub);
+        assert_eq!(grid.material_count, held.material_count);
+        // The disc stamp has the same rule.
+        grid.clear_circle(wall, y, R);
+        assert_eq!(grid.cells[idx], CELL_AIR);
+    }
+
+    /// U5: a step reads the one sub-point that stands at its reach, and reads
+    /// nothing after its own stamp.
+    #[test]
+    fn a_segment_cuts_one_standing_sub_point_until_it_is_stamped() {
+        let (_, mut grid, idx) = high_wall_scene();
+        let sub = grid.sub.as_mut().expect("a fringe");
+        // One sub-point of the strip, 0.125 cell before the centre.
+        sub.fill(0);
+        sub[idx] = 1 << (SUB + 1);
+        grid.cells.fill(CELL_CLEARED);
+        grid.cells[idx] = CELL_WALL;
+        let x = grid.origin_x + (31.0 + sub_offset(1)) * grid.cell_size;
+        let y = grid.origin_y + (15.0 + sub_offset(1)) * grid.cell_size;
+        let step = |gap: f64| {
+            let at = x - R - gap;
+            (P2::new(at, y - 0.4), P2::new(at, y + 0.4))
+        };
+        let (a, b) = step(1e-6);
+        assert!(!grid.segment_cuts(a, b, R), "out of reach");
+        let (a, b) = step(0.0);
+        let width = crate::adaptive::search::compute_swept_width(&grid, b.x, b.y, R, 0.0);
+        assert!(width < 1e-12, "the width of the centres reads {width}");
+        assert!(grid.segment_cuts(a, b, R));
+        grid.clear_segment(a, b, R);
+        assert!(!grid.segment_cuts(a, b, R));
+        assert_eq!(grid.cells[idx], CELL_AIR);
+    }
+
+    /// U3: the distance to the boundary does not read the strip.
+    #[test]
+    fn the_strip_does_not_move_the_boundary_distances() {
+        for (low, high) in [(0.0, 29.9 * CELL), (-0.9, 24.1)] {
+            let (plain, fringe) = pocket(low, high);
+            assert!(!wall_cells(&fringe).is_empty());
+            assert_eq!(
+                plain.compute_boundary_distances(),
+                fringe.compute_boundary_distances()
+            );
+        }
+    }
+
+    /// U4: the strip stays beside standing cells and goes beside cleared ones.
+    #[test]
+    fn a_seed_keeps_the_strip_only_beside_standing_cells() {
+        let (_, grid, idx) = high_wall_scene();
+        let half = 15 * grid.cols;
+        // The wood outside the part stands too, as in a real stock read.
+        let mask_of = |stands: &dyn Fn(usize) -> bool| {
+            let material = (0..grid.cells.len()).map(stands).collect();
+            MaterialMask::from_lattice(
+                grid.origin_x,
+                grid.origin_y,
+                grid.cell_size,
+                grid.cols,
+                material,
+            )
+        };
+        let mut kept = grid.clone();
+        kept.seed_from_material_mask(&mask_of(&|_| true));
+        assert_eq!(kept.cells, grid.cells);
+        assert_eq!(kept.sub, grid.sub);
+
+        // The low half of the part is cut to the wall; the strip reads the
+        // wood outside the part in the mask.
+        let mut half_cut = grid.clone();
+        half_cut
+            .seed_from_material_mask(&mask_of(&|i| i >= half || grid.cells[i] != CELL_MATERIAL));
+        assert_eq!(half_cut.cells[idx], CELL_WALL);
+        let cut_row = idx - 10 * grid.cols;
+        assert_eq!(half_cut.cells[cut_row], CELL_AIR);
+        assert_eq!(half_cut.fringe_bits(cut_row), 0);
+        assert!(wall_cells(&half_cut).iter().all(|&(r, _)| r >= 14));
+    }
 }
