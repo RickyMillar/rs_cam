@@ -1,7 +1,6 @@
 # `finish/` — 3D finishing strategies
 
-Every 3D finishing strategy and the unified planner. Entry:
-`finish::unified_finish`, or a solo strategy module.
+Entry: `finish::unified_finish`, or a solo strategy module.
 
 ## Files
 
@@ -24,7 +23,7 @@ Every 3D finishing strategy and the unified planner. Entry:
 ## Sentries (`cargo test -p rs_cam_core -q --test`)
 
 - finish_resolution_policy_pr3, classification_strategy_m3, a_scallop_ring_connector_rides_the_surface_g_tierburial, fed_chords_ride_the_surface_g_tierburial, a_finish_ring_on_a_straight_edge_follows_the_surface_g_seedring, a_seed_ring_cuts_every_edge_of_its_region_g_seededge, scallop_iso_field_config, the_research_arms_are_feature_gated_fin01, a_truncated_scallop_cascade_refuses_g_ringlimit (`OperationError::RingLimit`), a_finish_through_thick_stock_takes_depth_steps_g_maxdepth.
-- a_link_between_regions_clears_standing_stock_b16, a_lifted_link_lands_as_an_entry_b20, a_scallop_iso_field_link_clears_standing_stock_d1, steep_shallow_cuts_only_the_rest_w6_4_6, a_lifted_link_slopes_from_its_ends_g_livelink, a_lifted_link_survives_the_boundary_clip_g_livelink, a_link_reads_the_live_stock_g_livelink.
+- a_link_between_regions_clears_standing_stock_b16, a_lifted_link_lands_as_an_entry_b20, a_scallop_iso_field_link_clears_standing_stock_d1, steep_shallow_cuts_only_the_rest_w6_4_6, a_lifted_link_slopes_from_its_ends_g_livelink, a_lifted_link_survives_the_boundary_clip_g_livelink, a_link_reads_the_live_stock_g_livelink, a_scallop_takes_the_next_ring_g_ringorder.
 - `--lib`: `finish::depth_steps`, `finish::horizontal_finish` (`HorizontalFinishParams::refuse`), `finish::unified_finish`, `finish::steep_shallow`.
 - `wanaka_decomposes_to_order_ten_regions` (`#[ignore]`, long) in `--test finish_planner_wanaka_decompose`; tables: `..._wanaka_diagnostics`.
 

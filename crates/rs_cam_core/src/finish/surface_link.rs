@@ -884,27 +884,43 @@ impl<'a> FinishingLinkStage<'a> {
 /// round trip, never a tolerance the caller can tune.
 const LOOP_CLOSE_EPS_MM: f64 = 1e-6;
 
-/// Upper bound on the extra candidate points a closed loop contributes to the
-/// reorder picker. Enough to measure a ring by its nearest arc rather than by
-/// its arbitrary start vertex; small enough that a 600-ring pass adds tens of
-/// thousands of points, not millions.
-const LOOP_SEED_POINTS: usize = 16;
-
-/// Evenly spaced XY samples of a closed loop, for the reorder picker.
+/// The distinct moves of a closed loop that can start at any of its vertices.
 ///
-/// Deterministic by construction (a fixed stride over the stored points), so
-/// two runs of the same generator seed the picker identically.
-fn loop_seed_points(moves: &[(usize, crate::toolpath::Move)]) -> Vec<(f64, f64)> {
-    let n = moves.len();
-    if n <= 2 {
-        return Vec::new();
+/// `None`: the loop keeps its stored start. This is the one owner of the
+/// question "where can this loop start": the order step measures a ring at
+/// these points, and [`rotate_closed_loop`] starts it at one of them. So the
+/// distance that selects a ring is the length of the hop to it. The cases:
+///
+/// * fewer than four moves (nothing to rotate onto);
+/// * any move that is not `Linear`. An arc carries I/J offsets measured from
+///   its own start, which a rotation would have to recompute. The stage runs
+///   BEFORE the dressups, so no shipped caller can reach this — it is a guard
+///   on a generic kernel, not a case;
+/// * the last target is not the first one, i.e. the caller called this an
+///   open run's kind by mistake.
+fn rotatable_cycle(
+    moves: &[(usize, crate::toolpath::Move)],
+) -> Option<&[(usize, crate::toolpath::Move)]> {
+    use crate::toolpath::MoveType;
+    if moves.len() < 4 {
+        return None;
     }
-    let stride = n.div_ceil(LOOP_SEED_POINTS).max(1);
-    moves
+    if !moves
         .iter()
-        .step_by(stride)
-        .map(|(_, m)| (m.target.x, m.target.y))
-        .collect()
+        .all(|(_, m)| matches!(m.move_type, MoveType::Linear { .. }))
+    {
+        return None;
+    }
+    let start = moves.first()?.1.target;
+    let close = moves.last()?.1.target;
+    if (close.x - start.x).abs() > LOOP_CLOSE_EPS_MM
+        || (close.y - start.y).abs() > LOOP_CLOSE_EPS_MM
+        || (close.z - start.z).abs() > LOOP_CLOSE_EPS_MM
+    {
+        return None;
+    }
+    // The final move closes back onto index 0, so it is not a distinct point.
+    moves.get(..moves.len() - 1)
 }
 
 /// Rotate a CLOSED-LOOP fragment so it begins at the loop point nearest
@@ -913,13 +929,7 @@ fn loop_seed_points(moves: &[(usize, crate::toolpath::Move)]) -> Vec<(f64, f64)>
 /// Returns `None` — leave the fragment exactly as it is — whenever the
 /// rotation cannot be proved sound or would change nothing:
 ///
-/// * fewer than four moves (nothing to rotate onto);
-/// * any move that is not `Linear`. An arc carries I/J offsets measured from
-///   its own start, which a rotation would have to recompute. The stage runs
-///   BEFORE the dressups, so no shipped caller can reach this — it is a guard
-///   on a generic kernel, not a case;
-/// * the last target is not the first one, i.e. the caller called this an
-///   open run's kind by mistake;
+/// * the loop keeps its stored start ([`rotatable_cycle`] gives `None`);
 /// * the nearest point is already the start.
 ///
 /// # What the rotation preserves, and what it assumes
@@ -941,26 +951,8 @@ fn rotate_closed_loop(
     moves: &[(usize, crate::toolpath::Move)],
     from: P3,
 ) -> Option<Vec<(usize, crate::toolpath::Move)>> {
-    use crate::toolpath::{Move, MoveType};
-    if moves.len() < 4 {
-        return None;
-    }
-    if !moves
-        .iter()
-        .all(|(_, m)| matches!(m.move_type, MoveType::Linear { .. }))
-    {
-        return None;
-    }
-    let start = moves.first()?.1.target;
-    let close = moves.last()?.1.target;
-    if (close.x - start.x).abs() > LOOP_CLOSE_EPS_MM
-        || (close.y - start.y).abs() > LOOP_CLOSE_EPS_MM
-        || (close.z - start.z).abs() > LOOP_CLOSE_EPS_MM
-    {
-        return None;
-    }
-    // The loop's distinct points; the final move closes back onto index 0.
-    let cycle = moves.get(..moves.len() - 1)?;
+    use crate::toolpath::Move;
+    let cycle = rotatable_cycle(moves)?;
     // Only the two Copy attributes are needed; the `Move` itself is not
     // cloned.
     let (body_type, body_intent) = {
@@ -1425,18 +1417,24 @@ pub fn relink_fragments_reading(
             n_frags,
         );
         for (j, f) in frags.iter().enumerate() {
-            let e = entry_of(f);
-            picker.push(j, e.x, e.y);
-            // A CLOSED LOOP may be entered anywhere on its circumference, so
-            // measuring it by its arbitrary start vertex alone under-rates a
-            // ring whose nearest point is half a diameter away from it. The
-            // picker takes several points per owner and reports the minimum
-            // over them (`nn_order`'s own contract), so seed the loop with a
-            // decimated, deterministic sample of itself.
-            if matches!(kind_of(j), FragmentKind::ClosedLoop) {
-                for (x, y) in loop_seed_points(&f.moves) {
-                    picker.push(j, x, y);
+            // A closed loop may start at any of its vertices, so measure it at
+            // all of them. The picker takes several points per owner and
+            // reports the minimum over them (`nn_order`'s own contract). A
+            // sample of the vertices is not sufficient: on a long ring the
+            // samples stand farther apart than the rings do, and a farther
+            // ring then looks nearer (G-RINGORDER). An open run, and a loop
+            // that keeps its stored start, begin at their entry.
+            let cycle = match kind_of(j) {
+                FragmentKind::ClosedLoop => rotatable_cycle(&f.moves),
+                FragmentKind::OpenRun => None,
+            };
+            if let Some(cycle) = cycle {
+                for (_, m) in cycle {
+                    picker.push(j, m.target.x, m.target.y);
                 }
+            } else {
+                let e = entry_of(f);
+                picker.push(j, e.x, e.y);
             }
         }
         picker.build();

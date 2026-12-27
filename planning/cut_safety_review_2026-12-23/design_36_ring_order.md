@@ -317,3 +317,5 @@ no other stored hash of a contour Scallop with `rg`; the test run confirms it.
 3. Those numbers are a replay of the rings in Python. Stage 2 must show them in the G-code of the real code.
 4. The step to the next ring at depth is row 40 of `QUEUE.md`. It is not part of this row.
 5. The implementer starts when `adaptive3d/clearing.rs` is free. One agent changes code at a time.
+6. **Operator, 2026-12-27 ("yes to boath"):** the 2.6 s on the R1 Scallop of the full program are accepted. In the real code
+   the closing length goes from 27.5 to 1.7 %. The gain of 38 s in the model does not show in the real code.
