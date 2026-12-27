@@ -78,8 +78,8 @@ use crate::ui::readiness::{CheckStatus, holder_clearance_check};
 pub(super) struct ScriptedLane {
     pub(super) drained: Vec<ComputeMessage>,
     pub(super) collision_submits: usize,
-    /// The motion each collision submit carried, in submit order.
-    pub(super) collision_motion: Vec<Arc<rs_cam_core::trace::toolpath_spans::AnnotatedToolpath>>,
+    /// Each collision request, in submit order.
+    pub(super) collision_requests: Vec<CollisionRequest>,
 }
 
 impl ComputeBackend for ScriptedLane {
@@ -92,7 +92,7 @@ impl ComputeBackend for ScriptedLane {
     fn submit_simulation(&mut self, _request: SimulationRequest) {}
     fn submit_collision(&mut self, request: CollisionRequest) {
         self.collision_submits += 1;
-        self.collision_motion.push(Arc::clone(&request.annotated));
+        self.collision_requests.push(request);
     }
     fn cancel_lane(&mut self, _lane: ComputeLane) {}
     fn drain_results(&mut self) -> Vec<ComputeMessage> {
@@ -460,7 +460,7 @@ fn a_colliding_verdict_keeps_its_severity_after_an_edit_g_holderstale() {
     for class in &edit_classes() {
         let mut controller = seeded_controller();
         run_collision_check(&mut controller, Verdict::Colliding);
-        let strikes = controller.state.simulation.checks.holder_collision_count;
+        let strikes = controller.state.simulation.checks.holder_strikes();
         assert!(strikes > 0, "the colliding fixture must carry a strike");
 
         assert_eq!(
@@ -480,7 +480,8 @@ fn a_colliding_verdict_keeps_its_severity_after_an_edit_g_holderstale() {
             class.name
         );
         assert_eq!(
-            controller.state.simulation.checks.holder_collision_count, strikes,
+            controller.state.simulation.checks.holder_strikes(),
+            strikes,
             "and the count must survive the edit, so the row can still name it"
         );
     }
@@ -610,7 +611,7 @@ fn the_stale_states_name_what_they_are_g_holderstale() {
 
         let mut colliding = seeded_controller();
         run_collision_check(&mut colliding, Verdict::Colliding);
-        let strikes = colliding.state.simulation.checks.holder_collision_count;
+        let strikes = colliding.state.simulation.checks.holder_strikes();
         assert_eq!(
             holder_clearance_state(&colliding.state),
             HolderClearance::Collisions(strikes),

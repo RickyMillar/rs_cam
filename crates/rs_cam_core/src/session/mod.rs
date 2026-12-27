@@ -11,6 +11,7 @@
 //! }
 //! let room = MemoryRoom::measure_idle(budget, &ProcessRss);
 //! session.run_simulation(&SimulationOptions::default(), &cancel, &room)?;
+//! let _rows = session.run_holder_checks(&cancel)?;
 //! let diag = session.diagnostics();
 //! ```
 
@@ -27,6 +28,8 @@ mod eval_context;
 mod export_memo;
 pub mod generation_plan;
 mod heights;
+mod holder_checks;
+pub use holder_checks::{HolderCheckOutcome, HolderCheckStamp};
 mod limit_rows;
 mod load_report;
 pub mod max_depth_state;
@@ -75,29 +78,29 @@ pub use builder::ProjectSessionBuilder;
 pub use command::{
     AddAlignmentPinArgs, AddBoreFromDrillArgs, AddGeodesicBodyAndEdgesArgs, AddModelArgs,
     AddObstacleArgs, AddSetupArgs, AddStockChangeArgs, AddToolArgs, AddToolpathArgs,
-    AdoptModelGeometryArgs, AdoptPlanStockArgs, AdoptRestFreshComparisonArgs, AdoptResultArgs,
-    AdoptSimulationArgs, ApplyFeedsArgs, AutoEnableRestAnalysisArgs, BuildModelFacesArgs,
-    BuildModelPickIndexArgs, Command, CommandId, CommandKind, DroppedPicks, EditModelDrawingArgs,
-    EditSelectionArgs, Effects, FeedModulation, ForgetResultArgs, GenerateToolpathArgs,
-    GetOperationSchemaAnswer, GetOperationSchemaArgs, ImportMachineSettingsArgs,
-    InvalidateMachineArgs, InvalidateModelArgs, InvalidateStockArgs, InvalidateToolArgs,
-    InvalidateToolpathInputsArgs, Job, JobAnswer, JobHandle, LedgerEdit, ListItemsAnswer,
-    ListItemsArgs, MoveStockChangeArgs, MoveToolpathToSetupArgs, PlanMultitoolFinishingArgs,
-    PreviewTierMapArgs, Query, QueryAnswer, Reach, RecommendClearingStrategyArgs,
-    RemoveAlignmentPinArgs, RemoveModelArgs, RemoveObstacleArgs, RemoveSetupArgs,
-    RemoveStockChangeArgs, RemoveToolArgs, RemoveToolpathArgs, ReorderToolpathArgs,
-    ReplaceObstacleArgs, ReplaceStockChangeArgs, ReplaceToolArgs, ReplaceToolpathConfigArgs,
-    ReplaceToolsArgs, RestoreToolpathSnapshotArgs, SaveProjectArgs, SelectionStatusArgs,
-    SetAlignmentPinsArgs, SetBoundaryConfigArgs, SetDressupConfigArgs, SetDressupFieldArgs,
-    SetFeedModulationArgs, SetFeedsProvenanceArgs, SetMachineArgs, SetMachineColletArgs,
-    SetMachineHeadArgs, SetMachineKinematicsArgs, SetPinPartModelsArgs, SetPostConfigArgs,
-    SetRestAnalysisConfigArgs, SetSetupDatumArgs, SetSetupFaceArgs, SetSetupModelsArgs,
-    SetSetupNameArgs, SetSetupPauseMessageArgs, SetSetupRotationArgs, SetSimulationResolutionArgs,
-    SetStockConfigArgs, SetStockSourceArgs, SetToolParamArgs, SetToolpathDebugOptionsArgs,
-    SetToolpathEnabledArgs, SetToolpathFloorArgs, SetToolpathHeightsArgs, SetToolpathModelArgs,
-    SetToolpathOperationArgs, SetToolpathParamArgs, SetToolpathShoeArgs, SetToolpathToolArgs,
-    Surfaces, TabLayoutArgs, ToolpathCycleTimeAnswer, ToolpathCycleTimeArgs,
-    UpdateStockFromBboxArgs,
+    AdoptHolderCheckArgs, AdoptModelGeometryArgs, AdoptPlanStockArgs, AdoptRestFreshComparisonArgs,
+    AdoptResultArgs, AdoptSimulationArgs, ApplyFeedsArgs, AutoEnableRestAnalysisArgs,
+    BuildModelFacesArgs, BuildModelPickIndexArgs, Command, CommandId, CommandKind, DroppedPicks,
+    EditModelDrawingArgs, EditSelectionArgs, Effects, FeedModulation, ForgetResultArgs,
+    GenerateToolpathArgs, GetOperationSchemaAnswer, GetOperationSchemaArgs,
+    ImportMachineSettingsArgs, InvalidateMachineArgs, InvalidateModelArgs, InvalidateStockArgs,
+    InvalidateToolArgs, InvalidateToolpathInputsArgs, Job, JobAnswer, JobHandle, LedgerEdit,
+    ListItemsAnswer, ListItemsArgs, MoveStockChangeArgs, MoveToolpathToSetupArgs,
+    PlanMultitoolFinishingArgs, PreviewTierMapArgs, Query, QueryAnswer, Reach,
+    RecommendClearingStrategyArgs, RemoveAlignmentPinArgs, RemoveModelArgs, RemoveObstacleArgs,
+    RemoveSetupArgs, RemoveStockChangeArgs, RemoveToolArgs, RemoveToolpathArgs,
+    ReorderToolpathArgs, ReplaceObstacleArgs, ReplaceStockChangeArgs, ReplaceToolArgs,
+    ReplaceToolpathConfigArgs, ReplaceToolsArgs, RestoreToolpathSnapshotArgs, SaveProjectArgs,
+    SelectionStatusArgs, SetAlignmentPinsArgs, SetBoundaryConfigArgs, SetDressupConfigArgs,
+    SetDressupFieldArgs, SetFeedModulationArgs, SetFeedsProvenanceArgs, SetMachineArgs,
+    SetMachineColletArgs, SetMachineHeadArgs, SetMachineKinematicsArgs, SetPinPartModelsArgs,
+    SetPostConfigArgs, SetRestAnalysisConfigArgs, SetSetupDatumArgs, SetSetupFaceArgs,
+    SetSetupModelsArgs, SetSetupNameArgs, SetSetupPauseMessageArgs, SetSetupRotationArgs,
+    SetSimulationResolutionArgs, SetStockConfigArgs, SetStockSourceArgs, SetToolParamArgs,
+    SetToolpathDebugOptionsArgs, SetToolpathEnabledArgs, SetToolpathFloorArgs,
+    SetToolpathHeightsArgs, SetToolpathModelArgs, SetToolpathOperationArgs, SetToolpathParamArgs,
+    SetToolpathShoeArgs, SetToolpathToolArgs, Surfaces, TabLayoutArgs, ToolpathCycleTimeAnswer,
+    ToolpathCycleTimeArgs, UpdateStockFromBboxArgs,
 };
 pub use run_state::{
     NextAction, RunState, next_action, refuses_generation, skips_automatic_generate,
@@ -387,6 +390,10 @@ pub enum SessionError {
         upto: ToolpathId,
         miss: SnapshotMiss,
     },
+    /// Row 6c, S2: a holder check whose inputs are not the inputs of the
+    /// session now ([`Command::AdoptHolderCheck`]): the project moved while
+    /// the check ran. The door stores nothing.
+    StaleHolderCheck { toolpath: ToolpathId },
     /// Sim perf item C: the memory preflight refused a simulation, a plan
     /// start or a plan carve before it allocated
     /// ([`crate::budget::estimate::admit`]). The session changed nothing:
@@ -495,6 +502,7 @@ impl SessionError {
             | Self::GeneratedEmpty(_)
             | Self::StaleSimulation { .. }
             | Self::StalePlanStock { .. }
+            | Self::StaleHolderCheck { .. }
             | Self::OverMemoryBudget { .. }
             | Self::StockChangeRefused(_)
             | Self::RetiredKeys(_)
@@ -627,6 +635,12 @@ impl std::fmt::Display for SessionError {
                 "The project changed while the plan carved the stock before \
                  toolpath {}: {miss:?}. Run the plan again.",
                 upto.raw()
+            ),
+            Self::StaleHolderCheck { toolpath } => write!(
+                f,
+                "The project changed while the holder check of toolpath {} ran. \
+                 Check it again.",
+                toolpath.raw()
             ),
             Self::OverMemoryBudget { job, refusal } => f.write_str(&refusal.describe(*job)),
             Self::StockChangeRefused(refusal) => write!(f, "Stock change refused: {refusal}"),
@@ -1988,6 +2002,11 @@ pub struct ProjectSession {
     /// surface asked for, by toolpath id. Only a current one is read
     /// ([`ProjectSession::current_rest_fresh_comparisons`]).
     pub(crate) rest_fresh_comparisons: HashMap<ToolpathId, rest_fresh::RestFreshRecord>,
+    /// Row 6c, S2: the last holder check of each toolpath. Only a current
+    /// one is read ([`ProjectSession::current_holder_check`]).
+    pub(crate) holder_checks: HashMap<ToolpathId, holder_checks::HolderCheckRecord>,
+    /// How many holder checks the session has stored. It only grows.
+    pub(crate) holder_check_stores: u64,
     /// Per-toolpath generation-input revision, keyed by toolpath index.
     ///
     /// Bumped by [`ProjectSession::drop_result`] — the single site that
@@ -2106,6 +2125,8 @@ impl ProjectSession {
             toolpath_configs: Vec::new(),
             results: HashMap::new(),
             rest_fresh_comparisons: HashMap::new(),
+            holder_checks: HashMap::new(),
+            holder_check_stores: 0,
             toolpath_revision: HashMap::new(),
             next_revision: 0,
             run_record: run_state::RunRecord::default(),

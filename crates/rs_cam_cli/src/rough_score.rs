@@ -268,6 +268,10 @@ pub(crate) fn score_session(
         );
     }
 
+    // The holder counts of the diagnostics are the checks that the session
+    // holds, so the sweep runs first.
+    let _ = session.run_holder_checks(&std::sync::atomic::AtomicBool::new(false))?;
+
     // 4. The published figures. Without the closing simulation the session
     // can hold a prefix simulation that does not include the scored
     // toolpaths, so the command reads no simulation figure then.

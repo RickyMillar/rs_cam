@@ -255,11 +255,9 @@ pub fn draw(ctx: &egui::Context, state: &AppState, events: &mut Vec<AppEvent>) -
             // button row. No finding refuses; an op with no current result
             // is in the Part chip (`export.op_left_out`).
             draw_danger_chips(ui, &warnings);
-            // The holder check of the GUI (`RunCollisionCheck`) is not in the
-            // session's simulation, so its count asks for the click too. A
-            // rapid collision is a `project.rapid_collision` row (Q6).
-            let asks_a_click =
-                export_asks_a_click(&warnings) || sim.checks.holder_collision_count > 0;
+            // A holder strike and a rapid collision are rows of the export
+            // (`project.holder_collision`, `project.rapid_collision`).
+            let asks_a_click = export_asks_a_click(&warnings);
             ui.add_space(4.0);
 
             ui.horizontal(|ui| {

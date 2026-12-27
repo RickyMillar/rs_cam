@@ -124,7 +124,8 @@ fn reset_simulation_clears_results_and_checks() {
         "Reset should clear rapid collisions"
     );
     assert_eq!(
-        controller.state.simulation.checks.holder_collision_count, 0,
+        controller.state.simulation.checks.holder_strikes(),
+        0,
         "Reset should clear holder collision count"
     );
     assert!(

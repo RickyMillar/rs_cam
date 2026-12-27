@@ -323,7 +323,7 @@ fn a_holder_hit_on_the_second_toolpath_stays_on_it_g_rapidframe() {
         min_safe_stickout: 40.0,
     });
     checks.checked_scope.toolpath_id = Some(second);
-    checks.holder_collision_count = 1;
+    store_one_holder_hit(&mut controller, second);
     let sim = &controller.state.simulation;
 
     let located = sim.located_holder_collisions();
@@ -333,7 +333,9 @@ fn a_holder_hit_on_the_second_toolpath_stays_on_it_g_rapidframe() {
     assert_eq!(located[0].global_move, Some(SECOND_START + 3));
 
     assert!(matches!(
-        sim.holder_collision_counts_by_tp().as_slice(),
+        sim.project_evidence_for(controller.state.session())
+            .holder_collisions
+            .as_slice(),
         [(id, HolderCollisionCheck::Measured(1))] if *id == second
     ));
 
@@ -426,7 +428,7 @@ fn controller_with_one_holder_hit() -> AppController<ScriptedBackend> {
         min_safe_stickout: 40.0,
     });
     checks.checked_scope.toolpath_id = Some(second);
-    checks.holder_collision_count = 1;
+    store_one_holder_hit(&mut controller, second);
     controller
 }
 
@@ -459,8 +461,8 @@ fn mcp_does_not_say_ok_over_a_holder_collision_f113() {
 
 /// The GUI header and the MCP reply give one verdict for one state: MCP
 /// reads the GUI door `freshness::verdict_report`. The CLI reads
-/// `ProjectSession::batch_verdict_report` with the holder counts of its own
-/// sweep, so this fixture cannot inject it.
+/// `ProjectSession::batch_verdict_report`, which reads the same stored
+/// holder checks.
 #[cfg(feature = "mcp")]
 #[test]
 fn every_surface_reads_one_project_verdict_f113() {

@@ -382,8 +382,8 @@ fn mcp_get_diagnostics_collision_count_comes_from_evidence() {
     drain_one_result(&mut controller);
     // S7-L11: the run is current, so its evidence counts.
     crate::controller::tests::adopt_a_core_run(&mut controller);
-    // Holder evidence exactly as the GUI holds it: a stored collision report
-    // plus the checked toolpath in the check's scope.
+    // Holder evidence as the GUI holds it (row 6c, S2): a stored check of
+    // the session.
     controller.state.simulation.results = Some(crate::state::simulation::SimulationResults {
         mesh: std::sync::Arc::new(rs_cam_core::stock::stock_mesh::StockMesh {
             vertices: Vec::new(),
@@ -410,21 +410,7 @@ fn mcp_get_diagnostics_collision_count_comes_from_evidence() {
         column_grid_cell_mm: 0.5,
         prior_stocks: std::collections::HashMap::new(),
     });
-    controller.state.simulation.checks.collision_report =
-        Some(rs_cam_core::stock::collision::CollisionReport {
-            collisions: vec![rs_cam_core::stock::collision::CollisionEvent {
-                move_index: 1,
-                position: rs_cam_core::geo::P3::new(10.0, 0.0, -1.0),
-                penetration_depth: 0.4,
-                segment: rs_cam_core::tool::body::ZoneKind::Contact(
-                    rs_cam_core::tool::body::ContactKind::Holder,
-                ),
-                kind: rs_cam_core::stock::collision::CollisionKind::Workpiece,
-            }],
-            min_safe_stickout: 30.0,
-        });
-    // The check's scope names the toolpath it walked (G-RAPIDFRAME).
-    controller.state.simulation.checks.checked_scope.toolpath_id = Some(ToolpathId::from_raw(0));
+    crate::controller::tests::store_one_holder_hit(&mut controller, ToolpathId::from_raw(0));
 
     let evidence = crate::app::mcp::viz_project_evidence(&controller.state);
     let core = controller

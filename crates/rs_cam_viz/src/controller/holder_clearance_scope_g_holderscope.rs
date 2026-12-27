@@ -158,19 +158,20 @@ fn a_two_operation_job_does_not_read_clear_off_one_operation_g_holderscope() {
 
     run_collision_check(&mut controller, Verdict::Clear);
 
-    let submitted = &controller.compute.collision_motion;
+    let submitted = &controller.compute.collision_requests;
     assert_eq!(
         submitted.len(),
         1,
         "one check, one submit — this is the fact the row is published on top of"
     );
     assert!(
-        Arc::ptr_eq(&submitted[0], &first),
+        Arc::ptr_eq(&submitted[0].annotated, &first),
         "the check examines operation 1 and never asks about operation 2"
     );
 
     assert_eq!(
-        controller.state.simulation.checks.holder_collision_count, 0,
+        controller.state.simulation.checks.holder_strikes(),
+        0,
         "operation 1 is clear; the whole defect is what the row then says \
          about operation 2"
     );
@@ -257,10 +258,10 @@ fn a_disabled_operation_is_not_a_verdict_about_the_job_g_holderscope() {
 
     run_collision_check(&mut controller, Verdict::Clear);
 
-    let submitted = &controller.compute.collision_motion;
+    let submitted = &controller.compute.collision_requests;
     assert_eq!(submitted.len(), 1, "one check, one submit");
     assert!(
-        Arc::ptr_eq(&submitted[0], &disabled_motion),
+        Arc::ptr_eq(&submitted[0].annotated, &disabled_motion),
         "the switched-off operation is still the one the check examines"
     );
 
@@ -368,10 +369,10 @@ mod the_mcp_check_reads_its_index {
         let mut controller = job();
         let second = motion_of(&controller, ToolpathId::from_raw(1));
         let mut rx = ask(&mut controller, 1);
-        let submitted = &controller.compute.collision_motion;
+        let submitted = &controller.compute.collision_requests;
         assert_eq!(submitted.len(), 1, "one ask, one submit");
         assert!(
-            Arc::ptr_eq(&submitted[0], &second),
+            Arc::ptr_eq(&submitted[0].annotated, &second),
             "index 1 checks the motion of operation 2"
         );
         land(&mut controller, 1, Verdict::Colliding);
@@ -415,5 +416,321 @@ mod the_mcp_check_reads_its_index {
             "Collision check refused: toolpath 1 'Op 1' has no result. Generate it first."
         );
         assert_eq!(controller.compute.collision_submits, 0, "nothing ran");
+    }
+}
+
+#[path = "../../../rs_cam_core/tests/common/holder_strike_project.rs"]
+mod holder_strike_project;
+
+mod a_mesh_holder_strike_is_in_the_header_g_holderheld {
+    //! G-HOLDERHELD (row 6c, stage S2), the GUI door and the MCP door. The core
+    //! file `rs_cam_core/tests/a_mesh_holder_strike_is_in_the_header_g_holderheld.rs`
+    //! holds the rules of the record and the CLI door.
+    //!
+    //! One op whose holder meets the model, and no simulation. Each door runs
+    //! its own check: the "Re-check" button of the GUI and the MCP
+    //! `collision_check`. The reply of the lane is the real answer of the core
+    //! check on the same path (`ProjectSession::collision_check`), and it
+    //! arrives through the real drain arm. Then the program of the GUI export
+    //! (the export that MCP and the browser call too) names the strike.
+
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use rs_cam_core::diagnostics::ids;
+    use rs_cam_core::gcode::ExportWarning;
+
+    use super::super::holder_clearance_staleness_g_holderstale::ScriptedLane;
+    use crate::compute::{CollisionResult, ComputeError, ComputeMessage};
+    use crate::controller::AppController;
+    use crate::io::export::preflight_warnings;
+    use crate::state::toolpath::ToolpathId;
+    use crate::ui::AppEvent;
+    use crate::ui::preflight::export_asks_a_click;
+
+    use super::holder_strike_project::{LONG_STICKOUT, SHORT_STICKOUT, generated, project};
+
+    /// The project with its real path in the GUI and in the session, and the
+    /// answer that the lane gives for that path.
+    fn job(stickout_mm: f64) -> (AppController<ScriptedLane>, CollisionResult) {
+        let source = generated(stickout_mm);
+        let result = source.result_at(0).expect("the op is generated");
+        let toolpath_id = source.toolpath_configs()[0].id;
+        let check = source
+            .collision_check(0, &AtomicBool::new(false))
+            .expect("the check runs")
+            .expect("the op has a mesh");
+
+        let mut controller = AppController::with_backend(ScriptedLane::default());
+        controller.state.replace_session(project(stickout_mm));
+        controller
+            .compute
+            .drained
+            .push(ComputeMessage::Toolpath(Box::new(
+                crate::compute::worker::ComputeResult {
+                    toolpath_id,
+                    revision: None,
+                    result: Ok(crate::state::toolpath::ToolpathResult {
+                        annotated: Arc::clone(result.annotated()),
+                        stats: Default::default(),
+                        debug_trace: None,
+                        semantic_trace: None,
+                        debug_trace_path: None,
+                        drill_op: None,
+                        lineage: Arc::new(rs_cam_core::trace::lineage::Lineage::unrecorded()),
+                    }),
+                    debug_trace: None,
+                    semantic_trace: None,
+                    debug_trace_path: None,
+                },
+            )));
+        controller.drain_compute_results();
+        assert!(controller.state.session().result_at(0).is_some());
+        assert!(controller.state.session().simulation_result().is_none());
+        (
+            controller,
+            CollisionResult {
+                toolpath_id,
+                report: check.collision_report,
+                positions: Vec::new(),
+            },
+        )
+    }
+
+    fn land(
+        controller: &mut AppController<ScriptedLane>,
+        answer: Result<CollisionResult, ComputeError>,
+    ) {
+        controller
+            .compute
+            .drained
+            .push(ComputeMessage::Collision(answer));
+        controller.drain_compute_results();
+    }
+
+    /// The rows of `id` on the pre-flight card, after an assert that the
+    /// exported program names the same rows.
+    fn rows_and_header(controller: &AppController<ScriptedLane>, id: &str) -> Vec<ExportWarning> {
+        let state = &controller.state;
+        let rows: Vec<ExportWarning> =
+            preflight_warnings(state.session(), &state.gui, &state.simulation)
+                .into_iter()
+                .filter(|w| w.id == id)
+                .collect();
+        let exported = controller
+            .export_gcode_reporting()
+            .expect("no finding refuses the export");
+        let in_program = exported.gcode.lines().filter(|l| l.contains(id)).count();
+        assert_eq!(in_program, rows.len(), "the program names each row");
+        for row in &rows {
+            assert!(exported.gcode.contains(&row.header_line()));
+        }
+        rows
+    }
+
+    /// The GUI door: "Re-check", then Export.
+    #[test]
+    fn the_gui_program_names_the_mesh_strike_g_holderheld() {
+        let (mut controller, answer) = job(SHORT_STICKOUT);
+        let hits = answer.report.collisions.len();
+        assert!(hits > 0, "the holder meets the step");
+        // The pre-flight list is read before the check, so its memo is filled.
+        assert!(rows_and_header(&controller, ids::PROJECT_HOLDER_COLLISION).is_empty());
+
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        assert_eq!(controller.compute.collision_submits, 1, "one submit");
+        land(&mut controller, Ok(answer));
+
+        let rows = rows_and_header(&controller, ids::PROJECT_HOLDER_COLLISION);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(
+            rows[0]
+                .detail
+                .contains(&format!("{hits} holder contact(s)")),
+            "{rows:?}"
+        );
+        assert!(export_asks_a_click(&rows), "a strike asks for the click");
+    }
+
+    /// A check that finds nothing gives no row and no line.
+    #[test]
+    fn a_clean_check_gives_no_line_g_holderheld() {
+        let (mut controller, answer) = job(LONG_STICKOUT);
+        assert!(answer.report.collisions.is_empty(), "the holder is clear");
+        let toolpath = answer.toolpath_id;
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        land(&mut controller, Ok(answer));
+        assert!(
+            controller
+                .state
+                .session()
+                .current_holder_check(toolpath)
+                .is_some(),
+            "the session holds the clean answer"
+        );
+        assert!(rows_and_header(&controller, ids::PROJECT_HOLDER_COLLISION).is_empty());
+        assert!(rows_and_header(&controller, ids::PROJECT_HOLDER_CHECK_FAILED).is_empty());
+    }
+
+    /// A check that stops on an error is `project.holder_check_failed`.
+    #[test]
+    fn a_failed_check_is_named_g_holderheld() {
+        let (mut controller, _) = job(SHORT_STICKOUT);
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        land(
+            &mut controller,
+            Err(ComputeError::Message("the check stopped".to_owned())),
+        );
+        let rows = rows_and_header(&controller, ids::PROJECT_HOLDER_CHECK_FAILED);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+    }
+
+    /// An answer about another toolpath is stored for neither.
+    #[test]
+    fn an_answer_of_another_toolpath_is_not_stored_g_holderheld() {
+        let (mut controller, answer) = job(SHORT_STICKOUT);
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        land(
+            &mut controller,
+            Ok(CollisionResult {
+                toolpath_id: ToolpathId::from_raw(7),
+                ..answer
+            }),
+        );
+        assert_eq!(controller.state.session().holder_check_stores(), 0);
+    }
+
+    /// The MCP door: `collision_check`, then the reply of `export_gcode`.
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn the_mcp_export_reply_names_the_mesh_strike_g_holderheld() {
+        use crate::io::export::export_reply_text;
+        use crate::mcp_bridge::PendingMcpCompute;
+
+        let (mut controller, answer) = job(SHORT_STICKOUT);
+        controller.pending_mcp = Some(PendingMcpCompute::new());
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        controller.request_collision_check_for_mcp(0, tx);
+        assert_eq!(controller.compute.collision_submits, 1, "one submit");
+        land(&mut controller, Ok(answer));
+        assert!(rx.try_recv().is_ok(), "the caller has its answer");
+
+        let rows = rows_and_header(&controller, ids::PROJECT_HOLDER_COLLISION);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let exported = controller
+            .export_gcode_reporting()
+            .expect("no finding refuses the export");
+        let reply = export_reply_text("G-code exported".to_owned(), &exported);
+        assert!(reply.contains(&rows[0].header_line()), "{reply}");
+    }
+}
+
+mod the_holder_check_reads_the_setup_frame_g_holderframe {
+    //! G-HOLDERFRAME (row 45), the GUI door. The core file
+    //! `rs_cam_core/tests/the_holder_check_reads_the_setup_frame_g_holderframe.rs`
+    //! compares the core door with an independent check.
+    //!
+    //! Here the "Re-check" button submits, and the REAL worker runs the
+    //! request that the button built. The GUI count must be the core count in
+    //! each setup.
+
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    use rs_cam_core::session::ProjectSession;
+
+    use super::super::holder_clearance_staleness_g_holderstale::ScriptedLane;
+    use crate::compute::{
+        CollisionRequest, ComputeBackend, ComputeMessage, ThreadedComputeBackend,
+    };
+    use crate::controller::AppController;
+    use crate::ui::AppEvent;
+
+    use super::holder_strike_project::{
+        LONG_STICKOUT, SHORT_STICKOUT, TURNS, turned_generated, turned_project,
+    };
+
+    /// The request that "Re-check" builds when op `index` is the only op
+    /// with a result in the GUI.
+    fn submitted(source: &ProjectSession, index: usize, stickout_mm: f64) -> CollisionRequest {
+        let result = source.result_at(index).expect("the op is generated");
+        let mut controller = AppController::with_backend(ScriptedLane::default());
+        controller
+            .state
+            .replace_session(turned_project(stickout_mm));
+        controller
+            .compute
+            .drained
+            .push(ComputeMessage::Toolpath(Box::new(
+                crate::compute::worker::ComputeResult {
+                    toolpath_id: source.toolpath_configs()[index].id,
+                    revision: None,
+                    result: Ok(crate::state::toolpath::ToolpathResult {
+                        annotated: Arc::clone(result.annotated()),
+                        stats: Default::default(),
+                        debug_trace: None,
+                        semantic_trace: None,
+                        debug_trace_path: None,
+                        drill_op: None,
+                        lineage: Arc::new(rs_cam_core::trace::lineage::Lineage::unrecorded()),
+                    }),
+                    debug_trace: None,
+                    semantic_trace: None,
+                    debug_trace_path: None,
+                },
+            )));
+        controller.drain_compute_results();
+        controller.handle_internal_event(AppEvent::RunCollisionCheck);
+        let request = controller
+            .compute
+            .collision_requests
+            .pop()
+            .expect("the button submits a check");
+        assert_eq!(request.toolpath_id, source.toolpath_configs()[index].id);
+        request
+    }
+
+    /// The count that the real worker gives for `request`. `None`: no answer
+    /// in 30 s.
+    fn worked(request: CollisionRequest) -> Option<usize> {
+        let mut backend = ThreadedComputeBackend::new();
+        backend.submit_collision(request);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(30) {
+            for message in backend.drain_results() {
+                if let ComputeMessage::Collision(answer) = message {
+                    let answer = answer.expect("the check runs to the end");
+                    return Some(answer.report.collisions.len());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
+    #[test]
+    fn the_gui_check_gives_the_core_count_in_each_setup_g_holderframe() {
+        for stickout_mm in [SHORT_STICKOUT, LONG_STICKOUT] {
+            let source = turned_generated(stickout_mm);
+            let core: Vec<usize> = (0..TURNS.len())
+                .map(|index| {
+                    source
+                        .collision_check(index, &AtomicBool::new(false))
+                        .expect("the check runs")
+                        .expect("the op has a mesh")
+                        .collision_report
+                        .collisions
+                        .len()
+                })
+                .collect();
+            let gui: Vec<usize> = (0..TURNS.len())
+                .map(|index| {
+                    worked(submitted(&source, index, stickout_mm))
+                        .expect("the worker gives an answer")
+                })
+                .collect();
+            assert_eq!(gui, core, "stick-out {stickout_mm} mm, {TURNS:?}");
+        }
     }
 }

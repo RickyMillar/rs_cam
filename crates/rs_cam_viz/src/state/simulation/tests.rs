@@ -575,7 +575,9 @@ fn invalidate_then_resimulate_misses_the_triage_cache() {
 /// `project_evidence` input and must invalidate.
 #[test]
 fn evidence_movement_invalidates_the_cached_triage() {
-    let mut session = rs_cam_core::session::ProjectSession::new_empty();
+    let mut session = session_for_toolpath_one();
+    // Every enabled row holds a result, so the core can hold the run.
+    adopt(&mut session, 0, plunging_result(1200.0));
     let mut sim = simulation_for_toolpath();
     adopt_core_simulation(&mut session, &mut sim);
     attach_cut_trace(&mut sim);
@@ -589,21 +591,23 @@ fn evidence_movement_invalidates_the_cached_triage() {
         "an unchanged project must not rebuild"
     );
 
-    // (a) the async holder-collision report lands.
-    sim.checks.collision_report = Some(CollisionReport {
-        collisions: vec![rs_cam_core::stock::collision::CollisionEvent {
-            move_index: 4,
-            position: P3::new(1.0, 1.0, -1.0),
-            penetration_depth: 0.8,
-            segment: rs_cam_core::tool::body::ZoneKind::Contact(
-                rs_cam_core::tool::body::ContactKind::Holder,
-            ),
-            kind: rs_cam_core::stock::collision::CollisionKind::Workpiece,
-        }],
-        min_safe_stickout: 42.0,
-    });
-    sim.checks.checked_scope.toolpath_id = Some(ToolpathId::from_raw(1));
-    sim.checks.holder_collision_count = 1;
+    // (a) the async holder check lands: the session stores its answer.
+    let checked = ToolpathId::from_raw(1);
+    let stamp = rs_cam_core::session::HolderCheckStamp::capture(&session, checked)
+        .expect("the fixture row holds a result");
+    let _ = session
+        .apply(rs_cam_core::session::Command::AdoptHolderCheck(
+            rs_cam_core::session::AdoptHolderCheckArgs {
+                toolpath: checked,
+                stamp: Box::new(stamp),
+                outcome: rs_cam_core::session::HolderCheckOutcome::Measured {
+                    workpiece: 1,
+                    obstacle: 0,
+                    stock_box: 0,
+                },
+            },
+        ))
+        .expect("a stamp taken now answers");
     assert_ne!(
         sim.cached_simulation_triage(&session).counts.samples_total,
         POISON,

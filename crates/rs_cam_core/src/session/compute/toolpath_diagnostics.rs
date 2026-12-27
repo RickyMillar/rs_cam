@@ -593,8 +593,7 @@ impl ProjectSession {
     /// simulation. Consumers with sim evidence outside the session
     /// (the GUI) should call [`Self::diagnose_project_with_evidence`].
     pub fn diagnose_project(&self) -> Vec<crate::diagnostics::Diagnostic> {
-        // Batch entry point — same full-evidence semantics as
-        // `diagnostics()`, including the holder-collision sweep.
+        // The evidence that the session holds, as `diagnostics()` reads it.
         let diag = self.diagnostics();
         let mut out = crate::diagnostics::diagnose_project_diagnostics(&diag);
         out.extend(self.tool_name_diagnostics());

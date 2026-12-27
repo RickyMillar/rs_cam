@@ -786,19 +786,16 @@ impl ProjectSession {
     /// **S1C S4: the verdict of a batch surface (the CLI).** The two
     /// halves of the verdict over the session's own simulation:
     /// 1. the findings read the evidence of
-    ///    [`Self::diagnostics_with_holder_collisions`];
+    ///    [`Self::diagnostics`]: the stored simulation and the stored holder
+    ///    checks ([`Self::run_holder_checks`]);
     /// 2. the export rows are [`Self::export_warnings`] over
     ///    [`Self::batch_export_scope`], the rows that
     ///    [`Self::export_gcode_checked`] writes.
     ///
-    /// A batch surface has no compute in flight. `holder_collisions` holds
-    /// the holder counts of the caller's own sweep.
+    /// A batch surface has no compute in flight.
     #[must_use]
-    pub fn batch_verdict_report(
-        &self,
-        holder_collisions: Vec<(ToolpathId, crate::stock::collision::HolderCollisionCheck)>,
-    ) -> VerdictReport {
-        let evidence = self.evidence_with_holder_collisions(holder_collisions);
+    pub fn batch_verdict_report(&self) -> VerdictReport {
+        let evidence = self.session_evidence();
         let trace = self
             .simulation
             .as_ref()

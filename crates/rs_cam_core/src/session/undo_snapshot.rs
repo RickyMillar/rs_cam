@@ -61,6 +61,11 @@ impl ProjectSnapshot {
             simulation: _,
             plan_stocks: _,
             rest_fresh_comparisons: _,
+            // The holder checks: `restore` keeps the ones of the live session.
+            // Each names its inputs, so one that does not fit reads as "not
+            // checked", and one that fits again is current again.
+            holder_checks: _,
+            holder_check_stores: _,
             // Memos: a restored session builds its own.
             load_report_memo: _,
             placement_memo: _,
@@ -139,6 +144,8 @@ impl ProjectSnapshot {
         session.run_record = self.run_record;
         session.simulation_resolution = self.simulation_resolution;
         session.feed_modulation = self.feed_modulation;
+        session.holder_checks = current.holder_checks.clone();
+        session.holder_check_stores = current.holder_check_stores;
         session.next_toolpath_id = current.next_toolpath_id;
         session.next_tool_id = current.next_tool_id;
         session.next_setup_id = current.next_setup_id;

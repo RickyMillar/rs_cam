@@ -4,6 +4,7 @@
 //! evidence-bearing diagnostics pass, and the air-cut and plunge-stress
 //! offender scans it reports on. Split out of `session/compute.rs` (P4).
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use tracing::instrument;
@@ -12,10 +13,11 @@ use crate::compute::collision_check::{
     CollisionCheckRequest, CollisionCheckResult, run_collision_check,
 };
 use crate::ids::ToolpathId;
+use crate::mesh::{SpatialIndex, TriangleMesh};
 use crate::session::diagnostics_types::CutMetricsNotMeasured;
 use crate::session::{
-    ProjectDiagnostics, ProjectEvidence, ProjectSession, SessionError, ToolpathDiagnostic, Verdict,
-    VerdictEvidence, VerdictKind, VerdictSeverity,
+    ProjectDiagnostics, ProjectEvidence, ProjectSession, SessionError, SetupEvalContext,
+    ToolpathDiagnostic, Verdict, VerdictEvidence, VerdictKind, VerdictSeverity,
 };
 use crate::stock::collision::HolderCollisionCheck;
 
@@ -648,6 +650,17 @@ pub type HolderCollisionSweepRow = (
     Result<Option<CollisionCheckResult>, SessionError>,
 );
 
+/// The meshes that one holder sweep reads, each with its spatial index.
+#[derive(Default)]
+pub(crate) struct HolderSweepMeshes {
+    /// One row per computed toolpath, in setup order: the toolpath index,
+    /// and the place of its mesh in `shared` (`None`: the op has no mesh).
+    pub(crate) rows: Vec<(usize, Result<Option<usize>, SessionError>)>,
+    /// Each distinct mesh with its index. The identity is the `Arc` of the
+    /// mesh IN THE SETUP FRAME, not the model.
+    pub(crate) shared: Vec<(Arc<TriangleMesh>, SpatialIndex)>,
+}
+
 impl ProjectSession {
     /// Run a collision check for a specific toolpath by index.
     ///
@@ -661,16 +674,44 @@ impl ProjectSession {
         index: usize,
         cancel: &AtomicBool,
     ) -> Result<Option<CollisionCheckResult>, SessionError> {
-        self.collision_check_with_index(index, None, cancel)
+        let mesh = self.holder_check_mesh(index)?;
+        self.collision_check_on(index, mesh.as_deref(), None, cancel)
     }
 
-    /// [`Self::collision_check`] with a spatial index the caller already
-    /// built over this toolpath's model mesh (CMP-24). The sweep hands one
-    /// index per distinct model; a single check hands `None`.
-    fn collision_check_with_index(
+    /// THE mesh of a holder check of toolpath `index` (row 45): the mesh
+    /// that generation reads (`toolpath_mesh`), in the frame of the setup
+    /// of the toolpath, through the transform that generation uses. The
+    /// path, the obstacles and the stock box of the check are in that frame
+    /// too. The core check and the GUI check both read it here.
+    ///
+    /// `Ok(None)`: the toolpath has no mesh (the 2D case).
+    ///
+    /// # Errors
+    /// [`SessionError::ToolpathNotFound`], or
+    /// [`SessionError::MissingGeometry`] when the surface model of a Project
+    /// Curve is not in the project.
+    pub fn holder_check_mesh(
         &self,
         index: usize,
-        prebuilt_index: Option<&crate::mesh::SpatialIndex>,
+    ) -> Result<Option<Arc<TriangleMesh>>, SessionError> {
+        let tc = self
+            .toolpath_configs
+            .get(index)
+            .ok_or(SessionError::ToolpathNotFound(index))?;
+        let ctx =
+            SetupEvalContext::build_for_setup(self, self.find_setup_for_toolpath_index(index));
+        self.setup_mesh(tc, &ctx)
+    }
+
+    /// [`Self::collision_check`] on `mesh`, the answer of
+    /// [`Self::holder_check_mesh`] for `index`. `prebuilt_index` is an index
+    /// that the caller already built over THAT mesh (CMP-24): the sweep
+    /// hands one per distinct mesh, a single check hands `None`.
+    fn collision_check_on(
+        &self,
+        index: usize,
+        mesh: Option<&TriangleMesh>,
+        prebuilt_index: Option<&SpatialIndex>,
         cancel: &AtomicBool,
     ) -> Result<Option<CollisionCheckResult>, SessionError> {
         let tc = self
@@ -681,9 +722,6 @@ impl ProjectSession {
             .results
             .get(&index)
             .ok_or(SessionError::ToolpathNotFound(index))?;
-        let model = self
-            .model_by_id(tc.model_id)
-            .and_then(|m| m.mesh.as_deref());
         let obstacles = self.obstacle_set_for_toolpath(index)?;
         // CMP-14 follow-up: the two halves of the check need different
         // things. The mesh half needs a mesh; the obstacle half needs only
@@ -696,7 +734,7 @@ impl ProjectSession {
         let head_reads_stock = head.head.bands(0.0, head.shoe).iter().any(|band| {
             band.radius_mm.is_none() || band.kind == crate::machine::head::HeadBandKind::Shoe
         });
-        if model.is_none() && obstacles.is_empty() && !head_reads_stock {
+        if mesh.is_none() && obstacles.is_empty() && !head_reads_stock {
             return Ok(None);
         }
 
@@ -708,7 +746,7 @@ impl ProjectSession {
             stock: Some(self.setup_stock_box_for_toolpath(index)),
             toolpath: result.toolpath(),
             tool: tool_def,
-            mesh: model,
+            mesh,
             obstacles,
             join: self.obstacle_join_for_toolpath(index),
             index: prebuilt_index,
@@ -855,72 +893,41 @@ impl ProjectSession {
         ))
     }
 
-    /// Compute project diagnostics from current results and the
-    /// session's cached simulation. Consumers that hold sim evidence
-    /// outside the core session (the GUI keeps it on viz-side state)
-    /// should call [`Self::diagnostics_with_evidence`] instead.
-    ///
-    /// This batch entry point runs the holder/shank collision sweep
-    /// (one `collision_check` per computed toolpath) to build full
-    /// evidence — appropriate for CLI/export, NOT for per-frame UI.
-    #[instrument(skip(self))]
-    /// [`Self::simulation_triage`] against this session's own simulation —
-    /// the convenience path for batch callers that do not assemble their own
-    /// [`ProjectEvidence`].
+    /// [`Self::simulation_triage`] against this session's own simulation and
+    /// its stored holder checks: the convenience path for batch callers that
+    /// do not assemble their own [`ProjectEvidence`].
     pub fn triage(&self) -> crate::stock::sim_triage::SimulationTriage {
-        let no_cancel = AtomicBool::new(false);
-        self.triage_with_holder_collisions(self.holder_collision_counts(&no_cancel))
-    }
-
-    /// [`Self::triage`] with the holder counts the caller already holds
-    /// (perf W3a). A batch caller that runs [`Self::holder_collision_sweep`]
-    /// once gives its counts here and to
-    /// [`Self::diagnostics_with_holder_collisions`], so the sweep does not
-    /// run again. [`Self::triage`] calls this function.
-    pub fn triage_with_holder_collisions(
-        &self,
-        holder_collisions: Vec<(ToolpathId, HolderCollisionCheck)>,
-    ) -> crate::stock::sim_triage::SimulationTriage {
-        let Some(sim) = self.simulation.as_ref() else {
+        if self.simulation.is_none() {
             return crate::stock::sim_triage::SimulationTriage::default();
-        };
-        // P22-0c-4 (ruling Q1): a fresh stock answer supersedes the mesh one.
-        let evidence = ProjectEvidence::from_simulation_with_holder_collisions(
-            sim,
-            self.holder_checks_with_stock(holder_collisions),
-        );
-        self.simulation_triage(&evidence)
+        }
+        self.simulation_triage(&self.session_evidence())
     }
 
+    /// Compute project diagnostics from current results, the session's
+    /// cached simulation and the session's stored holder checks. Consumers
+    /// that hold sim evidence outside the core session (the GUI keeps it on
+    /// viz-side state) should call [`Self::diagnostics_with_evidence`]
+    /// instead.
+    ///
+    /// It starts no holder check. A batch caller calls
+    /// [`Self::run_holder_checks`] first; a toolpath with no current check
+    /// reads as NOT CHECKED (`collision_count: None`).
+    #[instrument(skip(self))]
     pub fn diagnostics(&self) -> ProjectDiagnostics {
-        let no_cancel = AtomicBool::new(false);
-        self.diagnostics_with_holder_collisions(self.holder_collision_counts(&no_cancel))
+        self.diagnostics_with_evidence(&self.session_evidence())
     }
 
-    /// [`Self::diagnostics`] with the holder counts the caller already
-    /// holds (perf W3a). Read [`Self::triage_with_holder_collisions`] for
-    /// why. [`Self::diagnostics`] calls this function.
-    pub fn diagnostics_with_holder_collisions(
-        &self,
-        holder_collisions: Vec<(ToolpathId, HolderCollisionCheck)>,
-    ) -> ProjectDiagnostics {
-        self.diagnostics_with_evidence(&self.evidence_with_holder_collisions(holder_collisions))
-    }
-
-    /// The evidence of a batch caller: the session's own simulation and
-    /// the holder counts the caller holds. [`Self::diagnostics_with_holder_collisions`]
-    /// and the batch verdict ([`Self::batch_verdict_report`]) read it, so
-    /// the two read one evidence.
-    pub(crate) fn evidence_with_holder_collisions(
-        &self,
-        holder_collisions: Vec<(ToolpathId, HolderCollisionCheck)>,
-    ) -> ProjectEvidence<'_> {
+    /// The evidence that the session holds: its own simulation and its
+    /// current holder checks ([`Self::holder_checks_with_stock`]: a fresh
+    /// stock answer supersedes the mesh one). [`Self::diagnostics`],
+    /// [`Self::triage`], the batch verdict ([`Self::batch_verdict_report`])
+    /// and the export rows read it, so they read one evidence.
+    pub(crate) fn session_evidence(&self) -> ProjectEvidence<'_> {
+        let holder_collisions = self.holder_checks_with_stock();
         match self.simulation.as_ref() {
-            // P22-0c-4 (ruling Q1): a fresh stock answer supersedes the mesh one.
-            Some(sim) => ProjectEvidence::from_simulation_with_holder_collisions(
-                sim,
-                self.holder_checks_with_stock(holder_collisions),
-            ),
+            Some(sim) => {
+                ProjectEvidence::from_simulation_with_holder_collisions(sim, holder_collisions)
+            }
             None => ProjectEvidence {
                 holder_collisions,
                 ..ProjectEvidence::default()
@@ -928,33 +935,46 @@ impl ProjectSession {
         }
     }
 
-    /// One spatial index per DISTINCT model the computed toolpaths bind,
-    /// keyed by the model's raw id (CMP-24).
+    /// The mesh of each computed toolpath ([`Self::holder_check_mesh`]), and
+    /// one spatial index per DISTINCT mesh (CMP-24, row 45).
     ///
-    /// The sweep below used to build one index per TOOLPATH, so a project
-    /// whose N toolpaths bind one model paid for the same index N times.
-    /// The build is the expensive half of a collision check, and the
-    /// session's own answer to that cost was a doc line telling callers
-    /// not to call it. This hoists the build instead.
+    /// The build of the index is the expensive half of a collision check, so
+    /// the toolpaths that read one mesh share one index. "One mesh" is one
+    /// `Arc` in the setup frame. Two setups of one model whose frames differ
+    /// read two meshes, and an index of the other frame would answer for
+    /// another shape.
     ///
-    /// A toolpath whose model carries no mesh contributes no entry. The
-    /// sweep still runs the fixture half for it, and reads
+    /// The rows go in setup order, because the transform memo holds one
+    /// frame per model: the toolpaths of one setup then get one `Arc`.
+    ///
+    /// A toolpath with no mesh gets no index. The sweep still runs the
+    /// fixture half for it, and reads
     /// [`HolderCollisionCheck::NotApplicable`] only when the setup has no
     /// enabled fixture either.
-    pub(crate) fn holder_collision_indices(
-        &self,
-    ) -> std::collections::BTreeMap<crate::ids::ModelId, crate::mesh::SpatialIndex> {
-        let mut indices = std::collections::BTreeMap::new();
-        for (idx, tc) in self.toolpath_configs.iter().enumerate() {
-            if !self.results.contains_key(&idx) || indices.contains_key(&tc.model_id) {
-                continue;
-            }
-            let Some(mesh) = self.model_by_id(tc.model_id).and_then(|m| m.mesh.as_ref()) else {
-                continue;
-            };
-            indices.insert(tc.model_id, crate::mesh::SpatialIndex::build_auto(mesh));
+    pub(crate) fn holder_sweep_meshes(&self) -> HolderSweepMeshes {
+        let mut computed: Vec<usize> = (0..self.toolpath_configs.len())
+            .filter(|index| self.results.contains_key(index))
+            .collect();
+        computed.sort_by_key(|index| {
+            self.setups
+                .iter()
+                .position(|setup| setup.toolpath_indices.contains(index))
+        });
+        let mut out = HolderSweepMeshes::default();
+        for index in computed {
+            let place = self.holder_check_mesh(index).map(|mesh| {
+                mesh.map(|mesh| {
+                    let known = out.shared.iter().position(|(m, _)| Arc::ptr_eq(m, &mesh));
+                    known.unwrap_or_else(|| {
+                        let spatial = SpatialIndex::build_auto(&mesh);
+                        out.shared.push((mesh, spatial));
+                        out.shared.len() - 1
+                    })
+                })
+            });
+            out.rows.push((index, place));
         }
-        indices
+        out
     }
 
     /// Run the holder/shank collision check ONCE for every computed
@@ -965,27 +985,32 @@ impl ProjectSession {
     /// [`Self::collision_check`] for that index: `Ok(Some(_))` is a
     /// measured check, `Ok(None)` is a check that does not apply (F055),
     /// and `Err` is a check that failed. The sweep builds one spatial
-    /// index per distinct model ([`Self::holder_collision_indices`]); that
+    /// index per distinct mesh ([`Self::holder_sweep_meshes`]); that
     /// index is the same `SpatialIndex::build_auto` of the same mesh that
     /// a single check builds, so each row equals the single check.
     ///
     /// This is the expensive sweep (one spatial-index build per distinct
-    /// model plus an interpolated toolpath walk per toolpath). A batch
-    /// caller runs it once and gives the counts
-    /// ([`Self::holder_collision_counts_of`]) to
-    /// [`Self::diagnostics_with_holder_collisions`] and
-    /// [`Self::triage_with_holder_collisions`]. Interactive surfaces
-    /// should reuse their last dedicated check instead of calling this per
-    /// frame.
-    pub fn holder_collision_sweep(&self, cancel: &AtomicBool) -> Vec<HolderCollisionSweepRow> {
-        let indices = self.holder_collision_indices();
-        self.toolpath_configs
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| self.results.contains_key(idx))
-            .map(|(idx, tc)| {
-                let outcome =
-                    self.collision_check_with_index(idx, indices.get(&tc.model_id), cancel);
+    /// mesh plus an interpolated toolpath walk per toolpath). A batch
+    /// caller reaches it through [`Self::run_holder_checks`], which stores
+    /// each answer; every reader then reads the stored answers.
+    pub(crate) fn holder_collision_sweep(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Vec<HolderCollisionSweepRow> {
+        let HolderSweepMeshes { rows, shared } = self.holder_sweep_meshes();
+        let mut answers: Vec<HolderCollisionSweepRow> = rows
+            .into_iter()
+            .filter_map(|(idx, place)| {
+                let id = self.toolpath_configs.get(idx)?.id;
+                let outcome = place.and_then(|place| {
+                    let read = place.and_then(|place| shared.get(place));
+                    self.collision_check_on(
+                        idx,
+                        read.map(|(mesh, _)| mesh.as_ref()),
+                        read.map(|(_, spatial)| spatial),
+                        cancel,
+                    )
+                });
                 if let Err(e) = &outcome {
                     tracing::warn!(
                         index = idx,
@@ -993,9 +1018,11 @@ impl ProjectSession {
                         "Holder collision check failed; the count is unknown"
                     );
                 }
-                (idx, tc.id, outcome)
+                Some((idx, id, outcome))
             })
-            .collect()
+            .collect();
+        answers.sort_by_key(|(idx, _, _)| *idx);
+        answers
     }
 
     /// Run the holder/shank collision check for every computed toolpath
@@ -1007,43 +1034,15 @@ impl ProjectSession {
     /// question that wrecks a machine. The three states are now distinct at
     /// the producer and every consumer decides for itself.
     ///
-    /// This runs [`Self::holder_collision_sweep`] and reads it with
-    /// [`Self::holder_collision_counts_of`]; read the sweep for its cost.
+    /// It stores nothing: read [`Self::holder_collision_sweep`] for its cost
+    /// and [`Self::run_holder_checks`] for the act that stores the answers.
     pub fn holder_collision_counts(
         &self,
         cancel: &AtomicBool,
     ) -> Vec<(ToolpathId, HolderCollisionCheck)> {
-        Self::holder_collision_counts_of(&self.holder_collision_sweep(cancel))
-    }
-
-    /// The three-state count of each row of a
-    /// [`Self::holder_collision_sweep`] (CMP-14). The one reading of a
-    /// sweep row: [`Self::holder_collision_counts`] and the CLI both call
-    /// it.
-    pub fn holder_collision_counts_of(
-        sweep: &[HolderCollisionSweepRow],
-    ) -> Vec<(ToolpathId, HolderCollisionCheck)> {
-        sweep
+        self.holder_collision_sweep(cancel)
             .iter()
-            .map(|(_, id, outcome)| {
-                let check = match outcome {
-                    // K1: an obstacle hit is counted from the
-                    // simulation (`SimulationResult::obstacle_collisions`),
-                    // so this sweep counts the workpiece hits alone.
-                    Ok(Some(r)) => HolderCollisionCheck::Measured(
-                        r.collision_report
-                            .collisions
-                            .iter()
-                            .filter(|c| c.kind == crate::stock::collision::CollisionKind::Workpiece)
-                            .count(),
-                    ),
-                    // The 2D case the CLI calls expected: no mesh AND
-                    // no enabled fixture, so nothing to check against.
-                    Ok(None) => HolderCollisionCheck::NotApplicable,
-                    Err(_) => HolderCollisionCheck::Failed,
-                };
-                (*id, check)
-            })
+            .map(|(_, id, answer)| (*id, crate::session::HolderCheckOutcome::of(answer).check()))
             .collect()
     }
 
@@ -1351,8 +1350,7 @@ impl ProjectSession {
                 }
 
                 // Holder/shank collisions come from the supplied evidence
-                // (the caller's most recent dedicated check, or
-                // `holder_collision_counts` for batch paths). This used
+                // (the holder checks that the session holds). This used
                 // to run `collision_check` inline — a spatial-index
                 // build + full toolpath sweep PER TOOLPATH — which the
                 // GUI setup panel then executed every frame (2026-06-11

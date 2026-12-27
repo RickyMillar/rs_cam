@@ -125,7 +125,7 @@ fn the_gui_holder_outcome_reads_the_session_door_p22_0c_5() {
     let evidence = sim.project_evidence_for(&session);
     assert_eq!(
         evidence.holder_collisions,
-        session.holder_checks_with_stock(Vec::new())
+        session.holder_checks_with_stock()
     );
     assert!(
         !evidence.holder_collisions.is_empty(),

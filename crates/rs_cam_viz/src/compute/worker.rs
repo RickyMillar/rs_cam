@@ -401,6 +401,8 @@ pub struct CollisionRequest {
     pub toolpath_id: rs_cam_core::ToolpathId,
     pub annotated: Arc<AnnotatedToolpath>,
     pub tool: ToolConfig,
+    /// The model mesh in the frame of the toolpath's setup, from
+    /// `ProjectSession::holder_check_mesh` (row 45).
     pub mesh: Arc<TriangleMesh>,
     /// K1: the obstacles of the toolpath's setup, in its frame, from
     /// `ProjectSession::obstacle_set_for_toolpath`. The check runs the one

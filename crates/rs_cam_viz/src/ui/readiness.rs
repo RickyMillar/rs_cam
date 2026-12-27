@@ -383,9 +383,9 @@ pub fn rapid_collision_detail(state: &AppState, warnings: &[ExportWarning]) -> S
 /// measured slightly earlier, and a feed-rate edit cannot move a holder out
 /// of a clamp. De-escalating it to `Warning` would turn red into amber on the
 /// one row an operator scans for red, so it stays `Fail` and the detail says
-/// the evidence is old. This also keeps the row and the Export button in
-/// agreement: `preflight.rs` gives the button the Danger style on the raw
-/// holder collision count, and a stale strike keeps that count.
+/// the evidence is old. The Export button does not read this row: it reads
+/// the export rows, which hold the checks that the session can prove
+/// current (`ProjectSession::current_holder_check`).
 ///
 /// **F2.13, G-HOLDERSCOPE — the row must not overstate its SCOPE either.**
 /// `AppController::request_collision_check` examines ONE toolpath: the first
@@ -442,7 +442,7 @@ pub fn holder_clearance_state(state: &AppState) -> HolderClearance {
     }
     let stale = sim.collision_check_is_stale(state.session().simulation_epoch());
     let scope = sim.checks.checked_scope;
-    match (stale, sim.checks.holder_collision_count) {
+    match (stale, sim.checks.holder_strikes()) {
         (true, 0) => HolderClearance::StaleClear,
         (true, count) => HolderClearance::StaleCollisions(count),
         // A stale verdict is withdrawn whatever its scope, so the two are not

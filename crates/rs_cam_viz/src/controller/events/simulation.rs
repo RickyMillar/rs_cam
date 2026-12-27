@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rs_cam_core::geo::BoundingBox3;
-use rs_cam_core::session::ToolpathConfig;
+use rs_cam_core::session::{HolderCheckStamp, ToolpathConfig};
 
 use rs_cam_core::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, entry_metrics_not_applicable, entry_tool_fields,
@@ -27,7 +27,7 @@ impl<B: ComputeBackend> AppController<B> {
     ///
     /// The door of every edit. It cancels the Analysis lane, so a run or a
     /// collision check in flight cannot land on the edited project, and it
-    /// clears the three submit stamps that the lane carried. It stops the
+    /// clears the submit stamps that the lane carried. It stops the
     /// playback. It keeps `results`, `last_run`, the playhead, the live
     /// stock, `checks` and the collision markers (the markers draw
     /// `checks`), so the viewport shows the old stock.
@@ -42,6 +42,7 @@ impl<B: ComputeBackend> AppController<B> {
         sim.submitted_edit_counter = None;
         sim.submitted_collision_epoch = None;
         sim.submitted_collision_scope = None;
+        sim.submitted_collision_stamp = None;
         sim.playback.playing = false;
     }
 
@@ -801,11 +802,11 @@ impl<B: ComputeBackend> AppController<B> {
             .find(|t| Some(t.id) == tc.tool_id)
             .cloned()
             .ok_or_else(|| refuse("has no tool."))?;
+        // Row 45: the mesh in the frame of the setup, from the door that the
+        // core check reads. The path is in that frame.
         let mesh = session
-            .models()
-            .iter()
-            .find(|m| m.id == tc.model_id)
-            .and_then(|m| m.mesh.clone())
+            .holder_check_mesh(index)
+            .map_err(|e| refuse(&format!("has no mesh to check: {e}")))?
             .ok_or_else(|| refuse("has no model with a mesh."))?;
         Ok(HolderCheckTarget {
             index,
@@ -878,6 +879,16 @@ impl<B: ComputeBackend> AppController<B> {
             position: Some(index + 1),
             toolpath_id: Some(toolpath_id),
         });
+        // Row 6c, S2: the inputs of the check, for the record that the
+        // session keeps. The check walks the path of the GUI result, so the
+        // stamp stands only when the session holds that same path.
+        let session = self.state.session();
+        let stamp = session
+            .result_at(index)
+            .filter(|result| Arc::ptr_eq(result.annotated(), &annotated))
+            .and_then(|_| HolderCheckStamp::capture(session, toolpath_id))
+            .map(|stamp| (toolpath_id, stamp));
+        self.state.simulation.submitted_collision_stamp = stamp;
         self.compute.submit_collision(CollisionRequest {
             toolpath_id,
             annotated,

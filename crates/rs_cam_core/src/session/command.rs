@@ -160,6 +160,16 @@ macro_rules! for_each_command {
                      "the batch CLI exposes no such command",
                  ),
              }),
+            (Command, AdoptHolderCheck, "adopt_holder_check", AdoptHolderCheckArgs, Effects,
+             Surfaces {
+                 gui: Reach::Reached,
+                 mcp: Reach::Skip(
+                     "the collision_check tool stores its own answer; no wire mutation",
+                 ),
+                 cli: Reach::Skip(
+                     "the CLI checks through run_holder_checks, which stores each answer itself",
+                 ),
+             }),
             (Command, SetAlignmentPins, "set_alignment_pins", SetAlignmentPinsArgs, Effects,
              Surfaces {
                  gui: Reach::Reached,
@@ -1066,6 +1076,24 @@ pub struct AdoptRestFreshComparisonArgs {
     pub revision: u64,
     /// The rest time and the fresh twin's time, one measure.
     pub times: crate::compute::toolpath_stats::FreshTwinTime,
+}
+
+/// The arguments of the `adopt_holder_check` command (row 6c, S2): the
+/// answer of one holder check.
+///
+/// The command stores the answer for the toolpath, in place of the one
+/// before. It refuses a stamp that no longer answers for the session, as
+/// `adopt_result` refuses a stale revision. It stales nothing and keeps the
+/// simulation: an answer moves no generation input.
+#[derive(Debug, Clone)]
+pub struct AdoptHolderCheckArgs {
+    /// The toolpath the check walked.
+    pub toolpath: crate::ids::ToolpathId,
+    /// The inputs of the check, taken when the caller submitted it. Boxed:
+    /// it holds a whole tool record.
+    pub stamp: Box<super::HolderCheckStamp>,
+    /// What the check found.
+    pub outcome: super::HolderCheckOutcome,
 }
 
 /// The arguments of the `adopt_simulation` command.
@@ -2908,6 +2936,23 @@ impl ProjectSession {
                     let _ = session
                         .rest_fresh_comparisons
                         .insert(id, super::rest_fresh::RestFreshRecord { revision, times });
+                }))
+            }
+            Command::AdoptHolderCheck(args) => {
+                let AdoptHolderCheckArgs {
+                    toolpath,
+                    stamp,
+                    outcome,
+                } = args;
+                if !stamp.answers(self, toolpath) {
+                    return Err(SessionError::StaleHolderCheck { toolpath });
+                }
+                Ok(self.with_effects(None, move |session| {
+                    let _ = session.holder_checks.insert(
+                        toolpath,
+                        super::holder_checks::HolderCheckRecord::new(*stamp, outcome),
+                    );
+                    session.holder_check_stores += 1;
                 }))
             }
             Command::AdoptSimulation(args) => {

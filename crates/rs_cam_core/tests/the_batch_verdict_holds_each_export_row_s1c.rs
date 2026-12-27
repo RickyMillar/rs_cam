@@ -43,7 +43,7 @@ fn the_batch_verdict_holds_each_export_row_s1c() {
         exported.warnings.iter().map(|w| w.id).collect::<Vec<_>>()
     );
 
-    let report = session.batch_verdict_report(Vec::new());
+    let report = session.batch_verdict_report();
     for warning in &exported.warnings {
         let held = report
             .findings

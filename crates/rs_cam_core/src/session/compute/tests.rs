@@ -1412,7 +1412,7 @@ fn the_collision_sweep_builds_one_index_per_model() {
     }
 
     assert_eq!(
-        s.holder_collision_indices().len(),
+        s.holder_sweep_meshes().shared.len(),
         1,
         "three toolpaths on one model must share one spatial index"
     );
@@ -1426,7 +1426,7 @@ fn the_collision_sweep_builds_one_index_per_model() {
     s.results.insert(3, empty_result());
 
     assert_eq!(
-        s.holder_collision_indices().len(),
+        s.holder_sweep_meshes().shared.len(),
         2,
         "a toolpath on a second model needs that model's own index"
     );
@@ -3638,8 +3638,8 @@ fn the_simulation_request_carries_the_stock_changes_s2() {
 /// The fixture holds five toolpaths: three on one meshed model whose
 /// moves strike (`Measured(n > 0)`), one with no tool (`Failed`) and one
 /// on a model with no mesh (`NotApplicable`). The test compares
-/// `holder_collision_counts`, `diagnostics()` and `triage()` with the
-/// readers of the one sweep, and each sweep row with the per-toolpath
+/// `holder_collision_counts` and the stored checks of `run_holder_checks`
+/// with the one sweep, and each sweep row with the per-toolpath
 /// `collision_check` the CLI loop called before W3a. The default tool has
 /// a 45 mm stickout, so the tips run at Z -30 for the holder to strike the
 /// 20 mm hemisphere.
@@ -3723,12 +3723,20 @@ fn the_collision_sweep_runs_once_perf6() {
         .collect();
     assert_eq!(per_toolpath.len(), 5);
 
-    let diag = format!("{:?}", s.diagnostics());
-    let triage = format!("{:?}", s.triage());
-    assert!(!diag.is_empty() && !triage.is_empty());
+    // Row 6c, S2: before the sweep of the batch surface, the session holds
+    // no answer, and `diagnostics()` starts no check.
+    assert!(s.holder_checks_with_stock().is_empty());
+    let unchecked = s.diagnostics();
+    assert!(
+        unchecked
+            .per_toolpath
+            .iter()
+            .all(|row| row.collision_count.is_none())
+    );
+    assert_eq!(unchecked.collision_checks_failed, 0);
 
     // W3a: the one sweep. Each row equals the per-toolpath check.
-    let sweep = s.holder_collision_sweep(&no_cancel);
+    let sweep = s.run_holder_checks(&no_cancel).unwrap();
     let from_sweep: Vec<String> = sweep
         .iter()
         .map(|(idx, id, outcome)| {
@@ -3742,19 +3750,21 @@ fn the_collision_sweep_runs_once_perf6() {
         .collect();
     assert_eq!(from_sweep, per_toolpath);
 
-    // The counts, the diagnostics and the triage read the one sweep.
-    let counts_of = ProjectSession::holder_collision_counts_of(&sweep);
-    assert_eq!(counts_of, counts);
+    // The diagnostics read the stored answers of the one sweep.
+    assert_eq!(s.holder_checks_with_stock(), counts);
+    assert_eq!(s.holder_check_stores(), 5);
+    let diag = s.diagnostics();
+    assert_eq!(diag.per_toolpath.len(), 5);
+    for row in &diag.per_toolpath {
+        let (_, check) = counts
+            .iter()
+            .find(|(id, _)| *id == row.toolpath_id)
+            .unwrap();
+        assert_eq!(row.collision_count, check.count(), "{}", row.toolpath_id);
+    }
     assert_eq!(
-        format!(
-            "{:?}",
-            s.diagnostics_with_holder_collisions(counts_of.clone())
-        ),
-        diag
-    );
-    assert_eq!(
-        format!("{:?}", s.triage_with_holder_collisions(counts_of)),
-        triage
+        diag.collision_checks_failed,
+        counts.iter().filter(|(_, c)| c.failed()).count()
     );
 }
 

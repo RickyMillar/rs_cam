@@ -118,15 +118,18 @@ pub const CAPACITY: usize = 4;
 /// Bit-exact key for a setup transform. `SetupTransformInfo` carries f64
 /// dimensions; comparing them with `==` would make `-0.0 == 0.0` and
 /// `NaN != NaN`, neither of which is the identity relation a memo needs.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct TransformKey {
+///
+/// The stamp of a holder check (`session::HolderCheckStamp`) names the
+/// setup frame with it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TransformKey {
     face_up: crate::compute::transform::FaceUp,
     z_rotation: crate::compute::transform::ZRotation,
     dims: [u64; 6],
 }
 
 impl TransformKey {
-    fn new(info: &SetupTransformInfo) -> Self {
+    pub(crate) fn new(info: &SetupTransformInfo) -> Self {
         Self {
             face_up: info.face_up,
             z_rotation: info.z_rotation,

@@ -1135,7 +1135,7 @@ fn variant_steps(
     ))?;
     let gcode_path = out_dir.join(format!("{name}.nc"));
     let rows = report_session(
-        &session,
+        &mut session,
         walk,
         &ReportOptions {
             output_dir: out_dir,

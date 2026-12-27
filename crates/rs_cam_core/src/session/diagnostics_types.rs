@@ -267,8 +267,9 @@ pub struct ProjectEvidence<'a> {
     /// toolpath sweep) per toolpath internally, and the GUI's setup
     /// panel calls project diagnostics every frame — on a generated
     /// project that recomputed every toolpath's collision sweep at
-    /// frame rate (the 2026-06-11 setup-tab lag). Batch callers that
-    /// want the sweep use [`crate::session::ProjectSession::holder_collision_counts`].
+    /// frame rate (the 2026-06-11 setup-tab lag). The session holds
+    /// the stored checks; a batch caller fills them with
+    /// [`crate::session::ProjectSession::run_holder_checks`].
     pub holder_collisions: Vec<(ToolpathId, crate::stock::collision::HolderCollisionCheck)>,
     /// Simulation cell size (mm) the trace was captured at, when known.
     ///

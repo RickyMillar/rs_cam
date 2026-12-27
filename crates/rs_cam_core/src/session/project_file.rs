@@ -2032,6 +2032,8 @@ pub(super) fn build_session_from_project(
         toolpath_configs,
         results: std::collections::HashMap::new(),
         rest_fresh_comparisons: std::collections::HashMap::new(),
+        holder_checks: std::collections::HashMap::new(),
+        holder_check_stores: 0,
         toolpath_revision: std::collections::HashMap::new(),
         next_revision: 0,
         run_record: super::run_state::RunRecord::default(),

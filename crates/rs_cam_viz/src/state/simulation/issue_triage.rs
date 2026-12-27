@@ -106,6 +106,7 @@ impl SimulationState {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             Self::evidence_fingerprint(&raw).hash(&mut hasher);
             current.hash(&mut hasher);
+            session.holder_check_stores().hash(&mut hasher);
             hasher.finish()
         };
         if let Some(entry) = self.debug.triage_cache.lock().as_ref()
@@ -215,7 +216,9 @@ impl SimulationState {
             body_contacts: &self.checks.body_contacts,
             undecided_rapids: &self.checks.undecided_rapids,
             cut_trace: self.results.as_ref().and_then(|r| r.cut_trace.as_deref()),
-            holder_collisions: self.holder_collision_counts_by_tp(),
+            // Row 6c, S2: the session holds the holder checks. The gated door
+            // reads them.
+            holder_collisions: Vec::new(),
             // The cell the accepted run simulated at. Read only to enrich a
             // measurability abstention's reason with the number the operator
             // would have to change; it never decides a verdict.
@@ -226,12 +229,11 @@ impl SimulationState {
         }
     }
 
-    /// [`Self::project_evidence`] read through the session door (P22-0c-5,
-    /// P22-0c-4 open Q2): the holder outcomes are
-    /// `ProjectSession::holder_checks_with_stock` of the GUI's mesh counts,
-    /// so a fresh simulation's stock answer (`MeasuredOnStock`) supersedes
-    /// the mesh count, as on the CLI and MCP. THE evidence every GUI and
-    /// MCP diagnostics build reads. It hashes each toolpath for the
+    /// [`Self::project_evidence`] with the holder outcomes of the session
+    /// (`ProjectSession::holder_checks_with_stock`): the current mesh check
+    /// of each toolpath, and a fresh simulation's stock answer
+    /// (`MeasuredOnStock`) in its place, as on the CLI. THE evidence every
+    /// GUI and MCP diagnostics build reads. It hashes each toolpath for the
     /// freshness rule, so a per-frame reader (a cache key) reads
     /// [`Self::project_evidence`] instead.
     ///
@@ -239,7 +241,8 @@ impl SimulationState {
     /// ([`Self::is_current`]), it reads empty evidence: no rapid,
     /// obstacle, contact or holder rows of the view, no trace, no rough
     /// coverage. That is the evidence of the view after Reset. The holder
-    /// outcomes still pass the session door, as after Reset.
+    /// outcomes stay: a holder check needs no simulation, and its stamp
+    /// says whether it is current.
     pub fn project_evidence_for(
         &self,
         session: &ProjectSession,
@@ -249,8 +252,7 @@ impl SimulationState {
         } else {
             rs_cam_core::session::ProjectEvidence::default()
         };
-        evidence.holder_collisions =
-            session.holder_checks_with_stock(std::mem::take(&mut evidence.holder_collisions));
+        evidence.holder_collisions = session.holder_checks_with_stock();
         evidence
     }
 
@@ -267,11 +269,10 @@ impl SimulationState {
     /// - `rapid_collisions` and `rapid_collision_move_indices` — the
     ///   through-stock rapids the triage reports as `safety` findings;
     /// - `obstacle_collisions` — the K1 obstacle hits the triage lists;
-    /// - `holder_collisions` — the holder counts. Their report is written by
-    ///   a *separate async job* (`controller::events::compute`), long after
-    ///   the trace lands and with no counter bump: without this fingerprint,
-    ///   a holder report arriving while the Diagnostics header is open is
-    ///   never reflected in the cached triage;
+    /// - `holder_collisions` — not here: the session holds the holder checks.
+    ///   The caller hashes `ProjectSession::holder_check_stores` beside this
+    ///   fingerprint, because a check lands long after the trace and moves no
+    ///   other key part;
     /// - `resolution_mm`, which enriches a measurability abstention's reason —
     ///   the one field today's sole consumer (`ui::sim_diagnostics`'s
     ///   `NOT MEASURED` strip) actually renders.
@@ -292,7 +293,7 @@ impl SimulationState {
             undecided_rapids,
             // The load report stamp holds the trace identity.
             cut_trace: _,
-            holder_collisions,
+            holder_collisions: _,
             resolution_mm,
             rough_coverage,
         } = evidence;
@@ -346,11 +347,6 @@ impl SimulationState {
         (flute_contacts.as_ptr() as usize, flute_contacts.len()).hash(&mut hasher);
         (body_contacts.as_ptr() as usize, body_contacts.len()).hash(&mut hasher);
         (undecided_rapids.as_ptr() as usize, undecided_rapids.len()).hash(&mut hasher);
-        holder_collisions.len().hash(&mut hasher);
-        for (toolpath_id, check) in holder_collisions {
-            toolpath_id.hash(&mut hasher);
-            format!("{check:?}").hash(&mut hasher);
-        }
         resolution_mm.map(f64::to_bits).hash(&mut hasher);
         hasher.finish()
     }

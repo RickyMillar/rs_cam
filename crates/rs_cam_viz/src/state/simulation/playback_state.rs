@@ -54,7 +54,6 @@ impl SimulationState {
                 body_contacts: Vec::new(),
                 undecided_rapids: Vec::new(),
                 collision_report: None,
-                holder_collision_count: 0,
                 min_safe_stickout: None,
                 checked_at_epoch: None,
                 checked_scope: HolderCheckScope::default(),
@@ -64,6 +63,7 @@ impl SimulationState {
             submitted_simulation_epoch: None,
             submitted_collision_epoch: None,
             submitted_collision_scope: None,
+            submitted_collision_stamp: None,
             resolution_draft: None,
             stock_viz_mode: StockVizMode::Solid,
             stock_opacity: 1.0,
@@ -366,43 +366,6 @@ impl SimulationState {
                 }),
             })
             .collect()
-    }
-
-    /// Per-toolpath holder/shank collision counts from the last
-    /// dedicated collision check, attributed by the check's own toolpath.
-    /// Empty when no check has run. This is the holder evidence the
-    /// core's `diagnostics_with_evidence` consumes — derived from the
-    /// stored report (O(collisions)), never recomputed, so it is safe
-    /// to call at frame rate (the 2026-06-11 setup-tab lag was the
-    /// diagnostics path re-running the full collision sweep per frame).
-    ///
-    /// G-RAPIDFRAME: the count does not need the timeline. It used to look
-    /// up the toolpath's LOCAL move index in the run-global boundaries,
-    /// which gave the hits to whichever toolpath held that run move.
-    pub(crate) fn holder_collision_counts_by_tp(
-        &self,
-    ) -> Vec<(
-        ToolpathId,
-        rs_cam_core::stock::collision::HolderCollisionCheck,
-    )> {
-        use rs_cam_core::stock::collision::HolderCollisionCheck;
-        // K1: the simulation counts the obstacle hits
-        // (`SimulationChecks::obstacle_collisions`), so the holder count
-        // reads the workpiece hits alone, as core's sweep does.
-        let count = self.checks.collision_report.as_ref().map_or(0, |report| {
-            report
-                .collisions
-                .iter()
-                .filter(|c| c.kind == rs_cam_core::stock::collision::CollisionKind::Workpiece)
-                .count()
-        });
-        // Only a toolpath the report found HITS on appears here. A toolpath
-        // the GUI never checked is absent, and core reads absence as "not
-        // measured" — it must not be listed as a measured zero (CMP-14).
-        match self.checks.checked_scope.toolpath_id {
-            Some(id) if count > 0 => vec![(id, HolderCollisionCheck::Measured(count))],
-            _ => Vec::new(),
-        }
     }
 
     pub(crate) fn boundary_for_toolpath_id(

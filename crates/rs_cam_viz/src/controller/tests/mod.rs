@@ -1191,6 +1191,28 @@ fn core_result() -> ToolpathComputeResult {
     }
 }
 
+/// Row 6c, S2: give the session the answer that the drain of a holder check
+/// gives it: one hit on the workpiece.
+pub(crate) fn store_one_holder_hit<B: ComputeBackend>(
+    controller: &mut AppController<B>,
+    id: ToolpathId,
+) {
+    use rs_cam_core::session::{AdoptHolderCheckArgs, HolderCheckOutcome, HolderCheckStamp};
+    let stamp = HolderCheckStamp::capture(controller.state.session(), id)
+        .expect("the session holds the toolpath result");
+    let _ = controller
+        .apply(Command::AdoptHolderCheck(AdoptHolderCheckArgs {
+            toolpath: id,
+            stamp: Box::new(stamp),
+            outcome: HolderCheckOutcome::Measured {
+                workpiece: 1,
+                obstacle: 0,
+                stock_box: 0,
+            },
+        }))
+        .expect("a stamp taken now answers");
+}
+
 /// Adopt an empty core simulation through the command door, as a run
 /// landing does. A fixture that writes the view result by hand calls it,
 /// so [`crate::state::simulation::SimulationState::is_current`] reads that

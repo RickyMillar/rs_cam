@@ -30,7 +30,9 @@
 //! - the feed modulation switch;
 //! - each loaded model: its id and the `Weak` identity of its mesh, its
 //!   items and its enriched mesh. `Gate::CurrentFindings` (G-HEADERWARN)
-//!   reads them: the heights, the selection and the pin findings of an op.
+//!   reads them: the heights, the selection and the pin findings of an op;
+//! - the number of stored holder checks (`holder_checks.rs`). The inputs of
+//!   a stored check are in the parts above, so an edit moves the key too.
 //!
 //! The key is `O(toolpaths)` to build and compare. It reads no move and no
 //! sample.
@@ -92,8 +94,10 @@ impl ResultKey {
     }
 }
 
-/// The key part of one loaded model.
-struct ModelKey {
+/// The key part of one loaded model. The stamp of a holder check
+/// (`holder_checks.rs`) names its models with it too.
+#[derive(Debug, Clone)]
+pub(super) struct ModelKey {
     id: ModelId,
     mesh: Option<Weak<TriangleMesh>>,
     items: Weak<ItemSet>,
@@ -101,7 +105,7 @@ struct ModelKey {
 }
 
 impl ModelKey {
-    fn of(model: &LoadedModel) -> Self {
+    pub(super) fn of(model: &LoadedModel) -> Self {
         Self {
             id: model.id,
             mesh: model.mesh.as_ref().map(Arc::downgrade),
@@ -110,7 +114,7 @@ impl ModelKey {
         }
     }
 
-    fn answers(&self, model: &LoadedModel) -> bool {
+    pub(super) fn answers(&self, model: &LoadedModel) -> bool {
         let Self {
             id,
             mesh,
@@ -154,6 +158,7 @@ struct ExportKey {
     models: Vec<ModelKey>,
     simulation: SimulationKey,
     feed_modulation: FeedModulationSwitch,
+    holder_check_stores: u64,
 }
 
 /// The stored trace of the session, as the `Arc` that holds it.
@@ -188,6 +193,7 @@ impl ExportKey {
             models: session.models.iter().map(ModelKey::of).collect(),
             simulation: SimulationKey::of(session),
             feed_modulation: session.feed_modulation,
+            holder_check_stores: session.holder_check_stores(),
         }
     }
 
@@ -210,6 +216,7 @@ impl ExportKey {
             models,
             simulation,
             feed_modulation,
+            holder_check_stores,
         } = self;
         key_emitted.as_slice() == emitted
             && key_left_out.as_slice() == left_out
@@ -218,6 +225,7 @@ impl ExportKey {
             && same_allocation(key_stored_trace.as_ref(), stored_trace(session))
             && *simulation == SimulationKey::of(session)
             && *feed_modulation == session.feed_modulation
+            && *holder_check_stores == session.holder_check_stores()
             && models.len() == session.models.len()
             && models
                 .iter()
@@ -476,7 +484,7 @@ mod tests {
         assert_eq!(after, walked(&s, None));
 
         // The verdict reads the same door: its rows name the new name.
-        let verdict = format!("{:?}", s.batch_verdict_report(Vec::new()));
+        let verdict = format!("{:?}", s.batch_verdict_report());
         assert!(
             verdict.contains("'renamed'"),
             "the verdict keeps the old name"

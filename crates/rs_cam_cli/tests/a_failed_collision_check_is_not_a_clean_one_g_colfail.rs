@@ -36,6 +36,7 @@
 
 #![expect(
     clippy::expect_used,
+    clippy::panic,
     reason = "test code: a panic is how a test reports a failure"
 )]
 
@@ -100,14 +101,29 @@ fn a_failed_check_is_not_rounded_to_ok_g_colfail() {
 /// is not clear.
 #[test]
 fn the_verdict_does_not_claim_ok_over_a_failed_check_g_colfail() {
-    use rs_cam_core::session::{OpVerdict, ProjectSession};
-    use rs_cam_core::stock::collision::HolderCollisionCheck;
+    use rs_cam_core::session::{
+        AdoptHolderCheckArgs, Command, HolderCheckOutcome, HolderCheckStamp, OpVerdict,
+        ProjectSession,
+    };
 
     let code = producer_source();
-    assert!(
-        code.contains("session.batch_verdict_report(holder_counts.clone())"),
-        "the CLI no longer reads core's verdict report with its holder counts"
-    );
+    // Row 6c, S2: the session holds the checks. The CLI stores its sweep one
+    // time, before each reader, and hands no list to the verdict.
+    let stores = code
+        .find("session.run_holder_checks(")
+        .expect("the CLI no longer stores its holder sweep in the session");
+    for reader in [
+        "session.holder_checks_with_stock()",
+        "session.diagnostics()",
+        "session.batch_verdict_report()",
+        "session.triage()",
+        "session.export_gcode_checked(",
+    ] {
+        let reads = code
+            .find(reader)
+            .unwrap_or_else(|| panic!("the CLI report no longer reads `{reader}`"));
+        assert!(stores < reads, "`{reader}` comes before the holder sweep");
+    }
     assert!(
         !code.contains("holder/shank collisions detected"),
         "the CLI holds its own verdict ladder again"
@@ -126,7 +142,18 @@ fn the_verdict_does_not_claim_ok_over_a_failed_check_g_colfail() {
         .expect("the fixture holds an op")
         .id;
 
-    let failed = session.batch_verdict_report(vec![(id, HolderCollisionCheck::Failed)]);
+    let store = |session: &mut ProjectSession, outcome: HolderCheckOutcome| {
+        let stamp = HolderCheckStamp::capture(session, id).expect("the op has a result");
+        let _ = session
+            .apply(Command::AdoptHolderCheck(AdoptHolderCheckArgs {
+                toolpath: id,
+                stamp: Box::new(stamp),
+                outcome,
+            }))
+            .expect("a stamp taken now answers");
+    };
+    store(&mut session, HolderCheckOutcome::Failed);
+    let failed = session.batch_verdict_report();
     assert_eq!(failed.project, OpVerdict::ActOn, "{}", failed.headline());
     assert!(
         failed
@@ -138,7 +165,15 @@ fn the_verdict_does_not_claim_ok_over_a_failed_check_g_colfail() {
         failed.headline()
     );
     // Non-vacuity: with a measured clear check the finding is absent.
-    let clear = session.batch_verdict_report(vec![(id, HolderCollisionCheck::Measured(0))]);
+    store(
+        &mut session,
+        HolderCheckOutcome::Measured {
+            workpiece: 0,
+            obstacle: 0,
+            stock_box: 0,
+        },
+    );
+    let clear = session.batch_verdict_report();
     assert!(
         !clear
             .findings

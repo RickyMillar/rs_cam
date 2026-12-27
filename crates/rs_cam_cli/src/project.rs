@@ -65,7 +65,7 @@ struct ToolpathDiagnostic<'a> {
     /// CLI-LOCAL, deliberately. The core diagnostic's `collision_count` is
     /// whatever holder-collision evidence its caller supplied; the CLI reads
     /// the full report of each row of the one
-    /// [`rs_cam_core::session::ProjectSession::holder_collision_sweep`] (the
+    /// [`rs_cam_core::session::ProjectSession::run_holder_checks`] (the
     /// answer of `collision_check` for that toolpath) and reports that.
     /// Better data, not a second opinion on the same data. P22-0c-5: with a
     /// fresh simulation the workpiece part is the stock answer
@@ -1324,7 +1324,7 @@ pub fn run_project_command(
 
     // 5-11. The report.
     let _rows = report_session(
-        &session,
+        &mut session,
         walk,
         &ReportOptions {
             output_dir,
@@ -1371,7 +1371,8 @@ pub(crate) struct ReportRow {
     pub runtime_s: Option<f64>,
 }
 
-/// The report of one walked session: the collision checks, the
+/// The report of one walked session: the holder checks, which the session
+/// then holds for every reader (the export header included), the
 /// per-toolpath files, `summary.json`, the optional G-code with its run
 /// book, and the `--summary` text. `project` and `variants` share it, so
 /// the two commands cannot report one session in two ways.
@@ -1381,7 +1382,7 @@ pub(crate) struct ReportRow {
 /// - an emit error of the G-code export (`EmitError`), after `summary.json`
 ///   holds it.
 pub(crate) fn report_session(
-    session: &ProjectSession,
+    session: &mut ProjectSession,
     walk: PlanWalk,
     opts: &ReportOptions<'_>,
 ) -> Result<Vec<ReportRow>> {
@@ -1419,14 +1420,14 @@ pub(crate) fn report_session(
     let mut collision_check_failed: std::collections::HashSet<rs_cam_core::ToolpathId> =
         std::collections::HashSet::new();
 
-    // Perf W3a: the holder sweep runs ONCE. Before W3a this loop called
-    // `collision_check` per toolpath, and `diagnostics()` and `triage()`
-    // each ran the full sweep again over the same results. The sweep holds
-    // one row per toolpath that has a result, in toolpath order, with the
-    // answer `collision_check` gives for that index. The two readers below
-    // take the counts of this same sweep.
-    let holder_sweep = session.holder_collision_sweep(&cancel);
-    let holder_counts = ProjectSession::holder_collision_counts_of(&holder_sweep);
+    // Perf W3a: the holder sweep runs ONCE. It holds one row per toolpath
+    // that has a result, in toolpath order, with the answer
+    // `collision_check` gives for that index. Row 6c, S2: the session keeps
+    // each answer, so the diagnostics, the triage, the verdict and the
+    // G-code header below read this same sweep. No later step of this
+    // function writes the session.
+    let holder_sweep = session.run_holder_checks(&cancel)?;
+    let session: &ProjectSession = session;
     for (idx, tp_id, outcome) in holder_sweep {
         match outcome {
             Ok(Some(check)) => {
@@ -1450,7 +1451,7 @@ pub(crate) fn report_session(
     // stock answer (`MeasuredOnStock`, the fed shank, holder and shoe
     // contacts) takes the place of the mesh workpiece hits; the obstacle
     // and stock-box hits of the report stay. `None` = the check failed.
-    let holder_checks = session.holder_checks_with_stock(holder_counts.clone());
+    let holder_checks = session.holder_checks_with_stock();
     let holder_count_of = |id: rs_cam_core::ToolpathId| -> Option<usize> {
         summary_holder_count(
             holder_checks
@@ -1470,7 +1471,7 @@ pub(crate) fn report_session(
 
     // 7. Write per-toolpath JSON
     let stock_bbox = session.stock_bbox();
-    let diag = session.diagnostics_with_holder_collisions(holder_counts.clone());
+    let diag = session.diagnostics();
 
     for idx in 0..tp_count {
         let Some(result) = session.result_at(idx) else {
@@ -1688,10 +1689,10 @@ pub(crate) fn report_session(
     // advisory list that says how much it withheld — rather than a single
     // string plus an unbounded pile of runs.
     // S1C S4: THE verdict of core `session::verdict`, with the holder
-    // counts of this run, before the triage takes them.
-    let verdict = session.batch_verdict_report(holder_counts.clone());
+    // checks that the session holds.
+    let verdict = session.batch_verdict_report();
     print_triage_report(
-        &session.triage_with_holder_collisions(holder_counts),
+        &session.triage(),
         diag.cut_metrics_not_measured
             .map(rs_cam_core::session::CutMetricsNotMeasured::as_str),
     );
@@ -2547,14 +2548,12 @@ mod tests {
     /// diagnostic's `collision_count`, which the project `diag` prints.
     #[test]
     fn the_summary_count_reads_the_session_door_q3() {
-        use rs_cam_core::session::ProjectSession;
         use rs_cam_core::stock::collision::{CollisionKind, HolderCollisionCheck};
-        let session = crate::k6_project::generated_and_simulated();
+        let mut session = crate::k6_project::generated_and_simulated();
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        let sweep = session.holder_collision_sweep(&cancel);
-        let counts = ProjectSession::holder_collision_counts_of(&sweep);
-        let checks = session.holder_checks_with_stock(counts.clone());
-        let diag = session.diagnostics_with_holder_collisions(counts);
+        let sweep = session.run_holder_checks(&cancel).unwrap();
+        let checks = session.holder_checks_with_stock();
+        let diag = session.diagnostics();
         let mut stock_answers = 0;
         for (_, id, outcome) in &sweep {
             let report = outcome

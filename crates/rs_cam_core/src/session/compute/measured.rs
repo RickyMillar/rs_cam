@@ -69,32 +69,34 @@ impl ProjectSession {
     }
 
     /// P22-0c-4 (operator ruling Q1): the holder outcomes with the stock
-    /// answer in place of the mesh answer. For each toolpath that the
+    /// answer in place of the mesh answer. The mesh answers are the current
+    /// ones that the session holds ([`Self::current_holder_check`]); a
+    /// toolpath with no answer is absent, which means NOT CHECKED. For each toolpath that the
     /// stored simulation carved by the walk and is fresh for
     /// ([`Self::sim_trace_is_fresh_for`]), the outcome is
     /// `MeasuredOnStock(n)`, `n` = its fed shank, holder and shoe contacts
     /// (`SimulationResult::body_contacts`). Every other toolpath keeps its
-    /// `mesh` outcome: no simulation, a stale one, or a drill (its removal
+    /// mesh outcome: no simulation, a stale one, or a drill (its removal
     /// is analytic and never enters the walk). The mesh check stays the
     /// answer before a simulation and the source of `min_safe_stickout`.
     #[must_use]
     pub fn holder_checks_with_stock(
         &self,
-        mesh: Vec<(
-            crate::ids::ToolpathId,
-            crate::stock::collision::HolderCollisionCheck,
-        )>,
     ) -> Vec<(
         crate::ids::ToolpathId,
         crate::stock::collision::HolderCollisionCheck,
     )> {
+        let mut out: Vec<_> = self
+            .toolpath_configs()
+            .iter()
+            .filter_map(|tc| Some((tc.id, self.current_holder_check(tc.id)?.check())))
+            .collect();
         let Some(simulation) = self.simulation.as_ref() else {
-            return mesh;
+            return out;
         };
         let Some(trace) = simulation.cut_trace.as_deref() else {
-            return mesh;
+            return out;
         };
-        let mut out = mesh;
         for index in 0..self.toolpath_count() {
             let (Some(tc), Some(result)) = (self.toolpath_config_at(index), self.result_at(index))
             else {

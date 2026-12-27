@@ -35,10 +35,11 @@ pub struct CollisionCheckRequest<'a> {
     /// A spatial index the caller already built over `mesh`. `None` makes
     /// this call build its own, and a `None` `mesh` ignores it.
     ///
-    /// CMP-24: a sweep over N toolpaths that bind ONE model used to build
+    /// CMP-24: a sweep over N toolpaths that read ONE mesh used to build
     /// the same index N times, because the only entry point built one per
     /// call. A caller that holds the index passes it here and the build
-    /// happens once per distinct model. The index MUST describe `mesh`;
+    /// happens once per distinct mesh. Two setups of one model read two
+    /// meshes when their frames differ. The index MUST describe `mesh`;
     /// an index over another mesh reports collisions against that other
     /// geometry.
     pub index: Option<&'a SpatialIndex>,

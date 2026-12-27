@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use rs_cam_core::session::{AdoptSimulationArgs, Command, Effects, ForgetResultArgs};
+use rs_cam_core::session::{
+    AdoptHolderCheckArgs, AdoptSimulationArgs, Command, Effects, ForgetResultArgs,
+    HolderCheckOutcome,
+};
 
 use crate::compute::{ComputeBackend, ComputeError, ComputeMessage, ComputeRequest};
 use crate::state::runtime::ToolpathRun;
@@ -1308,7 +1311,12 @@ impl<B: ComputeBackend> AppController<B> {
                     tracing::warn!("{msg}");
                     self.push_notification(msg, super::super::Severity::Warning);
                 }
-                self.state.simulation.checks.holder_collision_count = count;
+                // Row 6c, S2: the session keeps the answer, so the findings
+                // and the export header of every surface hold it.
+                self.store_holder_check(
+                    Some(collision.toolpath_id),
+                    HolderCheckOutcome::of_report(&collision.report),
+                );
                 self.state.simulation.checks.min_safe_stickout = if count > 0 {
                     Some(collision.report.min_safe_stickout)
                 } else {
@@ -1379,6 +1387,7 @@ impl<B: ComputeBackend> AppController<B> {
                 // later arrival that had no submit of its own.
                 self.state.simulation.submitted_collision_epoch = None;
                 self.state.simulation.submitted_collision_scope = None;
+                self.state.simulation.submitted_collision_stamp = None;
                 #[cfg(feature = "mcp")]
                 self.notify_mcp_collision_error("Collision check cancelled");
             }
@@ -1388,6 +1397,7 @@ impl<B: ComputeBackend> AppController<B> {
             }) => {
                 self.state.simulation.submitted_collision_epoch = None;
                 self.state.simulation.submitted_collision_scope = None;
+                self.store_holder_check(None, HolderCheckOutcome::Failed);
                 // B3: a budget stop is a Warning that names the cause.
                 let message =
                     ComputeError::over_budget_message("Collision check", need_bytes, limit_bytes);
@@ -1399,6 +1409,7 @@ impl<B: ComputeBackend> AppController<B> {
             Err(ComputeError::Message(error)) => {
                 self.state.simulation.submitted_collision_epoch = None;
                 self.state.simulation.submitted_collision_scope = None;
+                self.store_holder_check(None, HolderCheckOutcome::Failed);
                 tracing::error!("Collision check failed: {error}");
                 self.push_notification(
                     format!("Collision check failed: {error}"),
@@ -1408,6 +1419,34 @@ impl<B: ComputeBackend> AppController<B> {
                 self.notify_mcp_collision_error(&error);
             }
         }
+    }
+
+    /// Give the session the answer of the holder check that was in flight
+    /// (row 6c, S2). The submit took the stamp. An answer with no stamp, or
+    /// with a stamp that no longer fits the project, is not stored: the
+    /// toolpath then reads as not checked. `walked` is the toolpath that the
+    /// answer names; an error names none.
+    fn store_holder_check(
+        &mut self,
+        walked: Option<rs_cam_core::ToolpathId>,
+        outcome: HolderCheckOutcome,
+    ) {
+        let Some((toolpath, stamp)) = self.state.simulation.submitted_collision_stamp.take() else {
+            tracing::info!("The holder check has no stamp. The session does not store it.");
+            return;
+        };
+        if walked.is_some_and(|walked| walked != toolpath) {
+            tracing::info!(
+                "The holder check is of another toolpath. The session does not store it."
+            );
+            return;
+        }
+        // A late answer is refused (`StaleHolderCheck`); the door logs it.
+        self.apply_quietly(Command::AdoptHolderCheck(AdoptHolderCheckArgs {
+            toolpath,
+            stamp: Box::new(stamp),
+            outcome,
+        }));
     }
 
     /// Submit one core `Job` row's work step, and hold the MCP caller's

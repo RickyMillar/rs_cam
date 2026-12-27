@@ -7,6 +7,7 @@ use tracing::instrument;
 
 use crate::session::ProjectSession;
 use crate::session::verdict::danger_to_act_on;
+use crate::stock::collision::HolderCollisionCheck;
 use crate::stock::simulation_cut::SimulationCutTrace;
 
 /// K6 (lead decision 4): the toolpaths an export emits and the ones it
@@ -413,33 +414,53 @@ impl ProjectSession {
                                 );
                             }
                         }
-                        // P22-0c-4 (ruling Q1): the fed shank, holder and
-                        // shoe contacts that a fresh simulation measured.
-                        let stock_checks = self.holder_checks_with_stock(Vec::new());
-                        for tc in emitted.iter().filter_map(|i| self.toolpath_configs.get(*i)) {
-                            let measured = stock_checks.iter().any(|(id, check)| {
-                                *id == tc.id
-                                    && matches!(
-                                        check,
-                                        crate::stock::collision::HolderCollisionCheck::MeasuredOnStock(n)
-                                            if *n > 0
+                    }
+                    // The holder strikes: the stock answer of a fresh
+                    // simulation (P22-0c-4, ruling Q1), else the current mesh
+                    // check that the session holds (row 6c, S2). The mesh
+                    // check needs no simulation.
+                    let checks = self.holder_checks_with_stock();
+                    let fresh_trace = self
+                        .simulation
+                        .as_ref()
+                        .and_then(|simulation| simulation.cut_trace.as_deref());
+                    for &idx in emitted {
+                        let Some(tc) = self.toolpath_configs.get(idx) else {
+                            continue;
+                        };
+                        let check = checks.iter().find(|(id, _)| *id == tc.id);
+                        let row = match check.map(|(_, check)| *check) {
+                            Some(HolderCollisionCheck::MeasuredOnStock(n)) if n > 0 => {
+                                self.simulation.as_ref().and_then(|simulation| {
+                                    crate::compute::simulate::body_contact_row(
+                                        &simulation.body_contacts,
+                                        tc.id,
+                                        self.contact_frame_of(tc.id),
                                     )
-                            });
-                            if !measured {
-                                continue;
+                                })
                             }
-                            if let Some(row) = crate::compute::simulate::body_contact_row(
-                                &simulation.body_contacts,
-                                tc.id,
-                                self.contact_frame_of(tc.id),
-                            ) {
-                                push(
-                                    ids::PROJECT_HOLDER_COLLISION,
-                                    Some(tc.id),
-                                    tc.name.clone(),
-                                    format!("Toolpath '{}': {row}", tc.name),
-                                );
+                            Some(HolderCollisionCheck::Measured(_)) => {
+                                let simulated = fresh_trace
+                                    .is_some_and(|t| self.sim_trace_is_fresh_for(t, idx));
+                                self.current_holder_check(tc.id)
+                                    .and_then(|outcome| outcome.strike_text(simulated))
                             }
+                            // `Failed` is `project.holder_check_failed`, a
+                            // row of `Gate::CurrentFindings`.
+                            Some(
+                                HolderCollisionCheck::MeasuredOnStock(_)
+                                | HolderCollisionCheck::NotApplicable
+                                | HolderCollisionCheck::Failed,
+                            )
+                            | None => None,
+                        };
+                        if let Some(row) = row {
+                            push(
+                                ids::PROJECT_HOLDER_COLLISION,
+                                Some(tc.id),
+                                tc.name.clone(),
+                                format!("Toolpath '{}': {row}", tc.name),
+                            );
                         }
                     }
                 }
@@ -587,7 +608,7 @@ impl ProjectSession {
         if ops.is_empty() {
             return Vec::new();
         }
-        let evidence = self.evidence_with_holder_collisions(Vec::new());
+        let evidence = self.session_evidence();
         let mut out = Vec::new();
         for finding in self.project_findings(&evidence) {
             let (op, label) = match finding.scope {

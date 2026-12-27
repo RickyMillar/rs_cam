@@ -1418,8 +1418,6 @@ pub struct SimulationChecks {
     pub undecided_rapids: Vec<rs_cam_core::compute::simulate::ToolpathUndecidedRapid>,
     /// Full collision report from last dedicated collision check.
     pub collision_report: Option<CollisionReport>,
-    /// Number of holder collisions from last dedicated collision check.
-    pub holder_collision_count: usize,
     /// Min safe stickout from last collision check.
     ///
     /// Written only when the check FOUND collisions; a clear check leaves it
@@ -1446,7 +1444,7 @@ pub struct SimulationChecks {
     /// Staleness withdraws a CLEARANCE claim; it never withdraws a measured
     /// STRIKE. See [`crate::ui::readiness::holder_clearance_check`].
     pub checked_at_epoch: Option<u64>,
-    /// The population [`Self::holder_collision_count`] was measured over
+    /// The population [`Self::collision_report`] was measured over
     /// (F2.13, G-HOLDERSCOPE), stamped at SUBMIT like the counter above.
     ///
     /// `HolderCheckScope::default()` (`examined: 0`) means no check has run.
@@ -1466,7 +1464,19 @@ impl SimulationChecks {
     /// holder+rapid, so the same project could read "0 collisions" at the
     /// bottom and "2!" on the Simulation tab (SHE-002).
     pub fn total_collision_count(&self) -> usize {
-        self.holder_collision_count + self.rapid_collisions.len()
+        self.holder_strikes() + self.rapid_collisions.len()
+    }
+
+    /// The hits of the last dedicated holder check, of each kind (the
+    /// workpiece, an obstacle, the stock box). 0 when no check has run.
+    ///
+    /// The marker and readiness surfaces read it. The findings and the
+    /// export read the record of the session instead
+    /// (`ProjectSession::current_holder_check`).
+    pub fn holder_strikes(&self) -> usize {
+        self.collision_report
+            .as_ref()
+            .map_or(0, |report| report.collisions.len())
     }
 }
 
@@ -1560,6 +1570,13 @@ pub struct SimulationState {
     /// moves the epoch, so the row withdraws the claim through staleness
     /// instead of quietly re-scoping a verdict that never saw it.
     pub submitted_collision_scope: Option<HolderCheckScope>,
+    /// Row 6c, S2: the toolpath and the inputs of the in-flight collision
+    /// check, taken at SUBMIT beside the two stamps above. The drain gives
+    /// them to the session with the answer (`Command::AdoptHolderCheck`).
+    ///
+    /// `None` when no check is in flight, or when the session did not hold
+    /// the path that the check walks: the session then stores no answer.
+    pub submitted_collision_stamp: Option<(ToolpathId, rs_cam_core::session::HolderCheckStamp)>,
     /// The Simulation panel's slider value while a drag is in progress, in
     /// mm. `None` when no drag is open.
     ///

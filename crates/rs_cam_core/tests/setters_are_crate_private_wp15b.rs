@@ -106,6 +106,11 @@ const COMPUTE_DOORS: &[&str] = &[
     // and writes the session only through `apply(Command::AdoptPlanStock)`.
     // The CLI calls it, so it cannot be `pub(crate)`.
     "carve_plan_stock",
+    // Row 6c, S2: the holder sweep of a batch surface. It checks each
+    // toolpath and writes the session only through
+    // `apply(Command::AdoptHolderCheck)`. The CLI calls it, so it cannot be
+    // `pub(crate)`.
+    "run_holder_checks",
 ];
 
 /// The lowest number of `&mut self` methods the declaration scan must

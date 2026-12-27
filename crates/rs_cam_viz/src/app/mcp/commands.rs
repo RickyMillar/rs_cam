@@ -1869,6 +1869,7 @@ impl RsCamApp {
             | CommandId::EditSelection
             | CommandId::AdoptResult
             | CommandId::AdoptRestFreshComparison
+            | CommandId::AdoptHolderCheck
             | CommandId::SetToolParam
             | CommandId::SetToolpathHeights
             | CommandId::SetToolpathFloor
@@ -3024,6 +3025,7 @@ impl RsCamApp {
             }
             CommandId::AdoptResult
             | CommandId::AdoptRestFreshComparison
+            | CommandId::AdoptHolderCheck
             | CommandId::SetSetupName
             | CommandId::SetSetupDatum
             | CommandId::SetSetupModels
