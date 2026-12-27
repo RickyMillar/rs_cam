@@ -20,7 +20,8 @@ The lead does step 8.
 
 1. The gate programs with `speed_gate.py make`, before against after: which differ, and the time of each.
 2. `base` op 01: the time, `closes.py`, the wood that stays more and less (`hf2`), and the core findings.
-3. The rim wood after the whole setup "1 Back": place, area, height (ruling 3).
+3. The rim wood after the whole setup "1 Back": place, area, height (ruling 3). Also the largest depth and the wood
+   per mm of "Back rest 6 mm", before and after, and its warnings (ruling 6).
 4. `slot`, `riv2_geo` and `riv8_geo` jobs of `lead/cut/30/`: time and core findings.
 
 ## Known reds that are not yours

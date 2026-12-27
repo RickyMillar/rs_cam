@@ -17,7 +17,8 @@ move.
    entries. The result is an emulation on G-code, not a build [M, I].
 4. The link test exists: `side_link_ok`. The contour-parallel style uses it and
    has no wedge. The wall lines do not use it.
-5. Land stage S1 alone. Build S2 to S4 only when a measured job needs them.
+5. Land stage S1 alone. "Leave it and name it with a finding" is not better: it
+   keeps the 18.5 s, and it needs S3 first (section E3, "Seconds against harm").
 
 ## 2. The decided design
 
@@ -187,7 +188,7 @@ G-code and replays it. Nobody has built the repair.
 Scripts are in `~/.cache/rs_cam_lead_scratch_2026-12/design5l/`: `closes.py`
 (defect lines), `opencol.py` (tool position and free columns), `variants.py`
 (overlap variants), `box/mk.py`, `box/run.sh`, `box/wedge.py`, `box/link.py`,
-`box/var.py`. Seconds are length divided by feed. They do not include
+`box/var.py`, `box/meet2.py` and `box/rim.py` (later operations). Seconds are length divided by feed. They do not include
 acceleration.
 
 ### E1. The defect lines [M, `closes.txt`]
@@ -249,11 +250,65 @@ follows the terrain, so its Z changes along the ring.
 The brief names helix or ramp. The ramp is not confirmed: the one ramp box has no
 wedge. The rule of S1 does not read the entry style, so it covers both.
 
-**Q2. Why the wedge grows with rows 29 and 30.** The clearing ends at another
-place, so the nearest corner of the ring is another one: the high X side, not the
-low X side [M]. h is nearly equal (8.00 against 8.67). The strip between the
-clearing and the wall line is wider there: 0.44 against 0.24 mm mean width. The
-ratio is 1.83. The ratio of the volumes is 549.4 / 302.6 = 1.82 [M].
+**Q2a. What sets the size of the wedge.** The wedge is a triangle:
+volume = 0.5 x h x L x w. Rows 29 and 30 do not make it larger as a rule. They
+move the end of the clearing, so the ring starts at another corner. Each program
+cuts the strip that the other one leaves [M, `fix_30_report.md` 10.1].
+
+| Program, side | h (mm) | L (mm) | w, mean (mm) | Formula (mm3) | Measured (mm3) |
+|---|---|---|---|---|---|
+| `g_n30`, high X | 8.00 | 291.5 | 0.44 | 513 | 549.4 |
+| `g_r29d`, low X | 8.67 | 288.6 | 0.24 | 300 | 302.6 |
+
+- **h**: the end of the entry less the level. The helix runs over the rim of the
+  wall, so it ends near the rim top at each level. h grows with the depth of the
+  level. It is 9 % larger on the low X side.
+- **L**: the first side of the ring, from the start corner to the next vertex. The
+  descent rule moves vertices only, so one chord descends over the full side [C].
+  The stock corner has no other effect than to set the start and the rim.
+- **w**: the strip between the clearing and the wall line. It is the cause of the
+  difference: the ratio of w is 1.83, and the ratio of the volumes is 1.82.
+
+**Q2b. The harm.** `box/meet2.py` carves the moves of the two 6 mm operations over
+the stock after op 01, with and without the wedge. Steps are 1 mm, cells 0.2 mm [M].
+
+| "Back rest 6 mm", steps that touch the wedge | full `r36` | full `head` |
+|---|---|---|
+| Time in these steps | 19.9 s | 18.6 s |
+| Time in steps that cut only wedge wood | 0.0 s | 0.1 s |
+| Largest depth, with the wedge | 6.00 mm | 6.00 mm |
+| Steps where the wedge adds more than 0.5 mm of depth | 0 | 3 (largest depth 0.77 mm) |
+| Largest share of the wedge, wood per mm | 7.08 mm2 | 5.87 mm2 |
+| Largest wood per mm, with / without the wedge | 37.18 / 35.20 mm2 | 13.08 / 7.75 mm2 |
+
+- **A later rest operation exists.** The harm is small. The wedge adds width, not
+  depth: at the same steps the tool has the same depth without it. The 5.85 mm of
+  `fix_30_report.md` is inside the Depth/Pass of 6.0 mm. The replay
+  uses the same moves for both stocks, and almost no step cuts wedge wood only. So the
+  wedge costs almost no time there. A new generation can change the moves [I]. The report finds the same
+  peak power, 0.146 kW. "Cavity rest pocket 6 mm" meets no wedge cell. No wood of
+  the wedge stays after the two operations.
+- **No later operation cuts there.** The wedge stays on the wall: up to 7.6 mm high
+  in this job and up to 15.3 mm in the boxes. The part is wrong, and no finding
+  says it. In `base.toml` each operation after op 01 is disabled, so that job
+  ends in this state.
+- **A later `Fresh` operation.** It does not read the machined stock [C,
+  `reads_machined_stock` in `compute/config.rs`]. It can meet the wedge at a depth
+  that its plan does not hold [I]. No job shows this case.
+
+**Seconds against harm.**
+
+| Option | Machine time, `base` op 01 | Wedge | Needs |
+|---|---|---|---|
+| S1, link at depth | -18.5 s | removed | the test and one new function |
+| Leave it, name it | 0 | stays | S3, a new finding |
+| Overlap of the limit length | about +3.4 s | removed | S3, an inserted vertex |
+
+The harm alone does not justify added seconds in a job with a rest operation. An
+overlap is thus a weak choice, and "leave it and name it" is better than an
+overlap there. S1 adds no seconds, so the comparison does not depend on the harm.
+S1 remains the choice. If the build of S1 does not hold the saving, or if it trips
+a stop rule, use "leave it and name it": S3, then the finding.
 
 **Q3. The smallest rule.** Another start. The alternatives:
 
@@ -289,8 +344,7 @@ when the test admits it, and it never gets an overlap.
 holds by construction [C]. The line then cuts the strip, 0.24 to 0.44 mm wide on
 average, at the depth of its level: 0.75 or 4.125 mm [M]. 4.125 mm is the depth
 per pass. `side_link_ok` admits one depth per pass plus 0.5 mm on a level link
-[C]. Today the wedge puts more load on later cuts: "Back rest 6 mm" meets it at a
-depth of 5.85 mm and a width of 0.70 to 1.00 mm [M, `fix_30_report.md` 10.1].
+[C]. Q2b gives the load of the wedge on later cuts.
 
 **Q6. Does anything see the wedge.** The simulation removes the correct wood, so
 its stock holds the wedge. No finding reads it [C]. `geom.rough_left_stock` reads
@@ -350,6 +404,12 @@ The wood that stays in addition is wood that the old helix cut on the wall rim. 
   against 15.75 today. It is a row one cell wide, outside the wall line, that the
   helix of line 33136 cut.
 
+**The rim wood after the rest operations** [M, `box/rim.py`, full `r36`, emulated
+link]. "Back rest 6 mm" and "Cavity rest pocket 6 mm" cut it: 1.3 mm3 of 33.9 stays,
+at most 0.79 mm high, and no cell is over 1 mm. The place at Y 353.6 is cut also.
+The rim wood gives "Back rest 6 mm" a largest depth of 6.75 mm (line 49096, 3.41 mm2
+per mm). At the same steps it is 6.00 mm today, and the Depth/Pass is 6.0 mm. Measure both in step 8.
+
 In the boxes h grows with each level: 3.44, 7.25, 11.38 and 15.50 mm. The entry
 ends at nearly the same Z each time. A deeper pocket gives a higher wedge.
 
@@ -372,4 +432,6 @@ ends at nearly the same Z each time. A deeper pocket gives a higher wedge.
    operation of the same setup cuts them. A place over 1 mm high that no later operation cuts stops the commit.
 4. S3 is row 42 of `QUEUE.md`. S2 and S4 are not planned: no line needs them now.
 5. The base is now `e9f8607cc`: rows 29, 30 and 36 are committed. `cli_after` in `lead/cut/36/` is that code.
-
+6. Depth of "Back rest 6 mm" in the rim wood (6.75 mm in the emulation, 6.00 mm today). Accepted in step 8 only when all
+   three are true in the real run: the depth is at most 6.75 mm; the wood per mm of path at that place is below the largest
+   value of the same operation today; and the operation gets no new warning. If one is false, stop.
