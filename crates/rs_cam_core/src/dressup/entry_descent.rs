@@ -602,7 +602,7 @@ fn fold_ramp_points(
 /// [`CoreZone::clamp_descents`](crate::tool::body::CoreZone::clamp_descents)
 /// asks for. That rule reads each vertex, so the straight pieces are split
 /// at [`FOLD_ARC_SPACING_MM`]. The descent above `top_z` is in air.
-fn dwell_excess_mm(core: &CoreZone, start: P3, points: &[P3], top_z: f64) -> f64 {
+pub(super) fn dwell_excess_mm(core: &CoreZone, start: P3, points: &[P3], top_z: f64) -> f64 {
     let in_wood = |p: P3| P3::new(p.x, p.y, p.z.min(top_z));
     let mut path = vec![in_wood(start)];
     let mut from = start;
@@ -625,19 +625,19 @@ fn dwell_excess_mm(core: &CoreZone, start: P3, points: &[P3], top_z: f64) -> f64
 }
 
 /// Row 16c: the shortest fold from `fold_at(half_len)` on that holds the
-/// dwell rule of the core. A turn-around close to an end or a corner of the
-/// line leaves a leg shorter than the core, and the core then goes down over
-/// wood that no blade cut. One core diameter more walk moves the turn-around
-/// a full leg away. Where no length in that range holds the rule (a ring
-/// little wider than the core), the fold with the least excess stays, and
-/// the core check of the simulation judges it.
-fn fold_that_holds_the_dwell(
+/// dwell rule of the core, with its excess ([`dwell_excess_mm`]). A
+/// turn-around close to an end or a corner of the line leaves a leg shorter
+/// than the core, and the core then goes down over wood that no blade cut.
+/// One core diameter more walk moves the turn-around a full leg away. Where
+/// no length in that range holds the rule, the fold with the least excess
+/// comes back.
+pub(super) fn fold_with_least_excess(
     core: &CoreZone,
     start: P3,
     top_z: f64,
     half_len: f64,
     fold_at: impl Fn(f64) -> Vec<P3>,
-) -> Vec<P3> {
+) -> (Vec<P3>, f64) {
     let steps = crate::util::steps::steps(core.min_ramp_leg_mm(), FOLD_ARC_SPACING_MM).unwrap_or(0);
     let mut best = fold_at(half_len);
     let mut least = dwell_excess_mm(core, start, &best, top_z);
@@ -652,7 +652,52 @@ fn fold_that_holds_the_dwell(
             least = excess;
         }
     }
-    best
+    (best, least)
+}
+
+/// Row 16h: the fold over `run` that holds the dwell rule of the core.
+///
+/// The search of [`fold_with_least_excess`] changes only the last
+/// turn-around. A corner near the end of the run is in each lap, so no
+/// length holds the rule there. The function then drops the last piece of
+/// the run, then the last two, and so on, and takes the first fold with no
+/// excess. A shorter run is a part of the same cut, so the fold stays on the
+/// cut. It is at least `least_run_mm` long: the least run length of the fold
+/// gate, and the extent of row 16b.
+///
+/// Where no part holds the rule (a ring little wider than the core), the
+/// fold of the whole run stays, and the core check of the simulation judges
+/// it.
+fn fold_that_holds_the_dwell(
+    core: &CoreZone,
+    start: P3,
+    top_z: f64,
+    half_len: f64,
+    (run, closed): (&[P3], bool),
+    least_run_mm: f64,
+    fold_at: impl Fn(&[P3], bool, f64) -> Vec<P3>,
+) -> Vec<P3> {
+    let (whole, excess) = fold_with_least_excess(core, start, top_z, half_len, |half| {
+        fold_at(run, closed, half)
+    });
+    if whole.is_empty() || excess <= NON_CENTRE_CUTTING_TOL_MM {
+        return whole;
+    }
+    let mut part = run;
+    while let Some((_, shorter)) = part.split_last() {
+        part = shorter;
+        if part.len() < 2 || crate::geo::polyline_xy_length(part) < least_run_mm {
+            break;
+        }
+        // A part of a ring does not come back to its start.
+        let (fold, excess) = fold_with_least_excess(core, start, top_z, half_len, |half| {
+            fold_at(part, false, half)
+        });
+        if !fold.is_empty() && excess <= NON_CENTRE_CUTTING_TOL_MM {
+            return fold;
+        }
+    }
+    whole
 }
 
 /// How far above a measured material top the rapid stops, and the default
@@ -1053,15 +1098,8 @@ pub(crate) fn emit_ramp(
         // walk out must reach it. The slope then only decreases.
         let folded = match fold.extent_at_mm {
             Some(extent_at) if fold.follow.len() >= 2 && run >= fold.min_run_mm.max(min_leg) => {
-                let fold_at = |half_len: f64| {
-                    fold_ramp_points(
-                        fold.follow,
-                        fold.closed,
-                        half_len,
-                        ramp_start_z,
-                        end.z,
-                        fold.lap_cap,
-                    )
+                let fold_at = |run: &[P3], closed: bool, half_len: f64| {
+                    fold_ramp_points(run, closed, half_len, ramp_start_z, end.z, fold.lap_cap)
                 };
                 let half_len = half_len.max(extent_at);
                 match safety.core {
@@ -1075,9 +1113,11 @@ pub(crate) fn emit_ramp(
                             .or(safety.core_top)
                             .unwrap_or(safety.stock_top),
                         half_len,
+                        (fold.follow, fold.closed),
+                        fold.min_run_mm.max(min_leg).max(extent_at),
                         fold_at,
                     ),
-                    None => fold_at(half_len),
+                    None => fold_at(fold.follow, fold.closed, half_len),
                 }
             }
             Some(_) | None => Vec::new(),

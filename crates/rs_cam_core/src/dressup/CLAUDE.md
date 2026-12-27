@@ -22,6 +22,6 @@
 
 ## Sentries
 - `cargo test -p rs_cam_core -q --features test-support --test capability_link_moves_safety --test dressup_span_invariants --test entry_moves_stock_aware_g_rampterrain`
-- `... --test a_core_tool_goes_down_only_beside_its_core_g_coredescent --test a_feed_cap_binds_every_feed_stage_c38 --test a_raster_feeds_its_slot_line_unlifted_g_zigzagslot --test the_board_is_wood_for_the_feed_g_boardfeed --test a_lift_reads_the_wood_along_the_move_g_feedpath --test a_feed_is_written_after_the_last_moved_move_g_feedclip --test no_rapid_ends_below_the_stock_bottom_g_boardrapid`; `--lib _p40`, `--lib _p48`.
+- `... --test a_core_tool_goes_down_only_beside_its_core_g_coredescent --test a_feed_cap_binds_every_feed_stage_c38 --test a_raster_feeds_its_slot_line_unlifted_g_zigzagslot --test the_board_is_wood_for_the_feed_g_boardfeed --test a_lift_reads_the_wood_along_the_move_g_feedpath --test a_feed_is_written_after_the_last_moved_move_g_feedclip --test no_rapid_ends_below_the_stock_bottom_g_boardrapid`; `--lib _p40`, `_p48`, `row16h`.
 
-History, all sentries: `planning/folder_notes/rs_cam_core__dressup.md`.
+History, sentries: `planning/folder_notes/rs_cam_core__dressup.md`.

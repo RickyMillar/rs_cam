@@ -3840,3 +3840,119 @@ fn a_restored_replay_is_the_prior_stock_g_livelink() {
     // A second restore with no stamp between is a no-op that holds.
     assert!(replay.restore_from(&prior));
 }
+
+/// The core of the tool of the row 16h tests: 7.3 mm, with blades that stand
+/// 0.5 mm below it (the 18 mm tool of the job `k95`).
+fn core_row16h() -> crate::tool::body::CoreZone {
+    crate::tool::body::CoreZone::from_geometry(
+        crate::compute::tool_config::NonCentreCuttingGeometry {
+            centre_core_diameter_mm: 7.3,
+            blade_protrusion_mm: 0.5,
+        },
+    )
+}
+
+/// The ramp of [`core_row16h`] that `apply_entry` writes over `run`, 10 mm
+/// deep in wood that stands to Z 0. The first point is where the ramp starts.
+fn core_ramp_over_row16h(run: &[(f64, f64)]) -> Vec<P3> {
+    let (x, y) = run[0];
+    let mut tp = Toolpath::new();
+    tp.rapid_to(P3::new(x, y, 10.0));
+    tp.feed_to(P3::new(x, y, -10.0), 500.0);
+    for &(x, y) in &run[1..] {
+        tp.feed_to(P3::new(x, y, -10.0), 1000.0);
+    }
+    let &(x, y) = run.last().expect("a run has points");
+    tp.rapid_to(P3::new(x, y, 10.0));
+    let safety = EntrySafety {
+        core: Some(core_row16h()),
+        // A rough has no lap cap.
+        fold_lap_cap: None,
+        ..no_probe(0.0)
+    };
+    let moves = without_provenance(apply_entry(
+        AnnotatedToolpath::new(tp),
+        EntryStyle::Ramp { max_angle_deg: 3.0 },
+        500.0,
+        safety,
+        9.0,
+    ))
+    .toolpath
+    .moves;
+    let first = moves
+        .iter()
+        .position(|m| m.intent == MoveIntent::EntryRamp)
+        .expect("the entry is a ramp");
+    let ramp: Vec<P3> = moves[first - 1..]
+        .iter()
+        .enumerate()
+        .take_while(|(k, m)| *k == 0 || m.intent == MoveIntent::EntryRamp)
+        .map(|(_, m)| m.target)
+        .collect();
+    let end = ramp.last().expect("the ramp has points");
+    assert!(
+        (end.x - run[0].0).hypot(end.y - run[0].1) < 1e-9 && (end.z + 10.0).abs() < 1e-9,
+        "the ramp comes back to the entry target, got {end:?}"
+    );
+    ramp
+}
+
+/// Row 16h, SAFETY: a corner near the end of the run is in each lap of the
+/// fold, so no length of the walk holds the dwell rule of the core. The run
+/// is the entry of the job `k95`: three straight pieces of 4.5 mm, then a
+/// hook of two pieces of 2.2 mm. The fold leaves the hook out.
+#[test]
+fn a_fold_leaves_a_hook_at_the_end_of_its_run_row16h() {
+    let run = [
+        (44.0, 39.5),
+        (48.5, 39.542),
+        (53.0, 39.521),
+        (57.5, 39.511),
+        (55.462, 40.464),
+        (57.614, 39.809),
+    ];
+    let ramp = core_ramp_over_row16h(&run);
+    let core = core_row16h();
+    let excess = super::entry_descent::dwell_excess_mm(&core, ramp[0], &ramp[1..], 0.0);
+    assert!(
+        excess <= crate::compute::tool_config::NON_CENTRE_CUTTING_TOL_MM,
+        "the ramp presses the core {excess:.3} mm more into wood than its blades reach"
+    );
+    // The time stays: at most the walk that the search had before, which is
+    // one core diameter more on each half than the slope asks for.
+    let drop = ramp[0].z + 10.0;
+    let least = drop / core.clamp_ramp_angle_deg(3.0).to_radians().tan();
+    let walked = crate::geo::polyline_xy_length(&ramp);
+    assert!(
+        walked <= least + 2.0 * core.min_ramp_leg_mm() + 1e-6,
+        "the ramp is {walked:.1} mm long; the slope asks for {least:.1} mm"
+    );
+}
+
+/// Row 16h: a run that turns as a whole (a circle of 8 mm, little wider than
+/// the core) has no part that holds the rule. The fold of the whole run
+/// stays, so the entry is not worse than before.
+#[test]
+fn a_run_with_no_clean_part_keeps_its_fold_row16h() {
+    let run: Vec<(f64, f64)> = (0..=32)
+        .map(|k| f64::from(k) * std::f64::consts::TAU / 32.0)
+        .map(|a| (4.0 * a.cos(), 4.0 * a.sin()))
+        .collect();
+    let ramp = core_ramp_over_row16h(&run);
+    let core = core_row16h();
+    let excess = super::entry_descent::dwell_excess_mm(&core, ramp[0], &ramp[1..], 0.0);
+    assert!(
+        excess > crate::compute::tool_config::NON_CENTRE_CUTTING_TOL_MM,
+        "fixture: the circle has a clean fold, {excess:.3} mm"
+    );
+    // The fold reads the cut up to its walk length: this piece is the last.
+    let walk = super::entry_descent::fold_walk_length(3.0, 9.0);
+    let piece = (run[1].0 - run[0].0).hypot(run[1].1 - run[0].1);
+    let last = crate::util::steps::steps(walk, piece).expect("a count");
+    let at = |p: &P3, (x, y): (f64, f64)| (p.x - x).hypot(p.y - y) < 1e-9;
+    assert!(
+        ramp.windows(2)
+            .any(|w| at(&w[0], run[last - 1]) && at(&w[1], run[last])),
+        "the fold goes over the whole run, also over piece {last}"
+    );
+}
