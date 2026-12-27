@@ -402,8 +402,8 @@ pub(super) struct ClearZLevelContext<'a> {
     /// itself, `None` for a stock of before the op. A floor read at this top
     /// is not a measure (`dressup::top_is_measured`).
     pub(super) fresh_top: Option<f64>,
-    /// P22b (ruling Q1, option (a)): the helix bore rule of a Geodesic
-    /// Adaptive op that states a helix entry, else `None`.
+    /// P22b (ruling Q1, option (a)): the helix bore rule of the op
+    /// (`path.rs::entry_bore_rule`), or `None`.
     pub(super) entry_bore: Option<EntryBoreRule>,
     /// P39: the ramp rule of the op (`path.rs::entry_ramp_rule`), or `None`
     /// when its entries do not ramp.
@@ -592,6 +592,50 @@ fn build_material_bool_grid(
     )
 }
 
+/// The outlines, with their holes, of a padded cell grid. The origin is the
+/// origin of the PADDED grid. The outlines are in the space of the cells: for
+/// the grid of [`build_material_bool_grid`] that is tool-centre space.
+pub(super) fn grid_outlines(
+    padded: &[bool],
+    rows: usize,
+    cols: usize,
+    origin_x: f64,
+    origin_y: f64,
+    cell: f64,
+) -> Vec<crate::polygon::Polygon2> {
+    crate::polygon::detect_containment(
+        marching_squares_bool_grid(padded, rows, cols, origin_x, origin_y, cell)
+            .into_iter()
+            .filter(|ring| ring.len() >= 3)
+            .map(crate::polygon::Polygon2::new)
+            .collect(),
+    )
+}
+
+/// The cells of `mask` (a padded cell grid) that belong to a piece with one or
+/// more cells of `deeper`: a 4-connected flood from those cells. A ring of a
+/// piece that the flood does not reach has no ring inside it.
+fn cells_with_a_ring_inside(mask: &[bool], deeper: &[bool], cols: usize) -> Vec<bool> {
+    let mut reached = vec![false; mask.len()];
+    let mut open: Vec<usize> = (0..deeper.len())
+        .filter(|&i| deeper.get(i) == Some(&true))
+        .collect();
+    while let Some(i) = open.pop() {
+        if mask.get(i) != Some(&true) {
+            continue;
+        }
+        let Some(cell) = reached.get_mut(i) else {
+            continue;
+        };
+        if std::mem::replace(cell, true) {
+            continue;
+        }
+        // The padding is `false`, so no cell of `mask` is at a row end.
+        open.extend([i.wrapping_sub(cols), i.wrapping_sub(1), i + 1, i + cols]);
+    }
+    reached
+}
+
 /// Stamp dexel stock along a 3D cutting path with **swept** segment
 /// stamps between consecutive points.
 ///
@@ -667,17 +711,20 @@ pub(super) struct StampDrape<'a> {
     /// envelope, because the shipped entry of a non-centre-cutting tool cuts
     /// the core column (`PlannerLuts::entry`, G-SIMCORE).
     pub(super) entry_lut: &'a RadialProfileLUT,
-    /// P22b: the bore rule and the tool-centre region of the outlines
-    /// planned so far at this level, or `None` (no bore: every other op,
-    /// and every door outside the Geodesic level sink).
+    /// P22b: the bore rule and the tool-centre region that a bore must stay
+    /// inside at this level, or `None` (no bore: an op with no rule, and
+    /// every door outside the Geodesic level sink and the Contour Parallel
+    /// level).
     pub(super) bore: Option<BoreAt<'a>>,
     /// P39: the ramp rule of the op, or `None` when its entries do not
     /// ramp. `plan_entry` chooses the legs of each ramp entry with it.
     pub(super) ramp: Option<super::entry_ramp::RampRule>,
 }
 
-/// P22b (ruling Q1, option (a)): the helix bore of a Geodesic Adaptive op
-/// that states a helix entry. Every value comes from the op's helix entry
+/// P22b (ruling Q1, option (a)): the helix bore of an op that states a helix
+/// entry and that `path.rs::entry_bore_rule` gives a bore: Geodesic Adaptive,
+/// and Contour Parallel with a tool that does not cut at its centre (row 43).
+/// Every value comes from the op's helix entry
 /// (`Adaptive3dConfig::helix_radius_for`, the core floor included) and the
 /// tool body (`dressup::helix_core_floor_mm`).
 #[derive(Debug, Clone, Copy)]
@@ -700,10 +747,20 @@ pub(super) struct EntryBoreRule {
 #[derive(Clone, Copy)]
 pub(super) struct BoreAt<'a> {
     pub(super) rule: &'a EntryBoreRule,
-    /// The tool-centre pieces (`adaptive::bore_region`) of the outlines the
-    /// 2D plan planned so far at this level: the region its
-    /// `LinkLoad::entry_hole` read.
+    /// The region, in tool-centre space.
+    /// - Geodesic Adaptive: the pieces (`adaptive::bore_region`) of the
+    ///   outlines the 2D plan planned so far at this level, the region its
+    ///   `LinkLoad::entry_hole` read.
+    /// - Contour Parallel: the outlines of the material grid of the level
+    ///   ([`grid_outlines`]).
     pub(super) region: &'a [crate::polygon::Polygon2],
+    /// The bore ends with one turn at the level (the floor lap). `false` only
+    /// at a ring of Contour Parallel between two rings (row 43): the ring
+    /// inside it cuts the wood under the last turn. No ring does that for the
+    /// innermost ring of a piece: a core tool left a post there. A lap at each
+    /// ring made a job of two pockets 12 s slower than before the bore rule
+    /// (stepover 5.5 mm, Global order).
+    pub(super) floor_lap: bool,
 }
 
 impl BoreAt<'_> {
@@ -717,6 +774,7 @@ impl BoreAt<'_> {
             Some(bore) => EntryBore::Helix {
                 radius: bore.helix_radius,
                 pitch: rule.pitch,
+                floor_lap: self.floor_lap,
             },
             None => EntryBore::Fallback {
                 fit_mm: crate::adaptive::Bore::fit_mm(self.region, centre, rule.helix_radius),
@@ -753,7 +811,11 @@ impl<'a> ClearZLevelContext<'a> {
         region: &'b [crate::polygon::Polygon2],
     ) -> StampDrape<'b> {
         StampDrape {
-            bore: self.entry_bore.as_ref().map(|rule| BoreAt { rule, region }),
+            bore: self.entry_bore.as_ref().map(|rule| BoreAt {
+                rule,
+                region,
+                floor_lap: true,
+            }),
             ..self.stamp_drape()
         }
     }
@@ -960,9 +1022,16 @@ fn stamp_emitted_segment(
             let descent_floor = descent_start_z(Some(*rapid_floor), safe_z, entry.z);
             let start = P3::new(entry.x, entry.y, descent_floor);
             // P22b: a helix bore stamps the moves the emitter writes for it
-            // (`path::emit_bore_helix`, the floor lap included) with the cut
+            // (`path::emit_bore_helix`, its floor lap included) with the cut
             // table, as a cut: the stamp is the path that ships (G-SIMCORE).
-            if let (EntryBore::Helix { radius, pitch }, Some(at)) = (bore, drape.bore.as_ref())
+            if let (
+                EntryBore::Helix {
+                    radius,
+                    pitch,
+                    floor_lap,
+                },
+                Some(at),
+            ) = (bore, drape.bore.as_ref())
                 && descent_floor > entry.z + 1e-6
             {
                 let frame = planner_entry_frame(drape, at.rule.entry_clearance_mm, tolerance);
@@ -980,6 +1049,7 @@ fn stamp_emitted_segment(
                     ),
                     *radius,
                     *pitch,
+                    *floor_lap,
                     0.0,
                 );
                 let mut fed = Vec::with_capacity(helix.moves.len() + 1);
@@ -1126,7 +1196,7 @@ fn plan_entry(
     tolerance: f64,
     drape: &StampDrape<'_>,
 ) -> Option<Adaptive3dSegment> {
-    // P22b: the bore of a Geodesic Adaptive helix entry; the floor read
+    // P22b: the bore of a helix entry with a bore rule; the floor read
     // covers its hole (`R + radius`) instead of the op-wide disc.
     let bore = drape
         .bore
@@ -1265,7 +1335,15 @@ fn emit_style_entry(
         Some(reads.contact_z),
         reads.core_top_z,
     );
-    if let (EntryBore::Helix { radius, pitch }, Some(at)) = (reads.bore, drape.bore.as_ref()) {
+    if let (
+        EntryBore::Helix {
+            radius,
+            pitch,
+            floor_lap,
+        },
+        Some(at),
+    ) = (reads.bore, drape.bore.as_ref())
+    {
         let frame = planner_entry_frame(drape, at.rule.entry_clearance_mm, tolerance);
         return Some(super::path::emit_bore_helix(
             tp,
@@ -1275,6 +1353,7 @@ fn emit_style_entry(
             tops,
             radius,
             pitch,
+            floor_lap,
             0.0,
         ));
     }
@@ -2099,6 +2178,14 @@ pub(super) fn clear_z_level_contour_parallel(
         return Ok(());
     }
 
+    // Row 43: a helix entry of the level must fit inside the region that the
+    // grid holds. The grid holds tool-centre positions, so it takes no inset.
+    let bore_region = if ctx.entry_bore.is_some() {
+        grid_outlines(&material_grid, rows, cols, origin_x, origin_y, cell_size)
+    } else {
+        Vec::new()
+    };
+
     // 2. Compute EDT on the INVERTED grid (air = true as source).
     //    This gives distance to nearest air cell for each material cell.
     //    Material cells near the boundary have small distance.
@@ -2133,17 +2220,37 @@ pub(super) fn clear_z_level_contour_parallel(
     // contour close enough to the boundary that even 2-3-cell-wide strips of
     // material have cells above the threshold.
     let mut threshold = tool_radius_cells.min(stepover_cells * 0.5).max(1.0);
+    let mut first_ring = true;
     while threshold < max_dist {
         check_cancel(cancel)?;
 
         // Threshold the EDT: cells with distance > threshold are "inside" the offset
         let mask: Vec<bool> = edt.iter().map(|&d| d > threshold).collect();
         let loops = marching_squares_bool_grid(&mask, rows, cols, origin_x, origin_y, cell_size);
+        let ring_inside = if ctx.entry_bore.is_some() {
+            let deeper: Vec<bool> = edt
+                .iter()
+                .map(|&d| d > threshold + stepover_cells)
+                .collect();
+            cells_with_a_ring_inside(&mask, &deeper, cols)
+        } else {
+            Vec::new()
+        };
 
         for loop_pts in &loops {
             if loop_pts.len() < 3 {
                 continue;
             }
+            // A ring point is midway between a cell of the piece and an air
+            // cell. The quarter cell takes a rounding error at a cell centre.
+            let has_ring_inside = loop_pts.first().is_some_and(|p| {
+                let (x, y) = ((p.x - origin_x) / cell_size, (p.y - origin_y) / cell_size);
+                let at = |col: f64, row: f64| {
+                    ring_inside.get(row as usize * cols + col as usize) == Some(&true)
+                };
+                at((x + 0.25).floor(), (y + 0.25).floor())
+                    || at((x - 0.25).ceil(), (y - 0.25).ceil())
+            });
 
             // Each ring cuts at its level, or on the surface (plus the stock
             // to leave) where the surface is above the level. G-A (operator
@@ -2216,6 +2323,10 @@ pub(super) fn clear_z_level_contour_parallel(
                 } else {
                     Adaptive3dSegment::Rapid(*first)
                 };
+                let mut drape = ctx.stamp_drape_with_bore(&bore_region);
+                if let Some(at) = drape.bore.as_mut() {
+                    at.floor_lap = first_ring || !has_ring_inside;
+                }
                 push_segment_with_stamp(
                     segments,
                     material_stock,
@@ -2226,7 +2337,7 @@ pub(super) fn clear_z_level_contour_parallel(
                     ctx.safe_z,
                     ctx.cut_tolerance,
                     ctx.min_cutting_radius,
-                    &ctx.stamp_drape(),
+                    &drape,
                 );
                 push_segment_with_stamp(
                     segments,
@@ -2238,12 +2349,13 @@ pub(super) fn clear_z_level_contour_parallel(
                     ctx.safe_z,
                     ctx.cut_tolerance,
                     ctx.min_cutting_radius,
-                    &ctx.stamp_drape(),
+                    &drape,
                 );
             }
         }
 
         threshold += stepover_cells;
+        first_ring = false;
     }
 
     // Cleanup: narrow sections of the material region (annular rings near steep
@@ -2379,7 +2491,7 @@ pub(super) fn clear_z_level_contour_parallel(
                     ctx.safe_z,
                     ctx.cut_tolerance,
                     ctx.min_cutting_radius,
-                    &ctx.stamp_drape(),
+                    &ctx.stamp_drape_with_bore(&bore_region),
                 );
                 if path.len() >= 2 {
                     push_segment_with_stamp(
@@ -2392,7 +2504,7 @@ pub(super) fn clear_z_level_contour_parallel(
                         ctx.safe_z,
                         ctx.cut_tolerance,
                         ctx.min_cutting_radius,
-                        &ctx.stamp_drape(),
+                        &ctx.stamp_drape_with_bore(&bore_region),
                     );
                 } else {
                     // Single-point run: emit as a tiny cut segment.
@@ -2407,7 +2519,7 @@ pub(super) fn clear_z_level_contour_parallel(
                         ctx.safe_z,
                         ctx.cut_tolerance,
                         ctx.min_cutting_radius,
-                        &ctx.stamp_drape(),
+                        &ctx.stamp_drape_with_bore(&bore_region),
                     );
                 }
             }
@@ -5489,6 +5601,7 @@ mod entry_end_tests {
             bore: bore.as_ref().map(|rule| BoreAt {
                 rule,
                 region: &region,
+                floor_lap: true,
             }),
             ramp,
         };
@@ -5709,5 +5822,42 @@ mod region_order_tests {
         assert_eq!(order.len(), anchors.len());
         order.sort_unstable();
         assert_eq!(order, vec![0, 1, 2, 3, 4]);
+    }
+}
+
+/// Cut safety row 43: a ring is the innermost of its own piece, whatever ring
+/// the other pieces of the level still have.
+#[cfg(test)]
+mod ring_inside_tests {
+    use super::cells_with_a_ring_inside;
+
+    #[test]
+    fn only_the_piece_with_a_deeper_cell_has_a_ring_inside() {
+        // Two pieces of different size. Only the large one has deeper cells.
+        let rows = [
+            "............",
+            ".##..######.",
+            ".##..######.",
+            ".....##oo##.",
+            ".....######.",
+            "............",
+        ];
+        let cells = |set: &[char]| -> Vec<bool> {
+            rows.iter()
+                .flat_map(|row| row.chars().map(|c| set.contains(&c)))
+                .collect()
+        };
+        let reached = cells_with_a_ring_inside(&cells(&['#', 'o']), &cells(&['o']), 12);
+        let large: Vec<bool> = rows
+            .iter()
+            .flat_map(|row| row.chars().enumerate().map(|(x, c)| x >= 5 && c != '.'))
+            .collect();
+        assert_eq!(reached, large);
+    }
+
+    #[test]
+    fn no_piece_has_a_ring_inside_when_no_cell_is_deeper() {
+        let mask = [false, false, false, false, true, false, false, false, false];
+        assert_eq!(cells_with_a_ring_inside(&mask, &[false; 9], 3), [false; 9]);
     }
 }

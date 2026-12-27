@@ -29,6 +29,7 @@
 //! | [`adaptive_islands`] | the six-island 2D Adaptive pocket, generated and simulated, and its load limit (G-ADAPTORDER, G-ADAPTLINKLOAD, G-ADAPTPASSLOAD) |
 //! | [`adversarial2d`] | R2's hostile 2D fixtures, their non-vacuity measures, the wall-clock/RSS watchdog, the cancellation seam, and the SVG renderers |
 //! | [`bandmap`] | the finish-planner band-territory `BandMap` + deviation-histogram instrument (stock-mesh-vertex-deviation lineage — see its module doc for why this is NOT the `column_deviations`/COLUMNS lineage h4 uses) |
+//! | [`bulk_pocket`] | the 18 mm bulk rough on a block with a row of pockets, with or without a centre core, and the replay of its program (G-RINGWEDGE, G-CPWEDGE) |
 //! | [`feeds_cells`] | the feeds cell walk of the series sentries: the FM1 tool, op and Suggest door at 2 and 3 flutes (ruling 2026-10-31) |
 //! | [`column_deviations`] | the column deviations of a finished run, each group from its tail checkpoint through `collect_checkpoint_column_deviations` (the run stores none) |
 //! | [`deepest_layer`] | the layer depth of an emitted toolpath of a flat tool on a grid of points, and the wood that stands at the end (`a_rough_takes_one_pass_per_layer`) |
@@ -68,6 +69,7 @@
 pub mod adaptive_islands;
 pub mod adversarial2d;
 pub mod bandmap;
+pub mod bulk_pocket;
 pub mod chain;
 pub mod column_deviations;
 pub mod deepest_layer;

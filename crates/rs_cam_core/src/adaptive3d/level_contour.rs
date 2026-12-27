@@ -1737,19 +1737,13 @@ pub(super) fn strip_pass(
     }
     let (padded_rows, padded_cols) = (standing.padded_rows, standing.padded_cols);
     let outlines = |padded: &[bool], stock: &TriDexelStock| {
-        crate::polygon::detect_containment(
-            crate::geometry::contour_extract::marching_squares_bool_grid(
-                padded,
-                padded_rows,
-                padded_cols,
-                stock.z_grid.origin_u - cell,
-                stock.z_grid.origin_v - cell,
-                cell,
-            )
-            .into_iter()
-            .filter(|ring| ring.len() >= 3)
-            .map(crate::polygon::Polygon2::new)
-            .collect(),
+        super::clearing::grid_outlines(
+            padded,
+            padded_rows,
+            padded_cols,
+            stock.z_grid.origin_u - cell,
+            stock.z_grid.origin_v - cell,
+            cell,
         )
     };
     // The operator dial, read on each band before it grows (the ONE rule of

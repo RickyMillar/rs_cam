@@ -54,7 +54,7 @@ use rs_cam_core::mesh::make_test_flat;
 use rs_cam_core::session::{SimulationOptions, SimulationResolution};
 use rs_cam_core::stock::radial_profile::{LUT_SAMPLES, RadialProfileLUT};
 use rs_cam_core::tool::MillingCutter;
-use rs_cam_core::toolpath::Toolpath;
+use rs_cam_core::toolpath::{MoveIntent, Toolpath};
 
 const CORE_MM: f64 = 8.0;
 const PROTRUSION_MM: f64 = 1.0;
@@ -83,8 +83,15 @@ fn bulk_bit(non_centre_cutting: bool) -> ToolConfig {
 /// The 3D Rough of the plate pocket with `entry_style`; the session after
 /// generation and simulation.
 fn rough_and_simulate(entry_style: Adaptive3dEntryStyle) -> rs_cam_core::session::ProjectSession {
+    // The first ring is half a stepover inside the region. With 12 mm the
+    // helix fits there (row 43), so `emit_helix` and its pitch clamp act. With
+    // 6 mm the fit is under the core radius and the entry is a ramp.
+    let stepover = match entry_style {
+        Adaptive3dEntryStyle::Helix => 12.0,
+        Adaptive3dEntryStyle::Plunge | Adaptive3dEntryStyle::Ramp => 6.0,
+    };
     let cfg = Adaptive3dConfig {
-        stepover: Some(6.0),
+        stepover: Some(stepover),
         depth_per_pass: Some(6.0),
         stock_to_leave_axial: 0.5,
         feed_rate: Some(3000.0),
@@ -142,6 +149,15 @@ fn a_rough_with_a_non_centre_cutting_bit_keeps_its_limits() {
             toolpath.moves.len() > 20,
             "{style:?}: the rough must cut ({} moves)",
             toolpath.moves.len()
+        );
+        let helixes = toolpath
+            .moves
+            .iter()
+            .any(|m| m.intent == MoveIntent::EntryHelix);
+        assert_eq!(
+            helixes,
+            style == Adaptive3dEntryStyle::Helix,
+            "{style:?}: the Helix row, and only that row, enters with a helix"
         );
         let sim = session.simulation_result().expect("a simulation");
         assert!(

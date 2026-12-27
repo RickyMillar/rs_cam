@@ -254,3 +254,7 @@ corrects the stamp only for a core tool in this style. Row 42 must still correct
 4. Row 43 now also names the ramp entry as a way round. The default entry of a new 3D Rough is Plunge, which a core tool turns
    into a ramp, so a new op does not have the defect. A saved op with a helix can have it.
 5. The implementer starts when stage S1 of the warnings is committed. The base is then that commit.
+
+6. **Operator, 2026-12-28: "yes on wedge".** The added time of the two special cases (+8.6 s and +5.0 s) is accepted. The general
+   rule from the same message: a repair may add time that cuts wood; the lead checks that no job gets much longer ("I just dont
+   want to add hours to my jobs").

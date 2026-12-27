@@ -267,17 +267,22 @@ pub(super) struct StayDownProof {
 }
 
 /// P22b (ruling Q1, option (a)): the entry of one `RapidWithFloor`, when the
-/// op states a helix on Geodesic Adaptive. The planner decides it per entry
+/// op has a bore rule (`entry_bore_rule`). The planner decides it per entry
 /// (`clearing.rs::plan_entry`, `adaptive::Bore`) and stamps the same entry
 /// the emitter cuts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum EntryBore {
-    /// The op's entry style, unchanged (every strategy and style but a
-    /// Geodesic Adaptive helix).
+    /// The op's entry style, unchanged (an op with no bore rule, and a door
+    /// with no bore region).
     OpStyle,
-    /// A helix bore: the contained helix `radius` at `pitch`, ended with
-    /// the floor lap, so the hole is `R + radius` with a flat floor.
-    Helix { radius: f64, pitch: f64 },
+    /// A helix bore: the contained helix `radius` at `pitch`. With
+    /// `floor_lap` it ends with one turn at the level, so the hole is
+    /// `R + radius` with a flat floor ([`super::clearing::BoreAt`]).
+    Helix {
+        radius: f64,
+        pitch: f64,
+        floor_lap: bool,
+    },
     /// No helix fits here (`fit_mm` under the core floor, or no room): the
     /// entry ramps at `ramp_angle_deg`, the op's own ramp angle (ruling Q1;
     /// P29-8 lead ruling 2026-11-12; the G-CENTRECUT rules bind the ramp).
@@ -368,7 +373,7 @@ impl<'a> EntryFrame<'a> {
 }
 
 /// P22b: the helix bore of one entry, from `(entry.xy, descent_floor)` down
-/// to the draped `entry`, ended with the floor lap. The emitter cuts it and
+/// to the draped `entry`, with or without the floor lap. The emitter cuts it and
 /// the planner stamps the moves it writes (`clearing.rs`), so plan equals
 /// cut (G-PLANSIMGAP, G-SIMCORE).
 #[expect(
@@ -383,6 +388,7 @@ pub(super) fn emit_bore_helix(
     (material_top, measured, contact_top, core_top): (f64, bool, Option<f64>, Option<f64>),
     radius: f64,
     pitch: f64,
+    floor_lap: bool,
     feed_rate: f64,
 ) -> Option<crate::compute::tool_config::NonCentreCuttingRefusal> {
     let start = P3::new(entry.x, entry.y, descent_floor);
@@ -393,7 +399,7 @@ pub(super) fn emit_bore_helix(
         radius,
         pitch,
         feed_rate,
-        &frame.safety(material_top, measured, contact_top, core_top, true),
+        &frame.safety(material_top, measured, contact_top, core_top, floor_lap),
     )
 }
 
@@ -429,7 +435,7 @@ pub(super) enum Adaptive3dSegment {
         contact_z: f64,
         core_top_z: Option<f64>,
         stay_down: Option<StayDownProof>,
-        /// P22b: the bore of a Geodesic Adaptive helix entry, as the
+        /// P22b: the bore of a helix entry with a bore rule, as the
         /// planner stamped it (`clearing.rs::plan_entry`).
         bore: EntryBore,
         /// P39: the ramp of the entry, as the planner chose and stamped it
@@ -1968,35 +1974,38 @@ impl PlannerLuts {
     }
 }
 
-/// P22b (ruling Q1, option (a)): the helix bore rule of the op, when it
-/// clears with Geodesic Adaptive and states a helix entry; else `None`. A
-/// ramp or plunge op keeps its entry (ruling Q1: no lie to the user).
+/// P22b (ruling Q1, option (a)): the helix bore rule of the op, or `None`.
+/// The ONE owner of the question "does this op plan its helix as a bore":
+///
+/// - Geodesic Adaptive with a helix entry: yes, for each tool.
+/// - Contour Parallel with a helix entry: only for a tool that does not cut
+///   at its centre (cut safety row 43). Its first ring runs beside the wall. A
+///   helix that goes over the wall ends at the rim, and the ring then goes
+///   down only at the core limit, so a wedge of wood stays. A tool that cuts
+///   at its centre goes down to the level at the entry and keeps its motion.
+/// - A ramp or plunge op keeps its entry (ruling Q1: no lie to the user).
 fn entry_bore_rule(
     params: &Adaptive3dParams,
     cutter: &dyn crate::tool::MillingCutter,
 ) -> Option<super::clearing::EntryBoreRule> {
-    match (
-        params.clearing_strategy,
-        effective_entry_style(params.entry_style, cutter),
-    ) {
-        (
-            ClearingStrategy3d::GeodesicAdaptive,
-            EntryStyle3d::Helix {
-                radius,
-                pitch,
-                fallback_ramp_angle_deg,
-            },
-        ) => Some(super::clearing::EntryBoreRule {
+    let core = crate::tool::body::core_of(cutter);
+    let plans_a_bore = match params.clearing_strategy {
+        ClearingStrategy3d::GeodesicAdaptive => true,
+        ClearingStrategy3d::ContourParallel => core.is_some(),
+    };
+    match effective_entry_style(params.entry_style, cutter) {
+        EntryStyle3d::Helix {
+            radius,
+            pitch,
+            fallback_ramp_angle_deg,
+        } => plans_a_bore.then(|| super::clearing::EntryBoreRule {
             helix_radius: radius,
             pitch,
-            core_floor_mm: crate::dressup::helix_core_floor_mm(crate::tool::body::core_of(cutter)),
+            core_floor_mm: crate::dressup::helix_core_floor_mm(core),
             entry_clearance_mm: params.entry_clearance_mm,
             fallback_ramp_angle_deg,
         }),
-        (
-            ClearingStrategy3d::GeodesicAdaptive | ClearingStrategy3d::ContourParallel,
-            EntryStyle3d::Helix { .. } | EntryStyle3d::Ramp { .. } | EntryStyle3d::Plunge,
-        ) => None,
+        EntryStyle3d::Ramp { .. } | EntryStyle3d::Plunge => None,
     }
 }
 
@@ -2694,7 +2703,7 @@ pub(super) fn segments_to_toolpath_checked(
                 // floor is at the entry, the column is open: no entry.
                 let material_top = rapid_floor.map_or(params.depth.stock_top_z, |f| f.z);
                 let measured = rapid_floor.is_some_and(|f| f.measured);
-                // P22b: a Geodesic Adaptive helix entry cuts the bore the
+                // P22b: a helix entry with a bore rule cuts the bore the
                 // planner stamped, or its ramp fallback (ruling Q1).
                 // The fallback of a non-centre-cutting tool is a finding
                 // (`HelixCoreFallback`), written once the ramp is cut: a ramp
@@ -2716,7 +2725,11 @@ pub(super) fn segments_to_toolpath_checked(
                     }
                 };
                 if descent_floor > entry.z + 1e-6
-                    && let EntryBore::Helix { radius, pitch } = bore
+                    && let EntryBore::Helix {
+                        radius,
+                        pitch,
+                        floor_lap,
+                    } = bore
                 {
                     let refused = emit_bore_helix(
                         &mut tp,
@@ -2726,6 +2739,7 @@ pub(super) fn segments_to_toolpath_checked(
                         (material_top, measured, contact_z, core_top_z),
                         radius,
                         pitch,
+                        floor_lap,
                         params.plunge_rate,
                     );
                     refusal = refusal.or(refused);
