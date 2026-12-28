@@ -91,6 +91,32 @@ pub const PLUNGE_CLASS_HALF_ANGLE_DEG: f64 = 15.0;
 /// nothing useful.
 pub const LATERAL_MAX_DESCENT_ANGLE_DEG: f64 = 2.0;
 
+/// The margin (mm/min) over the plunge rate that is not an overspeed.
+///
+/// The derivation: the program states a feed as an F word with
+/// `decimals.feed` decimals, so the F word is at most half of its last digit
+/// from the feed of the move. The reading does not know the post, so it takes
+/// the coarsest F word: 0 decimals (`posts/grbl.toml`, `posts/grblhal.toml`;
+/// `posts/linuxcnc.toml` and `posts/mach3.toml` have 1). The last digit is
+/// 1 mm/min, and half of it is 0.5 mm/min. No post can have fewer than 0
+/// decimals (`Decimals::feed` is a `usize`).
+///
+/// A descent that runs at exactly the plunge rate has a ratio that is one
+/// floating point step over 1 (`1.0000000000000002`), and that is no
+/// overspeed.
+pub const PLUNGE_RATE_MARGIN_MM_MIN: f64 = 0.5;
+
+/// The one rule for "this descent is over the plunge rate".
+///
+/// `ratio` is the achieved Z rate over `plunge_rate_mm_min`. The count
+/// [`PlungeClassObservation::over_1x`] and
+/// [`PlungeClassObservation::is_over_plunge_rate`] both read this rule with
+/// the same ratio, so the peak is over the rate exactly when the count is
+/// above 0.
+fn is_over_plunge_rate(ratio: f64, plunge_rate_mm_min: f64) -> bool {
+    (ratio - 1.0) * plunge_rate_mm_min > PLUNGE_RATE_MARGIN_MM_MIN
+}
+
 /// Motion class of one move, decided by geometry alone.
 ///
 /// The physics correction of 2026-09-07: a sloped fed descent is a
@@ -280,7 +306,8 @@ pub struct PlungeClassObservation {
     /// Largest [`MoveUtilization::plunge_ratio`] seen. `None` when the
     /// population is empty, or when no positive plunge rate was given.
     pub peak_ratio: Option<f64>,
-    /// Plunges whose achieved Z rate is above the plunge rate.
+    /// Plunges whose achieved Z rate is over the plunge rate by more than
+    /// [`PLUNGE_RATE_MARGIN_MM_MIN`].
     pub over_1x: usize,
     /// Plunges whose achieved Z rate is above twice the plunge rate.
     pub over_2x: usize,
@@ -295,6 +322,16 @@ pub struct PlungeClassObservation {
     /// stays on the observation so a reader never has to guess the
     /// denominator.
     pub plunge_rate_mm_min: f64,
+}
+
+impl PlungeClassObservation {
+    /// Whether the worst plunge is over the plunge rate by more than
+    /// [`PLUNGE_RATE_MARGIN_MM_MIN`]. `false` when no ratio was measured.
+    #[must_use]
+    pub fn is_over_plunge_rate(&self) -> bool {
+        self.peak_ratio
+            .is_some_and(|ratio| is_over_plunge_rate(ratio, self.plunge_rate_mm_min))
+    }
 }
 
 /// Ramp-class population and steepest case on one toolpath.
@@ -677,7 +714,7 @@ pub fn analyse_toolpath(
             MotionClass::Plunge => {
                 plunge_population += 1;
                 if let Some(ratio) = plunge_ratio {
-                    if ratio > 1.0 {
+                    if is_over_plunge_rate(ratio, plunge_rate_mm_min) {
                         plunge_over_1x += 1;
                     }
                     if ratio > 2.0 {

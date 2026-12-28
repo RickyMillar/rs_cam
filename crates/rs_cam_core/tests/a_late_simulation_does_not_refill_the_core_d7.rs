@@ -190,6 +190,7 @@ fn adopt_at(
     let result = a_simulation(session);
     session.apply(Command::AdoptSimulation(AdoptSimulationArgs {
         result: Box::new(result),
+        coverage_checkpoints: Vec::new(),
         epoch,
         modulation: None,
     }))

@@ -1,6 +1,6 @@
 # Brief: row 56, the load read of a Geodesic Adaptive step sees a full slot as a light cut
 
-Base: `git log -1` when you start. Read first: root `CLAUDE.md`, `crates/rs_cam_core/src/adaptive3d/CLAUDE.md`,
+Base: `git log -1` when you start (the commit of row 6d or later). Read row 62 of `QUEUE.md` too: part A also says if its link has the same cause. Read first: root `CLAUDE.md`, `crates/rs_cam_core/src/adaptive3d/CLAUDE.md`,
 `fix_27_report.md` (section 4 and the text on `shipped_loads`), and in `adaptive3d/clearing.rs`: `step_verdict`,
 `capped_step_factor`, `shipped_loads`, `step_load_on_with` and the call of `step_load` in the slice loop.
 

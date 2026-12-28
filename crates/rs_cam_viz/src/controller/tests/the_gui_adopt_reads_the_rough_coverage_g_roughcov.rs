@@ -7,9 +7,9 @@
 //! The defect: `core_simulation_from_lane` gives the session
 //! `checkpoints: Vec::new()`, so the session found no checkpoint stock and
 //! published `triage.coverage == []`, which reads like a measured zero.
-//! The drain now reads the coverage once at adopt from the VIEW's
-//! checkpoints (`RoughCoverageMemo::read`), and the evidence carries the
-//! readings (`ProjectEvidence::rough_coverage`).
+//! The drain now lends the VIEW's checkpoints to the command
+//! (`AdoptSimulationArgs::coverage_checkpoints`). The session reads the
+//! coverage once at adopt and keeps the readings with its stored run.
 //!
 //! These tests hold:
 //! - a run whose checkpoint holds a standing block reads ONE island through
@@ -17,8 +17,8 @@
 //! - a run with no checkpoint for the rough reads an abstention, never an
 //!   empty list.
 //!
-//! Falsifier: remove the memo assignment in the drain
-//! (`controller/events/compute.rs`), and arm 1 reads `RunNotStored`, not an
+//! Falsifier: give an empty `coverage_checkpoints` in the drain
+//! (`controller/events/compute.rs`), and arm 1 reads `NoCheckpoint`, not an
 //! island.
 //!
 //! Row 34, stage 2: the thin wood of a setup is in the run record, so the
@@ -190,10 +190,6 @@ fn a_gui_adopted_rough_reads_its_island_through_the_session_g_roughcov() {
     );
 
     let evidence = controller.state.simulation.project_evidence();
-    assert!(
-        evidence.rough_coverage.is_some(),
-        "the view hands the session the readings it read at adopt"
-    );
     let triage = controller.state.session().simulation_triage(&evidence);
     let reading = triage
         .coverage
@@ -297,16 +293,239 @@ fn the_view_the_session_and_the_header_read_one_thin_wood_row34() {
     assert!(rows[0].1.contains("NOT MEASURED"), "{rows:?}");
     assert_eq!(warned(&controller), 0, "the header names findings only");
 
-    // The key of the cached triage holds the list: with no other change
-    // between the two reads, the second read is a new build.
+    // The key of the cached verdict findings holds the list: with no other
+    // change between the two reads, the second read is a new build. The
+    // triage reads the stored run of the session, so an edit of the view
+    // alone does not change it (warnings stage S3).
     let mut simulation = std::mem::take(&mut controller.state.simulation);
     let named = |simulation: &crate::state::simulation::SimulationState| {
-        simulation
-            .cached_simulation_triage(controller.state.session())
-            .findings()
-            .any(|f| f.diagnostic.id.as_str() == PROJECT_THIN_WOOD_STAYS)
+        let found = simulation.cached_verdict_findings(controller.state.session());
+        let mut all = found.to_act_on.iter().chain(&found.notes);
+        all.any(|f| f.id.as_str() == PROJECT_THIN_WOOD_STAYS)
     };
+    let before = simulation.cached_simulation_triage(controller.state.session());
     assert!(named(&simulation));
     simulation.checks.thin_wood = Vec::new();
-    assert!(!named(&simulation), "a stale triage");
+    assert!(!named(&simulation), "stale findings");
+    let after = simulation.cached_simulation_triage(controller.state.session());
+    assert!(Arc::ptr_eq(&before, &after), "the triage reads the session");
+}
+
+/// The one coverage reading that the session gives the view.
+fn slot(controller: &AppController<ScriptedBackend>, toolpath: ToolpathId) -> RoughCoverageOutcome {
+    let session = controller.state.session();
+    session
+        .rough_coverage_reading(
+            toolpath,
+            &controller.state.simulation.project_evidence_for(session),
+        )
+        .expect("the rough is in the run")
+        .outcome
+}
+
+/// A stored run with the boundary of the rough and `coverage_checkpoints`
+/// beside it, for the epoch `epoch`.
+fn adopt_args(
+    controller: &AppController<ScriptedBackend>,
+    coverage_checkpoints: Vec<Arc<SimCheckpointMesh>>,
+    epoch: u64,
+) -> Box<rs_cam_core::session::AdoptSimulationArgs> {
+    let result = controller
+        .state
+        .session()
+        .simulation_result()
+        .expect("a stored run")
+        .clone();
+    Box::new(rs_cam_core::session::AdoptSimulationArgs {
+        result: Box::new(result),
+        coverage_checkpoints,
+        epoch,
+        modulation: None,
+    })
+}
+
+/// Warnings stage S3, lead decision 1: the session keeps the readings and
+/// no checkpoint; an edit that keeps the simulation keeps the readings; a
+/// refused adopt changes no reading; a new run replaces them.
+#[test]
+fn the_session_keeps_the_readings_and_no_checkpoint_g_triageheader() {
+    let mut controller = rough_controller();
+    let toolpath = land_run(&mut controller, vec![checkpoint_with_a_block()]);
+    let measured = slot(&controller, toolpath);
+    assert!(matches!(measured, RoughCoverageOutcome::Measured(_)));
+
+    // A rename keeps the run and its readings.
+    let mut config = controller.state.session().toolpath_configs()[0].clone();
+    config.name = "Other name".to_owned();
+    let _ = controller
+        .state
+        .apply(Command::ReplaceToolpathConfig(ReplaceToolpathConfigArgs {
+            index: 0,
+            config: Box::new(config),
+        }))
+        .expect("the toolpath sits at a live index");
+    assert!(controller.state.session().simulation_result().is_some());
+    assert_eq!(slot(&controller, toolpath), measured, "after a rename");
+
+    // A refused adopt with no checkpoint: the readings stay.
+    let live = controller.state.session().simulation_epoch();
+    let stale = adopt_args(&controller, Vec::new(), live.wrapping_add(1));
+    assert!(
+        controller
+            .state
+            .apply(Command::AdoptSimulation(*stale))
+            .is_err(),
+        "the epoch is not the live one"
+    );
+    assert_eq!(slot(&controller, toolpath), measured, "after a refusal");
+
+    // The command drops the checkpoint that it reads.
+    let checkpoint = checkpoint_with_a_block();
+    let before = Arc::strong_count(&checkpoint);
+    let args = adopt_args(&controller, vec![Arc::clone(&checkpoint)], live);
+    let _ = controller
+        .state
+        .apply(Command::AdoptSimulation(*args))
+        .expect("the live epoch");
+    assert_eq!(Arc::strong_count(&checkpoint), before, "W2-E");
+
+    // A new run with no checkpoint does not keep the readings of the old one.
+    let args = adopt_args(&controller, Vec::new(), live);
+    let _ = controller
+        .state
+        .apply(Command::AdoptSimulation(*args))
+        .expect("the live epoch");
+    let session = controller.state.session();
+    let triage = session.triage();
+    assert_eq!(
+        triage.coverage.first().map(|r| &r.outcome),
+        Some(&RoughCoverageOutcome::NotMeasurable(
+            RoughCoverageAbstention::NoCheckpoint
+        ))
+    );
+}
+
+/// The rough over 10 mm of wood, with one adopted pass 0.5 mm deep. The rest
+/// of the wood stays above the target of the rough.
+fn one_pass_rough_controller() -> AppController<ScriptedBackend> {
+    const WOOD_MM: f64 = 10.0;
+    let mut controller = rough_controller();
+    let mut stock = controller.state.session().stock_config().clone();
+    // The model is flat at Z 0, so the wood stands above it.
+    stock.origin_z = 0.0;
+    stock.z = Some(WOOD_MM);
+    stock.auto_from_model = false;
+    let (x0, x1) = (stock.origin_x, stock.origin_x + stock.x);
+    let y = stock.origin_y + stock.y / 2.0;
+    let _ = controller
+        .state
+        .apply(Command::SetStockConfig(
+            rs_cam_core::session::SetStockConfigArgs {
+                stock: Box::new(stock),
+            },
+        ))
+        .expect("the stock is a block");
+    generate_all_for_test(&mut controller);
+
+    let mut path = Toolpath::new();
+    path.rapid_to(P3::new(x0, y, WOOD_MM + 5.0));
+    path.feed_to(P3::new(x0, y, WOOD_MM - STL_MM), 300.0);
+    path.feed_to(P3::new(x1, y, WOOD_MM - STL_MM), 1000.0);
+    path.rapid_to(P3::new(x1, y, WOOD_MM + 5.0));
+    let mut result = core_result();
+    result.op_data = rs_cam_core::ops::drill_op::OpData::Toolpath(Arc::new(
+        rs_cam_core::trace::toolpath_spans::AnnotatedToolpath::new(path),
+    ));
+    let revision = controller.state.session().toolpath_revision_at(0);
+    let _ = controller
+        .state
+        .apply(Command::AdoptResult(AdoptResultArgs {
+            index: 0,
+            revision,
+            result: Box::new(result),
+        }))
+        .expect("the revision is current");
+    controller
+}
+
+/// The header lines of the island finding.
+fn island_lines(gcode: &str) -> Vec<&str> {
+    let id = rs_cam_core::diagnostics::ids::PROJECT_ROUGH_LEAVES_ISLANDS;
+    gcode
+        .lines()
+        .filter(|line| line.starts_with("(WARNING ") && line.contains(id))
+        .collect()
+}
+
+/// Warnings stage S3, lead decision 1: the GUI door and the CLI door write
+/// the same island line for the same project. The CLI door is
+/// `run_simulation`, then `export_gcode_checked`. The GUI door is the lane
+/// answer, the drain and the export of the view.
+///
+/// One adopt is one build of the triage: the Warnings tab, the verdict
+/// findings, the per-op diagnostics and the export walk read one `Arc`. An
+/// edit that keeps the run is one more build.
+#[test]
+fn the_gui_door_and_the_cli_door_write_one_island_line_g_triageheader() {
+    // The CLI door.
+    let mut session = one_pass_rough_controller().state.session().clone();
+    let options = rs_cam_core::session::SimulationOptions {
+        resolution: rs_cam_core::session::SimulationResolution::Fixed(CELL_MM),
+        ..rs_cam_core::session::SimulationOptions::default()
+    };
+    let _ = session
+        .run_simulation(
+            &options,
+            &std::sync::atomic::AtomicBool::new(false),
+            &rs_cam_core::budget::MemoryRoom::UNLIMITED,
+        )
+        .expect("the simulation completes");
+    let run = session.simulation_result().expect("a run").clone();
+    let by_cli = session
+        .export_gcode_checked(run.cut_trace.as_deref())
+        .expect("no finding refuses an export")
+        .gcode;
+    assert_eq!(island_lines(&by_cli).len(), 1, "{by_cli}");
+    assert!(!run.checkpoints.is_empty(), "the run has its checkpoint");
+
+    // The GUI door, with the same run as the answer of the lane.
+    let mut gui = one_pass_rough_controller();
+    gui.handle_internal_event(AppEvent::RunSimulation);
+    let builds = gui.state.session().triage_builds();
+    gui.compute
+        .drained
+        .push(ComputeMessage::Simulation(Ok(Box::new(SimulationResult {
+            core: run,
+            playback_data: Vec::new(),
+            cut_trace_path: None,
+        }))));
+    gui.drain_compute_results();
+    let read_all = |gui: &AppController<ScriptedBackend>| {
+        let session = gui.state.session();
+        let view = &gui.state.simulation;
+        let _ = view.cached_simulation_triage(session);
+        let _ = view.cached_verdict_findings(session);
+        let _ = session
+            .diagnose_toolpath_with_evidence(0, &view.project_evidence_for(session))
+            .expect("the op exists");
+        crate::io::export::export_gcode_from_session_reporting(session, &gui.state.gui, view)
+            .expect("no finding refuses an export")
+            .gcode
+    };
+    let by_gui = read_all(&gui);
+    assert_eq!(island_lines(&by_gui), island_lines(&by_cli), "{by_gui}");
+    assert_eq!(gui.state.session().triage_builds() - builds, 1, "one adopt");
+
+    let mut config = gui.state.session().toolpath_configs()[0].clone();
+    config.name = "Other name".to_owned();
+    let _ = gui
+        .state
+        .apply(Command::ReplaceToolpathConfig(ReplaceToolpathConfigArgs {
+            index: 0,
+            config: Box::new(config),
+        }))
+        .expect("the toolpath sits at a live index");
+    let renamed = read_all(&gui);
+    assert_eq!(island_lines(&renamed).len(), 1, "{renamed}");
+    assert_eq!(gui.state.session().triage_builds() - builds, 2, "one edit");
 }

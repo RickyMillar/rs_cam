@@ -463,7 +463,9 @@ impl TriageRow<'_> {
 ///    rest-against-fresh comparisons, the stock (its pins give the
 ///    alignment-pin findings), each setup's face, and the `inputs` hash
 ///    of the parts that the static verdict diagnostics read (S1C);
-/// 3. the evidence the caller gives (collisions, boundaries, resolution).
+/// 3. the evidence. The session memo (`triage_memo.rs`, THE cache of the
+///    triage) takes it from the stored run, so it keys on the stored
+///    simulation, the trace of the caller and the holder checks.
 ///
 /// The key derives from [`TriageView`], the one view the triage reads the
 /// session through (F187).
@@ -895,14 +897,15 @@ impl ProjectSession {
         ))
     }
 
-    /// [`Self::simulation_triage`] against this session's own simulation and
-    /// its stored holder checks: the convenience path for batch callers that
-    /// do not assemble their own [`ProjectEvidence`].
-    pub fn triage(&self) -> crate::stock::sim_triage::SimulationTriage {
-        if self.simulation.is_none() {
-            return crate::stock::sim_triage::SimulationTriage::default();
-        }
-        self.simulation_triage(&self.session_evidence())
+    /// The triage of this session's own simulation and its stored holder
+    /// checks ([`Self::triage_held`], the memo): the path for batch callers
+    /// that do not assemble their own [`ProjectEvidence`].
+    pub fn triage(&self) -> std::sync::Arc<crate::stock::sim_triage::SimulationTriage> {
+        let trace = self
+            .simulation
+            .as_ref()
+            .and_then(|simulation| simulation.cut_trace.as_ref());
+        self.triage_held(trace, &self.tool_load_report_for(trace))
     }
 
     /// Compute project diagnostics from current results, the session's
@@ -1225,6 +1228,7 @@ impl ProjectSession {
         let Some(trace) = evidence.cut_trace else {
             return crate::stock::sim_triage::SimulationTriage::default();
         };
+        self.triage_memo.count_build();
         // The caller's own trace decides the readings' feeds provenance
         // (Phase 3), so it is the one to pass — not `self.simulation`,
         // which may hold a different run, or none.
@@ -1291,6 +1295,7 @@ impl ProjectSession {
         let Some(trace) = evidence.cut_trace else {
             return crate::stock::sim_triage::SimulationTriage::default();
         };
+        self.triage_memo.count_build();
         let project_diagnostics = self.diagnostics_with_evidence(evidence);
         self.triage_with_report_from_parts(evidence, trace, report, &project_diagnostics)
     }

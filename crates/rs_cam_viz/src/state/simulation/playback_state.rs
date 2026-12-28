@@ -13,7 +13,7 @@ use rs_cam_core::dexel_stock::TriDexelStock;
 use super::{
     CutMetricCache, HolderCheckScope, IssueListCache, SetupBoundary, SimCheckpoint,
     SimInspectorTab, SimulationChecks, SimulationDebugState, SimulationPlayback, SimulationState,
-    SimulationTriageCache, SpanAggregateCache, SpanScope, StockVizMode, ToolpathBoundary,
+    SpanAggregateCache, SpanScope, StockVizMode, ToolpathBoundary, VerdictFindingsCache,
 };
 use crate::state::toolpath::ToolpathId;
 
@@ -78,7 +78,7 @@ impl SimulationState {
                 pending_inspect_toolpath: None,
                 span_scope: SpanScope::default(),
                 span_aggregates: SpanAggregateCache::default(),
-                triage_cache: SimulationTriageCache::default(),
+                findings_cache: VerdictFindingsCache::default(),
                 cut_metric_cache: CutMetricCache::default(),
                 limit_row_cache: super::LimitRowCache::default(),
                 issue_cache: IssueListCache::default(),
@@ -89,7 +89,6 @@ impl SimulationState {
             trace_window: None,
             inspector_tab: SimInspectorTab::default(),
             cut_groups_open: false,
-            rough_coverage: None,
         }
     }
 

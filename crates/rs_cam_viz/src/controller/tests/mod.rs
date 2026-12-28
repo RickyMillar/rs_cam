@@ -1250,6 +1250,7 @@ pub(crate) fn adopt_a_core_run<B: ComputeBackend>(controller: &mut AppController
         .apply(Command::AdoptSimulation(
             rs_cam_core::session::AdoptSimulationArgs {
                 result: Box::new(core),
+                coverage_checkpoints: Vec::new(),
                 epoch,
                 modulation: None,
             },

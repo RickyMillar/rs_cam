@@ -53,3 +53,11 @@ to `~/.cache/rs_cam_lead_scratch_2026-12/lead/cut/w3/`. Keep each Bash call shor
 a log, and give each `rg` a path.
 
 Report: `fix_warn_s3_report.md` in this folder. One message at the end, or at a stop rule.
+
+## Lead decisions, 2026-12-29 (after the first stop, `fix_warn_s3_report.md`)
+
+1. The rough coverage readings move from the GUI view into the session, as step 1 of this stage. The session keeps the
+   readings and no checkpoint. The reason: today a GUI export can never write `project.rough_leaves_islands`, and a CLI
+   export can.
+2. `triage_held` reads the stored run only when the given trace is the trace of that run. Else it reads empty evidence
+   plus the holder checks.

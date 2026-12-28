@@ -308,6 +308,55 @@ impl FeedStage {
 #[must_use = "store_simulation takes this token; get it before the heavy run"]
 pub(crate) struct FreeSimulationSlot(());
 
+/// The one stored run and the rough coverage readings of that run.
+///
+/// The two live in one value, so a new run, a release and a drop each clear
+/// the readings with the run. No site clears the readings by itself.
+///
+/// The type reads as its [`super::SimulationResult`] (`Deref`): a reader of
+/// the run needs no accessor.
+#[derive(Clone)]
+pub(crate) struct StoredSimulation {
+    result: super::SimulationResult,
+    /// G-ROUGHCOV A2: the coverage readings that the
+    /// [`super::Command::AdoptSimulation`] arm read at the store. `None` for
+    /// a run of the session itself: that run holds its checkpoints, and
+    /// `ProjectSession::rough_coverage_readings` reads them.
+    rough_coverage: Option<Vec<crate::stock::standing_islands::RoughCoverageReading>>,
+}
+
+impl StoredSimulation {
+    /// `result` with no coverage readings.
+    pub(crate) fn new(result: super::SimulationResult) -> Self {
+        Self {
+            result,
+            rough_coverage: None,
+        }
+    }
+
+    /// The coverage readings that the adopt read, or `None` when the run
+    /// holds its own checkpoints.
+    pub(crate) fn rough_coverage(
+        &self,
+    ) -> Option<&[crate::stock::standing_islands::RoughCoverageReading]> {
+        self.rough_coverage.as_deref()
+    }
+}
+
+impl std::ops::Deref for StoredSimulation {
+    type Target = super::SimulationResult;
+
+    fn deref(&self) -> &Self::Target {
+        &self.result
+    }
+}
+
+impl std::ops::DerefMut for StoredSimulation {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.result
+    }
+}
+
 impl ProjectSession {
     /// How many simulations the session has stored, when it holds one now.
     ///
@@ -358,7 +407,33 @@ impl ProjectSession {
         result: super::SimulationResult,
     ) {
         self.simulation_runs += 1;
-        self.simulation = Some(result);
+        self.simulation = Some(StoredSimulation::new(result));
+    }
+
+    /// G-ROUGHCOV A2: read the rough coverage of the stored run from
+    /// `checkpoints` and keep the readings with the run. The one write of
+    /// the readings, and it runs after the store: the generation inputs of a
+    /// rest rough read the prior stock of the stored run.
+    ///
+    /// The session keeps no checkpoint of the list (W2-E).
+    pub(crate) fn read_rough_coverage_at_adopt(
+        &mut self,
+        checkpoints: &[std::sync::Arc<crate::compute::simulate::SimCheckpointMesh>],
+    ) {
+        let Some(stored) = self.simulation.as_ref() else {
+            return;
+        };
+        let ids: Vec<crate::ids::ToolpathId> = stored.boundaries.iter().map(|b| b.id).collect();
+        let checkpoints: Vec<&crate::compute::simulate::SimCheckpointMesh> = stored
+            .checkpoints
+            .iter()
+            .chain(checkpoints)
+            .map(std::convert::AsRef::as_ref)
+            .collect();
+        let readings = self.rough_coverage_for_run(&ids, &checkpoints);
+        if let Some(stored) = self.simulation.as_mut() {
+            stored.rough_coverage = Some(readings);
+        }
     }
 
     /// Read the `provenance` of toolpath `index`'s result against the

@@ -172,7 +172,7 @@ pub fn verdict_report(
 /// `AppController::mark_simulation_out_of_date`, which keeps the results
 /// and `last_run`, so the viewport shows the old stock under "Out of
 /// date". The findings read empty evidence in this arm
-/// (`SimulationState::refresh_triage_cache`): an old finding never counts
+/// (`SimulationState::cached_verdict_findings`): an old finding never counts
 /// as current. Only Reset (`AppController::reset_simulation`) clears the
 /// view and gives [`Self::NoRun`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

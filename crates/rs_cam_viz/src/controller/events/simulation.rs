@@ -35,7 +35,7 @@ impl<B: ComputeBackend> AppController<B> {
     /// `checks`), so the viewport shows the old stock.
     ///
     /// `simulation_freshness` then reads `SimFreshness::EditedSince`, and
-    /// `SimulationState::refresh_triage_cache` builds the findings from
+    /// `SimulationState::cached_verdict_findings` builds the findings from
     /// empty evidence: an old finding never counts as current.
     pub(crate) fn mark_simulation_out_of_date(&mut self) {
         self.compute.cancel_lane(ComputeLane::Analysis);
@@ -1107,6 +1107,7 @@ mod release_for_new_run_m1 {
             .state
             .apply(Command::AdoptSimulation(AdoptSimulationArgs {
                 result: Box::new(core),
+                coverage_checkpoints: Vec::new(),
                 epoch,
                 modulation: None,
             }))

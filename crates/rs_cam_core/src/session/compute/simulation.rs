@@ -377,7 +377,7 @@ impl ProjectSession {
 
         self.store_simulation(free, result);
         #[expect(clippy::unwrap_used, reason = "we just assigned Some")]
-        Ok(self.simulation.as_ref().unwrap())
+        Ok(self.simulation.as_deref().unwrap())
     }
 
     /// P2: a plan step. Carve the prior stock of `upto` and store it in the
@@ -467,15 +467,15 @@ impl ProjectSession {
     ///
     /// # Which run (G-ROUGHCOV A2)
     ///
-    /// The GUI's session copy of a run keeps no checkpoint (W2-E), so the
-    /// GUI computes the readings at adopt from the view's checkpoints
-    /// ([`Self::rough_coverage_for_run`]) and hands them back through
-    /// `ProjectEvidence::rough_coverage`. A core run (CLI, tests) keeps its
-    /// checkpoints, and the session reads them when its stored run is the
-    /// evidence's run (the same toolpaths in the same move ranges). Every
-    /// enabled 3D Rough in the evidence's run gets a reading: measured, or
-    /// an abstention with its reason (`NoCheckpoint`, `RunNotStored`, …).
-    /// The list is never empty for a run that holds a 3D Rough.
+    /// The session answers for its stored run alone: the same toolpaths in
+    /// the same move ranges as the evidence. An adopted run (the GUI) keeps
+    /// no checkpoint (W2-E), so `Command::AdoptSimulation` reads the coverage
+    /// at the store and keeps the readings with the run
+    /// (`StoredSimulation`). A core run (CLI, tests) keeps its checkpoints,
+    /// and this reads them. Every enabled 3D Rough in the evidence's run
+    /// gets a reading: measured, or an abstention with its reason
+    /// (`NoCheckpoint`, `RunNotStored`, …). The list is never empty for a
+    /// run that holds a 3D Rough.
     ///
     /// # The target and the reach
     ///
@@ -521,8 +521,8 @@ impl ProjectSession {
     /// G-ROUGHCOV A2: the readings of the evidence's run, for every
     /// enabled 3D Rough in it (or only `only`).
     ///
-    /// 1. The evidence carries readings (the GUI computed them at adopt from
-    ///    the view's checkpoints): those, as given.
+    /// 1. The session holds the evidence's run, and the adopt read its
+    ///    coverage: those readings.
     /// 2. The session holds the evidence's run: computed from its
     ///    checkpoints ([`Self::rough_coverage_for_run`]).
     /// 3. Otherwise: a `RunNotStored` abstention per rough. An enabled 3D
@@ -536,17 +536,17 @@ impl ProjectSession {
             RoughCoverageAbstention, RoughCoverageOutcome, RoughCoverageReading,
         };
         let wanted = |id: ToolpathId| only.is_none_or(|o| o == id);
-        if let Some(given) = evidence.rough_coverage {
-            return given
-                .iter()
-                .filter(|r| wanted(r.toolpath_id))
-                .cloned()
-                .collect();
-        }
         let ids: Vec<ToolpathId> = evidence.boundaries.iter().map(|b| b.0).collect();
         if let Some(sim) = self.simulation.as_ref()
             && self.stored_run_is(evidence)
         {
+            if let Some(read) = sim.rough_coverage() {
+                return read
+                    .iter()
+                    .filter(|r| wanted(r.toolpath_id))
+                    .cloned()
+                    .collect();
+            }
             let checkpoints: Vec<&crate::compute::simulate::SimCheckpointMesh> =
                 sim.checkpoints.iter().map(|c| &**c).collect();
             return self
@@ -570,14 +570,13 @@ impl ProjectSession {
     /// is the toolpath of boundary `i`; a checkpoint names its boundary by
     /// `boundary_index`). A rough with no checkpoint reads `NoCheckpoint`.
     ///
-    /// The GUI calls this at adopt with the VIEW's checkpoints, which the
-    /// session copy does not keep (W2-E), and hands the readings back
-    /// through `ProjectEvidence::rough_coverage`. The session keeps no
-    /// stock for it.
+    /// `Command::AdoptSimulation` calls this one time per run with the
+    /// checkpoints of the caller, which the session does not keep (W2-E),
+    /// and keeps the readings.
     ///
     /// Cost: per rough, one generation-input resolve and one
     /// `surface_z_at` per grid column of its stock.
-    pub fn rough_coverage_for_run(
+    pub(crate) fn rough_coverage_for_run(
         &self,
         boundary_ids: &[ToolpathId],
         checkpoints: &[&crate::compute::simulate::SimCheckpointMesh],

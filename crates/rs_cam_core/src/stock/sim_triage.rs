@@ -1984,10 +1984,10 @@ pub fn plunge_class_finding(util: &ToolpathKinematicUtilization) -> Option<Findi
     if !util.plunge_is_measured() {
         return None;
     }
-    let ratio = util.plunge.peak_ratio?;
-    if ratio <= 1.0 {
+    if !util.plunge.is_over_plunge_rate() {
         return None;
     }
+    let ratio = util.plunge.peak_ratio?;
     let severity = if ratio > 2.0 {
         Severity::Critical
     } else {

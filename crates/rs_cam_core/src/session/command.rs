@@ -1124,6 +1124,15 @@ pub struct AdoptSimulationArgs {
     /// `run_simulation` does. The caller then reads the stored trace
     /// back from the session, so every surface reads one trace.
     pub result: Box<SimulationResult>,
+    /// G-ROUGHCOV A2: the checkpoints of the run that the caller keeps and
+    /// does not give the session in [`Self::result`]. The command reads the
+    /// rough coverage from them (and from the checkpoints in `result`, when
+    /// it holds some) after the store, keeps the readings with the stored
+    /// run, and drops these handles (W2-E). A refused adopt reads nothing.
+    ///
+    /// Empty when `result` holds each checkpoint of the run. A 3D Rough with
+    /// no checkpoint in either list reads `NoCheckpoint`.
+    pub coverage_checkpoints: Vec<std::sync::Arc<crate::compute::simulate::SimCheckpointMesh>>,
     /// The simulation epoch the lane started from, read with
     /// [`ProjectSession::simulation_epoch`](super::ProjectSession::simulation_epoch).
     ///
@@ -1184,6 +1193,7 @@ impl std::fmt::Debug for AdoptSimulationArgs {
             .field("total_moves", &self.result.total_moves)
             .field("prior_stocks", &self.result.prior_stocks.len())
             .field("cut_trace", &self.result.cut_trace.is_some())
+            .field("coverage_checkpoints", &self.coverage_checkpoints.len())
             .field("epoch", &self.epoch)
             .field("modulation", &self.modulation)
             .finish_non_exhaustive()
@@ -2958,6 +2968,7 @@ impl ProjectSession {
             Command::AdoptSimulation(args) => {
                 let AdoptSimulationArgs {
                     mut result,
+                    coverage_checkpoints,
                     epoch,
                     modulation,
                 } = args;
@@ -3007,6 +3018,9 @@ impl ProjectSession {
                     // the modulation pass.
                     let free = session.release_simulation();
                     session.store_simulation(free, *result);
+                    // G-ROUGHCOV A2: after the modulation and the store. The
+                    // checkpoint handles of the caller end with this arm.
+                    session.read_rough_coverage_at_adopt(&coverage_checkpoints);
                 });
                 effects.modulated = modulated;
                 Ok(effects)

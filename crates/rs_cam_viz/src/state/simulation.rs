@@ -146,12 +146,10 @@ pub struct SimulationDebugState {
     /// frame. Without this cache the Selected section rescans the full
     /// sample list every frame — see `SpanAggregateCache::ensure_built`.
     pub(crate) span_aggregates: SpanAggregateCache,
-    /// Cached simulation triage, keyed on the inputs it reads (see
-    /// [`SimulationTriageCache`]). Building it walks the full cut trace per
-    /// toolpath twice (diagnostics then triage) with a per-toolpath height
-    /// sort, so the inspector's measurability strip must not rebuild it
-    /// every frame.
-    pub(crate) triage_cache: SimulationTriageCache,
+    /// Cached verdict findings, keyed on the inputs they read (see
+    /// [`VerdictFindingsCache`]). A build walks the full cut trace per
+    /// toolpath, so a frame must not rebuild them.
+    pub(crate) findings_cache: VerdictFindingsCache,
     /// The cut-metric distributions of the focused toolpath, keyed by the
     /// load report it read and the toolpath. The Inspector's "Cut metrics"
     /// section reads them on every frame; the build walks the trace once
@@ -645,46 +643,46 @@ pub fn series_with_breaks(
     series
 }
 
-/// Cached [`rs_cam_core::stock::sim_triage::SimulationTriage`] for the
-/// inspector, and the [`rs_cam_core::session::VerdictFindings`] (S1C) of
-/// the same build.
+/// Cached [`rs_cam_core::session::VerdictFindings`] (S1C). The triage has
+/// no cache here: the session holds it
+/// ([`rs_cam_core::session::ProjectSession::triage_held`]).
 ///
 /// The entry sits behind a `Mutex`, so a `&self` reader (Readiness, the
 /// status bar) can refresh it, as in [`LimitRowCache`]. A build runs with
 /// the lock released.
 ///
-/// The key is the inputs the triage reads, in three parts, and no counter:
+/// The key is the inputs the findings read, in three parts, and no counter
+/// of the GUI:
 ///
-/// - `report` — the load report the triage read its kinematic rows from
+/// - `report` — the load report the findings read their rows from
 ///   ([`LoadReportStamp`]). It moves on a row, result, tool, material,
 ///   post, machine or trace change, a result adoption included.
-/// - `session` — the session parts the triage reads beside the report key
+/// - `session` — the session parts the findings read beside the report key
 ///   ([`TriageSessionKey`]): names, stock sources, the stock and the
 ///   setup faces.
 /// - `evidence_fp` — the evidence that is not the trace (see
-///   [`SimulationState::evidence_fingerprint`]). The holder-collision
+///   [`SimulationState::evidence_fingerprint`]), the number of the stored
+///   run and the count of stored holder checks. The holder-collision
 ///   report comes from a separate async job that replaces no trace, so the
 ///   trace identity alone does not see it.
 #[derive(Default)]
-pub(crate) struct SimulationTriageCache {
-    entry: std::sync::Mutex<Option<TriageEntry>>,
+pub(crate) struct VerdictFindingsCache {
+    entry: std::sync::Mutex<Option<FindingsEntry>>,
     /// How many times the cache built an entry. Read by the sentries.
     builds: std::sync::atomic::AtomicU64,
 }
 
-/// One build of [`SimulationTriageCache`] and its key.
-pub(crate) struct TriageEntry {
+/// One build of [`VerdictFindingsCache`] and its key.
+pub(crate) struct FindingsEntry {
     report: LoadReportStamp,
     session: TriageSessionKey,
     /// Fingerprint over the non-trace [`rs_cam_core::session::ProjectEvidence`]
     /// inputs — see [`SimulationState::evidence_fingerprint`].
     pub(crate) evidence_fp: u64,
-    pub(crate) triage: Arc<rs_cam_core::stock::sim_triage::SimulationTriage>,
-    /// S1C: the verdict findings of the same build.
     pub(crate) findings: Arc<rs_cam_core::session::VerdictFindings>,
 }
 
-impl TriageEntry {
+impl FindingsEntry {
     /// True when this entry answers for exactly this report, session and
     /// evidence fingerprint. It allocates nothing and reads no move.
     fn matches(
@@ -699,9 +697,9 @@ impl TriageEntry {
     }
 }
 
-impl SimulationTriageCache {
+impl VerdictFindingsCache {
     /// The lock on the entry. A poisoned lock still holds a whole entry.
-    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Option<TriageEntry>> {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Option<FindingsEntry>> {
         match self.entry.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -1616,78 +1614,6 @@ pub struct SimulationState {
     /// Closed by default (operator intent: the panel stays quiet; the
     /// detail sits in a closed drawer). Runtime-only.
     pub cut_groups_open: bool,
-    /// G-ROUGHCOV A2: the 3D Rough coverage readings of the adopted run,
-    /// computed ONCE at adopt from the view's checkpoints. The session copy
-    /// of a run keeps no checkpoint (W2-E), so the readings, not the stock,
-    /// reach the session, through `ProjectEvidence::rough_coverage`.
-    /// [`Self::rough_coverage_of_results`] gives them only while
-    /// [`Self::results`] is the run they were read from.
-    pub rough_coverage: Option<RoughCoverageMemo>,
-}
-
-/// The coverage readings of one run and the run they belong to.
-pub struct RoughCoverageMemo {
-    run: RoughCoverageRunKey,
-    pub readings: Vec<rs_cam_core::stock::standing_islands::RoughCoverageReading>,
-}
-
-/// The identity of a run as the view holds it: its boundaries (toolpaths
-/// and move ranges) and the address of its first checkpoint `Arc`. The
-/// address is stable while the view holds the `Arc`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RoughCoverageRunKey {
-    boundaries: Vec<(ToolpathId, usize, usize)>,
-    first_checkpoint: Option<usize>,
-}
-
-impl RoughCoverageRunKey {
-    fn of(results: &SimulationResults) -> Self {
-        Self {
-            boundaries: results
-                .boundaries
-                .iter()
-                .map(|b| (b.id, b.start_move, b.end_move))
-                .collect(),
-            first_checkpoint: results
-                .checkpoints
-                .first()
-                .map(|c| Arc::as_ptr(&c.core) as usize),
-        }
-    }
-}
-
-impl RoughCoverageMemo {
-    /// The readings of `results`, computed by `session` from the view's
-    /// checkpoints (`ProjectSession::rough_coverage_for_run`). The view
-    /// keeps the checkpoints; this copies no stock.
-    pub fn read(
-        session: &rs_cam_core::session::ProjectSession,
-        results: &SimulationResults,
-    ) -> Self {
-        let ids: Vec<ToolpathId> = results.boundaries.iter().map(|b| b.id).collect();
-        let checkpoints: Vec<&rs_cam_core::compute::simulate::SimCheckpointMesh> = results
-            .checkpoints
-            .iter()
-            .map(|c| c.core.as_ref())
-            .collect();
-        Self {
-            run: RoughCoverageRunKey::of(results),
-            readings: session.rough_coverage_for_run(&ids, &checkpoints),
-        }
-    }
-}
-
-impl SimulationState {
-    /// The coverage readings of [`Self::results`], or `None` when the memo
-    /// belongs to another run (or there is none). `None` makes the session
-    /// read its own stored run or abstain per rough.
-    pub fn rough_coverage_of_results(
-        &self,
-    ) -> Option<&[rs_cam_core::stock::standing_islands::RoughCoverageReading]> {
-        let results = self.results.as_ref()?;
-        let memo = self.rough_coverage.as_ref()?;
-        (memo.run == RoughCoverageRunKey::of(results)).then_some(memo.readings.as_slice())
-    }
 }
 
 /// A tab of the Simulation inspector (inspector clean-up round 3).

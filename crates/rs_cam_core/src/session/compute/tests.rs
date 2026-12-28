@@ -1516,38 +1516,40 @@ fn diagnostics_ranks_verdicts_by_severity() {
     // Inject a simulation result that carries a rapid-through-stock
     // collision on TP0 → triggers a Critical RapidCollision verdict.
     let pocket_tp_id = s.toolpath_configs[0].id;
-    s.simulation = Some(SimulationResult {
-        display: None,
-        total_moves: 5,
-        boundaries: vec![SimBoundary {
-            id: pocket_tp_id,
-            name: "test".to_owned(),
-            tool_name: "EM".to_owned(),
-            start_move: 0,
-            end_move: 5,
-            direction: StockCutDirection::FromTop,
-        }],
-        checkpoints: Vec::new(),
-        rapid_collisions: vec![crate::stock::collision::RapidCollision {
-            move_index: 2,
-            start: P3::new(0.0, 0.0, 5.0),
-            end: P3::new(0.0, 0.0, -2.5),
-        }],
-        rapid_collision_move_indices: vec![2],
-        cut_trace: None,
-        column_grid_cell_mm: 0.5,
-        prior_stocks: std::collections::HashMap::new(),
-        prior_stock_sources: std::collections::HashMap::new(),
-        display_degrade: None,
-        group_starts: Vec::new(),
-        stock_change_volumes: Vec::new(),
-        obstacle_collisions: Vec::new(),
-        non_centre_cutting_descents: Vec::new(),
-        flute_overreach: Vec::new(),
-        body_contacts: Vec::new(),
-        undecided_rapids: Vec::new(),
-        thin_wood: Vec::new(),
-    });
+    s.simulation = Some(crate::session::result_provenance::StoredSimulation::new(
+        SimulationResult {
+            display: None,
+            total_moves: 5,
+            boundaries: vec![SimBoundary {
+                id: pocket_tp_id,
+                name: "test".to_owned(),
+                tool_name: "EM".to_owned(),
+                start_move: 0,
+                end_move: 5,
+                direction: StockCutDirection::FromTop,
+            }],
+            checkpoints: Vec::new(),
+            rapid_collisions: vec![crate::stock::collision::RapidCollision {
+                move_index: 2,
+                start: P3::new(0.0, 0.0, 5.0),
+                end: P3::new(0.0, 0.0, -2.5),
+            }],
+            rapid_collision_move_indices: vec![2],
+            cut_trace: None,
+            column_grid_cell_mm: 0.5,
+            prior_stocks: std::collections::HashMap::new(),
+            prior_stock_sources: std::collections::HashMap::new(),
+            display_degrade: None,
+            group_starts: Vec::new(),
+            stock_change_volumes: Vec::new(),
+            obstacle_collisions: Vec::new(),
+            non_centre_cutting_descents: Vec::new(),
+            flute_overreach: Vec::new(),
+            body_contacts: Vec::new(),
+            undecided_rapids: Vec::new(),
+            thin_wood: Vec::new(),
+        },
+    ));
 
     let diag = s.diagnostics();
     assert!(
@@ -1586,46 +1588,48 @@ fn diagnostics_rapid_collision_verdict_carries_evidence() {
     s.results.insert(0, r);
 
     let tp_id = s.toolpath_configs[0].id;
-    s.simulation = Some(SimulationResult {
-        display: None,
-        total_moves: 10,
-        boundaries: vec![SimBoundary {
-            id: tp_id,
-            name: "test".to_owned(),
-            tool_name: "EM".to_owned(),
-            start_move: 0,
-            end_move: 10,
-            direction: StockCutDirection::FromTop,
-        }],
-        checkpoints: Vec::new(),
-        rapid_collisions: vec![
-            crate::stock::collision::RapidCollision {
-                move_index: 1,
-                start: P3::new(0.0, 0.0, 5.0),
-                end: P3::new(0.0, 0.0, 1.0),
-            },
-            // Deepest rapid — this should be cited as the worst move.
-            crate::stock::collision::RapidCollision {
-                move_index: 7,
-                start: P3::new(1.0, 1.0, 5.0),
-                end: P3::new(1.0, 1.0, -3.25),
-            },
-        ],
-        rapid_collision_move_indices: vec![1, 7],
-        cut_trace: None,
-        column_grid_cell_mm: 0.5,
-        prior_stocks: std::collections::HashMap::new(),
-        prior_stock_sources: std::collections::HashMap::new(),
-        display_degrade: None,
-        group_starts: Vec::new(),
-        stock_change_volumes: Vec::new(),
-        obstacle_collisions: Vec::new(),
-        non_centre_cutting_descents: Vec::new(),
-        flute_overreach: Vec::new(),
-        body_contacts: Vec::new(),
-        undecided_rapids: Vec::new(),
-        thin_wood: Vec::new(),
-    });
+    s.simulation = Some(crate::session::result_provenance::StoredSimulation::new(
+        SimulationResult {
+            display: None,
+            total_moves: 10,
+            boundaries: vec![SimBoundary {
+                id: tp_id,
+                name: "test".to_owned(),
+                tool_name: "EM".to_owned(),
+                start_move: 0,
+                end_move: 10,
+                direction: StockCutDirection::FromTop,
+            }],
+            checkpoints: Vec::new(),
+            rapid_collisions: vec![
+                crate::stock::collision::RapidCollision {
+                    move_index: 1,
+                    start: P3::new(0.0, 0.0, 5.0),
+                    end: P3::new(0.0, 0.0, 1.0),
+                },
+                // Deepest rapid — this should be cited as the worst move.
+                crate::stock::collision::RapidCollision {
+                    move_index: 7,
+                    start: P3::new(1.0, 1.0, 5.0),
+                    end: P3::new(1.0, 1.0, -3.25),
+                },
+            ],
+            rapid_collision_move_indices: vec![1, 7],
+            cut_trace: None,
+            column_grid_cell_mm: 0.5,
+            prior_stocks: std::collections::HashMap::new(),
+            prior_stock_sources: std::collections::HashMap::new(),
+            display_degrade: None,
+            group_starts: Vec::new(),
+            stock_change_volumes: Vec::new(),
+            obstacle_collisions: Vec::new(),
+            non_centre_cutting_descents: Vec::new(),
+            flute_overreach: Vec::new(),
+            body_contacts: Vec::new(),
+            undecided_rapids: Vec::new(),
+            thin_wood: Vec::new(),
+        },
+    ));
 
     let diag = s.diagnostics();
     let v = diag

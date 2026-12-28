@@ -1,12 +1,12 @@
 # `session/` — `ProjectSession`, commands and effects
 
-The one door for state and compute: `ProjectSession::apply(Command)`.
+The one door: `ProjectSession::apply(Command)`.
 
 ## Files
 - `mod.rs` (`ProjectSession`), `command.rs` (registry), `dependencies.rs`, `generation_plan.rs`, `mutation.rs` + `mutation/{config,entities,stock_change,toolpath}.rs`, `builder.rs`, `project_file.rs` (loader, `RETIRED_KEYS`), `save.rs`, `diagnostics_types.rs` (`mod.rs` re-exports it).
 - `compute.rs` + `compute/`: `generation.rs`, `simulation.rs`, `simulation_preflight.rs`, `export.rs`, `toolpath_diagnostics.rs`, `measured.rs`, `diagnostics.rs`, `params.rs`, `clip_entry.rs` (THE entry after the clips), `max_depth.rs` (`max_depth_state.rs`), `slot_rows.rs`, `feed_opt.rs`.
 - `run_state.rs`, `heights.rs` (THE rules), `selection_status.rs`, `rule_offers.rs`, `tab_layout.rs`, `op_draft.rs` (`draft_toolpath`), `pick_index.rs`, `run_book.rs`, `undo_snapshot.rs`, `verdict.rs`.
-- `eval_context.rs`, `cycle_time.rs`, `reach.rs`, `multitool.rs`, `pins.rs`, `pin_report.rs`, `shoe.rs`, `rest_fresh.rs`, `rest_stock.rs`, `auto_stock.rs`, `load_report.rs`, `export_memo.rs`, `holder_checks.rs`, `envelope_memo.rs` (THE `for_cut` door), `limit_rows.rs`, `result_provenance.rs` (`run_modulation_of`), `emitted_feeds.rs` (`EmittedFeeds`), `stock_change_report.rs`.
+- `eval_context.rs`, `cycle_time.rs`, `reach.rs`, `multitool.rs`, `pins.rs`, `pin_report.rs`, `shoe.rs`, `rest_fresh.rs`, `rest_stock.rs`, `auto_stock.rs`, `load_report.rs`, `export_memo.rs`, `triage_memo.rs`, `holder_checks.rs`, `envelope_memo.rs` (THE `for_cut` door), `limit_rows.rs`, `result_provenance.rs` (`run_modulation_of`), `emitted_feeds.rs` (`EmittedFeeds`), `stock_change_report.rs`.
 
 ## Invariants
 - A command returns `Effects`; `Effects.stale` is the stale set. No setter without a command row.

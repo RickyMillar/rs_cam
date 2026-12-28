@@ -217,6 +217,7 @@ fn rest_chain_session(feed_optimization: bool) -> ProjectSession {
     let _ = session
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(simulation),
+            coverage_checkpoints: Vec::new(),
             epoch: session.simulation_epoch(),
             modulation: None,
         }))

@@ -87,6 +87,7 @@ fn session_with_rapid_collisions() -> (ProjectSession, Vec<RapidCollision>) {
     let _ = session
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(simulation),
+            coverage_checkpoints: Vec::new(),
             epoch,
             modulation: None,
         }))

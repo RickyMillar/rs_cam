@@ -402,21 +402,6 @@ fn cut_trace_surfaces_cutting_issues() {
 
 // ── Cache-key soundness (RESEARCH_f2_and_aba.md, Topic B) ─────────────
 
-/// Sentinel poked into the cached triage. A cache **hit** returns the
-/// same object and carries it out; a **rebuild** replaces `triage`
-/// wholesale and wipes it. This is the hit/miss witness these sentries
-/// use — the triage's own content cannot serve, because two different
-/// traces may legitimately triage identically.
-const POISON: usize = usize::MAX;
-
-fn poison(sim: &mut SimulationState) {
-    let mut guard = sim.debug.triage_cache.lock();
-    let entry = guard.as_mut().expect("a built triage entry");
-    let mut triage = (*entry.triage).clone();
-    triage.counts.samples_total = POISON;
-    entry.triage = Arc::new(triage);
-}
-
 //
 // The four viz caches below used to key on `Arc::as_ptr(trace) as usize`
 // — three of them paired with the GUI edit counter, `SpanAggregateCache`
@@ -472,22 +457,36 @@ fn a_weak_key_pins_the_freed_address_so_it_cannot_false_hit() {
 /// Adopt a core simulation through the command door, as a run landing
 /// does, so [`SimulationState::is_current`] reads the view result as
 /// current (Stage 7 S7-L11). The triage build reads empty evidence for a
-/// result that is not current. It records the core's run number in
+/// result that is not current. The core run holds the boundaries, the cell
+/// and the trace `Arc` of the view, as in the GUI: the triage reads the
+/// stored run only for its own trace. It records the core's run number in
 /// `sim.last_run`, as the GUI adopt does (S7-L12 amendment: identity).
 fn adopt_core_simulation(
     session: &mut rs_cam_core::session::ProjectSession,
     sim: &mut SimulationState,
 ) {
     use rs_cam_core::session::{AdoptSimulationArgs, Command};
+    let view = sim.results.as_ref().expect("the fixture view holds a run");
     let core = rs_cam_core::compute::simulate::SimulationResult {
         display: None,
-        total_moves: 10,
-        boundaries: Vec::new(),
+        total_moves: view.total_moves,
+        boundaries: view
+            .boundaries
+            .iter()
+            .map(|b| rs_cam_core::compute::simulate::SimBoundary {
+                id: b.id,
+                name: b.name.clone(),
+                tool_name: b.tool_name.clone(),
+                start_move: b.start_move,
+                end_move: b.end_move,
+                direction: b.direction,
+            })
+            .collect(),
         checkpoints: Vec::new(),
         rapid_collisions: Vec::new(),
         rapid_collision_move_indices: Vec::new(),
-        cut_trace: None,
-        column_grid_cell_mm: 1.0,
+        cut_trace: view.cut_trace.clone(),
+        column_grid_cell_mm: view.column_grid_cell_mm,
         prior_stocks: std::collections::HashMap::new(),
         prior_stock_sources: std::collections::HashMap::new(),
         display_degrade: None,
@@ -504,6 +503,7 @@ fn adopt_core_simulation(
     let _ = session
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(core),
+            coverage_checkpoints: Vec::new(),
             epoch,
             modulation: None,
         }))
@@ -518,48 +518,45 @@ fn adopt_core_simulation(
 /// simulation (no edit-counter bump, no cache clear), re-simulate, and
 /// ask again. The cache must miss.
 ///
-/// Witness of the miss is the build count and the poisoned value: a hit
-/// keeps both.
+/// Warnings stage S3: the session holds the triage. The witness of a miss
+/// is its build count and the identity of the `Arc`.
 #[test]
 fn invalidate_then_resimulate_misses_the_triage_cache() {
     let mut session = rs_cam_core::session::ProjectSession::new_empty();
     let mut sim = simulation_for_toolpath();
-    adopt_core_simulation(&mut session, &mut sim);
     let first = attach_cut_trace(&mut sim);
     let first_addr = Arc::as_ptr(&first) as usize;
-    drop(first); // only `sim.results` holds the trace, as in the GUI
+    drop(first); // only the view and the session hold the trace
+    adopt_core_simulation(&mut session, &mut sim);
 
-    let _ = sim.cached_simulation_triage(&session);
-    assert_eq!(sim.debug.triage_cache.builds(), 1);
-
-    // A second ask at the same version is a hit — the cache still earns
-    // its keep after the key change. Witnessed by a sentinel poked into
-    // the cached value: a rebuild replaces the whole `triage`.
-    poison(&mut sim);
-    assert_eq!(
-        sim.cached_simulation_triage(&session).counts.samples_total,
-        POISON,
-        "an unchanged project must still hit the cache"
+    let before = sim.cached_simulation_triage(&session);
+    assert_eq!(session.triage_builds(), 1);
+    assert!(
+        Arc::ptr_eq(&before, &sim.cached_simulation_triage(&session)),
+        "an unchanged project must still hit the memo"
     );
+    assert_eq!(session.triage_builds(), 1);
 
-    // `reset_simulation`: results dropped, counter untouched.
-    sim.results = None;
-    let mut refreshed = simulation_for_toolpath();
-    let second = attach_cut_trace(&mut refreshed);
+    // `reset_simulation`: the results go, and the session run with them. A
+    // run with no trace takes the place of the stored one, so nothing holds
+    // the first trace.
+    sim = simulation_for_toolpath();
+    adopt_core_simulation(&mut session, &mut sim);
+    let second = attach_cut_trace(&mut sim);
     assert_ne!(
         Arc::as_ptr(&second) as usize,
         first_addr,
-        "the cache's Weak reserves the freed address"
+        "the memo's Weak reserves the freed address"
     );
-    sim.results = refreshed.results.take();
+    adopt_core_simulation(&mut session, &mut sim);
 
-    assert_ne!(
-        sim.cached_simulation_triage(&session).counts.samples_total,
-        POISON,
-        "the invalidate → re-simulate gesture must MISS the cache"
+    let after = sim.cached_simulation_triage(&session);
+    assert!(
+        !Arc::ptr_eq(&before, &after),
+        "the invalidate → re-simulate gesture must MISS the memo"
     );
     assert_eq!(
-        sim.debug.triage_cache.builds(),
+        session.triage_builds(),
         2,
         "the triage must have been rebuilt against the new trace"
     );
@@ -569,28 +566,52 @@ fn invalidate_then_resimulate_misses_the_triage_cache() {
     );
 }
 
-/// §B.3 — the larger hole, and it is not ABA: the triage is built from
+/// Warnings stage S3, lead decision 2: the triage reads the stored run only
+/// for the trace of that run. A view with another trace reads the triage of
+/// no simulation, and it never shows a finding of the stored run.
+#[test]
+fn a_view_that_did_not_adopt_the_run_reads_no_finding_of_it_g_triageheader() {
+    let mut session = session_for_toolpath_one();
+    adopt(&mut session, 0, plunging_result(1200.0));
+    let mut sim = simulation_for_toolpath();
+    let own = attach_cut_trace(&mut sim);
+    adopt_core_simulation(&mut session, &mut sim);
+    let held = session.triage_held(Some(&own), &session.tool_load_report_for(Some(&own)));
+    assert!(held.findings().count() > 0, "the run has a finding");
+
+    let mut other = simulation_for_toolpath();
+    let foreign = attach_cut_trace(&mut other);
+    let direct = session.triage_held(
+        Some(&foreign),
+        &session.tool_load_report_for(Some(&foreign)),
+    );
+    assert_eq!(direct.findings().count(), 0, "another trace, no finding");
+    let view = other.cached_simulation_triage(&session);
+    assert_eq!(view.findings().count(), 0, "the view that adopted no run");
+}
+
+/// §B.3 — the larger hole, and it is not ABA: the findings are built from
 /// evidence that is not the trace, and the holder-collision report
 /// arrives from a *separate async job* with the same trace and no cache
 /// invalidation. Each arm below moves one
 /// `project_evidence` input and must invalidate.
 #[test]
-fn evidence_movement_invalidates_the_cached_triage() {
+fn evidence_movement_invalidates_the_cached_findings() {
     let mut session = session_for_toolpath_one();
     // Every enabled row holds a result, so the core can hold the run.
     adopt(&mut session, 0, plunging_result(1200.0));
     let mut sim = simulation_for_toolpath();
-    adopt_core_simulation(&mut session, &mut sim);
     attach_cut_trace(&mut sim);
+    adopt_core_simulation(&mut session, &mut sim);
 
-    let _ = sim.cached_simulation_triage(&session);
-    let baseline_fp = sim.debug.triage_cache.evidence_fp();
-    poison(&mut sim);
-    assert_eq!(
-        sim.cached_simulation_triage(&session).counts.samples_total,
-        POISON,
+    let baseline = sim.cached_verdict_findings(&session);
+    let baseline_triage = sim.cached_simulation_triage(&session);
+    let baseline_fp = sim.debug.findings_cache.evidence_fp();
+    assert!(
+        Arc::ptr_eq(&baseline, &sim.cached_verdict_findings(&session)),
         "an unchanged project must not rebuild"
     );
+    assert_eq!(sim.debug.findings_cache.builds(), 1);
 
     // (a) the async holder check lands: the session stores its answer.
     let checked = ToolpathId::from_raw(1);
@@ -609,15 +630,18 @@ fn evidence_movement_invalidates_the_cached_triage() {
             },
         ))
         .expect("a stamp taken now answers");
-    assert_ne!(
-        sim.cached_simulation_triage(&session).counts.samples_total,
-        POISON,
+    assert!(
+        !Arc::ptr_eq(&baseline, &sim.cached_verdict_findings(&session)),
         "the holder report must force a rebuild"
     );
-    let after_holder = sim.debug.triage_cache.evidence_fp();
+    assert!(
+        !Arc::ptr_eq(&baseline_triage, &sim.cached_simulation_triage(&session)),
+        "the holder report must force a rebuild of the triage too"
+    );
+    let after_holder = sim.debug.findings_cache.evidence_fp();
     assert_ne!(
         after_holder, baseline_fp,
-        "a holder report arriving must invalidate the triage — it feeds \
+        "a holder report arriving must invalidate the findings — it feeds \
          `ProjectEvidence::holder_collisions` and moves no other key part"
     );
 
@@ -628,8 +652,8 @@ fn evidence_movement_invalidates_the_cached_triage() {
         end: P3::new(9.0, 9.0, 5.0),
     }];
     sim.checks.rapid_collision_move_indices = vec![5];
-    let _ = sim.cached_simulation_triage(&session);
-    let after_rapids = sim.debug.triage_cache.evidence_fp();
+    let _ = sim.cached_verdict_findings(&session);
+    let after_rapids = sim.debug.findings_cache.evidence_fp();
     assert_ne!(after_rapids, after_holder, "rapid collisions must be keyed");
 
     // (c) the simulated cell size, which enriches a measurability
@@ -637,9 +661,9 @@ fn evidence_movement_invalidates_the_cached_triage() {
     if let Some(results) = sim.results.as_mut() {
         results.column_grid_cell_mm *= 2.0;
     }
-    let _ = sim.cached_simulation_triage(&session);
+    let _ = sim.cached_verdict_findings(&session);
     assert_ne!(
-        sim.debug.triage_cache.evidence_fp(),
+        sim.debug.findings_cache.evidence_fp(),
         after_rapids,
         "resolution_mm must be keyed"
     );
@@ -823,30 +847,22 @@ fn a_result_adoption_rebuilds_the_triage_once_g_cachekeys() {
     // enabled row holds a result and the core holds the run.
     adopt(&mut session, 0, plunging_result(1200.0));
     let mut sim = simulation_for_toolpath();
-    adopt_core_simulation(&mut session, &mut sim);
     attach_cut_trace(&mut sim);
+    adopt_core_simulation(&mut session, &mut sim);
 
     let _ = sim.cached_simulation_triage(&session);
-    assert_eq!(sim.debug.triage_cache.builds(), 1);
+    assert_eq!(session.triage_builds(), 1);
     let _ = sim.cached_simulation_triage(&session);
-    assert_eq!(
-        sim.debug.triage_cache.builds(),
-        1,
-        "an unchanged call rebuilt"
-    );
+    assert_eq!(session.triage_builds(), 1, "an unchanged call rebuilt");
 
     // The old defect: a regenerate with no edit and no new simulation.
     // The adoption drops the core run; the next run lands again.
     adopt(&mut session, 1, plunging_result(1500.0));
     adopt_core_simulation(&mut session, &mut sim);
     let _ = sim.cached_simulation_triage(&session);
-    assert_eq!(
-        sim.debug.triage_cache.builds(),
-        2,
-        "a result adoption was missed"
-    );
+    assert_eq!(session.triage_builds(), 2, "a result adoption was missed");
     let cached = format!("{:?}", sim.cached_simulation_triage(&session));
-    assert_eq!(sim.debug.triage_cache.builds(), 2, "a repeat call rebuilt");
+    assert_eq!(session.triage_builds(), 2, "a repeat call rebuilt");
 
     let fresh = session.simulation_triage(&sim.project_evidence_for(&session));
     assert!(

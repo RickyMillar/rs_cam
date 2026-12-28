@@ -112,6 +112,7 @@ fn adopt_an_empty_simulation(session: &mut ProjectSession) {
     let _ = session
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(result),
+            coverage_checkpoints: Vec::new(),
             epoch,
             modulation: None,
         }))

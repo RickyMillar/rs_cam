@@ -2050,6 +2050,7 @@ pub(super) fn build_session_from_project(
         emitted_feeds_memo: super::emitted_feeds::EmittedFeedsMemo::default(),
         envelope_memo: super::envelope_memo::EnvelopeMemo::default(),
         export_warnings_memo: super::export_memo::ExportWarningsMemo::default(),
+        triage_memo: super::triage_memo::TriageMemo::default(),
         next_toolpath_id,
         next_tool_id,
         next_setup_id,

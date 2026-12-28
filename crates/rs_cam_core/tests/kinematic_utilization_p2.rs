@@ -23,12 +23,16 @@
     reason = "The ignored instrument run at the end of this file MEASURES; a measurement nobody can read is not one. Opted in explicitly, as `tests/power_ceiling_parity_f2.rs` does — `print_stderr` is denied in tests otherwise."
 )]
 
+use rs_cam_core::diagnostics::Severity;
+use rs_cam_core::gcode::post;
 use rs_cam_core::geo::P3;
 use rs_cam_core::ids::ToolpathId;
 use rs_cam_core::machine::kinematic_utilization::{
-    MotionClass, ToolpathKinematicUtilization, analyse_toolpath, classify_move,
+    MotionClass, PLUNGE_RATE_MARGIN_MM_MIN, ToolpathKinematicUtilization, analyse_toolpath,
+    classify_move,
 };
 use rs_cam_core::machine::kinematics::{KinematicBinding, MachineKinematics};
+use rs_cam_core::stock::sim_triage::plunge_class_finding;
 use rs_cam_core::toolpath::{MoveType, Toolpath};
 
 /// Machine travel-rate cap (mm/min) — the user's `$110/$111`.
@@ -155,6 +159,75 @@ fn vertical_descent_at_three_times_plunge_rate_is_plunge_class() {
     let worst_z = clamped.plunge.worst_position.expect("worst position");
     assert!((worst_z[2] + 20.0).abs() < 1e-9);
     assert_eq!(clamped.ramp.population, 0);
+}
+
+/// The reading of one vertical descent at `feed` with the plunge rate
+/// `plunge_rate`, on the machine that clamps nothing.
+fn descent(feed: f64, plunge_rate: f64) -> ToolpathKinematicUtilization {
+    let tp = one_move(P3::new(0.0, 0.0, 0.0), P3::new(0.0, 0.0, -20.0), feed);
+    analyse_toolpath(
+        &tp,
+        TP,
+        &tuned_without_rates(),
+        MAX_FEED,
+        RAPID_FEED,
+        plunge_rate,
+    )
+}
+
+/// Row 6d, S3: a descent at exactly the plunge rate is not an overspeed.
+///
+/// The six measurement jobs read the ratio `1.0000000000000002` for a
+/// plunge rate of 500 mm/min, and the G-code header named each of them.
+/// The count and the finding read one rule with a margin of half of the
+/// last digit of the F word.
+///
+/// Falsifier: compare with 0 and not with `PLUNGE_RATE_MARGIN_MM_MIN` in
+/// `is_over_plunge_rate`.
+#[test]
+fn a_descent_at_the_plunge_rate_is_not_over_it_g_triageheader() {
+    // The plunge rate of the measured jobs.
+    let rate = 500.0_f64;
+    let mut rounded_over = 0;
+    for feed in [rate, rate.next_up(), rate * (1.0 + 1e-12)] {
+        let util = descent(feed, rate);
+        let ratio = util.plunge.peak_ratio.expect("one plunge");
+        rounded_over += usize::from(ratio > 1.0);
+        assert_eq!(util.plunge.over_1x, 0, "feed {feed:?}, ratio {ratio:?}");
+        assert!(plunge_class_finding(&util).is_none(), "ratio {ratio:?}");
+    }
+    assert!(rounded_over > 0, "no case has a ratio over 1");
+
+    let over = descent(rate + 1.0, rate);
+    assert_eq!(over.plunge.over_1x, 1);
+    let finding = plunge_class_finding(&over).expect("1 mm/min over the rate");
+    assert_eq!(finding.diagnostic.severity, Severity::Caution);
+    assert_eq!(finding.occurrences, 1);
+
+    // `Critical` starts above 2x.
+    let fast = descent(2.0 * rate + 1.0, rate);
+    assert_eq!((fast.plunge.over_1x, fast.plunge.over_2x), (1, 1));
+    let finding = plunge_class_finding(&fast).expect("over 2x");
+    assert_eq!(finding.diagnostic.severity, Severity::Critical);
+}
+
+/// The margin is half of the last digit of the coarsest F word of the
+/// built-in posts.
+#[test]
+fn the_plunge_margin_is_half_of_the_coarsest_f_digit() {
+    let decimals = [
+        post::grbl().decimals.feed,
+        post::grblhal().decimals.feed,
+        post::linuxcnc().decimals.feed,
+        post::mach3().decimals.feed,
+    ];
+    let coarsest = decimals.into_iter().min().expect("four posts");
+    let exponent = i32::try_from(coarsest).expect("a small count");
+    assert_eq!(
+        PLUNGE_RATE_MARGIN_MM_MIN,
+        0.5 * 10.0_f64.powi(-exponent),
+        "feed decimals {decimals:?}"
+    );
 }
 
 // ---------------------------------------------------------------

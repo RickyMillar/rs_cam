@@ -1032,7 +1032,25 @@ impl<B: ComputeBackend> AppController<B> {
                                 }
                             });
                         adopted.cut_trace = view_trace;
+                        // G-ROUGHCOV A2: the session copy keeps no checkpoint
+                        // (W2-E), so the command carries the checkpoints of
+                        // the view. The session reads the 3D Rough coverage
+                        // from them, keeps the readings, and drops them.
+                        let coverage_checkpoints = self
+                            .state
+                            .simulation
+                            .results
+                            .as_ref()
+                            .map(|results| {
+                                results
+                                    .checkpoints
+                                    .iter()
+                                    .map(|c| Arc::clone(&c.core))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
                         let args = AdoptSimulationArgs {
+                            coverage_checkpoints,
                             result: Box::new(adopted),
                             epoch,
                             // Operator rulings 2026-11-15: the stored feed
@@ -1050,21 +1068,6 @@ impl<B: ComputeBackend> AppController<B> {
                             Ok(effects) => {
                                 adopted_core_run = self.state.session().simulation_run();
                                 self.mirror_adopted_simulation(&effects);
-                                // G-ROUGHCOV A2: the session copy keeps no
-                                // checkpoint (W2-E), so the 3D Rough coverage
-                                // is read HERE, once, from the view's
-                                // checkpoints, against the session as it now
-                                // stands. The view keeps the readings; the
-                                // evidence hands them to every triage,
-                                // diagnostics and narration call. No stock
-                                // is copied or kept for it.
-                                let memo = self.state.simulation.results.as_ref().map(|results| {
-                                    crate::state::simulation::RoughCoverageMemo::read(
-                                        self.state.session(),
-                                        results,
-                                    )
-                                });
-                                self.state.simulation.rough_coverage = memo;
                             }
                             // The only refusal is `StaleSimulation`. A live
                             // run cannot meet it: the epoch check above and
@@ -2999,11 +3002,10 @@ impl<B: ComputeBackend> AppController<B> {
 ///   cut trace (narration also reads `column_grid_cell_mm`).
 ///
 /// No session reader reads the display mesh, the checkpoints or the
-/// per-vertex deviations. G-ROUGHCOV A2: the
-/// 3D Rough coverage needs the checkpoint stock, so the drain reads it at
-/// adopt from the VIEW's checkpoints (`RoughCoverageMemo::read`) and the
-/// evidence carries the readings; the session copy still keeps no
-/// checkpoint. The view keeps its
+/// per-vertex deviations. G-ROUGHCOV A2: the 3D Rough coverage needs the
+/// checkpoint stock, so the drain lends the VIEW's checkpoints to the
+/// command (`AdoptSimulationArgs::coverage_checkpoints`). The session keeps
+/// the readings; the session copy still keeps no checkpoint. The view keeps its
 /// own mesh, checkpoints and per-vertex deviations. So the session copy
 /// holds an EMPTY mesh, no checkpoints and no deviations. Before W2-E the
 /// session shared the mesh and the checkpoint `Arc`s with the view. After

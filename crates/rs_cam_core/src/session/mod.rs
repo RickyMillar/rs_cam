@@ -64,6 +64,7 @@ mod shoe;
 pub use shoe::ShoePlanRow;
 mod stock_change_report;
 mod tab_layout;
+mod triage_memo;
 mod undo_snapshot;
 pub use tab_layout::{TabEdit, TabLayoutAnswer, TabMark, apply_tab_edit};
 pub use undo_snapshot::ProjectSnapshot;
@@ -2029,7 +2030,8 @@ pub struct ProjectSession {
     /// toolpaths that had a result, for [`run_state::toolpath_run_state`].
     /// NOT persisted.
     pub(crate) run_record: run_state::RunRecord,
-    pub(crate) simulation: Option<SimulationResult>,
+    /// The stored run and its coverage readings, as one value.
+    pub(crate) simulation: Option<result_provenance::StoredSimulation>,
     /// P2: the prior stocks that plan steps carved
     /// ([`Self::carve_plan_stock`], [`Command::AdoptPlanStock`]). It is not a
     /// simulation: no reader of [`Self::simulation_result`] sees it. The
@@ -2089,6 +2091,10 @@ pub struct ProjectSession {
     /// The memo behind [`Self::export_warnings`] (G-FRAMETIME). Derived
     /// data: a clone starts empty, and the key reads the inputs.
     pub(crate) export_warnings_memo: export_memo::ExportWarningsMemo,
+    /// The memo behind [`Self::triage_held`]: the last simulation triage
+    /// and the inputs it read. Derived data: NOT persisted, and a clone
+    /// starts empty.
+    pub(crate) triage_memo: triage_memo::TriageMemo,
 
     // ID generators (max existing ID + 1)
     pub(crate) next_toolpath_id: usize,
@@ -2143,6 +2149,7 @@ impl ProjectSession {
             emitted_feeds_memo: emitted_feeds::EmittedFeedsMemo::default(),
             envelope_memo: envelope_memo::EnvelopeMemo::default(),
             export_warnings_memo: export_memo::ExportWarningsMemo::default(),
+            triage_memo: triage_memo::TriageMemo::default(),
             next_toolpath_id: 0,
             next_tool_id: 0,
             next_setup_id: 1,
@@ -2328,7 +2335,7 @@ impl ProjectSession {
 
     /// Get the simulation result, if one has been run.
     pub fn simulation_result(&self) -> Option<&SimulationResult> {
-        self.simulation.as_ref()
+        self.simulation.as_deref()
     }
 
     /// How many times an edit has dropped the simulation.
@@ -3649,7 +3656,7 @@ mod tests {
         let mut session = session_with_toolpath();
 
         // Manually set a fake simulation result
-        session.simulation = Some(SimulationResult {
+        session.simulation = Some(result_provenance::StoredSimulation::new(SimulationResult {
             display: None,
             total_moves: 0,
             boundaries: Vec::new(),
@@ -3669,7 +3676,7 @@ mod tests {
             body_contacts: Vec::new(),
             undecided_rapids: Vec::new(),
             thin_wood: Vec::new(),
-        });
+        }));
         assert!(
             session.simulation_result().is_some(),
             "Precondition: simulation present"

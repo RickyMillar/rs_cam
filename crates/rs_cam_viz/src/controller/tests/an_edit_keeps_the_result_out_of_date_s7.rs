@@ -5,7 +5,7 @@
 //! sees the last run. The findings and the verdict count as not checked
 //! until Re-run: they equal the answer of the same project after Reset.
 //! An old finding never counts as current
-//! (`SimulationState::refresh_triage_cache` is the one gate).
+//! (`SimulationState::is_current` is the one gate).
 
 use rs_cam_core::stock::collision::RapidCollision;
 

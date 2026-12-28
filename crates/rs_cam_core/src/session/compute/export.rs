@@ -403,13 +403,23 @@ impl ProjectSession {
                                 .iter()
                                 .filter(|hit| hit.toolpath.is_some_and(|(id, _)| id == tc.id))
                                 .count();
+                            // Lead ruling 3 of 2026-12-26: the row says how
+                            // many of them the holder makes, above 0 only.
+                            let by_holder = match crate::compute::simulate::rapid_holder_contacts(
+                                &simulation.body_contacts,
+                                tc.id,
+                            ) {
+                                0 => String::new(),
+                                held => format!(", {held} by the holder"),
+                            };
                             if count > 0 {
                                 push(
                                     ids::PROJECT_RAPID_COLLISION,
                                     Some(tc.id),
                                     tc.name.clone(),
                                     format!(
-                                        "Toolpath '{}': {count} rapid move(s) go through stock",
+                                        "Toolpath '{}': {count} rapid move(s) go through \
+                                         stock{by_holder}",
                                         tc.name
                                     ),
                                 );
@@ -562,6 +572,21 @@ impl ProjectSession {
                     // verdict counts as "to act on" (`danger_to_act_on`) and
                     // whose id no special gate judges (`Gate::owner_of`).
                     // The texts are the messages of the findings.
+                    //
+                    // Row 6d: the own findings of the simulation triage come
+                    // after the findings of the op, from the triage that the
+                    // GUI shows (`triage_held`). The walk reads them only
+                    // when `sim_trace` is the trace of the stored run and
+                    // that run is fresh for the op.
+                    let held = sim_trace.and_then(|trace| self.held_trace(trace));
+                    let triage =
+                        held.filter(|_| not_simulated.len() < emitted.len())
+                            .map(|trace| {
+                                self.triage_held(
+                                    Some(trace),
+                                    &self.tool_load_report_for(Some(trace)),
+                                )
+                            });
                     for &idx in emitted {
                         let Ok(found) = self.diagnose_toolpath_with_report(idx, sim_trace, report)
                         else {
@@ -570,6 +595,17 @@ impl ProjectSession {
                             continue;
                         };
                         for finding in &found {
+                            let row = current_finding_row(finding, id_at(idx), name_at(idx));
+                            fold_in(&mut out, row);
+                        }
+                        let own = triage
+                            .as_ref()
+                            .filter(|_| !not_simulated.contains(&idx))
+                            .zip(id_at(idx));
+                        for finding in own
+                            .iter()
+                            .flat_map(|(triage, id)| triage.own_toolpath_findings(*id))
+                        {
                             let row = current_finding_row(finding, id_at(idx), name_at(idx));
                             fold_in(&mut out, row);
                         }
@@ -750,8 +786,14 @@ impl ProjectSession {
         &self,
         sim_trace: Option<&crate::stock::simulation_cut::SimulationCutTrace>,
     ) -> Result<crate::gcode::ExportedGcode, crate::gcode::EmitError> {
-        let report = self.build_tool_load_report(sim_trace);
-        self.export_gcode_with(&report, sim_trace)
+        // The trace of the stored run takes the memo, which the triage of
+        // the walk reads too, so an export builds the report one time.
+        match sim_trace.and_then(|trace| self.held_trace(trace)) {
+            Some(trace) => {
+                self.export_gcode_with(&self.tool_load_report_for(Some(trace)), sim_trace)
+            }
+            None => self.export_gcode_with(&self.build_tool_load_report(sim_trace), sim_trace),
+        }
     }
 
     /// [`Self::export_gcode_checked`] with the load report the caller

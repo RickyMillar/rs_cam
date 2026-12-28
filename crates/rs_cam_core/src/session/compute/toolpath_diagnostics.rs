@@ -285,8 +285,11 @@ impl ProjectSession {
     /// It also appends the toolpath's own simulation-triage findings
     /// ([`crate::stock::sim_triage::SimulationTriage::own_toolpath_findings`]),
     /// so the per-op MCP list carries the rough coverage islands
-    /// (G-ROUGHCOV) and the link and standing-material cuts. The cost is one
-    /// triage build per call.
+    /// (G-ROUGHCOV) and the link and standing-material cuts. When the trace
+    /// of `evidence` is the trace of the stored run, the triage and the load
+    /// report come from the session memos ([`Self::triage_held`],
+    /// [`Self::tool_load_report_for`]). Another trace costs one triage build
+    /// per call.
     ///
     /// A caller that also publishes the project list must use
     /// [`Self::diagnose_toolpath_with_trace`] for the per-toolpath half, or
@@ -297,7 +300,11 @@ impl ProjectSession {
         evidence: &ProjectEvidence<'_>,
     ) -> Result<Vec<crate::diagnostics::Diagnostic>, SessionError> {
         use crate::diagnostics::{Category, DiagnosticEvidence, Scope};
-        let mut out = self.diagnose_toolpath_with_trace(index, evidence.cut_trace)?;
+        let held = evidence.cut_trace.and_then(|trace| self.held_trace(trace));
+        let mut out = match held {
+            Some(trace) => self.diagnose_toolpath_with_held_trace(index, Some(trace))?,
+            None => self.diagnose_toolpath_with_trace(index, evidence.cut_trace)?,
+        };
         let id = self
             .toolpath_configs
             .get(index)
@@ -327,7 +334,10 @@ impl ProjectSession {
         // slower than fresh). Each carries this toolpath's id in its scope;
         // no other source makes them, so none is listed twice. The triage
         // advisories (air-cut hotspots) are not appended.
-        let triage = self.simulation_triage(evidence);
+        let triage = match held {
+            Some(trace) => self.triage_held(Some(trace), &self.tool_load_report_for(Some(trace))),
+            None => std::sync::Arc::new(self.simulation_triage(evidence)),
+        };
         out.extend(triage.own_toolpath_findings(id).cloned());
         // W1: the appended findings get the fit too, so no anchor on this
         // list names a field the op does not draw.

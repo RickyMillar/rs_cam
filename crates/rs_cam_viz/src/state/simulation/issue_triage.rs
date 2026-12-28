@@ -44,56 +44,40 @@ impl SimulationState {
             .and_then(|results| results.cut_trace.as_ref())
     }
 
-    /// Simulation triage, cached on the inputs it reads (see
-    /// [`super::SimulationTriageCache`]): the load report, the session
-    /// parts beside the report key, and the evidence fingerprint.
+    /// The simulation triage of this view: the one of the session
+    /// ([`ProjectSession::triage_held`]), which the per-op diagnostics and
+    /// the G-code header read too (warnings stage S3).
     ///
-    /// A build reads its kinematic rows from the load report
-    /// ([`ProjectSession::simulation_triage_with_report`]), so it does not
-    /// analyse the moves again. It still walks the cut trace for the
-    /// diagnostics and the triage. The inspector's measurability strip asks
-    /// for it on every frame the Diagnostics header is open, so a hit must
-    /// cost only the key compare. The answer is an `Arc`: the triage
-    /// carries several `Vec<Finding>`, and a clone of it on each frame
-    /// allocates.
+    /// It passes the gated trace ([`Self::current_cut_trace_arc`]), so an
+    /// out-of-date result reads what Reset reads. The inspector asks for it
+    /// on every frame the Diagnostics header is open. A hit costs only the
+    /// key compare, and the answer is an `Arc`.
     pub fn cached_simulation_triage(
         &self,
         session: &ProjectSession,
     ) -> Arc<rs_cam_core::stock::sim_triage::SimulationTriage> {
-        self.refresh_triage_cache(session).0
+        let trace = self.current_cut_trace_arc(session);
+        session.triage_held(trace, &session.tool_load_report_for(trace))
     }
 
-    /// S1C: the verdict findings
-    /// ([`ProjectSession::verdict_findings`]) of the same build as
-    /// [`Self::cached_simulation_triage`], on the same cache key. This is
-    /// the costly half of the verdict report; every GUI surface reads it
-    /// through `state::freshness::verdict_report`. A build needs no cut
-    /// trace: the static findings of each op stand before a simulation.
-    pub fn cached_verdict_findings(
-        &self,
-        session: &ProjectSession,
-    ) -> Arc<rs_cam_core::session::VerdictFindings> {
-        self.refresh_triage_cache(session).1
-    }
-
-    /// Build the triage and the verdict findings when the cache key moved.
+    /// S1C: the verdict findings ([`ProjectSession::verdict_findings`]),
+    /// cached on the inputs they read (see [`super::VerdictFindingsCache`]).
+    /// This is the costly half of the verdict report; every GUI surface
+    /// reads it through `state::freshness::verdict_report`. A build needs no
+    /// cut trace: the static findings of each op stand before a simulation.
     /// The build runs with the lock released.
     ///
-    /// F187: the evidence is built once. Its fingerprint and the build read
-    /// that same value, so the key cannot miss an evidence part the build
-    /// reads.
+    /// F187: the fingerprint reads the raw evidence that the gated door
+    /// starts from, so the key cannot miss an evidence part the build reads.
     ///
     /// Stage 7 F02 (operator ruling O5, lead ruling S7-L11): the build
     /// reads the gated door ([`Self::project_evidence_for`]) and the gated
     /// trace ([`Self::current_cut_trace_arc`]), so an out-of-date result
     /// builds what Reset builds. The key holds [`Self::is_current`].
-    fn refresh_triage_cache(
+    pub fn cached_verdict_findings(
         &self,
         session: &ProjectSession,
-    ) -> (
-        Arc<rs_cam_core::stock::sim_triage::SimulationTriage>,
-        Arc<rs_cam_core::session::VerdictFindings>,
-    ) {
+    ) -> Arc<rs_cam_core::session::VerdictFindings> {
         let current = self.is_current(session);
         let trace = if current { self.cut_trace_arc() } else { None };
         let report = session.tool_load_report_for(trace);
@@ -106,13 +90,14 @@ impl SimulationState {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             Self::evidence_fingerprint(&raw).hash(&mut hasher);
             current.hash(&mut hasher);
+            session.simulation_run().hash(&mut hasher);
             session.holder_check_stores().hash(&mut hasher);
             hasher.finish()
         };
-        if let Some(entry) = self.debug.triage_cache.lock().as_ref()
+        if let Some(entry) = self.debug.findings_cache.lock().as_ref()
             && entry.matches(&report, session, evidence_fp)
         {
-            return (Arc::clone(&entry.triage), Arc::clone(&entry.findings));
+            return Arc::clone(&entry.findings);
         }
         let start = std::time::Instant::now();
         // P22-0c-5 (P22-0c-4 open Q2): the build reads the session door, so
@@ -120,27 +105,25 @@ impl SimulationState {
         // reads the raw evidence: the cache key (the load report stamp, the
         // session key) moves with every input of the freshness rule.
         let evidence = self.project_evidence_for(session);
-        let triage = Arc::new(session.simulation_triage_with_report(&evidence, &report));
         let findings = Arc::new(session.verdict_findings(&evidence, trace));
         let elapsed = start.elapsed();
         if elapsed > std::time::Duration::from_millis(8) {
             tracing::debug!(
                 elapsed_ms = elapsed.as_secs_f64() * 1000.0,
-                "slow simulation triage build"
+                "slow verdict findings build"
             );
         }
-        *self.debug.triage_cache.lock() = Some(super::TriageEntry {
+        *self.debug.findings_cache.lock() = Some(super::FindingsEntry {
             report: LoadReportStamp::of(&report),
             session: TriageSessionKey::of(session),
             evidence_fp,
-            triage: Arc::clone(&triage),
             findings: Arc::clone(&findings),
         });
         self.debug
-            .triage_cache
+            .findings_cache
             .builds
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        (triage, findings)
+        findings
     }
 
     /// True when the kept result counts: the view holds a result and the
@@ -224,9 +207,6 @@ impl SimulationState {
             // measurability abstention's reason with the number the operator
             // would have to change; it never decides a verdict.
             resolution_mm: self.results.as_ref().map(|r| r.column_grid_cell_mm),
-            // G-ROUGHCOV A2: the readings this view computed at adopt, while
-            // they belong to the shown run.
-            rough_coverage: self.rough_coverage_of_results(),
         }
     }
 
@@ -240,8 +220,7 @@ impl SimulationState {
     ///
     /// THE gated door (lead ruling S7-L11). When the run is not current
     /// ([`Self::is_current`]), it reads empty evidence: no rapid,
-    /// obstacle, contact or holder rows of the view, no trace, no rough
-    /// coverage. That is the evidence of the view after Reset. The holder
+    /// obstacle, contact or holder rows of the view, no trace. That is the evidence of the view after Reset. The holder
     /// outcomes stay: a holder check needs no simulation, and its stamp
     /// says whether it is current.
     pub fn project_evidence_for(
@@ -258,9 +237,9 @@ impl SimulationState {
     }
 
     /// Fingerprint over every [`Self::project_evidence`] part that is **not**
-    /// the cut trace, for [`Self::cached_simulation_triage`]'s key.
+    /// the cut trace, for [`Self::cached_verdict_findings`]'s key.
     ///
-    /// F187: it reads the evidence value the triage build reads, and it
+    /// F187: it reads the evidence value the build starts from, and it
     /// destructures that value with no `..`. A new evidence part is
     /// therefore a compile error here until it is keyed. The load report
     /// stamp covers the trace identity; the other parts move no trace
@@ -277,8 +256,6 @@ impl SimulationState {
     /// - `resolution_mm`, which enriches a measurability abstention's reason —
     ///   the one field today's sole consumer (`ui::sim_diagnostics`'s
     ///   `NOT MEASURED` strip) actually renders.
-    /// - `rough_coverage` (G-ROUGHCOV A2), the readings the view computed at
-    ///   adopt: an adopt replaces them, so their address and length name them.
     ///
     /// `O(boundaries + collisions)` per frame, the same order that the
     /// neighbouring `issue_cache_key` pays.
@@ -297,15 +274,9 @@ impl SimulationState {
             cut_trace: _,
             holder_collisions: _,
             resolution_mm,
-            rough_coverage,
         } = evidence;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         boundaries.hash(&mut hasher);
-        // G-ROUGHCOV A2: the readings are set once per adopt; their address
-        // and length name them.
-        rough_coverage
-            .map(|r| (r.as_ptr() as usize, r.len()))
-            .hash(&mut hasher);
         rapid_collisions.len().hash(&mut hasher);
         for collision in *rapid_collisions {
             let rs_cam_core::stock::collision::RapidCollision {

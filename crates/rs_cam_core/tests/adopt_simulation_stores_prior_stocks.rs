@@ -204,6 +204,7 @@ fn an_adopted_simulation_lets_start_see_the_prior_stock() {
     let effects = session
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(simulation),
+            coverage_checkpoints: Vec::new(),
             epoch: session.simulation_epoch(),
             modulation: None,
         }))

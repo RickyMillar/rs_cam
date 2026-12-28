@@ -180,6 +180,7 @@ fn the_adopt_writes_the_feeds_run_simulation_writes() {
     let effects = lane
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(result),
+            coverage_checkpoints: Vec::new(),
             epoch,
             modulation: Some(MODULATION),
         }))
@@ -224,6 +225,7 @@ fn a_stale_run_modulates_nothing() {
     let stale_epoch = lane.simulation_epoch().wrapping_add(1);
     let refused = lane.apply(Command::AdoptSimulation(AdoptSimulationArgs {
         result: Box::new(result),
+        coverage_checkpoints: Vec::new(),
         epoch: stale_epoch,
         modulation: Some(MODULATION),
     }));

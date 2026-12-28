@@ -260,6 +260,7 @@ fn adopt_simulation(session: &mut ProjectSession, covered: &[usize]) {
                 undecided_rapids: Vec::new(),
                 thin_wood: Vec::new(),
             }),
+            coverage_checkpoints: Vec::new(),
             epoch: session.simulation_epoch(),
             modulation: None,
         }))

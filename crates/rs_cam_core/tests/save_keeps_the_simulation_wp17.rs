@@ -187,6 +187,7 @@ fn session_with_simulation() -> ProjectSession {
     let _ = session
         .apply(Command::AdoptSimulation(AdoptSimulationArgs {
             result: Box::new(simulation),
+            coverage_checkpoints: Vec::new(),
             epoch: session.simulation_epoch(),
             modulation: None,
         }))

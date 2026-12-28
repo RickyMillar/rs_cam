@@ -1218,6 +1218,23 @@ pub fn body_contact_row(
     ))
 }
 
+/// Lead ruling 3 of 2026-12-26: the number of rapid moves of toolpath `id`
+/// in `all` that put a holder band into the stock. A move that two holder
+/// bands strike counts one time, so the number is at most the number of
+/// struck rapids. A contact of the shank or of a shoe part does not count.
+#[must_use]
+pub fn rapid_holder_contacts(all: &[ToolpathBodyContact], id: ToolpathId) -> usize {
+    all.iter()
+        .filter(|hit| {
+            hit.toolpath_id == id
+                && hit.contact.motion == crate::stock::collision::ContactMotion::Rapid
+                && hit.contact.zone == crate::tool::body::ContactKind::Holder
+        })
+        .map(|hit| hit.contact.move_index)
+        .collect::<std::collections::BTreeSet<usize>>()
+        .len()
+}
+
 /// P22-0c-4: the number of fed shank, holder and shoe contacts of
 /// toolpath `id` in `all` (the measured holder count, ruling Q1).
 #[must_use]

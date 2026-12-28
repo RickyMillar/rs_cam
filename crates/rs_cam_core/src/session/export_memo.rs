@@ -34,6 +34,11 @@
 //! - the number of stored holder checks (`holder_checks.rs`). The inputs of
 //!   a stored check are in the parts above, so an edit moves the key too.
 //!
+//! `Gate::CurrentFindings` also reads the simulation triage, through its own
+//! memo (`triage_memo.rs`). The parts above hold each input of that memo:
+//! the report, the trace, the triage key, the stored simulation and the
+//! holder checks. So the rows need no part for the triage itself.
+//!
 //! The key is `O(toolpaths)` to build and compare. It reads no move and no
 //! sample.
 
@@ -128,16 +133,17 @@ impl ModelKey {
     }
 }
 
-/// The key part of the stored simulation.
+/// The key part of the stored simulation. The triage memo
+/// (`triage_memo.rs`) keys on it too.
 #[derive(PartialEq)]
-struct SimulationKey {
+pub(super) struct SimulationKey {
     present: bool,
     runs: u64,
     epoch: u64,
 }
 
 impl SimulationKey {
-    fn of(session: &ProjectSession) -> Self {
+    pub(super) fn of(session: &ProjectSession) -> Self {
         Self {
             present: session.simulation.is_some(),
             runs: session.simulation_runs,
@@ -162,7 +168,7 @@ struct ExportKey {
 }
 
 /// The stored trace of the session, as the `Arc` that holds it.
-fn stored_trace(session: &ProjectSession) -> Option<&Arc<SimulationCutTrace>> {
+pub(super) fn stored_trace(session: &ProjectSession) -> Option<&Arc<SimulationCutTrace>> {
     session
         .simulation
         .as_ref()

@@ -280,8 +280,8 @@ diag_ids! {
     ///
     /// NON-BLOCKING by design: `fix: None`, and no finding refuses an export.
     /// Only the simulation triage makes this finding. The export walk reads the
-    /// diagnosis of each op and the project findings, not the triage, so the
-    /// G-code header does not name it. It sits in the `actions` list beside [`PROJECT_ENTRY_LOAD`], and after the Phase 3
+    /// triage of a fresh simulation (`ProjectSession::triage_held`), so the
+    /// G-code header names it. It sits in the `actions` list beside [`PROJECT_ENTRY_LOAD`], and after the Phase 3
     /// generator fix it should be silent on the shipped fixtures — a monitor that
     /// speaks the day a generator regresses.
     pub const PROJECT_PLUNGE_CLASS_LOAD: &str = "project.plunge_class_load" => warn(Danger::Tool);
