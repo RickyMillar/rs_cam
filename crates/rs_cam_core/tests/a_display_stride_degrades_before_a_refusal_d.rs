@@ -65,6 +65,7 @@ fn load(e: u64, g: u64) -> SimulationLoad {
         prefix_snapshot: false,
         // The stride is a display decision: only a viewer need has one.
         display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
+        model_copy_bytes: 0,
     }
 }
 
@@ -248,7 +249,7 @@ fn request() -> SimulationRequest {
         rapid_feed_mm_min: 5000.0,
         // A viewer run: the stride acts on the display mesh.
         reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         kinematics: None,
     }

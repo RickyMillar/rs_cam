@@ -34,7 +34,7 @@ use rs_cam_core::ToolpathId;
 use rs_cam_core::compute::FaceUp;
 use rs_cam_core::compute::catalog::OperationConfig;
 use rs_cam_core::compute::operation_configs::{FaceConfig, ScallopConfig};
-use rs_cam_core::diagnostics::{Danger, ids};
+use rs_cam_core::diagnostics::{Danger, Severity, ids};
 use rs_cam_core::session::{
     AddSetupArgs, AddToolpathArgs, Command, OpVerdict, ProjectSession, ReplaceToolpathConfigArgs,
     RunState, SimulationOptions, SimulationResolution, VerdictReport, toolpath_run_state,
@@ -511,13 +511,17 @@ fn one_verdict_on_every_surface_s1c() {
     assert_surfaces(state, "pass A");
 
     // Ruling R-A (follow-up): the cut into the model is the FIRST row of
-    // Readiness, above the Tool findings (core `list_rank`: Machine, Part,
-    // Tool). This job has no Machine finding.
+    // Readiness, above the Tool findings (row 49, core
+    // `FindingSet::split`: Machine, then the worst severity, then Part
+    // before Tool). This job has no Machine finding.
     let page = readiness::rows(state);
-    let order: Vec<(String, Option<Danger>)> = page
+    let order: Vec<(String, Option<Danger>, Severity)> = page
         .to_act_on
         .iter()
-        .map(|row| (row.finding.id.as_str().to_owned(), row.finding.danger))
+        .map(|row| {
+            let f = &row.finding;
+            (f.id.as_str().to_owned(), f.danger, f.severity)
+        })
         .collect();
     assert_eq!(
         page.to_act_on.first().map(|row| row.finding.id.as_str()),
@@ -527,20 +531,26 @@ fn one_verdict_on_every_surface_s1c() {
     assert!(
         order
             .iter()
-            .any(|(_, danger)| *danger == Some(Danger::Tool)),
+            .any(|(_, danger, _)| *danger == Some(Danger::Tool)),
         "the order assert needs a Tool row, or it is vacuous: {order:?}"
     );
-    // The rows follow the list rank: no Part row after a Tool row.
+    // The rows follow the list order.
     let rank = |danger: Option<Danger>| match danger {
         Some(Danger::Machine) => Some(0),
         Some(Danger::Part) => Some(1),
         Some(Danger::Tool) => Some(2),
         None => None,
     };
-    let ranks: Vec<usize> = order.iter().filter_map(|(_, d)| rank(*d)).collect();
+    let ranks: Vec<_> = order
+        .iter()
+        .filter_map(|(_, danger, severity)| {
+            let rank = rank(*danger)?;
+            Some((rank != 0, std::cmp::Reverse(*severity), rank))
+        })
+        .collect();
     assert!(
         ranks.windows(2).all(|w| w[0] <= w[1]),
-        "the Readiness rows break the Machine, Part, Tool order: {order:?}"
+        "the Readiness rows break the Machine, severity, Part before Tool order: {order:?}"
     );
 
     // A check that has not run: the simulation ran on this job, so the

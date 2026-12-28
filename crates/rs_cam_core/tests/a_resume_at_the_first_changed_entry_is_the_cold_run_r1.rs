@@ -146,7 +146,7 @@ fn request(chain: &[Arc<AnnotatedToolpath>], layout: &[&[usize]]) -> SimulationR
         rapid_feed_mm_min: 5000.0,
         // A viewer run: the fingerprint covers the composite mesh too.
         reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         kinematics: None,
     }

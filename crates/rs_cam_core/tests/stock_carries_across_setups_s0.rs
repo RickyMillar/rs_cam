@@ -178,7 +178,7 @@ fn request(groups: Vec<SimGroupEntry>, stock_bbox: BoundingBox3) -> SimulationRe
         rapid_feed_mm_min: 5_000.0,
         // A viewer run: the checks read the composite mesh.
         reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         kinematics: None,
     }

@@ -1386,7 +1386,7 @@ fn simulate_window(ctx: &WindowCtx<'_>, cx: f64, cy: f64, cell: f64) -> WindowRu
         spindle_rpm: ctx.spindle_rpm,
         rapid_feed_mm_min: ctx.rapid_feed,
         reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-            deviation_model: Some(Arc::new(translate(ctx.mesh, bbox.min))),
+            deviation_models: vec![Arc::new(translate(ctx.mesh, bbox.min))],
         },
         kinematics: None,
     };

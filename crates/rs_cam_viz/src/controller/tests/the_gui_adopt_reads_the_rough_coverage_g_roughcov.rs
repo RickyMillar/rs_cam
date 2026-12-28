@@ -30,6 +30,7 @@ use rs_cam_core::compute::simulate::SimCheckpointMesh;
 use rs_cam_core::dexel_stock::TriDexelStock;
 use rs_cam_core::diagnostics::ids::PROJECT_THIN_WOOD_STAYS;
 use rs_cam_core::stock::sim_triage::TriageClass;
+use rs_cam_core::stock::simulation_cut::SimulationCutTrace;
 use rs_cam_core::stock::standing_islands::{
     RoughCoverageAbstention, RoughCoverageOutcome, ThinWood, ThinWoodOutcome, ThinWoodReading,
 };
@@ -124,6 +125,19 @@ fn land_run_with(
     checkpoints: Vec<Arc<SimCheckpointMesh>>,
     thin_wood: Vec<ThinWoodReading>,
 ) -> ToolpathId {
+    let trace = SimulationCutTrace::from_samples(0.5, Vec::new());
+    land_run_of(controller, checkpoints, thin_wood, trace)
+}
+
+/// [`land_run_with`] with the cut trace of the lane. A trace with no
+/// provenance is not a current simulation of any operation, so the export
+/// walk and the badge read no finding of the run for an operation.
+fn land_run_of(
+    controller: &mut AppController<ScriptedBackend>,
+    checkpoints: Vec<Arc<SimCheckpointMesh>>,
+    thin_wood: Vec<ThinWoodReading>,
+    trace: SimulationCutTrace,
+) -> ToolpathId {
     let toolpath = controller.state.session().toolpath_configs()[0].id;
     controller.handle_internal_event(AppEvent::RunSimulation);
     controller
@@ -147,12 +161,7 @@ fn land_run_with(
                 checkpoints,
                 rapid_collisions: Vec::new(),
                 rapid_collision_move_indices: Vec::new(),
-                cut_trace: Some(Arc::new(
-                    rs_cam_core::stock::simulation_cut::SimulationCutTrace::from_samples(
-                        0.5,
-                        Vec::new(),
-                    ),
-                )),
+                cut_trace: Some(Arc::new(trace)),
                 column_grid_cell_mm: CELL_MM,
                 prior_stocks: std::collections::HashMap::new(),
                 prior_stock_sources: std::collections::HashMap::new(),
@@ -309,6 +318,98 @@ fn the_view_the_session_and_the_header_read_one_thin_wood_row34() {
     assert!(!named(&simulation), "stale findings");
     let after = simulation.cached_simulation_triage(controller.state.session());
     assert!(Arc::ptr_eq(&before, &after), "the triage reads the session");
+}
+
+/// The cut trace of a core run of the project, with its provenance.
+fn simulated_trace(controller: &AppController<ScriptedBackend>) -> SimulationCutTrace {
+    let (groups, _, stock_bbox) = controller
+        .build_simulation_groups(|_, _| true, |_| false)
+        .expect("the project has a result");
+    let request = rs_cam_core::compute::simulate::SimulationRequest {
+        groups,
+        stock_top_z: stock_bbox.max.z,
+        stock_bbox,
+        resolution: 1.0,
+        spindle_rpm: 18_000,
+        rapid_feed_mm_min: 4_000.0,
+        reads: rs_cam_core::compute::simulate::SimReads::Viewer {
+            deviation_models: Vec::new(),
+        },
+        kinematics: None,
+    };
+    let result = rs_cam_core::compute::simulate::run_simulation(
+        &request,
+        rs_cam_core::budget::estimate::Admission::unbudgeted(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .expect("the run ends");
+    let trace = result.cut_trace.expect("the run has a trace");
+    Arc::try_unwrap(trace).unwrap_or_else(|held| (*held).clone())
+}
+
+/// Row 64: on a real job with islands and thin wood, the count of the badge
+/// is the count of the rows to act on, and the row of the islands is the
+/// triage text. The triage adds no second row for a finding of the badge.
+#[test]
+fn the_badge_count_is_the_count_of_the_rows_row64() {
+    use crate::ui::sim_diagnostics::{WarningRowKind, warning_rows};
+    use rs_cam_core::diagnostics::ids::PROJECT_ROUGH_LEAVES_ISLANDS;
+
+    let mut controller = rough_controller();
+    let after = controller.state.session().toolpath_configs()[0].id;
+    let places = vec![ThinWood {
+        height_mm: 7.4,
+        width_mm: 1.4,
+        area_mm2: 15.0,
+        peak: [1.0, 2.0, 0.0],
+    }];
+    let thin = vec![ThinWoodReading {
+        after,
+        outcome: ThinWoodOutcome::Measured { places },
+    }];
+    let trace = simulated_trace(&controller);
+    let _ = land_run_of(
+        &mut controller,
+        vec![checkpoint_with_a_block()],
+        thin,
+        trace,
+    );
+
+    let state = &controller.state;
+    let report =
+        crate::state::freshness::verdict_report(state.session(), &state.gui, &state.simulation);
+    let triage = state.simulation.cached_simulation_triage(state.session());
+    let rows = warning_rows(&report, &triage);
+    let act_on: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == WarningRowKind::ToActOn)
+        .collect();
+    assert_eq!(act_on.len(), report.counts.to_act_on, "{rows:#?}");
+    for id in [PROJECT_ROUGH_LEAVES_ISLANDS, PROJECT_THIN_WOOD_STAYS] {
+        assert_eq!(
+            report
+                .counted_to_act_on()
+                .filter(|f| f.id.as_str() == id)
+                .count(),
+            1,
+            "non-vacuity: the badge counts {id}"
+        );
+        let text = triage
+            .findings()
+            .find(|f| f.diagnostic.id.as_str() == id)
+            .map(|f| f.diagnostic.message.clone())
+            .expect("the triage holds the finding");
+        let kinds: Vec<_> = rows
+            .iter()
+            .filter(|row| row.text.contains(&text))
+            .map(|row| row.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [WarningRowKind::ToActOn],
+            "{id}: one finding is one row: {rows:#?}"
+        );
+    }
 }
 
 /// The one coverage reading that the session gives the view.

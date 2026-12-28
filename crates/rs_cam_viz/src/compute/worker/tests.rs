@@ -393,7 +393,7 @@ fn layered_simulation_request(layers: usize) -> SimulationRequest {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -448,7 +448,7 @@ fn small_simulation_request_with_metrics() -> SimulationRequest {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -1799,7 +1799,7 @@ fn multi_setup_top_bottom_simulation() {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -1977,7 +1977,7 @@ fn multi_setup_backward_scrub_uses_checkpoints() {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -2218,7 +2218,7 @@ fn playback_data_carries_drill_op_for_drill_toolpaths() {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -2333,7 +2333,7 @@ fn playback_data_drill_op_transforms_to_global_frame_in_flipped_setup() {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -2444,7 +2444,7 @@ fn a_lateral_setup_replays_in_its_own_frame_and_its_checkpoint_carries_the_cut()
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -2633,7 +2633,7 @@ fn as001_viz_path_first_pass_axial_engagement_within_commanded_doc_f024() {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -3807,6 +3807,7 @@ fn a_larger_display_stride_runs_what_stride_one_refuses_d() {
             prefix_snapshot: false,
             // The GUI plan check is a viewer need (mesh on request).
             display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
+            model_copy_bytes: 0,
         }
         .with_prefix_snapshot(true),
     );
@@ -3994,8 +3995,9 @@ fn the_gui_and_the_session_build_one_need() {
     };
     let mut core = session.simulation_need(&opts).expect("the session need");
     // Mesh on request: the session door is a batch surface and the GUI a
-    // viewer surface. The two needs differ only in that kind and in the
-    // grids that the kind keeps (`SimReadsKind::kept_grids`).
+    // viewer surface. The two needs differ only in that kind, in the grids
+    // that the kind keeps (`SimReadsKind::kept_grids`) and in the moved
+    // model copy, which only a viewer run makes (row 48).
     let gui_need = SimulationNeed::of_request(gui);
     assert_eq!(
         core.load.display,
@@ -4015,6 +4017,13 @@ fn the_gui_and_the_session_build_one_need() {
     core.load.display = rs_cam_core::compute::simulate::SimReadsKind::Viewer;
     core.load.held_grids = gui_need.load.held_grids;
     core.load.snapshot_grids = gui_need.load.snapshot_grids;
+    // Both Face ops name the one flat model: one copy.
+    assert_eq!(core.load.model_copy_bytes, 0, "a batch run reads no model");
+    assert_eq!(
+        gui_need.load.model_copy_bytes,
+        rs_cam_core::budget::estimate::triangle_mesh_bytes(&make_test_flat(40.0))
+    );
+    core.load.model_copy_bytes = gui_need.load.model_copy_bytes;
     assert_eq!(gui_need, core);
 }
 

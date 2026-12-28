@@ -288,16 +288,17 @@ pub struct VerdictReport {
     /// One row per op, in session order. A disabled op reads `Off`.
     pub ops: Vec<OpReport>,
     /// The findings, joined with the export rows and deduped on
-    /// `(id, op, setup)`. The order is: the verdict of the op, then
-    /// `list_rank` of the danger (Machine, Part, Tool), then the severity
-    /// with the worst first.
+    /// `(id, op, setup)`. The order is: the verdict of the op, then a
+    /// Machine danger, then the severity with the worst first, then
+    /// `list_rank` of the danger (Part before Tool).
     pub findings: VerdictFindings,
     pub counts: VerdictCounts,
 }
 
 impl VerdictReport {
     /// The project word, then the worst op line, or the first project
-    /// finding.
+    /// finding. Row 49: `and N more` closes the line of a finding when the
+    /// job counts N findings that the line does not count.
     #[must_use]
     pub fn headline(&self) -> String {
         let word = self.project.word();
@@ -312,12 +313,17 @@ impl VerdictReport {
                     .any(|op| op.id == id && op.verdict == OpVerdict::ActOn),
             });
             if let Some(finding) = first {
-                return match finding
+                // The line of an op holds the count of that op.
+                let (line, held) = match finding
                     .op
                     .and_then(|id| self.ops.iter().find(|op| op.id == id))
                 {
-                    Some(op) => format!("{word} · {}: {}", op.name, op.line()),
-                    None => format!("{word} · {}", finding.face),
+                    Some(op) => (format!("{word} · {}: {}", op.name, op.line()), op.to_act_on),
+                    None => (format!("{word} · {}", finding.face), 1),
+                };
+                return match self.counts.to_act_on.saturating_sub(held) {
+                    0 => line,
+                    more => format!("{line}, and {more} more"),
                 };
             }
         }
@@ -425,10 +431,11 @@ fn danger_index(danger: Danger) -> usize {
     }
 }
 
-/// THE list order of a to-act-on finding by its danger (lead ruling on
-/// R-A, 2026-12-12): Machine first, then Part, then Tool. A cut into the
-/// model ruins the part, so it lists above a Tool finding. Every surface
-/// that lists findings reads the report lists, which this rank orders.
+/// The list rank of a danger: Machine first, then Part, then Tool. A cut
+/// into the model ruins the part, so it lists above a Tool finding of the
+/// same severity (lead ruling on R-A, 2026-12-12). [`FindingSet::split`]
+/// reads the severity between the Machine rank and the other two (row 49).
+/// Every surface that lists findings reads the report lists.
 /// The count slots (`VerdictCounts::by_danger`) keep the [`Danger::ALL`]
 /// order.
 const fn list_rank(danger: Danger) -> usize {
@@ -486,15 +493,18 @@ impl FindingSet {
         });
     }
 
-    /// The two lists, each in [`list_rank`] order, then the worst severity
-    /// first.
+    /// The two lists, each in THE order (row 49): a Machine danger first,
+    /// then the worst severity first, then Part before Tool
+    /// ([`list_rank`]). So a severe Tool finding lists above a small Part
+    /// finding.
     fn split(self) -> VerdictFindings {
         let (mut to_act_on, mut notes): (Vec<_>, Vec<_>) =
             self.items.into_iter().partition(|f| f.danger.is_some());
         let key = |f: &VerdictFinding| {
             (
-                f.danger.map_or(Danger::ALL.len(), list_rank),
+                f.danger != Some(Danger::Machine),
                 std::cmp::Reverse(f.severity),
+                f.danger.map_or(Danger::ALL.len(), list_rank),
             )
         };
         to_act_on.sort_by_key(key);
@@ -515,11 +525,14 @@ struct OpInput {
     blocked_by: Option<String>,
 }
 
-/// The severity of an export row that no diagnostic of the same key
-/// gives. The export names the row, and the `Critical` definition is
-/// "action required before run" (`diagnostics::Severity`). The value only
-/// orders the list.
-const EXPORT_ROW_SEVERITY: Severity = Severity::Critical;
+/// The severity of an export row that no diagnostic gives: no held finding
+/// of the same key, and no finding that the walk made the row from
+/// (`ExportWarning::severity`). Such a row states a fact of the program (an
+/// op left out, no simulation, a feed over the stated feed) and proves no
+/// damage. That is the `Caution` definition: "the operator should
+/// consciously approve before running" (`diagnostics::Severity`). The value
+/// only orders the list.
+const EXPORT_ROW_SEVERITY: Severity = Severity::Caution;
 
 /// The cheap half: join the run states, the findings and the export rows.
 /// It reads no session, so the unit tests call it directly.
@@ -547,7 +560,9 @@ fn assemble(
             op: warning.toolpath_id,
             setup: warning.setup_id,
             danger: Some(warning.danger),
-            severity: held_severity.unwrap_or(EXPORT_ROW_SEVERITY),
+            severity: held_severity
+                .or(warning.severity)
+                .unwrap_or(EXPORT_ROW_SEVERITY),
             face: warning.face.clone(),
             detail: warning.detail.clone(),
         });
@@ -1050,6 +1065,103 @@ mod tests {
         assert_eq!(report.counts.by_danger, [0, 1, 1]);
         // Machine stays first.
         assert!(list_rank(Danger::Machine) < list_rank(Danger::Part));
+    }
+
+    /// Row 49: Machine first, then the severity, then Part before Tool.
+    #[test]
+    fn a_severe_finding_lists_above_a_small_one_row49() {
+        let rated = |id: &str, danger: Danger, severity: Severity| VerdictFinding {
+            severity,
+            ..finding(id, Some(1), Some(danger))
+        };
+        let findings = VerdictFindings {
+            to_act_on: vec![
+                rated(
+                    ids::PROJECT_THIN_WOOD_STAYS,
+                    Danger::Part,
+                    Severity::Caution,
+                ),
+                rated(ids::LOAD_CHIPLOAD_HIGH, Danger::Tool, Severity::Caution),
+                rated(ids::LOAD_POWER_EXCEEDS, Danger::Tool, Severity::Severe),
+                rated(
+                    ids::PROJECT_RAPID_COLLISION,
+                    Danger::Machine,
+                    Severity::Caution,
+                ),
+            ],
+            notes: vec![],
+        };
+        // An export row that the walk made from a finding keeps the severity
+        // of that finding. A row with no finding reads `Caution`, so a Part
+        // finding of that severity stands above it.
+        let row = |id| {
+            ExportWarning::new(id, "Op 1", String::new())
+                .unwrap()
+                .of_toolpath(Some(tp(1)))
+        };
+        let export = vec![
+            row(ids::PROJECT_LINK_CUTS_STOCK).of_severity(Severity::Hint),
+            row(ids::EXPORT_FEED_ABOVE_STATED),
+        ];
+        let report = assemble(vec![op(1, RunState::Done)], &findings, &export);
+        let order: Vec<&str> = report
+            .findings
+            .to_act_on
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ids::PROJECT_RAPID_COLLISION,
+                ids::LOAD_POWER_EXCEEDS,
+                ids::PROJECT_THIN_WOOD_STAYS,
+                ids::LOAD_CHIPLOAD_HIGH,
+                ids::EXPORT_FEED_ABOVE_STATED,
+                ids::PROJECT_LINK_CUTS_STOCK,
+            ]
+        );
+    }
+
+    /// Row 49: the headline says how many counted findings it does not
+    /// count. The op line holds the count of its op, so no finding counts
+    /// two times. A finding of an op with no current result does not count.
+    #[test]
+    fn the_headline_says_that_more_findings_exist_row49() {
+        let cut = ids::SAFETY_CUTS_INTO_MODEL;
+        let face = |id: &str| crate::diagnostics::presentation::face(id);
+        let part = |raw: usize| finding(cut, Some(raw), Some(Danger::Part));
+        let rapid = finding(ids::PROJECT_RAPID_COLLISION, None, Some(Danger::Machine));
+        let headline = |to_act_on: Vec<VerdictFinding>| {
+            let ops = vec![
+                op(1, RunState::Done),
+                op(2, RunState::Done),
+                op(3, RunState::OutOfDate),
+            ];
+            let findings = VerdictFindings {
+                to_act_on,
+                notes: vec![],
+            };
+            assemble(ops, &findings, &[]).headline()
+        };
+        let one = format!("To act on · Op 1: 1 to act on: {}", face(cut));
+        assert_eq!(headline(vec![part(1)]), one);
+        assert_eq!(headline(vec![part(1), part(3)]), one);
+        assert_eq!(
+            headline(vec![part(1), part(2)]),
+            format!("{one}, and 1 more")
+        );
+        let feed = finding(ids::EXPORT_FEED_ABOVE_STATED, Some(1), Some(Danger::Tool));
+        assert_eq!(
+            headline(vec![part(1), feed, part(2)]),
+            format!("To act on · Op 1: 2 to act on: {}, and 1 more", face(cut))
+        );
+        let project = format!("To act on · {}", face(ids::PROJECT_RAPID_COLLISION));
+        assert_eq!(headline(vec![rapid.clone()]), project);
+        assert_eq!(
+            headline(vec![part(1), rapid, part(2)]),
+            format!("{project}, and 2 more")
+        );
     }
 
     #[test]

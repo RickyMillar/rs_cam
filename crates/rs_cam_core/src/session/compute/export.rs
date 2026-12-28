@@ -47,8 +47,11 @@ fn current_finding_row(
     } else {
         finding.message.clone()
     };
-    crate::gcode::ExportWarning::new(id, label, detail)
-        .map(|row| row.of_toolpath(op).of_setup(setup_of(finding)))
+    crate::gcode::ExportWarning::new(id, label, detail).map(|row| {
+        row.of_toolpath(op)
+            .of_setup(setup_of(finding))
+            .of_severity(finding.severity)
+    })
 }
 
 /// The text between two details of one folded row.
@@ -58,7 +61,8 @@ const DETAIL_JOIN: &str = "; ";
 /// the header names a finding one time, and names each setup of a setup
 /// finding (row 34, stage 2). A second row of the same key adds its detail
 /// to the first row. When one detail holds the text of the other (two checks
-/// can report one fact), the longer text stands alone.
+/// can report one fact), the longer text stands alone. The row keeps the
+/// worst severity of the two.
 fn fold_in(rows: &mut Vec<crate::gcode::ExportWarning>, row: Option<crate::gcode::ExportWarning>) {
     let Some(row) = row else { return };
     let Some(held) = rows.iter_mut().find(|held| {
@@ -67,6 +71,7 @@ fn fold_in(rows: &mut Vec<crate::gcode::ExportWarning>, row: Option<crate::gcode
         rows.push(row);
         return;
     };
+    held.severity = held.severity.max(row.severity);
     let prefix = format!("Toolpath '{}': ", row.toolpath);
     let core = |text: &str| text.strip_prefix(&prefix).unwrap_or(text).to_owned();
     if holds_words(&held.detail, &core(&row.detail)) {

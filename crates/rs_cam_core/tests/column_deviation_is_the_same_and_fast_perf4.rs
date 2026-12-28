@@ -191,7 +191,7 @@ fn request() -> SimulationRequest {
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
         reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-            deviation_model: Some(Arc::new(model())),
+            deviation_models: vec![Arc::new(model())],
         },
         kinematics: None,
     }

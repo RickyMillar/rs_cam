@@ -484,8 +484,9 @@ fn draw_focused_issue_card(
 
 /// The Warnings tab: the findings of the run.
 ///
-/// The triage items first (the items the tab badge counts, each a jump),
-/// then the rows the stock change did not judge, the count pills, the
+/// The findings to act on first (the items the tab badge counts, each with
+/// a jump when the triage has a place), then the other triage items, then
+/// the rows the stock change did not judge, the count pills, the
 /// metrics the cell size withheld, the issue kinds and the hotspot jump
 /// list. The tab is the disclosure, so no section inside it is closed.
 fn draw_warnings_tab(
@@ -515,19 +516,9 @@ fn draw_warnings_tab(
     );
     let collision_count = sim.checks.total_collision_count();
 
-    // S1C: the findings to act on that the tab badge counts, first.
-    let report = crate::state::freshness::verdict_report(session, gui, sim);
-    DataTable::new("inspector_to_act_on")
-        .rows(report.counted_to_act_on().map(|finding| {
-            let op = finding
-                .op
-                .and_then(|id| report.op(id))
-                .map_or_else(String::new, |op| format!("{}: ", op.name));
-            DataRow::note(Role::Danger, format!("{op}{}", finding.face)).hover(&finding.detail)
-        }))
-        .show(ui);
-
-    draw_triage_rows(ui, sim, session, events);
+    // Row 64: ONE list. The findings that the tab badge counts come first,
+    // each with its triage detail and jump.
+    draw_warning_rows(ui, sim, session, gui, events);
 
     // S6 (stock changes, "cut as"): the samples of an own material with no
     // force data. The gates did not judge them; name them, one line per
@@ -868,65 +859,206 @@ pub fn triage_row_role(class: rs_cam_core::stock::sim_triage::TriageClass) -> Ro
     }
 }
 
-/// Every triage item, in the contract's own order: safety, then actions,
-/// then the capped advisories (F189: the tab read two of three buckets). A
-/// row with a toolpath jumps to its worst move. A clear triage reads one
-/// "Nothing to act on" row.
-fn draw_triage_rows(
+/// What one row of the Warnings list is (row 64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarningRowKind {
+    /// One counted finding to act on. The tab badge counts these rows.
+    ToActOn,
+    /// One place of the finding above it: a finding with more than one
+    /// triage entry (each collision, each cut group) lists each entry.
+    Place,
+    /// A triage entry that no counted finding holds: an advisory, a note, or
+    /// a finding of an op with no current result.
+    Triage(rs_cam_core::stock::sim_triage::TriageClass),
+}
+
+/// One row of the Warnings list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarningRow {
+    pub kind: WarningRowKind,
+    pub text: String,
+    pub hover: String,
+    /// The operation and its local move that a click jumps to.
+    pub target: Option<(ToolpathId, usize)>,
+}
+
+/// THE join of the counted findings and the triage (row 64): one finding is
+/// one row. The number of [`WarningRowKind::ToActOn`] rows is
+/// `counts.to_act_on`, the number of the tab badge.
+///
+/// The key is the key of the verdict: the id, the op and the setup. The
+/// verdict names a finding of more than one op one time, with no op; such a
+/// finding holds the triage entries of its id that no other finding holds.
+/// The join reads no list of ids.
+///
+/// The row takes the text of its one triage entry, because that text has the
+/// count, the place and the height. With more than one entry it takes the
+/// detail of the finding, and each entry is a [`WarningRowKind::Place`] row
+/// below it, with its own jump.
+#[must_use]
+pub fn warning_rows(
+    report: &rs_cam_core::session::VerdictReport,
+    triage: &rs_cam_core::stock::sim_triage::SimulationTriage,
+) -> Vec<WarningRow> {
+    use rs_cam_core::session::VerdictFinding;
+    use rs_cam_core::stock::sim_triage::Finding;
+
+    let counted: Vec<&VerdictFinding> = report.counted_to_act_on().collect();
+    let entries: Vec<&Finding> = triage.findings().collect();
+    let holder_of = |entry: &Finding| {
+        let key = &entry.dedup_key;
+        counted
+            .iter()
+            .position(|f| f.id == key.id && f.op == key.toolpath_id && f.setup == key.setup_id)
+            .or_else(|| {
+                counted
+                    .iter()
+                    .position(|f| f.id == key.id && f.op.is_none() && f.setup.is_none())
+            })
+    };
+    let holders: Vec<Option<usize>> = entries.iter().map(|entry| holder_of(entry)).collect();
+
+    let detail_of = |finding: &VerdictFinding| {
+        if finding.detail.is_empty() {
+            finding.face.clone()
+        } else {
+            finding.detail.clone()
+        }
+    };
+
+    let mut rows = Vec::new();
+    for (index, finding) in counted.iter().enumerate() {
+        let held: Vec<&Finding> = entries
+            .iter()
+            .zip(&holders)
+            .filter(|(_, holder)| **holder == Some(index))
+            .map(|(entry, _)| *entry)
+            .collect();
+        let op = finding.op.and_then(|id| report.op(id));
+        let named = |text: &str| match op {
+            Some(op) if !text.contains(&op.name) => format!("{}: {text}", op.name),
+            Some(_) | None => text.to_owned(),
+        };
+        let (text, hover, target) = match held.as_slice() {
+            [] => (named(&finding.face), finding.detail.clone(), None),
+            [entry] => {
+                let (jump, target) = jump_of(entry);
+                let hover = format!("{}\n{jump}", detail_of(finding));
+                (named(&entry.diagnostic.message), hover, target)
+            }
+            [_, _, ..] => (named(&detail_of(finding)), finding.face.clone(), None),
+        };
+        rows.push(WarningRow {
+            kind: WarningRowKind::ToActOn,
+            text,
+            hover,
+            target,
+        });
+        if held.len() > 1 {
+            rows.extend(
+                held.into_iter()
+                    .map(|e| entry_row(WarningRowKind::Place, e)),
+            );
+        }
+    }
+    rows.extend(
+        entries
+            .iter()
+            .zip(&holders)
+            .filter(|(_, holder)| holder.is_none())
+            .map(|(entry, _)| entry_row(WarningRowKind::Triage(entry.class), entry)),
+    );
+    rows
+}
+
+/// The row of one triage entry, with its own text and jump.
+fn entry_row(kind: WarningRowKind, entry: &rs_cam_core::stock::sim_triage::Finding) -> WarningRow {
+    let (hover, target) = jump_of(entry);
+    WarningRow {
+        kind,
+        text: entry.diagnostic.message.clone(),
+        hover,
+        target,
+    }
+}
+
+/// The jump of a triage entry and the hover sentence that names it. The
+/// evidence of a collision holds its local move
+/// (`DiagnosticEvidence::Move`); its `worst.move_index` is a move of the
+/// whole run.
+fn jump_of(
+    entry: &rs_cam_core::stock::sim_triage::Finding,
+) -> (String, Option<(ToolpathId, usize)>) {
+    let times = if entry.occurrences > 1 {
+        format!(" \u{00B7} {}\u{00D7}", entry.occurrences)
+    } else {
+        String::new()
+    };
+    let target = match entry.diagnostic.evidence {
+        Some(rs_cam_core::diagnostics::DiagnosticEvidence::Move {
+            toolpath_id,
+            move_index,
+            ..
+        }) => Some((toolpath_id, move_index)),
+        Some(_) | None => entry
+            .dedup_key
+            .toolpath_id
+            .map(|id| (id, entry.worst.move_index)),
+    };
+    let hover = match target {
+        Some((_, local_move)) => {
+            format!("Move {local_move} of its operation{times}. Click to jump to it.")
+        }
+        None => format!("From the simulation triage{times}."),
+    };
+    (hover, target)
+}
+
+/// The Warnings list ([`warning_rows`]). A row with a place jumps to its
+/// move. A run with no row reads one "Nothing to act on" row.
+fn draw_warning_rows(
     ui: &mut egui::Ui,
-    sim: &mut SimulationState,
+    sim: &SimulationState,
     session: &ProjectSession,
+    gui: &GuiState,
     events: &mut Vec<AppEvent>,
 ) {
-    let mut targets: Vec<Option<(ToolpathId, usize)>> = Vec::new();
-    let (mut rows, hidden): (Vec<DataRow>, usize) = {
-        let triage = sim.cached_simulation_triage(session);
-        let rows = triage
-            .findings()
-            .map(|finding| {
-                let role = triage_row_role(finding.class);
-                let target = finding
-                    .dedup_key
-                    .toolpath_id
-                    .map(|id| (id, finding.worst.move_index));
-                targets.push(target);
-                let times = if finding.occurrences > 1 {
-                    format!(" \u{00B7} {}\u{00D7}", finding.occurrences)
-                } else {
-                    String::new()
-                };
-                let row = DataRow::note(role, finding.diagnostic.message.clone());
-                match target {
-                    Some((_, local_move)) => row
-                        .hover(format!(
-                            "Move {local_move} of its operation{times}. Click to jump to it."
-                        ))
-                        .clickable(),
-                    None => row.hover(format!("From the simulation triage{times}.")),
-                }
-            })
-            .collect();
-        (rows, triage.advisories.hidden())
-    };
+    let report = crate::state::freshness::verdict_report(session, gui, sim);
+    let triage = sim.cached_simulation_triage(session);
+    let list = warning_rows(&report, &triage);
+    let mut rows: Vec<DataRow> = list
+        .iter()
+        .map(|item| {
+            let row = match item.kind {
+                WarningRowKind::ToActOn => DataRow::note(Role::Danger, &item.text),
+                WarningRowKind::Place => DataRow::record(&item.text),
+                WarningRowKind::Triage(class) => DataRow::note(triage_row_role(class), &item.text),
+            };
+            let row = row.hover(&item.hover);
+            if item.target.is_some() {
+                row.clickable()
+            } else {
+                row
+            }
+        })
+        .collect();
+    let hidden = triage.advisories.hidden();
     if hidden > 0 {
         // The advisory cap says what it withheld (`Bounded`).
         rows.push(DataRow::record(format!(
             "\u{2026} +{hidden} more advisories (the cap withheld them)"
         )));
-        targets.push(None);
     }
     if rows.is_empty() {
-        DataTable::new("warnings_triage_clear")
+        DataTable::new("warnings_clear")
             .row(DataRow::note(Role::Ok, "Nothing to act on"))
             .show(ui);
         return;
     }
-    let clicked = DataTable::new("warnings_triage")
-        .rows(rows)
-        .show(ui)
-        .clicked;
-    if let Some((toolpath_id, local_move)) =
-        clicked.and_then(|index| targets.get(index).copied().flatten())
+    let clicked = DataTable::new("warnings_list").rows(rows).show(ui).clicked;
+    if let Some((toolpath_id, local_move)) = clicked
+        .and_then(|index| list.get(index))
+        .and_then(|item| item.target)
     {
         let move_index = sim
             .global_move_for_local(toolpath_id, local_move)

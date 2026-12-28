@@ -11,7 +11,7 @@ Plan: `planning/memory_budget_2026-10-01/PLAN.md` (B1, B2, B3, B5).
   the first stop reason, a rate-limited RSS probe. Implements `CancelCheck`.
 - `runaway.rs` — `RunawayRule`, the rise test after a stop (CLI exit only).
 - `estimate.rs` — the formula R term by term (`SimulationEstimate`; `dexel_cell_bytes` = `DexelGrid::column_bytes`, the W2.2 ray cell, without the overflow pools), the preflight,
-  `largest_cell_that_fits`; R1: `SimulationLoad::prefix_snapshot` books a stored S5 snapshot (the trace + one grid); item C: `admit` (THE preflight of every surface; item D stride, never the grid), `Admission` (every run and carve takes one), `PreflightJob`, `PreflightRefusal::describe` (THE sentence); item A: `index_stride_floor` (no vertex id past `u32`), `RefusalLimit::SystemMemory` (O2: no limit, a need past the RAM refuses).
+  `largest_cell_that_fits`; R1: `SimulationLoad::prefix_snapshot` books a stored S5 snapshot (the trace + one grid); row 48: `model_copy_bytes` books the deviation models that a `Viewer` run holds moved; item C: `admit` (THE preflight of every surface; item D stride, never the grid), `Admission` (every run and carve takes one), `PreflightJob`, `PreflightRefusal::describe` (THE sentence); item A: `index_stride_floor` (no vertex id past `u32`), `RefusalLimit::SystemMemory` (O2: no limit, a need past the RAM refuses).
 - `grid.rs` — the ONE source of every dexel grid cap (`GridCapRole`,
   `capped_cell`) and the dexel rounding (`grid_cells`).
 - `settings.rs` — the `[memory] limit` text, shared by the file and the CLI

@@ -13,11 +13,15 @@ use crate::compute::sim_prefix::SimMemo;
 use crate::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationRequest, entry_metrics_not_applicable,
     entry_tool_fields, group_stock_cut_direction, run_simulation_memoized,
+    viewer_frame_moves_models,
 };
 use crate::compute::tool_config::ToolConfig;
+use crate::compute::transform::{FaceUp, ZRotation};
 use crate::geo::BoundingBox3;
 use crate::ids::ToolpathId;
-use crate::session::{ProjectSession, SessionError, SimulationOptions};
+use crate::maps::geom_cache::cached_transform;
+use crate::mesh::TriangleMesh;
+use crate::session::{ProjectSession, SessionError, SimulationOptions, ToolpathConfig};
 
 use super::{FeedContext, SimRequestContext, build_sim_request, modulate_annotated_against_trace};
 
@@ -62,6 +66,56 @@ impl ProjectSession {
             use_predicted_feed_in_gates,
             self.batch_readers(),
         )
+    }
+
+    /// Row 48: the mesh models that a viewer run compares with, in the
+    /// world frame: the mesh that each of `run` cuts (`Self::toolpath_mesh`),
+    /// one time each, in the order of first use. When no operation of the
+    /// run cuts a mesh model, the first mesh model of the project.
+    pub(super) fn deviation_sources<'a>(
+        &self,
+        run: impl IntoIterator<Item = &'a ToolpathConfig>,
+    ) -> Vec<Arc<TriangleMesh>> {
+        let mut sources: Vec<Arc<TriangleMesh>> = Vec::new();
+        for config in run {
+            // An operation whose surface model is gone refuses to generate,
+            // so a run holds no such operation.
+            if let Ok(Some(mesh)) = self.toolpath_mesh(config)
+                && !sources.iter().any(|held| Arc::ptr_eq(held, &mesh))
+            {
+                sources.push(mesh);
+            }
+        }
+        if sources.is_empty() {
+            sources.extend(self.models.iter().find_map(|m| m.mesh.clone()));
+        }
+        sources
+    }
+
+    /// Row 48: the `deviation_models` of a [`SimReads::Viewer`] run over
+    /// `groups` on `stock_bbox`: `Self::deviation_sources` of the
+    /// operations of the groups, in the frame that the variant states. The
+    /// geometry cache holds each moved copy, so a second run copies nothing.
+    ///
+    /// [`SimReads::Viewer`]: crate::compute::simulate::SimReads::Viewer
+    #[must_use]
+    pub fn viewer_deviation_models(
+        &self,
+        groups: &[SimGroupEntry],
+        stock_bbox: &BoundingBox3,
+    ) -> Vec<Arc<TriangleMesh>> {
+        let run = groups
+            .iter()
+            .flat_map(|group| &group.toolpaths)
+            .filter_map(|entry| self.toolpath_configs.iter().find(|c| c.id == entry.id));
+        let mut models = self.deviation_sources(run);
+        if viewer_frame_moves_models(stock_bbox) {
+            let frame = self.setup_transform_info(FaceUp::Top, ZRotation::Deg0);
+            for model in &mut models {
+                *model = cached_transform(model, &frame);
+            }
+        }
+        models
     }
 
     /// Run tri-dexel stock simulation over all computed toolpaths.

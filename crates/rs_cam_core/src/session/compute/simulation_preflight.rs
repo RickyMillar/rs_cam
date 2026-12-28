@@ -11,7 +11,7 @@
 //! number on the CLI, and the same request gives the same number on every
 //! surface.
 
-use crate::budget::estimate::{SimulationLoad, SimulationNeed};
+use crate::budget::estimate::{SimulationLoad, SimulationNeed, model_copy_bytes};
 use crate::compute::simulate::SimReadsKind;
 use crate::compute::stock_retention::{RetentionGroup, RetentionRow};
 use crate::session::{ProjectSession, SessionError, SimulationOptions};
@@ -63,6 +63,9 @@ impl ProjectSession {
     /// of the last such group, where the closing run stores its snapshot.
     /// A phantom slot is not known before the plan runs; the rule keeps it
     /// for a rest reader, which this booking already holds.
+    ///
+    /// Row 48: a `Viewer` plan books the moved copies of the models that
+    /// its enabled operations cut (`Self::deviation_sources`).
     #[must_use]
     pub fn plan_simulation_need(&self, last_setup: usize, reads: SimReadsKind) -> SimulationNeed {
         let mut load = SimulationLoad {
@@ -74,9 +77,11 @@ impl ProjectSession {
             trace_samples: 0,
             prefix_snapshot: false,
             display: reads,
+            model_copy_bytes: 0,
         };
         let mut boxes = vec![self.stock_bbox()];
         let mut retention = Vec::new();
+        let mut planned = Vec::new();
         for setup in self.setups.iter().take(last_setup.saturating_add(1)) {
             let mut rows = Vec::new();
             for &index in &setup.toolpath_indices {
@@ -87,6 +92,7 @@ impl ProjectSession {
                 else {
                     continue;
                 };
+                planned.push(config);
                 let (reads_prior, reads_checkpoint) = Self::retention_reads(config);
                 rows.push(RetentionRow {
                     tool_id: config.tool_id,
@@ -116,6 +122,10 @@ impl ProjectSession {
             .kept_grids(&retention, retention.len().checked_sub(1))
             .held_grids()
             .saturating_sub(load.held_grids);
+        if reads.builds_display() {
+            load.model_copy_bytes =
+                model_copy_bytes(&self.stock_bbox(), &self.deviation_sources(planned));
+        }
         SimulationNeed::over_largest(&boxes, self.simulation_resolution_mm(), load)
             .with_prefix_snapshot(true)
     }

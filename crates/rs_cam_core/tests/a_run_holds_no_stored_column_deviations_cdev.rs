@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use column_deviations::{columns_digest, tail_column_deviations};
-use rs_cam_core::budget::estimate::{Admission, SimulationNeed};
+use rs_cam_core::budget::estimate::{Admission, SimulationNeed, triangle_mesh_bytes};
 use rs_cam_core::compute::simulate::{
     SimGroupEntry, SimToolpathEntry, SimulationRequest, collect_checkpoint_column_deviations,
     group_stock_cut_direction, run_simulation,
@@ -194,7 +194,7 @@ fn request() -> (SimulationRequest, TriangleMesh) {
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5_000.0,
         reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-            deviation_model: Some(Arc::new(relative_model)),
+            deviation_models: vec![Arc::new(relative_model)],
         },
         kinematics: None,
     };
@@ -287,11 +287,14 @@ fn the_tail_checkpoints_give_the_pinned_column_deviations() {
 }
 
 /// C3: the memory estimate of the request does not move. The run stores no
-/// column deviations, and the estimate never booked them.
+/// column deviations, and the estimate never booked them. Row 48: the stock
+/// is not at the world origin, so the estimate books the moved copy of the
+/// one deviation model above the pin.
 #[test]
 fn the_estimate_of_the_request_is_pinned() {
-    let (request, _) = request();
-    let actual = SimulationNeed::of_request(&request).bytes();
+    let (request, world_model) = request();
+    let model_copy = triangle_mesh_bytes(&world_model);
+    let actual = SimulationNeed::of_request(&request).bytes() - model_copy;
     assert_eq!(
         Some(actual),
         C3_PIN,

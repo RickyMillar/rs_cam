@@ -127,7 +127,7 @@ fn request(chain: &[Arc<AnnotatedToolpath>], count: usize) -> SimulationRequest 
         // A viewer run: the S5 stride keys and the fingerprint read the
         // composite mesh.
         reads: SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         kinematics: None,
     }
@@ -826,7 +826,7 @@ fn a_multi_group_prefix_resumes_inside_the_last_group() {
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
         reads: SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         kinematics: None,
     };
@@ -870,7 +870,7 @@ fn a_tail_phantom_on_an_earlier_group_refuses_the_hit() {
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
         reads: SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         kinematics: None,
     };
@@ -919,7 +919,7 @@ fn layout_request(chain: &[Arc<AnnotatedToolpath>], layout: &[&[usize]]) -> Simu
         spindle_rpm: 18_000,
         rapid_feed_mm_min: 5000.0,
         reads: SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         kinematics: None,
     }
@@ -1148,7 +1148,7 @@ fn a_session_ladder_hits_the_memo_on_its_second_round() {
 // ── P1: the model mesh is keyed by content ──────────────────────────────
 
 /// A wavy plate over the S5 stock, in the stock-relative frame of the
-/// request (`SimReads::Viewer::deviation_model`). The stock top is at `z = 6`
+/// request (`SimReads::Viewer::deviation_models`). The stock top is at `z = 6`
 /// in that frame and the passes cut 1 mm to 4.2 mm deep, so the plate at
 /// about `z = 4.5` is near each column and the deviation passes write rows.
 fn plate_mesh() -> rs_cam_core::mesh::TriangleMesh {
@@ -1230,7 +1230,7 @@ fn mesh_rounds(
     {
         let mut round1 = request(&chain, 3);
         round1.reads = SimReads::Viewer {
-            deviation_model: Some(Arc::new(first.clone())),
+            deviation_models: vec![Arc::new(first.clone())],
         };
         let _ = run_memo(&round1, &mut cache, true);
         // `round1` and the only strong `Arc` of its mesh drop here, as the
@@ -1240,7 +1240,7 @@ fn mesh_rounds(
 
     let mut round2 = request(&chain, 5);
     round2.reads = SimReads::Viewer {
-        deviation_model: Some(Arc::new(second.clone())),
+        deviation_models: vec![Arc::new(second.clone())],
     };
     let resumed = run_memo(&round2, &mut cache, true);
     let fresh = run(&round2);

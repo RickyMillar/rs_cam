@@ -423,15 +423,19 @@ impl PhantomPriorStockScan {
 pub enum SimReads {
     /// The GUI viewer. MCP screenshot, inspect and scrub read the GUI lane.
     /// The run builds the composite display mesh. It builds the per-vertex
-    /// deviations when `deviation_model` is `Some`.
+    /// deviations when `deviation_models` is not empty.
     ///
-    /// FRAME CONTRACT (v3 fixture RCA, 2026-07-13): `deviation_model` is in
-    /// the STOCK-RELATIVE global frame of the run: the world-space model
-    /// moved by `-stock_bbox.min`. The composite mesh is in that frame
+    /// Row 48: the list holds each mesh model that an operation of the run
+    /// cuts, one time (`ProjectSession::viewer_deviation_models`).
+    ///
+    /// FRAME CONTRACT (v3 fixture RCA, 2026-07-13): each of
+    /// `deviation_models` is in the STOCK-RELATIVE global frame of the run:
+    /// the world-space model moved by `-stock_bbox.min`
+    /// ([`viewer_frame_moves_models`]). The composite mesh is in that frame
     /// (`transform_stock_mesh_to_global`). A world-frame model moves every
     /// comparison by the stock origin.
     Viewer {
-        deviation_model: Option<Arc<TriangleMesh>>,
+        deviation_models: Vec<Arc<TriangleMesh>>,
     },
     /// A batch surface: the CLI, the session door, tests and instruments.
     /// The run builds no display mesh and no deviations. An image reads a
@@ -501,15 +505,24 @@ impl SimReads {
             .collect()
     }
 
-    /// The model of the per-vertex deviations: `Some` only for a viewer
-    /// run with a model. The memo keys the model by content (P1).
+    /// The models of the per-vertex deviations: empty for a batch run and
+    /// for a viewer run with no mesh model. The memo keys each model by
+    /// content (P1).
     #[must_use]
-    pub const fn deviation_model(&self) -> Option<&Arc<TriangleMesh>> {
+    pub fn deviation_models(&self) -> &[Arc<TriangleMesh>] {
         match self {
-            Self::Viewer { deviation_model } => deviation_model.as_ref(),
-            Self::Batch { .. } => None,
+            Self::Viewer { deviation_models } => deviation_models,
+            Self::Batch { .. } => &[],
         }
     }
+}
+
+/// True when the frame of [`SimReads::Viewer`] is not the world frame, so
+/// the request holds a moved copy of each model and not the model itself.
+/// The builder of the list and the memory estimate read this one rule.
+#[must_use]
+pub fn viewer_frame_moves_models(stock_bbox: &BoundingBox3) -> bool {
+    stock_bbox.min != P3::origin()
 }
 
 /// The display products of a [`SimReads::Viewer`] run.
@@ -530,7 +543,7 @@ pub struct SimDisplay {
     /// 96 B per grid cell per group.
     pub mesh: Arc<StockMesh>,
     /// The per-vertex deviations of `mesh` against
-    /// `SimReads::Viewer::deviation_model`; `None` with no model.
+    /// `SimReads::Viewer::deviation_models`; `None` with no model.
     pub deviations: Option<Vec<f32>>,
 }
 
@@ -3405,12 +3418,13 @@ where
         set_phase("Build simulation mesh");
         let mesh = Arc::new(composite_mesh);
         // The per-vertex deviation (sim_z - model_z) against the viewer
-        // model. No frame map: `transform_stock_mesh_to_global` puts EVERY
+        // models. No frame map: `transform_stock_mesh_to_global` puts EVERY
         // group, identity included, in the stock-relative frame of the
-        // model (`SimReads::Viewer` frame contract).
-        let deviations = request.reads.deviation_model().map(|model| {
+        // models (`SimReads::Viewer` frame contract).
+        let models = request.reads.deviation_models();
+        let deviations = (!models.is_empty()).then(|| {
             set_phase("Compute deviations");
-            compute_deviations(&mesh.vertices, model)
+            compute_deviations(&mesh.vertices, models)
         });
         SimDisplay { mesh, deviations }
     });
@@ -3624,7 +3638,7 @@ fn apply_kinematics_cycle_time(
 /// `world_model`, a mesh in the world frame.
 ///
 /// The simulation compares with a stock-relative model
-/// (`SimReads::Viewer::deviation_model`). This function moves `world_model` by
+/// (`SimReads::Viewer::deviation_models`). This function moves `world_model` by
 /// `-mesh_stock_min` (the request's `stock_bbox.min`) into that frame. Then
 /// it runs `collect_column_deviations` on the checkpoint stock.
 ///
@@ -3770,15 +3784,22 @@ fn collect_column_deviations(
     }
 }
 
-/// Compute per-vertex deviation between simulated stock and a reference model.
+/// Compute per-vertex deviation between simulated stock and the reference models.
 ///
 /// Returns one `f32` per vertex. Positive = material remaining, negative = overcut.
-/// Vertices far from any model surface or outside the model footprint get 0.0.
+/// Vertices far from any model surface or outside the footprint of each model
+/// get 0.0.
 ///
-/// FRAME: `stock_vertices` and `model_mesh` must both be in the sim's
+/// Row 48: more than one model reads as one part, the union of the models.
+/// Where two models lie over each other, the highest top and the lowest
+/// bottom count. So a cut below the top of one of them is an overcut, also
+/// when it follows the lower one. This is the result that one merged mesh
+/// gives, without the copy: each model has its own index.
+///
+/// FRAME: `stock_vertices` and `models` must all be in the sim's
 /// stock-relative global frame, so the query needs no frame-map. Every
 /// setup group's mesh is put there by `transform_stock_mesh_to_global`
-/// (identity groups by the `-stock_bbox.min` shift), and the model mesh
+/// (identity groups by the `-stock_bbox.min` shift), and each model
 /// arrives there by the `SimReads::Viewer` frame contract. The
 /// per-column path still frame-maps because it reads the group's own
 /// (world-framed, for identity setups) dexel grid — see
@@ -3787,23 +3808,35 @@ fn collect_column_deviations(
     clippy::indexing_slicing,
     reason = "indexing with `i * 3 + {0,1,2}` where `i < num_verts` and `num_verts = stock_vertices.len() / 3`, so all accesses are in bounds."
 )]
-fn compute_deviations(stock_vertices: &[f32], model_mesh: &TriangleMesh) -> Vec<f32> {
+fn compute_deviations(stock_vertices: &[f32], models: &[Arc<TriangleMesh>]) -> Vec<f32> {
     let num_verts = stock_vertices.len() / 3;
-    let index = SpatialIndex::build_auto(model_mesh);
-    let model_z = ModelZQuery::new(&index, model_mesh);
+    let indexes: Vec<SpatialIndex> = models.iter().map(|m| SpatialIndex::build_auto(m)).collect();
+    let queries: Vec<ModelZQuery<'_>> = indexes
+        .iter()
+        .zip(models)
+        .map(|(index, model)| ModelZQuery::new(index, model))
+        .collect();
+    let z_range = |x: f64, y: f64| -> Option<(f64, f64)> {
+        queries
+            .iter()
+            .filter_map(|query| query.z_range(x, y))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    };
 
     // Model thickness sets a relevance threshold. Vertices further than this
     // from any model surface have no meaningful deviation (e.g. the flat
     // bottom of a stock beneath a single-surface terrain model).
-    let model_thickness = model_mesh.bbox.max.z - model_mesh.bbox.min.z;
+    let low = models.iter().map(|m| m.bbox.min.z).reduce(f64::min);
+    let high = models.iter().map(|m| m.bbox.max.z).reduce(f64::max);
+    let model_thickness = high.zip(low).map_or(0.0, |(high, low)| high - low);
     let relevance_threshold = (model_thickness * 0.5).max(2.0); // mm
 
     let compute_vertex_deviation = |i: usize| -> f32 {
         let x = stock_vertices[i * 3] as f64;
         let y = stock_vertices[i * 3 + 1] as f64;
         let sim_z = stock_vertices[i * 3 + 2] as f64;
-        let Some((model_min_z, model_max_z)) = model_z.z_range(x, y) else {
-            return 0.0; // outside model footprint
+        let Some((model_min_z, model_max_z)) = z_range(x, y) else {
+            return 0.0; // outside the footprint of each model
         };
 
         let dist_to_top = (sim_z - model_max_z).abs();
@@ -3992,7 +4025,7 @@ mod tests {
             spindle_rpm: 18000,
             rapid_feed_mm_min: 5000.0,
             reads: SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         }
@@ -4142,7 +4175,7 @@ mod tests {
         let min = req.stock_bbox.min;
         let world_model = translate_mesh(&relative_model, min.x, min.y, min.z);
         req.reads = SimReads::Viewer {
-            deviation_model: Some(Arc::new(relative_model)),
+            deviation_models: vec![Arc::new(relative_model)],
         };
 
         let cancel = AtomicBool::new(false);
@@ -4186,6 +4219,36 @@ mod tests {
             worst < 0.05,
             "flat-endmill floor vs flat model must be pointwise-exact within 50um, worst {worst}"
         );
+    }
+
+    /// Row 48: more than one deviation model reads as one part, the union
+    /// of the models. Model A is a slab with its top at Z 10 over X 0 to 20,
+    /// model B a slab with its top at Z 8 over X 10 to 30.
+    #[test]
+    fn two_deviation_models_read_as_their_union_row48() {
+        let slab = |x: [f64; 2], top: f64| {
+            let mut vertices = Vec::new();
+            for z in [0.0, top] {
+                vertices.extend([
+                    P3::new(x[0], 0.0, z),
+                    P3::new(x[1], 0.0, z),
+                    P3::new(x[1], 10.0, z),
+                    P3::new(x[0], 10.0, z),
+                ]);
+            }
+            let triangles = vec![[0u32, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]];
+            Arc::new(TriangleMesh::from_raw(vertices, triangles))
+        };
+        let (a, b) = (slab([0.0, 20.0], 10.0), slab([10.0, 30.0], 8.0));
+        // A alone, A over B, B alone, no model; then 1 mm too deep in each.
+        let points: [f32; 21] = [
+            5.0, 5.2, 10.0, 15.0, 5.2, 10.0, 25.0, 5.2, 8.0, 35.0, 5.2, 8.0, //
+            5.0, 5.2, 9.0, 15.0, 5.2, 8.0, 25.0, 5.2, 7.0,
+        ];
+        let expected = [0.0, 0.0, 0.0, 0.0, -1.0, -2.0, -1.0];
+        for models in [[Arc::clone(&a), Arc::clone(&b)], [b, a]] {
+            assert_eq!(compute_deviations(&points, &models), expected);
+        }
     }
 
     #[test]
@@ -4527,7 +4590,7 @@ mod tests {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         };

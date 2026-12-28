@@ -234,7 +234,7 @@ fn viewer_request(groups: Vec<SimGroupEntry>) -> SimulationRequest {
     request(
         groups,
         SimReads::Viewer {
-            deviation_model: Some(Arc::new(plate())),
+            deviation_models: vec![Arc::new(plate())],
         },
     )
 }
@@ -376,7 +376,7 @@ fn a_viewer_run_builds_the_display_mesh_of_today() {
     let none = run(&request(
         vec![z_group()],
         SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
     ));
     assert!(
@@ -651,7 +651,7 @@ fn round_two_hits(first: &SimReads, second: &SimReads) -> u64 {
 #[test]
 fn the_memo_keys_the_reads_kind() {
     let viewer = SimReads::Viewer {
-        deviation_model: None,
+        deviation_models: Vec::new(),
     };
     let batch = SimReads::Batch {
         readers: BatchReaders::none(),
@@ -759,7 +759,7 @@ fn reader_group() -> SimGroupEntry {
 fn reader_request(reads_kind: SimReadsKind) -> SimulationRequest {
     let reads = match reads_kind {
         SimReadsKind::Viewer => SimReads::Viewer {
-            deviation_model: None,
+            deviation_models: Vec::new(),
         },
         SimReadsKind::Batch => SimReads::Batch {
             readers: BatchReaders {

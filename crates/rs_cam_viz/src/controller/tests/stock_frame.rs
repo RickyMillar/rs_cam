@@ -102,7 +102,7 @@ fn controller_built_stock_bbox_drives_axial_engagement_within_commanded_doc_f024
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
@@ -580,6 +580,16 @@ mod the_deviation_model_is_in_the_stock_frame {
     /// The largest deviation (mm) on the faces and the floors, after "Run
     /// Simulation" of the program of `turns` on a stock at `origin`.
     fn largest_deviation(origin: [f64; 3], turns: &[Turn]) -> f32 {
+        largest_deviation_beside(origin, turns, None)
+    }
+
+    /// [`largest_deviation`] in a project whose first model is `unused`: no
+    /// operation reads it.
+    fn largest_deviation_beside(
+        origin: [f64; 3],
+        turns: &[Turn],
+        unused: Option<TriangleMesh>,
+    ) -> f32 {
         let mut stock = StockConfig {
             x: SIZE[0],
             y: SIZE[1],
@@ -594,12 +604,12 @@ mod the_deviation_model_is_in_the_stock_frame {
         let mut tool = ToolConfig::test_default(ToolId::from_raw(1), ToolType::EndMill);
         tool.diameter = 2.0 * RADIUS;
         let mut builder = ProjectSessionBuilder::new().stock(stock).tool(tool);
-        let model_id = builder.add_model(LoadedModel {
+        let loaded = |name: &str, mesh: TriangleMesh| LoadedModel {
             id: rs_cam_core::ids::ModelId::from_raw(0),
-            path: std::path::PathBuf::from("part.stl"),
-            name: "Part".to_owned(),
+            path: std::path::PathBuf::from(format!("{name}.stl")),
+            name: name.to_owned(),
             kind: Some(ModelKind::Stl),
-            mesh: Some(Arc::new(model(origin, turns))),
+            mesh: Some(Arc::new(mesh)),
             items: Default::default(),
             enriched_mesh: None,
             units: Some(ModelUnits::Millimeters),
@@ -608,7 +618,11 @@ mod the_deviation_model_is_in_the_stock_frame {
             import_options: Default::default(),
             import_report: None,
             drawing: Default::default(),
-        });
+        };
+        if let Some(mesh) = unused {
+            let _ = builder.add_model(loaded("Unused", mesh));
+        }
+        let model_id = builder.add_model(loaded("Part", model(origin, turns)));
         for (i, (face_up, _)) in turns.iter().enumerate() {
             let setup = if i == 0 {
                 assert_eq!(*face_up, FaceUp::Top, "the first setup is a Top setup");
@@ -786,6 +800,27 @@ mod the_deviation_model_is_in_the_stock_frame {
             (turns, deviation)
         })
         .collect();
+        assert!(found.iter().all(|(_, d)| d.abs() <= EXACT), "{found:?}");
+    }
+
+    /// Row 48: the deviation is that of the model that the operation cuts.
+    /// The first model of the project is the block with no pocket, and no
+    /// operation reads it. A run that compares with it reads each pocket
+    /// floor as an overcut.
+    #[test]
+    fn the_deviation_is_against_the_model_that_the_run_cuts_row48() {
+        let turns = [
+            (FaceUp::Top, ZRotation::Deg0),
+            (FaceUp::Bottom, ZRotation::Deg0),
+        ];
+        let found: Vec<([f64; 3], f32)> = [[0.0, 0.0, 0.0], [5.0, -4.0, 3.0]]
+            .into_iter()
+            .map(|origin| {
+                let unused = model(origin, &[]);
+                let deviation = largest_deviation_beside(origin, &turns, Some(unused));
+                (origin, deviation)
+            })
+            .collect();
         assert!(found.iter().all(|(_, d)| d.abs() <= EXACT), "{found:?}");
     }
 }

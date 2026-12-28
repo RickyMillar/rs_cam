@@ -159,6 +159,7 @@ fn load(groups: u64) -> SimulationLoad {
         trace_samples: 0,
         prefix_snapshot: false,
         display: rs_cam_core::compute::simulate::SimReadsKind::Viewer,
+        model_copy_bytes: 0,
     }
 }
 

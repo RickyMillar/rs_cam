@@ -40,15 +40,19 @@
 //!   request with a model (`compute/simulate.rs`, `compute_deviations`). The run
 //!   stores no column deviations; a reader collects them from one
 //!   checkpoint (`collect_checkpoint_column_deviations`).
+//! - the spatial index of each deviation model. It lives only while
+//!   `compute_deviations` runs.
 //! - the live grid of a run in progress (the group stock), and the
 //!   per-group mesh build before it is composited.
 
 use std::mem::size_of;
+use std::sync::Arc;
 
 use super::MemoryBudget;
 use super::grid::{floor_cell, grid_cells};
-use crate::compute::simulate::{SimReadsKind, SimulationRequest};
-use crate::geo::BoundingBox3;
+use crate::compute::simulate::{SimReadsKind, SimulationRequest, viewer_frame_moves_models};
+use crate::geo::{BoundingBox3, P3, Triangle};
+use crate::mesh::TriangleMesh;
 use crate::stock::dexel::DexelGrid;
 use crate::stock::simulation_cut::SimulationCutSample;
 use crate::toolpath::{Move, Toolpath};
@@ -157,6 +161,31 @@ pub fn trace_sample_bytes() -> u64 {
     bytes(size_of::<SimulationCutSample>())
 }
 
+/// The bytes of one triangle mesh: its vertices, its index triples and its
+/// faces ([`TriangleMesh`]).
+#[must_use]
+pub fn triangle_mesh_bytes(mesh: &TriangleMesh) -> u64 {
+    bytes(mesh.vertices.len())
+        .saturating_mul(bytes(size_of::<P3>()))
+        .saturating_add(bytes(mesh.triangles.len()).saturating_mul(bytes(size_of::<[u32; 3]>())))
+        .saturating_add(bytes(mesh.faces.len()).saturating_mul(bytes(size_of::<Triangle>())))
+}
+
+/// Row 48: the bytes of the moved copies of `models` that a viewer run on
+/// `stock_bbox` makes (`ProjectSession::viewer_deviation_models`). Zero when
+/// the frame of the run is the world frame: the run then reads the models
+/// themselves ([`viewer_frame_moves_models`]). A copy has the size of its
+/// source, so `models` can be the sources or the copies.
+#[must_use]
+pub fn model_copy_bytes(stock_bbox: &BoundingBox3, models: &[Arc<TriangleMesh>]) -> u64 {
+    if !viewer_frame_moves_models(stock_bbox) {
+        return 0;
+    }
+    models.iter().fold(0u64, |sum, model| {
+        sum.saturating_add(triangle_mesh_bytes(model))
+    })
+}
+
 /// Everything in a simulation that does not depend on the cell size.
 ///
 /// No `Default`: each literal states [`Self::display`].
@@ -190,6 +219,9 @@ pub struct SimulationLoad {
     /// [`SimulationEstimate::composite_mesh`] and
     /// [`SimulationEstimate::scrub`] ([`SimReadsKind::builds_display`]).
     pub display: SimReadsKind,
+    /// Row 48: the moved model copies of a `Viewer` run
+    /// ([`model_copy_bytes`]). `Batch`: 0, it reads no model.
+    pub model_copy_bytes: u64,
 }
 
 /// The estimate of one kept simulation result, term by term, in bytes.
@@ -244,6 +276,11 @@ pub struct SimulationEstimate {
     /// snapshot at `SimPrefixCache::max_bytes` and counts the shared grids
     /// at full cost ([`held_stock_bytes`]), because an edit drops the result.
     pub prefix_snapshot: u64,
+    /// Row 48: the copies of the deviation models in the frame of the stock
+    /// ([`SimulationLoad::model_copy_bytes`]). `maps/geom_cache.rs`
+    /// (`cached_transform`) holds them after the run, so that the next run
+    /// makes no copy.
+    pub model_copy: u64,
 }
 
 impl SimulationEstimate {
@@ -263,6 +300,7 @@ impl SimulationEstimate {
             self.moves,
             self.trace,
             self.prefix_snapshot,
+            self.model_copy,
         ]
         .iter()
         .fold(0u64, |sum, term| sum.saturating_add(*term))
@@ -279,8 +317,8 @@ impl SimulationLoad {
     }
 
     /// The part of the estimate that the cell size does not change: the
-    /// moves and the trace, and the snapshot copy of the trace when the run
-    /// stores one.
+    /// moves, the trace and the model copies, and the snapshot copy of the
+    /// trace when the run stores one.
     #[must_use]
     pub fn fixed_bytes(&self) -> u64 {
         let trace = self.trace_samples.saturating_mul(trace_sample_bytes());
@@ -288,6 +326,7 @@ impl SimulationLoad {
         self.moves
             .saturating_mul(move_bytes())
             .saturating_add(trace.saturating_mul(copies))
+            .saturating_add(self.model_copy_bytes)
     }
 
     /// The load of a run that leaves a prefix memo snapshot behind when
@@ -366,6 +405,7 @@ impl SimulationLoad {
             } else {
                 0
             },
+            model_copy: self.model_copy_bytes,
         }
     }
 }
@@ -387,7 +427,7 @@ pub fn display_mesh_blocks(rows: u64, cols: u64, stride: u32) -> u64 {
 ///
 /// `cells` is the columns of ONE grid ([`super::grid::grid_cells`]; the
 /// simulation grid has no cap, sim perf item A). The run keeps every grid
-/// slot (E + G), as a `Viewer` run does.
+/// slot (E + G), as a `Viewer` run does. It counts no model copy.
 #[must_use]
 pub fn estimate_simulation_bytes(
     cells: u64,
@@ -406,6 +446,7 @@ pub fn estimate_simulation_bytes(
         trace_samples,
         prefix_snapshot: false,
         display,
+        model_copy_bytes: 0,
     }
     .estimate(cells)
     .total()
@@ -553,6 +594,7 @@ impl SimulationNeed {
     /// - trace: [`estimate_trace_samples`] at [`trace_sample_step_mm`].
     ///   Every simulation keeps its trace, so the trace is always counted.
     /// - display: the kind of `request.reads` (mesh on request).
+    /// - model copies: [`model_copy_bytes`] of the deviation models.
     /// - H: [`SimulationRequest::kept_grids`] with no snapshot group; the
     ///   snapshot slots: the further slots of the snapshot group
     ///   ([`SimulationRequest::snapshot_group`]), booked when the caller
@@ -579,6 +621,10 @@ impl SimulationNeed {
             trace_samples: 0,
             prefix_snapshot: false,
             display: request.reads.kind(),
+            model_copy_bytes: model_copy_bytes(
+                &request.stock_bbox,
+                request.reads.deviation_models(),
+            ),
         };
         for entry in request
             .groups
@@ -1116,6 +1162,7 @@ mod wave3_tests {
             trace_samples: 0,
             prefix_snapshot: false,
             display: crate::compute::simulate::SimReadsKind::Viewer,
+            model_copy_bytes: 0,
         };
         SimulationNeed::over_largest([&bbox], 0.5, load)
     }
@@ -1133,6 +1180,7 @@ mod wave3_tests {
             trace_samples: 1000,
             prefix_snapshot: false,
             display: crate::compute::simulate::SimReadsKind::Viewer,
+            model_copy_bytes: 0,
         };
         let stored = load.with_prefix_snapshot(true);
         let trace = 1000 * super::trace_sample_bytes();
@@ -1161,6 +1209,40 @@ mod wave3_tests {
         );
         assert!(need.with_prefix_snapshot(true).load.prefix_snapshot);
         assert!(!need.with_prefix_snapshot(false).load.prefix_snapshot);
+    }
+
+    /// Row 48: a viewer run on a stock that is not at the world origin
+    /// makes a moved copy of each deviation model, and the need books each
+    /// copy one time, at every cell. A run at the origin makes no copy.
+    #[test]
+    fn the_need_books_each_moved_model_copy_row48() {
+        use crate::compute::simulate::{SimReads, SimulationRequest};
+        use std::sync::Arc;
+
+        let models = [20.0, 30.0].map(|size| Arc::new(crate::mesh::make_test_flat(size)));
+        let copies: u64 = models.iter().map(|m| super::triangle_mesh_bytes(m)).sum();
+        assert!(copies > 0);
+        let need = |x: f64, models: &[Arc<crate::mesh::TriangleMesh>]| {
+            SimulationNeed::of_request(&SimulationRequest {
+                groups: Vec::new(),
+                stock_bbox: BoundingBox3 {
+                    min: P3::new(x, 0.0, 0.0),
+                    max: P3::new(x + 40.0, 40.0, 10.0),
+                },
+                stock_top_z: 10.0,
+                resolution: 0.5,
+                spindle_rpm: 18_000,
+                rapid_feed_mm_min: 5_000.0,
+                reads: SimReads::Viewer {
+                    deviation_models: models.to_vec(),
+                },
+                kinematics: None,
+            })
+        };
+        let (with, without) = (need(5.0, &models), need(5.0, &[]));
+        assert_eq!(with.bytes(), without.bytes() + copies);
+        assert_eq!(with.load.bytes_per_cell(), without.load.bytes_per_cell());
+        assert_eq!(need(0.0, &models).bytes(), need(0.0, &[]).bytes());
     }
 
     #[test]

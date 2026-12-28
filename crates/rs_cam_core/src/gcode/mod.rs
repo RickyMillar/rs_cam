@@ -126,6 +126,10 @@ pub struct ExportWarning {
     pub setup_id: Option<crate::ids::SetupId>,
     /// What the finding can damage, from the id's row.
     pub danger: crate::diagnostics::Danger,
+    /// The severity of the finding that the walk made the row from; `None`
+    /// when a gate wrote the row with no finding. The verdict orders its
+    /// list by it (row 49). The program header does not read it.
+    pub severity: Option<crate::diagnostics::Severity>,
     /// The short face of the id (`diagnostics::presentation::face`).
     pub face: String,
     /// The detail: the line the refusal printed before K6.
@@ -145,6 +149,7 @@ impl ExportWarning {
             toolpath_id: None,
             setup_id: None,
             danger,
+            severity: None,
             face: crate::diagnostics::presentation::face(id),
             detail,
         })
@@ -175,6 +180,13 @@ impl ExportWarning {
     #[must_use]
     pub fn of_toolpath(mut self, id: Option<crate::ids::ToolpathId>) -> Self {
         self.toolpath_id = id;
+        self
+    }
+
+    /// This warning with the severity of the finding that it is made from.
+    #[must_use]
+    pub fn of_severity(mut self, severity: crate::diagnostics::Severity) -> Self {
+        self.severity = Some(severity);
         self
     }
 

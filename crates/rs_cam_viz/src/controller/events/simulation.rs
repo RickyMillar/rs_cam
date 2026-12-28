@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rs_cam_core::geo::{BoundingBox3, P3};
+use rs_cam_core::geo::BoundingBox3;
 use rs_cam_core::session::{HolderCheckStamp, ToolpathConfig};
 
 use rs_cam_core::compute::simulate::{
@@ -8,7 +8,6 @@ use rs_cam_core::compute::simulate::{
     group_stock_cut_direction,
 };
 use rs_cam_core::compute::tool_config::ToolConfig;
-use rs_cam_core::compute::transform::{FaceUp, ZRotation};
 
 use crate::compute::{CollisionRequest, ComputeBackend, ComputeLane, SimulationRequest};
 use crate::state::freshness::{FreshnessState, freshness_at};
@@ -414,20 +413,11 @@ impl<B: ComputeBackend> AppController<B> {
 
         // The GUI is the one viewer surface (mesh on request): its run
         // builds the display mesh and, with a mesh model, the deviations.
-        // Row 46: the model goes in the frame of `SimReads::Viewer`, which
-        // is the world moved by the stock origin.
-        let session = self.state.session();
-        let deviation_model = session
-            .models()
-            .iter()
-            .find_map(|m| m.mesh.as_ref())
-            .map(|mesh| {
-                if stock_bbox.min == P3::origin() {
-                    return Arc::clone(mesh);
-                }
-                let frame = session.setup_transform_info(FaceUp::Top, ZRotation::Deg0);
-                rs_cam_core::maps::geom_cache::cached_transform(mesh, &frame)
-            });
+        // Row 48: they are against the models that the run cuts.
+        let deviation_models = self
+            .state
+            .session()
+            .viewer_deviation_models(&groups, &stock_bbox);
 
         let machine = self.state.session().machine();
         let max_feed_mm_min = machine.max_feed_mm_min.max(1.0);
@@ -453,7 +443,7 @@ impl<B: ComputeBackend> AppController<B> {
                 .session()
                 .post_config()
                 .rapid_feed_mm_min(machine),
-            reads: rs_cam_core::compute::simulate::SimReads::Viewer { deviation_model },
+            reads: rs_cam_core::compute::simulate::SimReads::Viewer { deviation_models },
             kinematics,
         }
     }
@@ -1365,6 +1355,7 @@ mod release_for_new_run_m1 {
 )]
 mod the_deviation_model_is_copied_once_g_devframe {
     use rs_cam_core::compute::StockConfig;
+    use rs_cam_core::compute::transform::{FaceUp, ZRotation};
     use rs_cam_core::maps::geom_cache::cached_transform;
     use rs_cam_core::mesh::{TriangleMesh, make_test_flat};
     use rs_cam_core::session::{LoadedModel, ProjectSessionBuilder};
@@ -1405,7 +1396,9 @@ mod the_deviation_model_is_copied_once_g_devframe {
             let taken = || -> Arc<TriangleMesh> {
                 let stock_bbox = build_world_stock_bbox(controller.state.session());
                 let request = controller.core_simulation_request(Vec::new(), stock_bbox);
-                Arc::clone(request.reads.deviation_model().expect("a mesh model"))
+                let models = request.reads.deviation_models();
+                assert_eq!(models.len(), 1, "the project has one mesh model");
+                Arc::clone(models.first().expect("one model"))
             };
             let first = taken();
             assert_eq!(Arc::ptr_eq(&first, &mesh), origin_x == 0.0);

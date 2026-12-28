@@ -97,8 +97,8 @@ pub struct ReadinessPage {
     /// `VerdictCounts::ops_stale`: the ops edited since their run.
     pub ops_stale: usize,
     /// One row per counted to-act-on finding, in the report order (core
-    /// `list_rank`: Machine, then Part, then Tool). A cut into the model
-    /// lists above a Tool finding.
+    /// `FindingSet::split`): a Machine danger, then the worst severity, then
+    /// Part before Tool.
     pub to_act_on: Vec<ReadinessRow>,
     /// One line per check that has not run on the current job
     /// ([`not_checked`]).

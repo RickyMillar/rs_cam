@@ -9,6 +9,8 @@
 //! 2. A refusal keeps the old simulation and allocates no grid (PC2).
 //! 3. The plan-start need reads every grid box of the run, not only the
 //!    world box (the lateral setup of the fixture).
+//!    Row 48: a viewer plan books the moved copy of each model that its
+//!    enabled operations cut.
 //! 4. No limit, or a limit with no idle baseline, admits at stride 1 (PC5).
 //! 5. No product source skips the preflight (PC1): a scan of the product
 //!    sources of core, viz and the CLI.
@@ -31,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use rs_cam_core::budget::estimate::{
-    Admission, PreflightJob, SimulationNeed, admit, index_stride_floor,
+    Admission, PreflightJob, SimulationNeed, admit, index_stride_floor, triangle_mesh_bytes,
 };
 use rs_cam_core::budget::{MemoryBudget, MemoryRoom};
 use rs_cam_core::compute::catalog::OperationConfig;
@@ -301,6 +303,78 @@ fn the_plan_need_reads_every_grid_box() {
     // The plan need over setup 0 alone is the world box.
     let top_only = session.plan_simulation_need(0, SimReadsKind::Batch);
     assert_eq!(top_only.footprint_d.to_bits(), 40.0_f64.to_bits());
+}
+
+/// Row 48: a viewer plan on a stock that is not at the world origin books
+/// the moved copy of each mesh model that its enabled operations cut, one
+/// time each. The first model of the project has no enabled operation. A
+/// Project Curve cuts its surface model. A batch plan compares with no model.
+#[test]
+fn a_viewer_plan_books_the_models_that_it_cuts_row48() {
+    use rs_cam_core::compute::catalog::OperationType;
+    use rs_cam_core::compute::fixture_values::fixture_op;
+    use rs_cam_core::mesh::make_test_hemisphere;
+    use rs_cam_core::session::{AddModelArgs, SetToolpathEnabledArgs};
+
+    // The meshes have different sizes, so the sum names the models.
+    let [unused, part, surface] = [4, 6, 9].map(|n| make_test_hemisphere(10.0, n));
+    let sizes = [&unused, &part, &surface].map(triangle_mesh_bytes);
+    let mut stock = common::session::stock_over(20.0, 6.0);
+    stock.origin_x = 5.0;
+    let mut session = common::session::single_op_session(
+        stock,
+        common::tools::endmill_tool_config(6.0),
+        common::session::mesh_model(unused, "unused"),
+        "Off",
+        fixture_op(OperationType::Adaptive3d),
+    );
+    let tool = session.tools()[0].id;
+    let add_model = |session: &mut ProjectSession, model| {
+        let _ = session
+            .apply(Command::AddModel(AddModelArgs {
+                model: Box::new(model),
+            }))
+            .expect("the session takes the model");
+        session.models().last().expect("a model").id
+    };
+    let part = add_model(&mut session, common::session::mesh_model(part, "part"));
+    let surface = add_model(
+        &mut session,
+        common::session::mesh_model(surface, "surface"),
+    );
+    let curve = add_model(
+        &mut session,
+        common::session::polygon_model(vec![common::session::square_polygon(5.0)], "curve"),
+    );
+    let _ = session
+        .apply(Command::SetToolpathEnabled(SetToolpathEnabledArgs {
+            index: 0,
+            enabled: false,
+        }))
+        .expect("the operation turns off");
+    let viewer = |session: &ProjectSession| {
+        let need = session.plan_simulation_need(0, SimReadsKind::Viewer);
+        need.load.model_copy_bytes
+    };
+    // No enabled operation cuts a model: the first mesh model.
+    assert_eq!(viewer(&session), sizes[0]);
+
+    let mut project_curve = fixture_op(OperationType::ProjectCurve);
+    if let OperationConfig::ProjectCurve(cfg) = &mut project_curve {
+        cfg.surface_model_id = Some(surface);
+    }
+    let rough = || fixture_op(OperationType::Adaptive3d);
+    for (op, model) in [(rough(), part), (project_curve, curve), (rough(), part)] {
+        let _ = session
+            .apply(Command::AddToolpath(AddToolpathArgs {
+                setup_index: 0,
+                config: Box::new(common::session::toolpath_config("On", op, tool, model)),
+            }))
+            .expect("the setup takes the operation");
+    }
+    assert_eq!(viewer(&session), sizes[1] + sizes[2]);
+    let batch = session.plan_simulation_need(0, SimReadsKind::Batch);
+    assert_eq!(batch.load.model_copy_bytes, 0);
 }
 
 #[test]

@@ -130,7 +130,7 @@ fn two_setup_request(second: FaceUp) -> SimulationRequest {
             spindle_rpm: 18_000,
             rapid_feed_mm_min: 5_000.0,
             reads: rs_cam_core::compute::simulate::SimReads::Viewer {
-                deviation_model: None,
+                deviation_models: Vec::new(),
             },
             kinematics: None,
         },
