@@ -66,3 +66,12 @@ One cargo job at a time, through `scripts/cargo_lane.sh`, with `timeout`. No com
 log, and give each `rg` a path.
 
 Report: `fix_56_report.md` in this folder. One message at the end, or at a stop.
+
+## Lead decisions, 2026-12-29 (after part A, `fix_56_report.md`)
+
+1. Part B goes on. The read: "win" in both readers, or "win+" in the step decision with "win" in the C4 run factor, if it
+   leaves less length over 2 ceilings and no toolpath gets more than 10 s longer than with "win".
+2. The rule "more wood stays at any place" is replaced. For each job: the total volume that stays goes up by 1 mm3 at most;
+   the new wood deeper than 0.2 mm has no larger volume than the wood deeper than 0.2 mm that goes away; the island and
+   thin wood findings do not go up. The reason: a changed stamp always moves some wood.
+3. The overload that no read finds (section 7 of the report) gets a diagnosis only, and then a row of its own.

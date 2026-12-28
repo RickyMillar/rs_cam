@@ -526,19 +526,22 @@ impl ToolpathDebugRecorder {
         }
     }
 
+    /// Add an annotation at its place in the order of move index, then label.
+    /// It goes after the older annotations with the same key. A run can add
+    /// more than ten thousand, so the list is not sorted at each call.
     #[expect(
         clippy::expect_used,
         reason = "Mutex::lock only fails if poisoned (panic in another thread)"
     )]
     pub fn add_annotation(&self, move_index: usize, label: impl Into<String>) {
+        let label = label.into();
         let mut state = self.inner.lock().expect("debug recorder poisoned");
-        state.annotations.push(ToolpathDebugAnnotation {
-            move_index,
-            label: label.into(),
+        let at = state.annotations.partition_point(|held| {
+            (held.move_index, held.label.as_str()) <= (move_index, label.as_str())
         });
         state
             .annotations
-            .sort_by_key(|annotation| (annotation.move_index, annotation.label.clone()));
+            .insert(at, ToolpathDebugAnnotation { move_index, label });
     }
 
     pub fn record_hotspot(&self, record: &HotspotRecord) {
@@ -726,6 +729,35 @@ mod tests {
             assert!(!kind.help().is_empty(), "{kind:?} has no help");
         }
         assert_eq!(DebugSpanKind::from_key("pre_stamp"), None);
+    }
+
+    /// Row 56: the sorted insert gives the list of a push and a stable sort.
+    #[test]
+    fn add_annotation_keeps_the_order_of_a_stable_sort_row56() {
+        let added = [
+            (7, "cap end"),
+            (2, "region"),
+            (7, "cap start"),
+            (0, "level"),
+            (2, "region"),
+            (7, "cap end"),
+            (2, "band"),
+            (9, ""),
+            (7, "cap"),
+            (0, "level"),
+        ];
+        let recorder = ToolpathDebugRecorder::new("Adaptive 3D", "3D Rough");
+        let ctx = recorder.root_context();
+        let mut sorted: Vec<ToolpathDebugAnnotation> = Vec::new();
+        for (move_index, label) in added {
+            ctx.add_annotation(move_index, label);
+            sorted.push(ToolpathDebugAnnotation {
+                move_index,
+                label: label.to_owned(),
+            });
+            sorted.sort_by_key(|held| (held.move_index, held.label.clone()));
+        }
+        assert_eq!(recorder.finish().annotations, sorted);
     }
 
     #[test]

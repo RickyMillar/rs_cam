@@ -1689,18 +1689,162 @@ pub(super) fn capped_step_factor(ceiling: f64, load: f64, outer: Option<f64>) ->
     factor.min(outer.unwrap_or(1.0)).min(1.0)
 }
 
-/// The travel that one load sample of [`shipped_loads`] covers, in cells. In
-/// two cells of travel each lateral strip of one cell gets a cell at each
-/// heading, so no strip reads empty in solid wood.
+/// The travel that one load read covers, in cells. In two cells of travel
+/// each lateral strip of one cell gets a cell at each heading, so no strip
+/// reads empty in solid wood. The exception is a few strips at the rim of a
+/// wide tool, where the front of the tool is oblique to the strip.
 const LOAD_WINDOW_CELLS: f64 = 2.0;
 
-/// One step of the open window of [`shipped_loads`].
+/// One step of an open [`LoadWindow`].
 struct LoadStep {
     /// The index of the move that holds the step.
     of_move: usize,
     travel: f64,
-    /// The lateral strip and the height that a cell of it loses.
+    /// The lateral strip of a cell, and the wood over the cutter there.
     lost: Vec<(i64, f64)>,
+}
+
+/// The ONE window of the load reads ([`shipped_loads`], [`step_load_on`]):
+/// the last steps of the tool that together cover [`LOAD_WINDOW_CELLS`].
+struct LoadWindow {
+    length: f64,
+    travel: f64,
+    steps: std::collections::VecDeque<LoadStep>,
+}
+
+impl LoadWindow {
+    fn new(cell_size: f64) -> Self {
+        Self {
+            length: LOAD_WINDOW_CELLS * cell_size,
+            travel: 0.0,
+            steps: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// A next step of `travel` makes the first step leave the window.
+    fn drops_at(&self, travel: f64) -> bool {
+        self.steps
+            .front()
+            .is_some_and(|first| self.travel + travel - first.travel >= self.length - 1e-9)
+    }
+
+    /// Add a step, and drop the steps that the window does not need.
+    fn push(&mut self, step: LoadStep) {
+        self.travel += step.travel;
+        self.steps.push_back(step);
+        while self.drops_at(0.0)
+            && let Some(first) = self.steps.front()
+        {
+            self.travel -= first.travel;
+            self.steps.pop_front();
+        }
+    }
+
+    fn is_whole(&self) -> bool {
+        self.travel >= self.length - 1e-9
+    }
+
+    fn clear(&mut self) {
+        self.steps.clear();
+        self.travel = 0.0;
+    }
+
+    /// The deepest wood of each lateral strip that has wood, in the order of
+    /// the strips.
+    fn deepest(&self) -> impl Iterator<Item = (i64, f64)> + use<> {
+        let lost = || self.steps.iter().flat_map(|step| &step.lost);
+        let first = lost().map(|&(strip, _)| strip).min().unwrap_or(0);
+        let last = lost().map(|&(strip, _)| strip).max().unwrap_or(first);
+        let mut depths = vec![0.0_f64; (last - first) as usize + 1];
+        for &(strip, depth) in lost() {
+            if let Some(deepest) = depths.get_mut((strip - first) as usize) {
+                *deepest = deepest.max(depth);
+            }
+        }
+        (first..).zip(depths).filter(|&(_, depth)| depth > 0.0)
+    }
+}
+
+/// The column tops that one planner step meets, each cut down by the samples
+/// of the step so far. A dense block, because the planner reads each step.
+struct StepTops<'a> {
+    top_at: &'a dyn Fn(usize, usize) -> f64,
+    row0: usize,
+    col0: usize,
+    cols: usize,
+    /// NaN: not read yet.
+    tops: Vec<f64>,
+}
+
+impl<'a> StepTops<'a> {
+    /// The block that a tool of `radius` covers from `a` to `b`.
+    fn new(
+        grid: &crate::stock::dexel::DexelGrid,
+        top_at: &'a dyn Fn(usize, usize) -> f64,
+        radius: f64,
+        a: (f64, f64),
+        b: (f64, f64),
+    ) -> Self {
+        let cs = grid.cell_size;
+        let span = |a: f64, b: f64, origin: f64, len: usize| {
+            let low = ((a.min(b) - radius - origin) / cs).floor().max(0.0) as usize;
+            let high = ((a.max(b) + radius - origin) / cs).ceil().max(0.0) as usize;
+            (low, (high + 1).min(len).saturating_sub(low))
+        };
+        let (col0, cols) = span(a.0, b.0, grid.origin_u, grid.cols);
+        let (row0, rows) = span(a.1, b.1, grid.origin_v, grid.rows);
+        Self {
+            top_at,
+            row0,
+            col0,
+            cols,
+            tops: vec![f64::NAN; rows * cols],
+        }
+    }
+
+    /// The top of the column now; then the tool cuts it down to `z`.
+    fn cut(&mut self, (row, col): (usize, usize), z: f64) -> f64 {
+        let at = (row - self.row0) * self.cols + (col - self.col0);
+        let Some(held) = self.tops.get_mut(at) else {
+            return (self.top_at)(row, col).min(z);
+        };
+        let top = if held.is_nan() {
+            (self.top_at)(row, col)
+        } else {
+            *held
+        };
+        *held = top.min(z);
+        top
+    }
+}
+
+/// Call `f` for each grid cell under the tool at (`x`, `y`), with its row and
+/// column, its offset from the tool axis, and the square of that offset.
+fn for_cells_under_tool(
+    grid: &crate::stock::dexel::DexelGrid,
+    tool_radius: f64,
+    (x, y): (f64, f64),
+    mut f: impl FnMut((usize, usize), (f64, f64), f64),
+) {
+    let cs = grid.cell_size;
+    let r_cells = (tool_radius / cs).ceil() as isize;
+    let col0 = ((x - grid.origin_u) / cs).round() as isize;
+    let row0 = ((y - grid.origin_v) / cs).round() as isize;
+    let on_grid = |at: isize, len: usize| {
+        let low = (at - r_cells).max(0) as usize;
+        low..((at + r_cells + 1).max(0) as usize).min(len)
+    };
+    for row in on_grid(row0, grid.rows) {
+        let ey = grid.origin_v + row as f64 * cs - y;
+        for col in on_grid(col0, grid.cols) {
+            let ex = grid.origin_u + col as f64 * cs - x;
+            let d_sq = ex * ex + ey * ey;
+            if d_sq > tool_radius * tool_radius {
+                continue;
+            }
+            f((row, col), (ex, ey), d_sq);
+        }
+    }
 }
 
 /// Row 27: the chip-area load of each fed move of the shipped polyline `fed`,
@@ -1710,16 +1854,16 @@ struct LoadStep {
 /// The tool goes along `fed` in steps of half a cell. Each step takes its wood
 /// out of a local copy of the columns it meets, so a move sees the cuts of the
 /// moves before it. The depth of a strip is the wood that the strip loses in
-/// one window ([`LOAD_WINDOW_CELLS`]) over the travel of the window. A window
+/// one window ([`LoadWindow`]) over the travel of the window. A window
 /// counts for the move that holds the largest part of its travel (for each of
 /// them if they are equal), and the load of a move is the highest load of its
 /// windows. So a steep descent does not slow the long move after it. A move
 /// that no window counts for takes the highest load of the windows that it
 /// lies in: no move goes without a read.
 ///
-/// [`step_load`] does not serve here: it reads the cells in front of the tool
-/// after half a cell of travel, where some strips hold no cell centre, and a
-/// full slot in solid wood reads 0.2 to 0.6 there.
+/// [`step_load`] does not serve here: it reads one planner step, where the
+/// wood of the run before the step can still stand, so it takes the deepest
+/// wood of a strip and not the wood that the strip loses.
 fn shipped_loads(
     stock: &TriDexelStock,
     lut: &RadialProfileLUT,
@@ -1737,12 +1881,16 @@ fn shipped_loads(
     // windows that a move lies in.
     let mut own: Vec<Option<f64>> = vec![None; moves];
     let mut touched = vec![0.0_f64; moves];
-    let window = LOAD_WINDOW_CELLS * cs;
-    let r_cells = (tool_radius / cs).ceil() as isize;
     let mut tops: std::collections::HashMap<(usize, usize), f64> = std::collections::HashMap::new();
-    let mut steps: std::collections::VecDeque<LoadStep> = std::collections::VecDeque::new();
-    let mut travel = 0.0_f64;
-    let mut close = |steps: &std::collections::VecDeque<LoadStep>, travel: f64| {
+    let mut window = LoadWindow::new(cs);
+    // The wood of the window, over its travel or over `length` if it is longer.
+    let mut close = |window: &LoadWindow| {
+        let steps = &window.steps;
+        let travel = if window.is_whole() {
+            window.travel
+        } else {
+            window.length
+        };
         let mut strips: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
         for (strip, lost) in steps.iter().flat_map(|step| &step.lost) {
             *strips.entry(*strip).or_insert(0.0) += lost * cs / travel;
@@ -1784,68 +1932,47 @@ fn shipped_loads(
             (0.0, 0.0)
         };
         if !level {
-            if travel < window - 1e-9 {
-                close(&steps, window);
+            if !window.is_whole() {
+                close(&window);
             }
-            steps.clear();
-            travel = 0.0;
+            window.clear();
         }
         let n = (len / (cs * 0.5)).ceil().max(1.0) as usize;
         for i in 1..=n {
             let t = i as f64 / n as f64;
             let (x, y, z) = (p.x + dx * t, p.y + dy * t, p.z + dz * t);
-            let col0 = ((x - grid.origin_u) / cs).round() as isize;
-            let row0 = ((y - grid.origin_v) / cs).round() as isize;
             let mut lost: Vec<(i64, f64)> = Vec::new();
-            for row in (row0 - r_cells)..=(row0 + r_cells) {
-                for col in (col0 - r_cells)..=(col0 + r_cells) {
-                    if row < 0 || col < 0 {
-                        continue;
+            for_cells_under_tool(grid, tool_radius, (x, y), |(row, col), (ex, ey), d_sq| {
+                let Some(h) = lut.height_at_dist_sq(d_sq) else {
+                    return;
+                };
+                let top = tops
+                    .entry((row, col))
+                    .or_insert_with(|| super::stock_top_z_at(stock, row, col));
+                if *top > z + h {
+                    if level {
+                        let strip = ((ex * nx + ey * ny) / cs).round() as i64;
+                        lost.push((strip, *top - (z + h)));
                     }
-                    let (row, col) = (row as usize, col as usize);
-                    if row >= grid.rows || col >= grid.cols {
-                        continue;
-                    }
-                    let ex = grid.origin_u + col as f64 * cs - x;
-                    let ey = grid.origin_v + row as f64 * cs - y;
-                    let Some(h) = lut.height_at_dist_sq(ex * ex + ey * ey) else {
-                        continue;
-                    };
-                    let top = tops
-                        .entry((row, col))
-                        .or_insert_with(|| super::stock_top_z_at(stock, row, col));
-                    if *top > z + h {
-                        if level {
-                            let strip = ((ex * nx + ey * ny) / cs).round() as i64;
-                            lost.push((strip, *top - (z + h)));
-                        }
-                        *top = z + h;
-                    }
+                    *top = z + h;
                 }
-            }
+            });
             if !level {
                 continue;
             }
-            steps.push_back(LoadStep {
+            window.push(LoadStep {
                 of_move: k,
                 travel: len / n as f64,
                 lost,
             });
-            travel += len / n as f64;
-            while let Some(first) = steps.front()
-                && travel - first.travel >= window - 1e-9
-            {
-                travel -= first.travel;
-                steps.pop_front();
-            }
-            if travel >= window - 1e-9 {
-                close(&steps, travel);
+            if window.is_whole() {
+                close(&window);
             }
         }
     }
     // A cut shorter than one window: its wood over the whole window.
-    if travel < window - 1e-9 {
-        close(&steps, window);
+    if !window.is_whole() {
+        close(&window);
     }
     own.into_iter()
         .zip(touched)
@@ -1861,6 +1988,21 @@ pub(super) struct StepLoadCutter<'a> {
     pub(super) depth_per_pass: f64,
 }
 
+/// How far a step load reads past the end of its move (row 56).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoadReach {
+    /// To the end of the move. For a reader that gives the highest load of
+    /// many moves to a whole run (`level_contour::run_feed_cap`): wood in
+    /// front of one short move, which the run turns away from, must not slow
+    /// the whole run.
+    Move,
+    /// At least one whole [`LoadWindow`]: from the end of a shorter move the
+    /// tool goes on level along the same heading. For a reader that decides
+    /// one step ([`step_verdict`]): most planner steps are shorter than the
+    /// window, and a part of a window under-reads a slot.
+    WholeWindow,
+}
+
 /// [`super::StepSplit::StockDepth`]: the highest chip-area load of a feed
 /// move from `p` to `q` with a tool of `radius`, read on the 3D planner stock
 /// by the one load ([`crate::tool_load::load_fraction::chip_load_fraction`]).
@@ -1868,8 +2010,11 @@ pub(super) struct StepLoadCutter<'a> {
 /// each grid cell inside the disc whose stock stands above the cutter there
 /// (its tip plus the profile height at the cell, plus `clearance`, the
 /// dexel allowance) engages its depth above the cutter; the cells are binned
-/// in lateral strips one cell apart across the move's XY heading, the
-/// deepest per strip. A cell an earlier sample of this move passed within R
+/// in lateral strips one cell apart across the move's XY heading. A strip
+/// holds its deepest wood over the last [`LoadWindow`] of travel (row 56): one
+/// sample alone meets half a cell of new wood, where some strips hold no cell
+/// centre. The read covers at least one window ([`LoadReach::WholeWindow`]).
+/// A cell an earlier sample of this move passed within R
 /// counts at most at that sample's Z (an earlier sample cut it down to its
 /// own Z, and no lower): a descent sweeps nothing below its own path, so the
 /// stock it descends into still counts. 0 for a move with no XY length (its
@@ -1890,12 +2035,18 @@ pub(super) fn step_load(
         radius,
         clearance,
         cutter,
+        LoadReach::WholeWindow,
     )
 }
 
 /// [`step_load`] with the column top of each cell read by `top_at` in place
-/// of the planner stock. C4's contour on each level reads the planner stock
-/// together with the reach band, which the boundary clear took out of it.
+/// of the planner stock, and with the caller's `reach`. C4's contour on each
+/// level reads the planner stock together with the reach band, which the
+/// boundary clear took out of it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the inputs of step_load, the column read and the reach"
+)]
 pub(super) fn step_load_on(
     stock: &TriDexelStock,
     top_at: &dyn Fn(usize, usize) -> f64,
@@ -1904,11 +2055,12 @@ pub(super) fn step_load_on(
     radius: f64,
     clearance: f64,
     cutter: &StepLoadCutter<'_>,
+    reach: LoadReach,
 ) -> f64 {
-    step_load_on_with(stock, top_at, p, q, radius, clearance, cutter, None)
+    step_load_on_with(stock, top_at, p, q, radius, clearance, cutter, reach, None)
 }
 
-/// The worst-sample read of a step (P22f-2c, P22f-2d probes): the lateral
+/// The worst-window read of a step (P22f-2c, P22f-2d probes): the lateral
 /// strips (index, deepest standing depth) and each counted cell (strip,
 /// centre x, centre y, distance from the tool axis, column top, cutter floor
 /// there).
@@ -1918,7 +2070,7 @@ pub(super) struct WorstSample {
     pub(super) cells: Vec<(i64, f64, f64, f64, f64, f64)>,
 }
 
-/// [`step_load_on`], and with `worst` the read of the sample that gives the
+/// [`step_load_on`], and with `worst` the read of the window that gives the
 /// load (P22f-2c probe).
 #[expect(
     clippy::too_many_arguments,
@@ -1932,6 +2084,7 @@ fn step_load_on_with(
     radius: f64,
     clearance: f64,
     cutter: &StepLoadCutter<'_>,
+    reach: LoadReach,
     mut worst: Option<&mut WorstSample>,
 ) -> f64 {
     let grid = &stock.z_grid;
@@ -1941,70 +2094,77 @@ fn step_load_on_with(
     if len < 1e-9 || cs <= 0.0 {
         return 0.0;
     }
-    let (ux, uy) = (dx / len, dy / len);
-    let (nx, ny) = (-uy, ux);
+    let (nx, ny) = (-dy / len, dx / len);
     let n = (len / (cs * 0.5).max(1e-3)).ceil().max(1.0) as usize;
-    let r_sq = radius * radius;
-    let r_cells = (radius / cs).ceil() as isize;
+    let step_travel = len / n as f64;
+    let mut window = LoadWindow::new(cs);
+    let last = match reach {
+        LoadReach::Move => n,
+        LoadReach::WholeWindow => n.max((window.length / step_travel - 1e-9).ceil() as usize),
+    };
+    let end = last as f64 / n as f64;
+    let mut tops = StepTops::new(
+        grid,
+        top_at,
+        radius,
+        (p.x, p.y),
+        (p.x + dx * end, p.y + dy * end),
+    );
+    let mut cells = std::collections::VecDeque::new();
     let mut highest = 0.0_f64;
-    for k in 0..=n {
+    for k in 0..=last {
         let t = k as f64 / n as f64;
-        let (x, y, z) = (p.x + dx * t, p.y + dy * t, p.z + t * (q.z - p.z));
-        let col0 = ((x - grid.origin_u) / cs).round() as isize;
-        let row0 = ((y - grid.origin_v) / cs).round() as isize;
-        let mut strips: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
-        let mut cells: Vec<(i64, f64, f64, f64, f64, f64)> = Vec::new();
-        for row in (row0 - r_cells)..=(row0 + r_cells) {
-            for col in (col0 - r_cells)..=(col0 + r_cells) {
-                if row < 0 || col < 0 || row as usize >= grid.rows || col as usize >= grid.cols {
-                    continue;
-                }
-                let (cx, cy) = (
-                    grid.origin_u + col as f64 * cs,
-                    grid.origin_v + row as f64 * cs,
-                );
-                let (ex, ey) = (cx - x, cy - y);
-                let d_sq = ex * ex + ey * ey;
-                let Some(h) = cutter.lut.height_at_dist_sq(d_sq) else {
-                    continue;
-                };
-                if d_sq > r_sq {
-                    continue;
-                }
-                let mut top = top_at(row as usize, col as usize);
-                for j in 0..k {
-                    let tj = j as f64 / n as f64;
-                    let (jx, jy) = (p.x + dx * tj, p.y + dy * tj);
-                    if (cx - jx).powi(2) + (cy - jy).powi(2) <= r_sq {
-                        top = top.min(p.z + tj * (q.z - p.z));
-                    }
-                }
-                let floor = z + h;
-                if top <= floor + clearance {
-                    continue;
-                }
-                let strip = ((ex * nx + ey * ny) / cs).round() as i64;
-                if worst.is_some() {
-                    cells.push((strip, cx, cy, d_sq.sqrt(), top, floor));
-                }
-                let deepest = strips.entry(strip).or_insert(0.0);
-                *deepest = deepest.max(top - floor);
+        let (x, y) = (p.x + dx * t, p.y + dy * t);
+        let z = p.z + t.min(1.0) * (q.z - p.z);
+        let mut lost: Vec<(i64, f64)> = Vec::new();
+        let mut sample = Vec::new();
+        for_cells_under_tool(grid, radius, (x, y), |(row, col), (ex, ey), d_sq| {
+            let top = tops.cut((row, col), z);
+            // The profile is at or over the tip, so most columns stop here.
+            if top <= z + clearance {
+                return;
+            }
+            let Some(h) = cutter.lut.height_at_dist_sq(d_sq) else {
+                return;
+            };
+            let floor = z + h;
+            if top <= floor + clearance {
+                return;
+            }
+            let strip = ((ex * nx + ey * ny) / cs).round() as i64;
+            lost.push((strip, top - floor));
+            if worst.is_some() {
+                sample.push((strip, x + ex, y + ey, ex.hypot(ey), top, floor));
+            }
+        });
+        let travel = if k == 0 { 0.0 } else { step_travel };
+        window.push(LoadStep {
+            of_move: 0,
+            travel,
+            lost,
+        });
+        if worst.is_some() {
+            cells.push_back(sample);
+            while cells.len() > window.steps.len() {
+                cells.pop_front();
             }
         }
-        let kept: Option<Vec<(i64, f64)>> = worst
-            .as_ref()
-            .map(|_| strips.iter().map(|(&k, &d)| (k, d)).collect());
+        // The load can only rise until a step leaves the window, so only the
+        // window before that, and the last one, can hold the highest load.
+        if k < last && !window.drops_at(step_travel) {
+            continue;
+        }
         let load = crate::tool_load::load_fraction::chip_load_fraction(
             cutter.depth_per_pass,
             cutter.diameter,
-            strips,
+            window.deepest(),
             cs,
         );
         if load > highest
-            && let (Some(out), Some(kept)) = (worst.as_deref_mut(), kept)
+            && let Some(out) = worst.as_deref_mut()
         {
-            out.strips = kept;
-            out.cells = cells;
+            out.strips = window.deepest().collect();
+            out.cells = cells.iter().flatten().copied().collect();
         }
         highest = highest.max(load);
     }
@@ -2038,9 +2198,9 @@ pub mod step_probe {
         pub cell_mm: f64,
         pub depth_per_pass: f64,
         /// The lateral strips (index, deepest standing depth above the
-        /// cutter) of the sample that gives the load.
+        /// cutter) of the window that gives the load.
         pub worst_strips: Vec<(i64, f64)>,
-        /// Each counted cell of that sample (P22f-2d): strip, centre x,
+        /// Each counted cell of that window (P22f-2d): strip, centre x,
         /// centre y, distance from the tool axis, column top, cutter floor.
         pub worst_cells: Vec<(i64, f64, f64, f64, f64, f64)>,
     }
@@ -5090,6 +5250,7 @@ fn plan_and_emit_region(
                                 diameter: 2.0 * ctx.tool_radius,
                                 depth_per_pass: ctx.depth_per_pass,
                             },
+                            LoadReach::WholeWindow,
                             Some(&mut worst),
                         );
                         step_probe::record(step_probe::StepRead {
@@ -6623,6 +6784,114 @@ mod shipped_load_row27_tests {
         // Each move has a read, also a cut shorter than one window.
         let short = shipped_loads(&stock, &lut, R, DEPTH, &fed[..2]);
         assert!(short.len() == 1 && short.iter().all(|load| *load > 0.0));
+    }
+}
+
+/// Row 56: the load read of one planner step ([`step_load`]).
+#[cfg(test)]
+mod step_load_row56_tests {
+    use super::{LoadReach, StepLoadCutter, stamp_along_path, step_load, step_load_on};
+    use crate::dexel_stock::TriDexelStock;
+    use crate::geo::P3;
+    use crate::stock::radial_profile::RadialProfileLUT;
+    use crate::tool::FlatEndmill;
+
+    /// The wood behind the first point of a step is stamped, as after each
+    /// flush of a run. The step reads a slot as a slot, and a pass of 0.2 D not
+    /// over its width, at each heading and for steps shorter and longer than
+    /// the window.
+    ///
+    /// Under: the trapezoid of `chip_load_fraction` leaves out one strip (half
+    /// a strip at each edge), and a strip can hold no cell centre. A strip is
+    /// empty or not, so its variance is at most 1/4; the bound takes three
+    /// standard deviations of the `truth * D / cell` strips. Over: the edge of
+    /// the pass cuts one more strip.
+    #[test]
+    fn a_step_load_reads_a_full_slot_at_each_heading_row56() {
+        for d in [2.0, 6.0, 18.0] {
+            let (radius, depth) = (d / 2.0, d / 2.0);
+            let lut = RadialProfileLUT::from_cutter(&FlatEndmill::new(d, 40.0), 256);
+            let cutter = StepLoadCutter {
+                lut: &lut,
+                diameter: d,
+                depth_per_pass: depth,
+            };
+            for cell in [0.25, 0.5, 1.0] {
+                for pass in [None, Some(0.2 * d)] {
+                    let truth = pass.map_or(1.0, |side| side / d);
+                    let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
+                    for deg in (0..19).map(|k| 5.0 * f64::from(k)) {
+                        let (s, c) = deg.to_radians().sin_cos();
+                        let at = |along: f64, side: f64| {
+                            P3::new(
+                                along * c - side * s + 0.13 * cell,
+                                along * s + side * c + 0.07 * cell,
+                                0.0,
+                            )
+                        };
+                        let edge = d + 14.0;
+                        let mut stock =
+                            TriDexelStock::from_stock(-edge, -edge, edge, edge, -5.0, depth, cell);
+                        stamp_along_path(&mut stock, &lut, radius, &[at(-d, 0.0), at(0.0, 0.0)]);
+                        if let Some(side) = pass {
+                            let beside = [at(-d, side), at(d + 12.0, side)];
+                            stamp_along_path(&mut stock, &lut, radius, &beside);
+                        }
+                        for cells in [0.24, 0.5, 1.0, 1.6, 2.0, 4.0, 10.0] {
+                            let to = at(cells * cell, 0.0);
+                            let load = step_load(&stock, at(0.0, 0.0), to, radius, 0.0, &cutter);
+                            low = low.min(load);
+                            high = high.max(load);
+                        }
+                    }
+                    let strip = cell / d;
+                    let under = strip + 3.0 * 0.5 * (truth / strip).sqrt() * strip;
+                    assert!(
+                        low >= truth - under && high <= (truth + strip).min(1.0) + 1e-9,
+                        "tool {d}, cell {cell}, pass {pass:?}: the load is {truth}, the reads go \
+                         from {low:.3} to {high:.3}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The two reaches differ past the end of a short move only: wood one cell
+    /// in front of the tool counts for [`LoadReach::WholeWindow`] and not for
+    /// [`LoadReach::Move`].
+    #[test]
+    fn a_short_move_reads_past_its_end_only_for_a_whole_window() {
+        let (cell, d) = (0.5, 6.0);
+        let lut = RadialProfileLUT::from_cutter(&FlatEndmill::new(d, 40.0), 256);
+        let cutter = StepLoadCutter {
+            lut: &lut,
+            diameter: d,
+            depth_per_pass: 2.0,
+        };
+        let stock = TriDexelStock::from_stock(0.0, 0.0, 30.0, 30.0, -5.0, 2.0, cell);
+        // The first wood is the column at X 15.5. The front of the tool ends
+        // the move at X 15.2, and a whole window at X 15.7.
+        let read = |from: f64, to: f64, reach| {
+            let wood = |row, col| {
+                let x = stock.z_grid.origin_u + col as f64 * cell;
+                if x > 15.0 {
+                    super::super::stock_top_z_at(&stock, row, col)
+                } else {
+                    0.0
+                }
+            };
+            let (p, q) = (P3::new(from, 15.0, 0.0), P3::new(to, 15.0, 0.0));
+            step_load_on(&stock, &wood, p, q, d / 2.0, 0.0, &cutter, reach)
+        };
+        let (from, end) = (12.2 - cell, 12.2);
+        assert_eq!(read(from, end, LoadReach::Move), 0.0);
+        assert!(read(from, end, LoadReach::WholeWindow) > 0.0);
+        // From one window on, the two reads are one.
+        let long = from + 6.0 * cell;
+        assert_eq!(
+            read(from, long, LoadReach::Move),
+            read(from, long, LoadReach::WholeWindow)
+        );
     }
 }
 

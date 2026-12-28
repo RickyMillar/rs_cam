@@ -13,6 +13,8 @@
 //! - A waved surface with a 6 mm tool, Contour Parallel ([`waves_rough`]). Here
 //!   keep-down links go down into wood.
 //!
+//! Arc fit is off (it is on by default), so each move is a planner line.
+//!
 //! The test replays the shipped moves on a column stock of its own, with a
 //! cell of a fifth of the planner cell. It reads the wood of each fed move
 //! from that stock, not from the planner stock.
@@ -133,7 +135,7 @@ fn shelf_rough(clearing_strategy: ClearingStrategy) -> Rough {
         mesh_model(shelf(), "scaled shelf"),
         "scaled shelf rough",
         op,
-        |_| {},
+        |tc| tc.dressups.arc_fitting = None,
     );
     Rough {
         name: format!("shelf {clearing_strategy:?}"),
@@ -173,7 +175,7 @@ fn waves_rough() -> Rough {
         mesh_model(mesh, "waves"),
         "waves rough",
         op,
-        |_| {},
+        |tc| tc.dressups.arc_fitting = None,
     );
     Rough {
         name: "waves ContourParallel".to_owned(),

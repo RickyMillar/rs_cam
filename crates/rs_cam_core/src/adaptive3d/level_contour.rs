@@ -24,8 +24,8 @@ use crate::surface::slope::SurfaceHeightmap;
 
 use super::centre_clip::CentreClip;
 use super::clearing::{
-    ClearZLevelContext, PlannerCursor, StepLoadCutter, capped_step_factor, polygon_rings,
-    push_segment_with_stamp, shipped_cut_path, side_link_ok, step_load_on,
+    ClearZLevelContext, LoadReach, PlannerCursor, StepLoadCutter, capped_step_factor,
+    polygon_rings, push_segment_with_stamp, shipped_cut_path, side_link_ok, step_load_on,
 };
 use super::complete_level::SAME_PLACE_MM;
 use super::path::{Adaptive3dSegment, PriorStockTops};
@@ -567,6 +567,7 @@ pub(super) fn run_feed_cap(
             ctx.tool_radius,
             ctx.stay_down_clearance_mm,
             &load_cutter,
+            LoadReach::Move,
         );
         peak = peak.max(load);
         if load > ceiling {
