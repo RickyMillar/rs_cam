@@ -1004,7 +1004,7 @@ fn stamp_fed_moves(
         .windows(2)
         .map(|pair| {
             let &[from, to] = pair else { return false };
-            let into_wood = super::path::descent_feed(from, to, drape.plunge_rate)
+            let into_wood = crate::feeds::entry_rule::descent_feed(from, to, drape.plunge_rate)
                 .is_some_and(|held| held < drape.feed_rate)
                 && meets_wood(material_stock, from, to, tool_radius, drape.cutter);
             stamp_along_path(material_stock, lut, tool_radius, pair);
@@ -6030,12 +6030,13 @@ mod descent_mark_tests {
     use super::{PlannerCursor, StampDrape, stamp_and_advance};
     use crate::adaptive3d::entry_ramp::RampRule;
     use crate::adaptive3d::path::tests::minimal_params;
-    use crate::adaptive3d::path::{Adaptive3dSegment, PassLoadRead, PlannerLuts, descent_feed};
+    use crate::adaptive3d::path::{Adaptive3dSegment, PassLoadRead, PlannerLuts};
     use crate::adaptive3d::{
         Adaptive3dParams, Adaptive3dRuntimeAnnotation, Adaptive3dRuntimeEvent, FeedCapSource,
         KeepDownRoute,
     };
     use crate::dexel_stock::TriDexelStock;
+    use crate::feeds::entry_rule::descent_feed;
     use crate::geo::P3;
     use crate::mesh::{SpatialIndex, TriangleMesh};
     use crate::tool::{FlatEndmill, MillingCutter};

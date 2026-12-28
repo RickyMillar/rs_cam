@@ -210,11 +210,12 @@ pub struct EntrySafety<'a> {
     /// entry; the adaptive3d door passes `None` (its planner floor is the
     /// `stock_top` of each entry).
     pub own_stock: Option<EntryStockReplay<'a>>,
-    /// The feed (mm/min) of a helix or ramp move through material (the
-    /// operation's `ramp_feed_rate`). `None` uses the feed the caller hands
-    /// the emitter. A straight feed through air and a straight plunge keep
-    /// the caller's feed.
-    pub ramp_feed: Option<f64>,
+    /// The feed of a helix or ramp move through material (the operation's
+    /// `ramp_feed_rate`), with the slope for which the op made it (row 55).
+    /// `None`: the op states no ramp feed, and the move uses the feed the
+    /// caller hands the emitter. A straight feed through air and a straight
+    /// plunge keep the caller's feed.
+    pub ramp_feed: Option<crate::feeds::EntryRampFeed>,
     /// `stock_top` is a MEASURE: a read of a stock of before the op, or a
     /// read of the op's own stock where the op cut the wood lower (row 22,
     /// `entry_descent::top_is_measured`). A measure lets the rapid go down

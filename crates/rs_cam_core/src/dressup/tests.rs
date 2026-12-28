@@ -9,6 +9,7 @@
 )]
 
 use super::*;
+use crate::feeds::{EntryGeometry, EntryRampFeed};
 use crate::geo::P2;
 use crate::toolpath::{ClosedPassMoves, MoveIntent, RingMaterial, SidedToolpath};
 
@@ -2266,14 +2267,24 @@ fn helix_and_ramp_descend_at_the_ramp_feed_when_set() {
     let start = P3::new(10.0, 10.0, 20.0);
     let end = P3::new(10.0, 10.0, 0.0);
     for ramp_feed in [None, Some(RAMP)] {
-        let safety = EntrySafety {
-            ramp_feed,
+        let safety = |stated| EntrySafety {
+            ramp_feed: ramp_feed.map(|mm_min| EntryRampFeed::new(mm_min, stated)),
             ..no_probe(8.0)
         };
         let mut helix = Toolpath::new();
         helix.rapid_to(start);
-        let _ =
-            super::entry_descent::emit_helix(&mut helix, &start, &end, 2.0, 1.0, PLUNGE, &safety);
+        let _ = super::entry_descent::emit_helix(
+            &mut helix,
+            &start,
+            &end,
+            2.0,
+            1.0,
+            PLUNGE,
+            &safety(EntryGeometry::Helix {
+                radius_mm: 2.0,
+                pitch_mm: 1.0,
+            }),
+        );
         let mut ramp = Toolpath::new();
         ramp.rapid_to(start);
         let _ = super::entry_descent::emit_ramp(
@@ -2283,7 +2294,7 @@ fn helix_and_ramp_descend_at_the_ramp_feed_when_set() {
             super::entry_descent::RampLegs::along((1.0, 0.0)),
             3.0,
             PLUNGE,
-            &safety,
+            &safety(EntryGeometry::Ramp { angle_deg: 3.0 }),
             None,
         );
         let want = ramp_feed.unwrap_or(PLUNGE);
@@ -2297,6 +2308,262 @@ fn helix_and_ramp_descend_at_the_ramp_feed_when_set() {
             assert!(
                 other.iter().all(|f| (f - PLUNGE).abs() < 1e-9),
                 "{name}: the straight air feed must keep the plunge feed: {other:?}"
+            );
+        }
+    }
+}
+
+/// Row 55: an entry move that is steeper than the planned slope, or than the
+/// slope that the op states, goes down no faster than that slope does.
+///
+/// Record: `planning/cut_safety_review_2026-12-23/brief_55.md`.
+///
+/// The op makes its ramp feed for the slope that it states. A sample that the
+/// model lifts makes the next move steeper: the return to the planned line. The
+/// fixture is the wall of the test of P40: a floor at Z 0 and a wall at X 10
+/// with its top at `TOP`, and a 6 mm tool that goes over the wall top on a
+/// part of each lap. The fold has a cut that goes over a hump. The rest ladder
+/// has flat ground, and laps at its own slope. A bore in a narrow place keeps
+/// the stated pitch on a smaller radius, so its whole plan is too steep.
+///
+/// - Claim 1: no entry move has a Z rate over the limit, which is the plunge
+///   rate or the Z rate, at the ramp feed, of the smaller one of the planned
+///   and the stated slope. With no valid stated slope it is the plunge rate. A
+///   move that the rule slows goes at the limit, and its `feed_cap` holds that feed.
+///   Slowed moves of one slope have one feed, bit for bit: the arc fit joins
+///   only equal caps, so float noise would leave a helix as short chords.
+/// - Claim 2: a move at that slope or under it keeps the ramp feed and has no
+///   cap.
+/// - Claim 3: with no stated ramp feed, each entry move has the plunge rate and
+///   no cap. The path is the same with and without a ramp feed.
+#[test]
+fn an_entry_move_steeper_than_its_plan_holds_the_z_rate_row55() {
+    use super::entry_descent::{RampFold, RampLegs, emit_helix, emit_ramp};
+    use crate::tool::FlatEndmill;
+    const TOP: f64 = 12.0;
+    const END_Z: f64 = 2.0;
+    const PLUNGE: f64 = 300.0;
+    const RAMP: f64 = 2400.0;
+    const ANGLE_DEG: f64 = 10.0;
+    const RADIUS: f64 = 2.5;
+    const PITCH: f64 = 3.0;
+    /// The radius of a bore that is steeper than the stated helix.
+    const BORE_RADIUS: f64 = 0.5;
+    /// The rounding of a rate that the test makes from the shipped points.
+    const NOISE: f64 = 1e-9;
+
+    let mesh = crate::mesh::TriangleMesh::from_raw(
+        vec![
+            P3::new(-20.0, -20.0, 0.0),
+            P3::new(10.0, -20.0, 0.0),
+            P3::new(10.0, 20.0, 0.0),
+            P3::new(-20.0, 20.0, 0.0),
+            P3::new(10.0, -20.0, TOP),
+            P3::new(30.0, -20.0, TOP),
+            P3::new(30.0, 20.0, TOP),
+            P3::new(10.0, 20.0, TOP),
+        ],
+        vec![
+            [0, 1, 2],
+            [0, 2, 3],
+            [1, 4, 7],
+            [1, 7, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+        ],
+    );
+    let index = crate::mesh::SpatialIndex::build(&mesh, 8.0);
+    let tool = FlatEndmill::new(6.0, 30.0);
+    let block = TriDexelStock::from_stock(-20.0, -20.0, 30.0, 20.0, 0.0, TOP, 0.5);
+    // `rest`: with the stock, an entry over the probe is the rest ladder.
+    let safety = |ramp_feed, rest: bool| EntrySafety {
+        ramp_feed,
+        surface: Some(EntrySurfaceProbe {
+            mesh: &mesh,
+            index: &index,
+            cutter: &tool,
+            stock_to_leave: 0.0,
+            off_mesh: OffMeshEntry::Unconstrained,
+            rest_stock: rest.then_some(&block),
+        }),
+        chord_lift: Some(ChordLift { tolerance_mm: 0.1 }),
+        stock_top_measured: true,
+        contact_top: Some(TOP),
+        ..no_probe(TOP)
+    };
+    // The plan of a helix is a run of 10-degree chords.
+    let chord_slope = |radius: f64| (PITCH / 36.0) / (2.0 * radius * 5.0_f64.to_radians().sin());
+    let helix_slope = chord_slope(RADIUS);
+    let ramp_slope = ANGLE_DEG.to_radians().tan();
+    let stated_ramp = EntryGeometry::Ramp {
+        angle_deg: ANGLE_DEG,
+    };
+    let stated_helix = |radius_mm| EntryGeometry::Helix {
+        radius_mm,
+        pitch_mm: PITCH,
+    };
+    assert!(
+        chord_slope(BORE_RADIUS) > 2.0 * helix_slope && RAMP * helix_slope.atan().sin() > PLUNGE,
+        "non-vacuity: the bore is much steeper, and the stated slope sets its limit"
+    );
+    let ramp = |x: f64, legs: RampLegs, safety: &EntrySafety<'_>, fold: Option<&RampFold<'_>>| {
+        let (start, end) = (P3::new(x, 0.0, TOP + 0.5), P3::new(x, 0.0, END_Z));
+        let mut tp = Toolpath::new();
+        tp.rapid_to(start);
+        let refused = emit_ramp(&mut tp, &start, &end, legs, ANGLE_DEG, PLUNGE, safety, fold);
+        assert!(refused.is_none(), "the ramp fell back");
+        tp
+    };
+    let hump = [
+        P3::new(0.0, 0.0, END_Z),
+        P3::new(3.0, 0.0, END_Z),
+        P3::new(4.0, 0.0, TOP),
+        P3::new(5.0, 0.0, END_Z),
+        P3::new(12.0, 0.0, END_Z),
+    ];
+    let along_x = RampLegs::along((1.0, 0.0));
+    let planned_legs = RampLegs {
+        dir: (1.0, 0.0),
+        max_leg_mm: Some(8.0),
+    };
+    let entries = |ramp_feed: Option<f64>| {
+        let made_for = |stated| ramp_feed.map(|mm_min| EntryRampFeed::new(mm_min, stated));
+        // At X 5 the turns go over the wall top; at X 0 they stay clear of it.
+        let helix = |x: f64, radius: f64, stated: EntryGeometry| {
+            let (start, end) = (P3::new(x, 0.0, TOP + 0.5), P3::new(x, 0.0, END_Z));
+            let mut tp = Toolpath::new();
+            tp.rapid_to(start);
+            let safety = safety(made_for(stated), false);
+            let refused = emit_helix(&mut tp, &start, &end, radius, PITCH, PLUNGE, &safety);
+            assert!(refused.is_none(), "the helix fell back");
+            tp
+        };
+        let ramp_feed = made_for(stated_ramp);
+        let fold = RampFold {
+            follow: &hump,
+            closed: false,
+            min_run_mm: 1.0,
+            extent_at_mm: Some(0.0),
+            lap_cap: None,
+        };
+        let prism = EntrySafety {
+            ramp_feed,
+            ..no_probe(TOP)
+        };
+        [
+            (
+                "ramp, the legs of the other doors",
+                ramp_slope,
+                ramp(5.0, along_x, &safety(ramp_feed, false), None),
+            ),
+            (
+                "ramp, planned legs (whole profile)",
+                ramp_slope,
+                ramp(5.0, planned_legs, &safety(ramp_feed, false), None),
+            ),
+            (
+                "ramp, the rest ladder",
+                ramp_slope,
+                ramp(-10.0, along_x, &safety(ramp_feed, true), None),
+            ),
+            (
+                "ramp, the fold over a hump",
+                ramp_slope,
+                ramp(0.0, along_x, &prism, Some(&fold)),
+            ),
+            (
+                "helix",
+                helix_slope,
+                helix(5.0, RADIUS, stated_helix(RADIUS)),
+            ),
+            (
+                "helix, flatter than its statement",
+                helix_slope,
+                helix(5.0, RADIUS, stated_helix(BORE_RADIUS)),
+            ),
+            (
+                "helix, a bore steeper than its statement",
+                helix_slope,
+                helix(0.0, BORE_RADIUS, stated_helix(RADIUS)),
+            ),
+            (
+                "helix, no valid stated slope",
+                0.0,
+                helix(5.0, RADIUS, stated_helix(0.0)),
+            ),
+        ]
+    };
+    // (from, to, feed, cap) of each entry move.
+    let entry_moves = |tp: &Toolpath| -> Vec<(P3, P3, f64, Option<f64>)> {
+        tp.moves
+            .windows(2)
+            .filter(|w| matches!(w[1].intent, MoveIntent::EntryRamp | MoveIntent::EntryHelix))
+            .map(|w| {
+                let MoveType::Linear { feed_rate } = w[1].move_type else {
+                    unreachable!("an emitter writes straight moves")
+                };
+                (w[0].target, w[1].target, feed_rate, w[1].feed_cap)
+            })
+            .collect()
+    };
+
+    let plain = entries(None);
+    for ((name, slope, fast), (_, _, plain)) in entries(Some(RAMP)).iter().zip(&plain) {
+        let limit = PLUNGE.max(RAMP * slope.atan().sin());
+        let (moves, plain) = (entry_moves(fast), entry_moves(plain));
+        let (mut steep, mut on_plan) = (0, 0);
+        for &(from, to, feed, cap) in &moves {
+            let drop_per_mm = (from.z - to.z) / (to - from).norm();
+            if RAMP * drop_per_mm > limit * (1.0 + NOISE) {
+                steep += 1;
+                let z_rate = feed * drop_per_mm;
+                assert!(
+                    (z_rate / limit - 1.0).abs() < NOISE,
+                    "claim 1, {name}: {from:?} to {to:?} goes down at {z_rate:.1} mm/min, \
+                     want {limit:.1}"
+                );
+                assert_eq!(cap, Some(feed), "claim 1, {name}: the cap holds the feed");
+            } else {
+                on_plan += 1;
+                assert!(
+                    feed.total_cmp(&RAMP).is_eq() && cap.is_none(),
+                    "claim 2, {name}: {from:?} to {to:?} holds the plan, but it has the feed \
+                     {feed} and the cap {cap:?}"
+                );
+            }
+        }
+        let mut same_slope = 0;
+        for pair in moves.windows(2) {
+            if let (Some(a), Some(b)) = (pair[0].3, pair[1].3)
+                && (a / b - 1.0).abs() < NOISE
+            {
+                same_slope += 1;
+                assert!(
+                    a.total_cmp(&b).is_eq(),
+                    "claim 1, {name}: two moves of one slope have the caps {a} and {b}"
+                );
+            }
+        }
+        assert!(
+            same_slope > 30 || *name != "helix, a bore steeper than its statement",
+            "non-vacuity, {name}: {same_slope} pairs of one slope"
+        );
+        assert!(
+            steep > 0 && (on_plan > 0 || *name == "ramp, the rest ladder"),
+            "non-vacuity, {name}: {steep} steep moves and {on_plan} moves on the plan"
+        );
+        assert_eq!(
+            moves.len(),
+            plain.len(),
+            "claim 3, {name}: the path changed"
+        );
+        for (a, b) in moves.iter().zip(&plain) {
+            assert_eq!((a.0, a.1), (b.0, b.1), "claim 3, {name}: the path changed");
+            assert!(
+                b.2.total_cmp(&PLUNGE).is_eq() && b.3.is_none(),
+                "claim 3, {name}: with no ramp feed the move has {:?} and {:?}",
+                b.2,
+                b.3
             );
         }
     }

@@ -5,6 +5,8 @@
 //! (`apply_entry`, `optimize_entry_descents*`) stay in the parent.
 
 use crate::compute::tool_config::{NON_CENTRE_CUTTING_TOL_MM, NonCentreCuttingRefusal};
+use crate::feeds::entry_rule::descent_feed;
+use crate::feeds::{EntryGeometry, EntryRampFeed};
 use crate::geo::P3;
 use crate::tool::body::CoreZone;
 use crate::toolpath::{Move, MoveType, Toolpath};
@@ -808,6 +810,106 @@ fn rapid_to_entry_top(
     if air { None } else { Some(z) }
 }
 
+/// Row 55 (cut safety 2026-12-26): how fast the moves of one ramp or helix
+/// entry go down.
+///
+/// The op makes its ramp feed for ONE slope, the slope that the op states
+/// (`feeds::EntryRampFeed`). Some shipped moves are steeper: a sample that the
+/// model lifted, and then the return to the planned line; a chord that the
+/// chord lift raised; a rest ladder that laps at its own slope; a bore that
+/// keeps the stated pitch on a smaller radius. At the ramp feed such a move
+/// goes down faster than the tool may plunge.
+#[derive(Debug, Clone, Copy)]
+struct EntryDescentLaw {
+    ramp_feed: f64,
+    /// The highest Z rate (mm/min) of a move of the entry.
+    z_rate_limit: f64,
+}
+
+impl EntryDescentLaw {
+    /// `planned` is the ramp or the helix that the emitter lays, after the
+    /// clamps of the tool. The limit is the Z rate, at the ramp feed, of a move
+    /// at the planned or the stated slope, the smaller one. It is never less
+    /// than `plunge_rate`, and it is `plunge_rate` where one of the two has no
+    /// valid slope. With no ramp feed the entry goes at `plunge_rate`.
+    fn new(ramp_feed: Option<EntryRampFeed>, plunge_rate: f64, planned: EntryGeometry) -> Self {
+        let Some(ramp) = ramp_feed else {
+            return Self {
+                ramp_feed: plunge_rate,
+                z_rate_limit: plunge_rate,
+            };
+        };
+        let slope = match (shipped_slope(planned), shipped_slope(ramp.stated())) {
+            (Some(planned), Some(stated)) => planned.min(stated),
+            (None, _) | (_, None) => 0.0,
+        };
+        let sin = slope / slope.hypot(1.0);
+        Self {
+            ramp_feed: ramp.mm_min(),
+            z_rate_limit: plunge_rate.max(ramp.mm_min() * sin),
+        }
+    }
+
+    /// Feed `points` from `seed`, where the tool stands. A move goes at the
+    /// ramp feed while its Z rate holds the limit; a steeper move goes at the
+    /// feed that holds it. That feed is also the `feed_cap` of the move,
+    /// because the feed optimiser and the modulation can raise a feed later.
+    /// The path does not change.
+    ///
+    /// The slack takes only float rounding, so a move at the planned slope
+    /// keeps the ramp feed. An emitter makes a coordinate in 8 roundings or
+    /// fewer from numbers no larger than the farthest coordinate. The Z of a
+    /// helix or of a fold comes from a running sum, with one more rounding for
+    /// each point, of numbers no larger than that coordinate or the path length.
+    ///
+    /// A held move that has the slope of the held move before it, to that
+    /// slack, takes the same feed bit for bit. The arc fit joins only equal
+    /// caps, so without this a held helix ships as short chords.
+    fn feed(self, tp: &mut Toolpath, seed: P3, points: &[P3], intent: crate::toolpath::MoveIntent) {
+        let mut reach = seed.x.abs().max(seed.y.abs()).max(seed.z.abs());
+        let mut from = seed;
+        let mut length = 0.0;
+        for &p in points {
+            reach = reach.max(p.x.abs()).max(p.y.abs()).max(p.z.abs());
+            length += (p - from).norm();
+            from = p;
+        }
+        let slack = f64::EPSILON * (8 + points.len()) as f64 * (reach + length);
+        from = seed;
+        let mut last_held: Option<f64> = None;
+        for &p in points {
+            let down = from.z - p.z;
+            let at_limit = self.z_rate_limit * (p - from).norm();
+            let steep = self.ramp_feed * (down - slack) > at_limit;
+            let same_slope =
+                |f: &f64| f * (down - slack) <= at_limit && at_limit <= f * (down + slack);
+            let held = descent_feed(from, p, self.z_rate_limit)
+                .filter(|_| steep)
+                .map(|feed| last_held.filter(same_slope).unwrap_or(feed));
+            last_held = held;
+            tp.feed_to_with_intent(p, held.unwrap_or(self.ramp_feed), intent);
+            if let Some(m) = tp.moves.last_mut() {
+                m.feed_cap = held;
+            }
+            from = p;
+        }
+    }
+}
+
+/// The slope (drop per mm of XY travel) of the moves that ship for `entry`:
+/// tan θ of its one owner, `EntryGeometry::tan_theta`. A helix ships as chords
+/// of [`HELIX_STEPS_PER_REV`] steps, and a chord is shorter than its arc, so
+/// its slope is higher by arc / chord. The planned and the stated entry both
+/// go through this function, so equal entries have equal slopes.
+fn shipped_slope(entry: EntryGeometry) -> Option<f64> {
+    let half_step = std::f64::consts::PI / HELIX_STEPS_PER_REV as f64;
+    let arc_over_chord = match entry {
+        EntryGeometry::Ramp { .. } => 1.0,
+        EntryGeometry::Helix { .. } => half_step / half_step.sin(),
+    };
+    entry.tan_theta().map(|tan| tan * arc_over_chord)
+}
+
 /// A straight plunge from `start` to `end` (the same XY) that goes down
 /// through air by rapid ([`rapid_to_entry_top`], the shared first half of
 /// a helix or ramp entry), then feeds the rest straight down at
@@ -872,13 +974,17 @@ pub(crate) fn emit_ramp(
     });
     // The operation's ramp feed rides the ramp moves through material; a
     // straight feed through air and the plunge fallback keep `feed_rate`.
-    let ramp_feed = safety.ramp_feed.unwrap_or(feed_rate);
     if max_angle_deg <= 0.0 || max_angle_deg >= 90.0 {
         // Invalid angle — fall back to straight plunge (never under
         // G-CENTRECUT: the clamp above gives a valid angle).
         tp.feed_to_with_intent(*end, feed_rate, MoveIntent::EntryPlunge);
         return None;
     }
+    let tan = max_angle_deg.to_radians().tan();
+    let planned = EntryGeometry::Ramp {
+        angle_deg: max_angle_deg,
+    };
+    let law = EntryDescentLaw::new(safety.ramp_feed, feed_rate, planned);
 
     // G-ISOCLIPENTRY: on a REST-DRIVEN pass the two-leg zigzag below is not
     // bite budgeted. Its closing leg returns to the start column and takes the
@@ -947,9 +1053,8 @@ pub(crate) fn emit_ramp(
                 // P40: the laps run between the entry and the far point of
                 // the window; a wall of the model can stand between them.
                 let seed = tp.moves.last().map_or(*start, |m| m.target);
-                for p in hold_entry_chords(seed, plan.points, safety) {
-                    tp.feed_to_with_intent(p, ramp_feed, MoveIntent::EntryRamp);
-                }
+                let held = hold_entry_chords(seed, plan.points, safety);
+                law.feed(tp, seed, &held, MoveIntent::EntryRamp);
             }
             None => {
                 // Nothing stands over the window that the budget does not
@@ -1005,7 +1110,6 @@ pub(crate) fn emit_ramp(
     let ramp_start_z = rapid_to_entry_top(tp, start, end, safety, feed_rate)?;
 
     let ramp_dz = (ramp_start_z - end.z).max(0.1);
-    let tan = max_angle_deg.to_radians().tan();
     let ramp_xy_len = ramp_dz / tan;
 
     // The zigzag goes out along `dir` and back, so each leg descends at the
@@ -1071,9 +1175,8 @@ pub(crate) fn emit_ramp(
                 // P40: the clip reads the floor at samples; the chords
                 // between them hold the model through the ONE chord lift.
                 let seed = P3::new(start.x, start.y, ramp_start_z);
-                for p in hold_entry_chords(seed, points, safety) {
-                    tp.feed_to_with_intent(p, ramp_feed, MoveIntent::EntryRamp);
-                }
+                let held = hold_entry_chords(seed, points, safety);
+                law.feed(tp, seed, &held, MoveIntent::EntryRamp);
             }
             None => {
                 tp.feed_to_with_intent(*end, feed_rate, MoveIntent::EntryPlunge);
@@ -1126,16 +1229,15 @@ pub(crate) fn emit_ramp(
             tp.feed_to_with_intent(*end, feed_rate, MoveIntent::EntryPlunge);
             return plunge_refusal(safety, end);
         } else {
-            for p in folded {
-                tp.feed_to_with_intent(p, ramp_feed, MoveIntent::EntryRamp);
-            }
+            let seed = P3::new(start.x, start.y, ramp_start_z);
+            law.feed(tp, seed, &folded, MoveIntent::EntryRamp);
         }
     } else {
         // Legacy blind legs — honest only with no mesh surface to probe AND
         // no following cut to fold along. The adaptive3d door is the one
         // caller that lands here (R0.2 section 2.2).
-        for p in planned.iter().skip(1) {
-            tp.feed_to_with_intent(*p, ramp_feed, MoveIntent::EntryRamp);
+        if let Some((seed, legs)) = planned.split_first() {
+            law.feed(tp, *seed, legs, MoveIntent::EntryRamp);
         }
     }
     None
@@ -1437,7 +1539,7 @@ pub(crate) fn emit_helix(
     use crate::toolpath::MoveIntent;
     // The operation's ramp feed rides the helix turns; a straight feed
     // through air and the plunge fallback keep `feed_rate`.
-    let ramp_feed = safety.ramp_feed.unwrap_or(feed_rate);
+    let ramp_feed = safety.ramp_feed.map_or(feed_rate, EntryRampFeed::mm_min);
     // Full-depth rule (operator ruling 2026-09-24): the helix takes ALL the
     // material at `pitch` per revolution, from the clearance above the
     // material top (`safety.stock_top`) down to the target. A straight feed
@@ -1585,9 +1687,13 @@ pub(crate) fn emit_helix(
     // P40: each step is a chord of 10 degrees between two floor reads; the
     // chords hold the model through the ONE chord lift.
     let seed = P3::new(start.x, start.y, helix_top);
-    for q in hold_entry_chords(seed, turns, safety) {
-        tp.feed_to_with_intent(q, ramp_feed, MoveIntent::EntryHelix);
-    }
+    let held = hold_entry_chords(seed, turns, safety);
+    let planned = EntryGeometry::Helix {
+        radius_mm: radius,
+        pitch_mm: pitch,
+    };
+    let law = EntryDescentLaw::new(safety.ramp_feed, feed_rate, planned);
+    law.feed(tp, seed, &held, MoveIntent::EntryHelix);
     None
 }
 

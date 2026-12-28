@@ -634,20 +634,30 @@ fn exact_peak(
     (width, load)
 }
 
-/// The dexel simulation of `tp` on the planner's stock box (the mesh box
-/// grown by R in XY, from the mesh bottom to the stock top).
-fn simulate(mesh: &TriangleMesh, tp: &Toolpath) -> Vec<SimulationCutSample> {
-    let cutter = FlatEndmill::new(2.0 * TOOL_RADIUS, 25.0);
+/// The planner's stock box (the mesh box grown by R in XY, from the mesh
+/// bottom) with its top at `top_z`.
+fn board(mesh: &TriangleMesh, top_z: f64) -> TriDexelStock {
     let b = &mesh.bbox;
-    let mut stock = TriDexelStock::from_stock(
+    TriDexelStock::from_stock(
         b.min.x - TOOL_RADIUS,
         b.min.y - TOOL_RADIUS,
         b.max.x + TOOL_RADIUS,
         b.max.y + TOOL_RADIUS,
         b.min.z,
-        TOP_Z,
+        top_z,
         SIM_CELL,
-    );
+    )
+}
+
+/// The dexel simulation of `tp` on the planner's stock box, up to the stock
+/// top.
+fn simulate(mesh: &TriangleMesh, tp: &Toolpath) -> Vec<SimulationCutSample> {
+    simulate_on(board(mesh, TOP_Z), tp)
+}
+
+/// The dexel simulation of `tp` on `stock`.
+fn simulate_on(mut stock: TriDexelStock, tp: &Toolpath) -> Vec<SimulationCutSample> {
+    let cutter = FlatEndmill::new(2.0 * TOOL_RADIUS, 25.0);
     stock
         .simulate_toolpath_with_metrics_with_cancel(
             tp,
@@ -1286,27 +1296,59 @@ fn geodesic_adaptive_leaves_the_channel_to_the_edge_pass() {
 /// stepped face and on the shelf, one level from the top, under the path
 /// rule and under the stock-read rule, every vertical entry stroke
 /// (`EntryPlunge` with no XY travel) that removes stock in the simulation
-/// is at most one Depth/Pass long (plus one sim cell, the simulation's own
-/// quantum). The stroke rule is the shipped peck's (`adaptive3d/path.rs`,
-/// `emit_peck_plunge`).
+/// goes at most one Depth/Pass into the stock (plus one sim cell, the
+/// simulation's own quantum). The air above the stock is not part of the
+/// stroke (row 57). The stroke rule is the shipped peck's
+/// (`adaptive3d/path.rs`, `emit_peck_plunge`).
+///
+/// On these two fixtures the level is one Depth/Pass deep, so the peck ladder
+/// has no step to take. [`no_entry_plunges_more_than_a_pass_into_a_high_board`]
+/// holds the ladder.
 #[test]
-#[ignore = "heavy: four one-level 3D plans and four dexel simulations; run by name with \
-            --ignored (§19.3 plunge depth)"]
 fn no_entry_plunges_more_than_a_pass_into_stock() {
+    let both = &[StepSplit::PathShape, StepSplit::StockDepth];
+    plunge_strokes_hold_the_pass(
+        &[("stepped face", stepped_face()), ("shelf", shelf())],
+        TOP_Z,
+        both,
+    );
+}
+
+/// Row 57: the claim of [`no_entry_plunges_more_than_a_pass_into_stock`] on a
+/// board that stands [`DEPTH_PER_PASS`] above the typed top. The wood at an
+/// entry is deeper than a pass, so a ladder that skips a step goes over the
+/// limit.
+#[test]
+fn no_entry_plunges_more_than_a_pass_into_a_high_board() {
+    plunge_strokes_hold_the_pass(
+        &[("stepped face, high board", stepped_face())],
+        TOP_Z + DEPTH_PER_PASS,
+        &[StepSplit::StockDepth],
+    );
+}
+
+/// The two plunge tests: no vertical entry stroke goes more than a pass into
+/// a board with its top at `top_z`.
+fn plunge_strokes_hold_the_pass(
+    fixtures: &[(&str, TriangleMesh)],
+    top_z: f64,
+    splits: &[StepSplit],
+) {
     let mut failures: Vec<String> = Vec::new();
-    for (name, mesh) in [("stepped face", stepped_face()), ("shelf", shelf())] {
-        let index = SpatialIndex::build(&mesh, 10.0);
-        for split in [StepSplit::PathShape, StepSplit::StockDepth] {
+    for (name, mesh) in fixtures {
+        let index = SpatialIndex::build(mesh, 10.0);
+        for &split in splits {
             let mut p = geodesic();
             p.depth.depth_per_pass = TOP_Z - FLOOR_Z;
             p.linking.step_split = Some(split);
             p.linking.keep_down_route = Some(KeepDownRoute::Off);
+            p.initial_stock = (top_z > TOP_Z).then(|| board(mesh, top_z));
             let dpp = p.depth.depth_per_pass;
-            let out = plan(&mesh, &index, &p);
+            let out = plan(mesh, &index, &p);
             let tp = &out.toolpath;
-            let samples = simulate(&mesh, tp);
+            let samples = simulate_on(board(mesh, top_z), tp);
             // The vertical strokes that remove stock in the simulation, by
-            // their length (the move's Z drop): the move's geometry, not a
+            // their length below the stock top: the move's geometry, not a
             // sample, is the stroke.
             let mut stroke: BTreeMap<usize, (f64, [f64; 3])> = BTreeMap::new();
             for s in &samples {
@@ -1328,7 +1370,7 @@ fn no_entry_plunges_more_than_a_pass_into_stock() {
                 }
                 stroke
                     .entry(m)
-                    .or_insert((from.z - mv.target.z, s.position));
+                    .or_insert((from.z.min(top_z) - mv.target.z, s.position));
             }
             let deepest = stroke.values().map(|v| v.0).fold(0.0_f64, f64::max);
             for (m, (depth, at)) in &stroke {

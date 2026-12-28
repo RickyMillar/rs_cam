@@ -826,7 +826,9 @@ impl<'a> PipelineRun<'a> {
             },
             helix_floor_lap: ctx.transform_capabilities.helix_floor_lap,
             helix_containment: ctx.entry_containment,
-            ramp_feed: ctx.ramp_feed_rate_mm_min,
+            ramp_feed: ctx
+                .ramp_feed_rate_mm_min
+                .map(|mm_min| crate::feeds::EntryRampFeed::of_entry(mm_min, &self.entry)),
             stock_top_measured: false,
             rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: ctx.cfg.entry_clearance_mm,

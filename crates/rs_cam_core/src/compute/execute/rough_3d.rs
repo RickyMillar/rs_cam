@@ -114,19 +114,19 @@ impl Adaptive3dRough<'_> {
     /// (`feeds::entry_rule::ResolvedEntry`) of the config on the tool (G10
     /// Q6: the helix radius D x factor, capped at the flat bottom so the
     /// helix leaves no core).
-    fn entry_style(&self) -> crate::adaptive3d::EntryStyle3d {
+    fn entry(&self) -> crate::feeds::entry_rule::ResolvedEntry {
         crate::feeds::entry_rule::ResolvedEntry::of_adaptive3d(
             self.cfg,
             self.tool,
             self.material,
             Some(self.plunge_rate),
         )
-        .style_3d()
     }
 
     /// The planner params, from the config and the runner's inputs.
     fn params(&self, inputs: &VolumetricInputs<'_>) -> crate::adaptive3d::Adaptive3dParams {
         let cfg = self.cfg;
+        let entry = self.entry();
         // Adaptive3d spaces passes by the tool's *engagement* radius at
         // the depth-of-cut, not the envelope radius — for tapered tools
         // these differ a lot. Floor at 0.01mm to keep stepover math safe
@@ -218,9 +218,11 @@ impl Adaptive3dRough<'_> {
             feed_rate: self.feed_rate,
             plunge_rate: self.plunge_rate,
             // G-RAMPCLAMP: the entry never runs faster than the cut feed.
-            ramp_feed_rate: self.entry_feed_rate,
+            ramp_feed_rate: self
+                .entry_feed_rate
+                .map(|mm_min| crate::feeds::EntryRampFeed::of_entry(mm_min, &entry)),
             entry_clearance_mm: cfg.entry_clearance_mm,
-            entry_style: self.entry_style(),
+            entry_style: entry.style_3d(),
             // `RestUse::Planner`: the raw seed stock (see the runner).
             initial_stock: inputs.seed_stock.cloned(),
             safe_z: inputs.safe_z,

@@ -373,20 +373,67 @@ fn resolved_entry(
     ))
 }
 
-/// The card's view of a resolved entry.
-fn entry_of_resolved(resolved: &ResolvedEntry, clearance_mm: f64) -> Result<Entry, RampFallback> {
-    let geometry = match resolved.kind() {
-        None | Some(EntryKind::Plunge | EntryKind::PeckLadder) => {
-            return Err(RampFallback::EntryOff);
-        }
-        Some(EntryKind::Ramp) => EntryGeometry::Ramp {
+/// The slope that the ramp or helix of `resolved` states, or `None` for a
+/// straight plunge. Suggest makes the ramp feed for it, and
+/// [`EntryRampFeed`] carries it to the emitters.
+fn stated_geometry(resolved: &ResolvedEntry) -> Option<EntryGeometry> {
+    match resolved.kind() {
+        None | Some(EntryKind::Plunge | EntryKind::PeckLadder) => None,
+        Some(EntryKind::Ramp) => Some(EntryGeometry::Ramp {
             angle_deg: resolved.ramp_angle_deg(),
-        },
-        Some(EntryKind::Helix) => EntryGeometry::Helix {
+        }),
+        Some(EntryKind::Helix) => Some(EntryGeometry::Helix {
             radius_mm: resolved.helix_radius().emitted_mm,
             pitch_mm: resolved.helix_pitch_mm(),
-        },
-    };
+        }),
+    }
+}
+
+/// The ramp feed of an op, with the slope for which the op made it (row 55).
+///
+/// The fields are private and the two travel together, so an emitter cannot
+/// get the feed without its slope.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EntryRampFeed {
+    mm_min: f64,
+    stated: EntryGeometry,
+}
+
+impl EntryRampFeed {
+    /// The feed `mm_min` for the slope `stated`.
+    #[must_use]
+    pub const fn new(mm_min: f64, stated: EntryGeometry) -> Self {
+        Self { mm_min, stated }
+    }
+
+    /// The feed `mm_min` of the op whose entry is `resolved`: the slope is
+    /// the one that Suggest reads ([`entry_geometry`]). An op that states a
+    /// straight plunge makes a ramp only where a plunge is not possible, at
+    /// the fallback angle, so that angle is its slope.
+    #[must_use]
+    pub fn of_entry(mm_min: f64, resolved: &ResolvedEntry) -> Self {
+        let stated = stated_geometry(resolved).unwrap_or(EntryGeometry::Ramp {
+            angle_deg: resolved.fallback_ramp_angle_deg(),
+        });
+        Self::new(mm_min, stated)
+    }
+
+    /// The feed (mm/min).
+    #[must_use]
+    pub const fn mm_min(self) -> f64 {
+        self.mm_min
+    }
+
+    /// The slope for which the op made the feed.
+    #[must_use]
+    pub const fn stated(self) -> EntryGeometry {
+        self.stated
+    }
+}
+
+/// The card's view of a resolved entry.
+fn entry_of_resolved(resolved: &ResolvedEntry, clearance_mm: f64) -> Result<Entry, RampFallback> {
+    let geometry = stated_geometry(resolved).ok_or(RampFallback::EntryOff)?;
     let source = match resolved.door() {
         EntryDoor::Dressup => EntrySource::Dressup,
         EntryDoor::Adaptive3d => EntrySource::Adaptive3d,
@@ -1492,6 +1539,29 @@ mod tests {
                 clearance_mm: 0.8,
             })
         );
+        // Row 55: the emitters get the ramp feed with that same slope. A
+        // stated plunge gives the slope of its fallback ramp.
+        let cutter = crate::compute::cutter::build_cutter(&flat).unwrap();
+        for (cfg, stated) in [
+            (&helix, HELIX),
+            (
+                &off,
+                EntryGeometry::Ramp {
+                    angle_deg: ResolvedEntry::of_dressup(
+                        &off,
+                        Some(&cutter),
+                        6.0,
+                        &softwood(),
+                        None,
+                    )
+                    .fallback_ramp_angle_deg(),
+                },
+            ),
+        ] {
+            let resolved = ResolvedEntry::of_dressup(cfg, Some(&cutter), 6.0, &softwood(), None);
+            let feed = EntryRampFeed::of_entry(2400.0, &resolved);
+            assert_eq!(feed, EntryRampFeed::new(2400.0, stated));
+        }
 
         let mut a3d = OperationConfig::new_default(OperationType::Adaptive3d);
         if let OperationConfig::Adaptive3d(cfg) = &mut a3d {

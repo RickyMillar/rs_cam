@@ -2,6 +2,7 @@
 //! toolpath conversion for adaptive3d.
 
 use crate::dexel_stock::TriDexelStock;
+use crate::feeds::entry_rule::descent_feed;
 use crate::geo::P3;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
 use crate::mesh::{SpatialIndex, TriangleMesh};
@@ -302,7 +303,7 @@ pub(super) struct EntryFrame<'a> {
     pub(super) cutter: &'a dyn crate::tool::MillingCutter,
     pub(super) stock_to_leave: f64,
     pub(super) entry_clearance_mm: f64,
-    pub(super) ramp_feed: Option<f64>,
+    pub(super) ramp_feed: Option<crate::feeds::EntryRampFeed>,
     pub(super) core: Option<crate::tool::body::CoreZone>,
     /// P40: the chord lift of the entries ([`EntryFrame::chord_lift`]).
     pub(super) chord_lift: Option<crate::dressup::ChordLift>,
@@ -506,15 +507,6 @@ pub(super) struct PassLoadRead {
 struct FedReads<'a> {
     descents: &'a [bool],
     load: Option<&'a PassLoadRead>,
-}
-
-/// G-DROPFEED: the feed (mm/min) at which a move from `from` to `to` goes down
-/// at `plunge_rate`, or `None` for a move that does not go down. The planner
-/// stamp reads the wood of a move of a cut or of a link whose feed is higher;
-/// the emitter writes this feed on the moves that go down into wood.
-pub(super) fn descent_feed(from: P3, to: P3, plunge_rate: f64) -> Option<f64> {
-    let down = from.z - to.z;
-    (down > 0.0).then(|| plunge_rate * (to - from).norm() / down)
 }
 
 // ── Per-Z debug span ──────────────────────────────────────────────────

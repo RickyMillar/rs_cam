@@ -463,6 +463,16 @@ pub(crate) fn plunge_limit(
     }
 }
 
+/// The feed (mm/min) at which a move from `from` to `to` goes down at
+/// `z_rate`, or `None` for a move that does not go down. This is THE
+/// arithmetic of a held Z rate. The 3D Rough uses it for a cut or a link that
+/// goes down into wood (G-DROPFEED, at the plunge rate); the ramp and helix
+/// emitters use it for an entry move that is steeper than its plan (row 55).
+pub(crate) fn descent_feed(from: crate::geo::P3, to: crate::geo::P3, z_rate: f64) -> Option<f64> {
+    let down = from.z - to.z;
+    (down > 0.0).then(|| z_rate * (to - from).norm() / down)
+}
+
 /// The ramp and helix feed (mm/min) that an op states: the entry feed
 /// (`OperationConfig::entry_feed_rate`) when it is usable. The one owner of
 /// the ramp feed for [`EntryFeedRule`] and

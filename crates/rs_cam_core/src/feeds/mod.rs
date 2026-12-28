@@ -74,7 +74,7 @@ pub use quantities::{
     ARC_MEAN_CHIP_THICKNESS, AchievedFeedMmMin, AdvancePerToothMm, ArcMeanChipThicknessMm,
     COMMANDED_ADVANCE_PER_TOOTH, ChiploadBandClass, CommandedFeedMmMin, VendorChiploadBand,
 };
-pub use ramp::{EntryGeometry, RampBasis, RampFallback, RampFeed};
+pub use ramp::{EntryGeometry, EntryRampFeed, RampBasis, RampFallback, RampFeed};
 pub use row_key::RowKey;
 pub use sourced::{Basis, PointBases, Sourced};
 pub use support::{FeedsSupport, feeds_support};
