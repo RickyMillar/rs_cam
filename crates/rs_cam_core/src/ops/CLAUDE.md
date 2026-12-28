@@ -7,7 +7,7 @@ Door: `compute::execute::execute_operation_annotated`.
 - `mod.rs`, `depth.rs` Z-ladder, `adaptive_shared.rs`.
 - `waterline.rs`: constant Z; `chain_links` is the ONE chain rule. Adapter: `compute/execute/finish_raster.rs`.
 - `pocket.rs`, `profile.rs`, `face.rs`, `zigzag.rs`: 2.5D clearing (a rest pass is a remaining-stock Pocket). `profile_ring` is the ONE cut ring; tabs measure on it. `face::face_levels` is the ONE Face ladder.
-- `drill.rs`, `drill_op.rs`, `drill_metrics.rs` (report: `drill_summaries`): drilling. `bore.rs`: the Bore helix (a milling op; cut intents, never `EntryHelix`).
+- `drill.rs`, `drill_op.rs`, `drill_metrics.rs` (`drill_summaries`): drilling. `bore.rs`: the Bore helix (milling; cut intents, never `EntryHelix`; feed: `EntryDescentLaw`).
 - `vcarve.rs`, `inlay.rs`, `chamfer.rs`, `trace_path.rs`, `project_curve.rs`: engraving and curves.
 
 ## Invariants

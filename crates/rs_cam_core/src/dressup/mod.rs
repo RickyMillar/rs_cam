@@ -37,8 +37,9 @@ pub use entry_descent::ENTRY_CONTACT_CLEARANCE;
 /// the flute-length lift of a Project Curve reads it too.
 pub const AIR_CUT_CLEARANCE_MM: f64 = 0.1;
 pub(crate) use entry_descent::{
-    ENTRY_CLEARANCE, ENTRY_CLIP_SPACING_MM, RampLegs, emit_helix, emit_ramp,
-    emit_stock_aware_plunge, ramp_leg_cap_mm, ramp_min_run_mm, top_is_measured,
+    ENTRY_CLEARANCE, ENTRY_CLIP_SPACING_MM, EntryDescentLaw, HELIX_STEPS_PER_REV, RampLegs,
+    emit_helix, emit_ramp, emit_stock_aware_plunge, ramp_leg_cap_mm, ramp_min_run_mm,
+    top_is_measured,
 };
 pub use tabs::{Tab, apply_tabs, even_tabs};
 
@@ -1606,6 +1607,19 @@ fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
     true
 }
 
+/// The feeds (mm/min) of the lead arcs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeadFeeds {
+    /// The stated lead-in feed. `None`: the feed of the plunge that the
+    /// lead-in replaces.
+    pub lead_in: Option<f64>,
+    /// The stated lead-out feed. `None`: the feed of the last cut move.
+    pub lead_out: Option<f64>,
+    /// The op plunge rate: the highest Z rate of a lead move that goes down
+    /// (row 58). `f64::INFINITY` is no limit.
+    pub plunge_rate: f64,
+}
+
 /// Insert arc lead-in and lead-out moves at the start/end of cutting passes.
 ///
 /// A "cutting pass" is a sequence of feed moves at the same Z bounded by
@@ -1635,12 +1649,14 @@ fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
 ///
 /// # Feed overrides (F-040)
 ///
-/// `lead_in_feed_rate` — when `Some`, lead-in arc moves use this feed
-/// (typically slower than cutting feed for a softer entry). When `None`,
-/// inherits the cut-pass's `feed_rate` (pre-F-040 behaviour).
+/// [`LeadFeeds`] holds the stated feeds and their fallbacks: a lead-in is
+/// typically slower than the cut for a softer entry, a lead-out faster to
+/// clear the chips.
 ///
-/// `lead_out_feed_rate` — same fallback semantics; typically faster than
-/// cutting feed for chip-clear on exit.
+/// Row 58 (SAFETY): the lift over the model can put a lead point high over
+/// the next one. A lead move that goes down holds the op plunge rate as its
+/// Z rate ([`EntryDescentLaw::of_lead`]), with a `feed_cap`. A flat lead and
+/// a lead that goes up keep their feed.
 ///
 /// Lead-in moves are tagged [`MoveIntent::LeadIn`](crate::toolpath::MoveIntent::LeadIn) and lead-out moves
 /// [`MoveIntent::LeadOut`](crate::toolpath::MoveIntent::LeadOut) so the F-039 modulator (and future analyses)
@@ -1697,8 +1713,7 @@ fn lift_arc_points(probe: &EntrySurfaceProbe<'_>, arc_pts: &mut [P3]) -> bool {
 pub fn apply_lead_in_out(
     annotated: AnnotatedToolpath,
     radius: f64,
-    lead_in_feed_rate: Option<f64>,
-    lead_out_feed_rate: Option<f64>,
+    feeds: LeadFeeds,
     surface: Option<&EntrySurfaceProbe<'_>>,
     retract_z: Option<f64>,
     scope: LeadScope,
@@ -1825,7 +1840,7 @@ pub fn apply_lead_in_out(
                     };
                     // F-040: lead-in uses the dressup's override feed if set,
                     // otherwise falls back to the plunge feed (pre-F-040 default).
-                    let li_feed = lead_in_feed_rate.unwrap_or(plunge_rate);
+                    let li_feed = feeds.lead_in.unwrap_or(plunge_rate);
 
                     // F-040a: classic lead-in geometry — pre-position rapid
                     // over `lead_start` at safe-Z (read from the preceding
@@ -1937,24 +1952,19 @@ pub fn apply_lead_in_out(
                             plunge_rate,
                             crate::toolpath::MoveIntent::EntryPlunge,
                         );
-                        for q in arc_pts {
-                            result.feed_to_with_intent(
-                                q,
-                                li_feed,
-                                crate::toolpath::MoveIntent::LeadIn,
-                            );
-                        }
                         // P48: the lifted points of the chord into the first
                         // cut are lead moves. A cut label on them puts
                         // points that the generator did not make into the
                         // cut population (`scallop_intra_pass_relink_am7`).
-                        for q in closing {
-                            result.feed_to_with_intent(
-                                q,
-                                li_feed,
-                                crate::toolpath::MoveIntent::LeadIn,
-                            );
-                        }
+                        // Row 58: a lifted point can be high over the next.
+                        let mut points = arc_pts;
+                        points.extend(closing);
+                        EntryDescentLaw::of_lead(li_feed, feeds.plunge_rate).feed(
+                            &mut result,
+                            plunge_target,
+                            &points,
+                            crate::toolpath::MoveIntent::LeadIn,
+                        );
                         let entry_end = result.moves.len();
                         if entry_end > entry_start {
                             old_to_new.push(Some(entry_start..entry_end));
@@ -2014,7 +2024,7 @@ pub fn apply_lead_in_out(
                     };
                     // F-040: lead-out uses the dressup's override feed if set,
                     // otherwise falls back to the cut-pass's feed rate.
-                    let lo_feed = lead_out_feed_rate.unwrap_or(cut_feed_rate);
+                    let lo_feed = feeds.lead_out.unwrap_or(cut_feed_rate);
 
                     // Plan the lead-out arc before emitting anything,
                     // so the surface probe can lift or veto it
@@ -2075,13 +2085,12 @@ pub fn apply_lead_in_out(
 
                     // Lead-out: quarter-circle arc departing tangentially
                     let lo_start = result.moves.len();
-                    for q in lo_pts {
-                        result.feed_to_with_intent(
-                            q,
-                            lo_feed,
-                            crate::toolpath::MoveIntent::LeadOut,
-                        );
-                    }
+                    EntryDescentLaw::of_lead(lo_feed, feeds.plunge_rate).feed(
+                        &mut result,
+                        cut_end,
+                        &lo_pts,
+                        crate::toolpath::MoveIntent::LeadOut,
+                    );
                     let lo_end = result.moves.len();
                     // Remember where the arc left the tool, so a closing
                     // rapid still aimed at `cut_end` can be lifted from HERE

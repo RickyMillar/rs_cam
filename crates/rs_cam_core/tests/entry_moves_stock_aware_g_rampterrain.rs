@@ -387,8 +387,11 @@ fn lead_in_arcs_never_cut_below_surface() {
     let probed = apply_lead_in_out(
         AnnotatedToolpath::new(tp),
         2.0,
-        None,
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         Some(&probe),
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,

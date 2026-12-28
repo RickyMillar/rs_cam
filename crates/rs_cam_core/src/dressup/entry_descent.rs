@@ -819,11 +819,28 @@ fn rapid_to_entry_top(
 /// chord lift raised; a rest ladder that laps at its own slope; a bore that
 /// keeps the stated pitch on a smaller radius. At the ramp feed such a move
 /// goes down faster than the tool may plunge.
+///
+/// Rows 59 and 58: the helix of a Bore ([`Self::of_bore`]) and the lifted
+/// points of a lead ([`Self::of_lead`]) hold their Z rate through this law too.
 #[derive(Debug, Clone, Copy)]
-struct EntryDescentLaw {
+pub(crate) struct EntryDescentLaw {
     ramp_feed: f64,
     /// The highest Z rate (mm/min) of a move of the entry.
     z_rate_limit: f64,
+    cap: DescentCap,
+}
+
+/// The moves that get a `feed_cap` from [`EntryDescentLaw`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DescentCap {
+    /// A move that the law slows down. No later stage lifts the others: the
+    /// entry feed rule holds an entry move at the ramp feed. The modulation
+    /// keeps the feed of a lead, and the feed optimiser refuses a 3D op, the
+    /// only op whose leads leave the cut plane.
+    SlowedMoves,
+    /// Each move that goes down. The helix of a Bore is a cut (L-15), so the
+    /// entry feed rule does not read it and the modulation can lift it.
+    EachDescent,
 }
 
 impl EntryDescentLaw {
@@ -837,6 +854,7 @@ impl EntryDescentLaw {
             return Self {
                 ramp_feed: plunge_rate,
                 z_rate_limit: plunge_rate,
+                cap: DescentCap::SlowedMoves,
             };
         };
         let slope = match (shipped_slope(planned), shipped_slope(ramp.stated())) {
@@ -847,6 +865,31 @@ impl EntryDescentLaw {
         Self {
             ramp_feed: ramp.mm_min(),
             z_rate_limit: plunge_rate.max(ramp.mm_min() * sin),
+            cap: DescentCap::SlowedMoves,
+        }
+    }
+
+    /// Row 59: the law of the helix down of a Bore. `planned` is the helix
+    /// that ships: the radius of the tool centre, and the depth of one of the
+    /// whole turns. [`HELIX_STEPS_PER_REV`] is its step count too.
+    pub(crate) fn of_bore(
+        ramp_feed: Option<EntryRampFeed>,
+        plunge_rate: f64,
+        planned: EntryGeometry,
+    ) -> Self {
+        Self {
+            cap: DescentCap::EachDescent,
+            ..Self::new(ramp_feed, plunge_rate, planned)
+        }
+    }
+
+    /// Row 58: the law of a lead that goes at `lead_feed`. A lead has no
+    /// planned and no stated slope, so its limit is the plunge rate.
+    pub(super) fn of_lead(lead_feed: f64, plunge_rate: f64) -> Self {
+        Self {
+            ramp_feed: lead_feed,
+            z_rate_limit: plunge_rate,
+            cap: DescentCap::SlowedMoves,
         }
     }
 
@@ -864,8 +907,15 @@ impl EntryDescentLaw {
     ///
     /// A held move that has the slope of the held move before it, to that
     /// slack, takes the same feed bit for bit. The arc fit joins only equal
-    /// caps, so without this a held helix ships as short chords.
-    fn feed(self, tp: &mut Toolpath, seed: P3, points: &[P3], intent: crate::toolpath::MoveIntent) {
+    /// caps, so without this a held helix ships as short chords. The same is
+    /// true for the caps of [`DescentCap::EachDescent`].
+    pub(crate) fn feed(
+        self,
+        tp: &mut Toolpath,
+        seed: P3,
+        points: &[P3],
+        intent: crate::toolpath::MoveIntent,
+    ) {
         let mut reach = seed.x.abs().max(seed.y.abs()).max(seed.z.abs());
         let mut from = seed;
         let mut length = 0.0;
@@ -876,20 +926,22 @@ impl EntryDescentLaw {
         }
         let slack = f64::EPSILON * (8 + points.len()) as f64 * (reach + length);
         from = seed;
-        let mut last_held: Option<f64> = None;
+        let mut last_limit: Option<f64> = None;
         for &p in points {
             let down = from.z - p.z;
             let at_limit = self.z_rate_limit * (p - from).norm();
             let steep = self.ramp_feed * (down - slack) > at_limit;
             let same_slope =
                 |f: &f64| f * (down - slack) <= at_limit && at_limit <= f * (down + slack);
-            let held = descent_feed(from, p, self.z_rate_limit)
-                .filter(|_| steep)
-                .map(|feed| last_held.filter(same_slope).unwrap_or(feed));
-            last_held = held;
-            tp.feed_to_with_intent(p, held.unwrap_or(self.ramp_feed), intent);
+            let limit = descent_feed(from, p, self.z_rate_limit)
+                .filter(|_| steep || self.cap == DescentCap::EachDescent)
+                .map(|feed| last_limit.filter(same_slope).unwrap_or(feed));
+            last_limit = limit;
+            let feed = limit.filter(|_| steep).unwrap_or(self.ramp_feed);
+            tp.feed_to_with_intent(p, feed, intent);
             if let Some(m) = tp.moves.last_mut() {
-                m.feed_cap = held;
+                // The slack can put the limit a rounding under the ramp feed.
+                m.feed_cap = limit.map(|cap| cap.max(feed));
             }
             from = p;
         }
@@ -1698,7 +1750,7 @@ pub(crate) fn emit_helix(
 }
 
 /// The turn steps of one helix revolution: one step is 10 degrees.
-const HELIX_STEPS_PER_REV: usize = 36;
+pub(crate) const HELIX_STEPS_PER_REV: usize = 36;
 
 /// Row 16e: the XY path of a helix entry about `end`: the entry column, then
 /// one turn of the circle of `radius`. The Z is the Z of `end`.

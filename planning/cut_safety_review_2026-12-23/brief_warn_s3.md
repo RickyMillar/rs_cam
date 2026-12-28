@@ -1,6 +1,6 @@
 # Brief: warnings stage S3, the header names the warnings of the simulation triage (rows 6d and 6a-3)
 
-Base: the commit of row 55 (`git log -1`). Read first: root `CLAUDE.md`, the `CLAUDE.md` of `session/`, `stock/` and
+Base: the commit of rows 59 and 58 (`git log -1`). Base CLI: `~/.cache/rs_cam_lead_scratch_2026-12/lead/cut/speed/cli_r59`. Read first: root `CLAUDE.md`, the `CLAUDE.md` of `session/`, `stock/` and
 `diagnostics/`, `design_21_missing_warnings.md` (section 2 "S3", sections 3, 4 "S3", 5, 10, and the lead rulings), and
 `fix_warn_s2_report.md` (stage S2 is on master, and S3 uses its names).
 
@@ -36,7 +36,7 @@ decision, stop and tell me.
 - The time of one edit on rivmap100 before and after, on the path that keeps the simulation and on the path that drops it.
 - Gates: the new sentry, `g_frametime`, `g_rapidframe`, `the_gui_adopt_reads_the_rough_coverage_g_roughcov`, core `--lib`,
   viz `--lib`, mcp, cli, core clippy, `rustfmt --check` of your files. The lead runs the full check.
-- Known reds: `fix_27_report.md` section 6, `fix_55_report.md` section 7, and `planning/green_gate_2026-12-23/triage.md`.
+- Known reds: `fix_27_report.md` section 6, `fix_55_report.md` section 7, `fix_59_58_report.md` section 5, and `planning/green_gate_2026-12-23/triage.md`.
 
 ## Stop rules
 

@@ -81,8 +81,11 @@ fn leads_over_a_flat_floor(input: AnnotatedToolpath) -> AnnotatedToolpath {
     without_provenance(apply_lead_in_out(
         input,
         LEAD_RADIUS_MM,
-        None,
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         Some(&floor.probe()),
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,

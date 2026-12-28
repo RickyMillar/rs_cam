@@ -192,8 +192,11 @@ fn led(tp: Toolpath, retract_z: Option<f64>) -> Toolpath {
     apply_lead_in_out(
         AnnotatedToolpath::new(tp),
         LEAD_RADIUS_MM,
-        None,
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         Some(&floor.probe()),
         retract_z,
         rs_cam_core::dressup::LeadScope::EveryPass,

@@ -1666,6 +1666,9 @@ pub fn execute_generation(
         segment_merge_tolerance: context.dressups.segment_merge.map(|m| m.tolerance),
         // P29-8: the helix the entry dressup cuts, from THE entry rule.
         entry_helix: planner_helix(inputs, context),
+        entry_ramp_feed: context.ramp_feed_rate.map(|mm_min| {
+            crate::feeds::EntryRampFeed::of_entry(mm_min, &dressup_entry(inputs, context))
+        }),
         ..crate::compute::execute::ExecutionContext::new(
             &findings,
             &inputs.tool_def,
@@ -1678,6 +1681,21 @@ pub fn execute_generation(
     };
     let generated = crate::compute::execute::execute_operation_annotated(&ctx, &inputs.operation)?;
     Ok((generated, findings.into_inner()))
+}
+
+/// THE entry rule on the dressups of the toolpath.
+fn dressup_entry(
+    inputs: &ResolvedGenInputs,
+    context: &GenContext,
+) -> crate::feeds::entry_rule::ResolvedEntry {
+    use crate::tool::MillingCutter;
+    crate::feeds::entry_rule::ResolvedEntry::of_dressup(
+        &context.dressups,
+        Some(&inputs.tool_def),
+        inputs.tool_def.diameter(),
+        &context.material,
+        Some(context.plunge_rate),
+    )
 }
 
 /// The helix that the entry dressup cuts, for the planner that models its
@@ -1694,21 +1712,12 @@ fn planner_helix(
     context: &GenContext,
 ) -> Option<crate::compute::execute::PlannerHelix> {
     use crate::compute::config::DressupEntryStyle;
-    use crate::tool::MillingCutter;
     let centre_core = inputs.tool_def.body().core().is_some();
     let style = context
         .entry_contract
         .dressup_style(context.dressups.entry_style, centre_core);
     (style == DressupEntryStyle::Helix).then(|| crate::compute::execute::PlannerHelix {
-        radius_mm: crate::feeds::entry_rule::ResolvedEntry::of_dressup(
-            &context.dressups,
-            Some(&inputs.tool_def),
-            inputs.tool_def.diameter(),
-            &context.material,
-            Some(context.plunge_rate),
-        )
-        .helix_radius()
-        .emitted_mm,
+        radius_mm: dressup_entry(inputs, context).helix_radius().emitted_mm,
         plans_the_rest: centre_core,
     })
 }

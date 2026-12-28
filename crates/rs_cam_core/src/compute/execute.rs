@@ -552,6 +552,11 @@ pub struct ExecutionContext<'a> {
     /// re-entry (G-ADAPTPASSLOAD). Only a generator whose planner models its
     /// entries reads it.
     pub entry_helix: Option<PlannerHelix>,
+    /// Row 59: the ramp feed of the op (`OperationConfig::entry_feed_rate`)
+    /// with the slope of its entry dressup, for a generator that cuts its
+    /// own helix down (the Bore). `None`: the op states no ramp feed, or the
+    /// caller has no dressups; the helix then goes at the plunge rate.
+    pub entry_ramp_feed: Option<crate::feeds::EntryRampFeed>,
     /// K1: the setup's obstacles for this tool. The link ceiling reads
     /// them (`shared::link_ceiling_for`); the session clips every result
     /// against them after the dressups. `None`: no obstacle.
@@ -656,6 +661,7 @@ impl<'a> ExecutionContext<'a> {
             rest_analysis: None,
             segment_merge_tolerance: None,
             entry_helix: None,
+            entry_ramp_feed: None,
             obstacles: None,
             rest_top_z: None,
             material: None,

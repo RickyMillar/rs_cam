@@ -74,8 +74,11 @@ fn lead_in_geometry_is_pre_position_then_pure_z_plunge_then_arc() {
     let result = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        None,
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,
@@ -162,8 +165,11 @@ fn lead_in_feed_rate_applied_when_set() {
     let result = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        Some(li_feed),
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: Some(li_feed),
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,
@@ -223,8 +229,11 @@ fn lead_in_falls_back_to_pre_f040_feed_when_none() {
     let result = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        None,
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,
@@ -267,8 +276,11 @@ fn lead_out_feed_rate_applied_when_set() {
     let result = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        None,
-        Some(lo_feed),
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: Some(lo_feed),
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,
@@ -310,8 +322,11 @@ fn modulation_skips_lead_in_lead_out_moves() {
     let mut tp = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        Some(li_feed),
-        Some(lo_feed),
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: Some(li_feed),
+            lead_out: Some(lo_feed),
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,

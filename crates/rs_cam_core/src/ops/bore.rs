@@ -15,7 +15,9 @@
 //!    at the start Z, above the material.
 //! 3. A helix down to the floor in whole turns: `n = ceil(depth / pitch)`
 //!    turns of `depth / n` each. Counter-clockwise for a climb cut (the
-//!    wall is on the right of the travel), else clockwise.
+//!    wall is on the right of the travel), else clockwise. Its feed holds
+//!    the Z rate of the entry law (row 59, `dressup::EntryDescentLaw`): the
+//!    pitch is the same for each hole, so a narrow hole is steeper.
 //! 4. One full turn on the floor, so the floor is flat.
 //! 5. With `a > 0`: a feed out to `r`, one full turn on the floor, and a
 //!    helix up the wall to the start Z (the finish of the wall).
@@ -29,12 +31,15 @@
 
 use std::f64::consts::TAU;
 
+use crate::dressup::EntryDescentLaw;
+use crate::feeds::{EntryGeometry, EntryRampFeed};
 use crate::geo::{P2, P3};
 use crate::toolpath::{MoveIntent, Toolpath};
 
 /// The line segments of one helix turn and of one floor turn: 10 degrees
-/// each, the step of the helix entry (`dressup::entry_descent`).
-pub const STEPS_PER_TURN: usize = 36;
+/// each, the step of the helix entry (`dressup::entry_descent`), which its
+/// feed law reads.
+pub const STEPS_PER_TURN: usize = crate::dressup::HELIX_STEPS_PER_REV;
 
 /// One hole to bore, in the emission frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,8 +66,11 @@ pub struct BoreParams {
     pub climb: bool,
     /// The radial finish allowance `a` (mm). `0` cuts one helix.
     pub finish_allowance: f64,
-    /// The feed of the rough helix (mm/min).
-    pub helix_feed: f64,
+    /// The feed of the rough helix, with the slope for which the op made it.
+    /// `None`: the helix goes at the plunge rate.
+    pub ramp_feed: Option<EntryRampFeed>,
+    /// The op plunge rate (mm/min).
+    pub plunge_rate: f64,
     /// The feed of the floor turns, the finish and the moves in air
     /// (mm/min).
     pub feed: f64,
@@ -163,34 +171,36 @@ fn on_circle(centre: P2, radius: f64, angle: f64, z: f64) -> P3 {
     )
 }
 
-/// One helix from `from_z` to `to_z` on `radius`, in `turns` whole turns,
-/// starting and ending at angle 0.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each argument is one helix input"
-)]
-fn helix(
-    tp: &mut Toolpath,
+/// The points of one helix from `from_z` to `to_z` on `radius`, in `turns`
+/// whole turns, starting and ending at angle 0. The start is not a point.
+fn helix_points(
     centre: P2,
     radius: f64,
     from_z: f64,
     to_z: f64,
     turns: usize,
     sense: f64,
-    feed: f64,
-    intent: MoveIntent,
-) {
+) -> Vec<P3> {
     let steps = turns * STEPS_PER_TURN;
     let step_angle = sense * TAU / STEPS_PER_TURN as f64;
-    for k in 1..=steps {
-        let t = k as f64 / steps as f64;
-        let z = from_z + (to_z - from_z) * t;
-        let angle = if k == steps {
-            0.0
-        } else {
-            step_angle * k as f64
-        };
-        tp.feed_to_with_intent(on_circle(centre, radius, angle, z), feed, intent);
+    (1..=steps)
+        .map(|k| {
+            let t = k as f64 / steps as f64;
+            let z = from_z + (to_z - from_z) * t;
+            let angle = if k == steps {
+                0.0
+            } else {
+                step_angle * k as f64
+            };
+            on_circle(centre, radius, angle, z)
+        })
+        .collect()
+}
+
+/// Feed `points` at `feed`.
+fn feed_points(tp: &mut Toolpath, points: Vec<P3>, feed: f64, intent: MoveIntent) {
+    for p in points {
+        tp.feed_to_with_intent(p, feed, intent);
     }
 }
 
@@ -226,31 +236,23 @@ pub fn bore_hole(
     tp.rapid_to_with_intent(P3::new(c.x, c.y, params.safe_z), MoveIntent::Linking);
     tp.rapid_to_with_intent(P3::new(c.x, c.y, start_z), MoveIntent::Linking);
     // 2. Out to the rough radius, above the material.
-    tp.feed_to_with_intent(
-        on_circle(c, rough, 0.0, start_z),
-        params.feed,
-        MoveIntent::Linking,
-    );
-    // 3. The helix down, 4. one turn on the floor.
-    helix(
+    let start = on_circle(c, rough, 0.0, start_z);
+    tp.feed_to_with_intent(start, params.feed, MoveIntent::Linking);
+    // 3. The helix down (row 59: at the feed of the entry law), 4. one turn
+    // on the floor.
+    let planned = EntryGeometry::Helix {
+        radius_mm: rough,
+        pitch_mm: (start_z - floor_z) / turns as f64,
+    };
+    EntryDescentLaw::of_bore(params.ramp_feed, params.plunge_rate, planned).feed(
         tp,
-        c,
-        rough,
-        start_z,
-        floor_z,
-        turns,
-        sense,
-        params.helix_feed,
+        start,
+        &helix_points(c, rough, start_z, floor_z, turns, sense),
         MoveIntent::ClearingCut,
     );
-    helix(
+    feed_points(
         tp,
-        c,
-        rough,
-        floor_z,
-        floor_z,
-        1,
-        sense,
+        helix_points(c, rough, floor_z, floor_z, 1, sense),
         params.feed,
         MoveIntent::ClearingCut,
     );
@@ -261,25 +263,15 @@ pub fn bore_hole(
             params.feed,
             MoveIntent::FinishingCut,
         );
-        helix(
+        feed_points(
             tp,
-            c,
-            r,
-            floor_z,
-            floor_z,
-            1,
-            sense,
+            helix_points(c, r, floor_z, floor_z, 1, sense),
             params.feed,
             MoveIntent::FinishingCut,
         );
-        helix(
+        feed_points(
             tp,
-            c,
-            r,
-            floor_z,
-            start_z,
-            turns,
-            sense,
+            helix_points(c, r, floor_z, start_z, turns, sense),
             params.feed,
             MoveIntent::FinishingCut,
         );
@@ -309,7 +301,13 @@ mod tests {
             pitch: 1.0,
             climb,
             finish_allowance,
-            helix_feed: 400.0,
+            // A ramp feed for a slope of 45 degrees: the rough helix is not
+            // steeper, so the entry law keeps the feed.
+            ramp_feed: Some(EntryRampFeed::new(
+                400.0,
+                EntryGeometry::Ramp { angle_deg: 45.0 },
+            )),
+            plunge_rate: 200.0,
             feed: 1000.0,
             safe_z: 10.0,
             start_clearance: 0.5,

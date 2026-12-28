@@ -66,8 +66,11 @@ fn leads(annotated: AnnotatedToolpath) -> AnnotatedToolpath {
     without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        None,
-        None,
+        crate::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         crate::dressup::LeadScope::EveryPass,
@@ -1902,8 +1905,11 @@ fn apply_lead_in_out_remaps_spans_through_transform() {
     let result = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        None,
-        None,
+        crate::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         crate::dressup::LeadScope::EveryPass,
@@ -1933,8 +1939,11 @@ fn apply_lead_in_out_tags_new_moves_with_correct_kind() {
     let result = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        None,
-        None,
+        crate::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         crate::dressup::LeadScope::EveryPass,
@@ -1967,8 +1976,11 @@ fn apply_lead_in_out_preserves_invalid_flag() {
     let result = without_provenance(apply_lead_in_out(
         annotated,
         2.0,
-        None,
-        None,
+        crate::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         None,
         None,
         crate::dressup::LeadScope::EveryPass,
@@ -3989,8 +4001,11 @@ fn a_lead_arc_over_a_surface_holds_the_leave_p48() {
     let led = without_provenance(apply_lead_in_out(
         AnnotatedToolpath::new(tp),
         2.0,
-        None,
-        None,
+        crate::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         Some(&probe),
         Some(10.0),
         crate::dressup::LeadScope::EveryPass,

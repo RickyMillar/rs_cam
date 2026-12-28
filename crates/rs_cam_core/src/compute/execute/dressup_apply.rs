@@ -1115,8 +1115,11 @@ impl<'a> PipelineRun<'a> {
                 crate::dressup::apply_lead_in_out(
                     at,
                     radius,
-                    li_feed,
-                    lo_feed,
+                    crate::dressup::LeadFeeds {
+                        lead_in: li_feed,
+                        lead_out: lo_feed,
+                        plunge_rate: self.entry_plunge_rate(),
+                    },
                     surface.as_ref(),
                     // G-ISOCLIPRAPID: the lead-in's pre-position rapid
                     // travels in XY, so it goes to the operation's retract

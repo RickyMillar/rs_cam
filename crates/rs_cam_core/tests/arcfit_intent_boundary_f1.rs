@@ -275,8 +275,11 @@ fn f1_sentry_lead_out_is_not_swallowed_by_the_finishing_arc() {
     let led = without_provenance(apply_lead_in_out(
         AnnotatedToolpath::new(tp),
         r,
-        None,
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         Some(&floor.probe()),
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,
@@ -390,8 +393,11 @@ fn f1_sentry_span_and_intent_agree_on_the_fitted_arcs() {
     let led = without_provenance(apply_lead_in_out(
         annotated,
         r,
-        None,
-        None,
+        rs_cam_core::dressup::LeadFeeds {
+            lead_in: None,
+            lead_out: None,
+            plunge_rate: f64::INFINITY,
+        },
         Some(&floor.probe()),
         None,
         rs_cam_core::dressup::LeadScope::EveryPass,
