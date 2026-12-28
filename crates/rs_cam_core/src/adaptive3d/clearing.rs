@@ -19,7 +19,7 @@ use tracing::debug;
 
 use super::centre_clip::{CentreClip, clip_segment};
 use super::path::{
-    Adaptive3dSegment, EntryBore, RAPID_DESCENT_BUFFER_MM, RapidFloor, StayDownProof,
+    Adaptive3dSegment, EntryBore, PassLoadRead, RAPID_DESCENT_BUFFER_MM, RapidFloor, StayDownProof,
     descent_start_z, drape_point,
 };
 use super::search::is_clear_path_3d;
@@ -722,7 +722,7 @@ pub(super) struct StampDrape<'a> {
     /// ramp. `plan_entry` chooses the legs of each ramp entry with it.
     pub(super) ramp: Option<super::entry_ramp::RampRule>,
     /// G-DROPFEED: the op cutting feed and the op plunge rate (mm/min). The
-    /// stamp of a cut reads the wood under each move that goes down faster
+    /// stamp of a cut or of a link reads the wood under each move that goes down faster
     /// than the plunge rate at this feed ([`meets_wood`]).
     pub(super) feed_rate: f64,
     pub(super) plunge_rate: f64,
@@ -793,6 +793,25 @@ impl BoreAt<'_> {
 }
 
 impl<'a> ClearZLevelContext<'a> {
+    /// The pass ceiling `c` (the radial fraction of `PassLoad::swept_width`)
+    /// that a load read of this op is set against: the step split of the
+    /// Geodesic cut, the feed cap of a contour run and the perimeter sweep.
+    pub(super) fn pass_ceiling(&self) -> f64 {
+        crate::ops::adaptive_shared::radial_woc_fraction_from_leading_arc(
+            crate::adaptive::pass_engagement_limit(self.stepover, self.tool_radius),
+        )
+    }
+
+    /// Row 27: the load read that a cut asks of the stamp
+    /// ([`Adaptive3dSegment::cut_with_load`]).
+    fn pass_load_read(&self) -> PassLoadRead {
+        PassLoadRead {
+            ceiling: self.pass_ceiling(),
+            depth_per_pass: self.depth_per_pass,
+            factors: Vec::new(),
+        }
+    }
+
     pub(super) fn stamp_drape(&self) -> StampDrape<'_> {
         StampDrape {
             mesh: self.mesh,
@@ -869,7 +888,7 @@ impl PlannerCursor {
     /// because an entry before it has no core-legal descent?
     fn drops(&self, segment: &Adaptive3dSegment) -> bool {
         match segment {
-            Adaptive3dSegment::Cut { .. } | Adaptive3dSegment::Link(_) => self.core_blocked,
+            Adaptive3dSegment::Cut { .. } | Adaptive3dSegment::Link { .. } => self.core_blocked,
             Adaptive3dSegment::Rapid(_)
             | Adaptive3dSegment::RapidWithFloor { .. }
             | Adaptive3dSegment::Marker(_) => false,
@@ -930,7 +949,7 @@ pub(super) fn shipped_cut_path(
     )
 }
 
-/// G-DROPFEED: does the cut move from `from` to `to` meet wood? It does when a
+/// G-DROPFEED: does the move from `from` to `to` meet wood? It does when a
 /// column that the tool touches past `from` stands over the cutter there (the
 /// tip plus the profile height) by more than the dexel noise
 /// ([`LINK_DESCENT_NOISE_MM`], as the rule of a link that goes down).
@@ -959,6 +978,45 @@ fn meets_wood(
     })
 }
 
+/// G-DROPFEED: stamp the polyline `fed` that the emitter feeds for a cut or for
+/// a link (`path::emit_fed_moves`), one move for each pair. The answer has one
+/// flag for each move, `true` where a fast descent goes down into wood. The
+/// read of a move comes before its own stamp and after the stamps of the moves
+/// before it. With `load` (row 27) each move also gets the feed factor of its
+/// load ([`shipped_loads`]).
+fn stamp_fed_moves(
+    material_stock: &mut TriDexelStock,
+    lut: &RadialProfileLUT,
+    tool_radius: f64,
+    drape: &StampDrape<'_>,
+    fed: &[P3],
+    load: Option<&mut PassLoadRead>,
+) -> Vec<bool> {
+    // On the stock before the first stamp of this cut: the read itself takes
+    // out what the moves before a move cut.
+    if let Some(read) = load {
+        read.factors = shipped_loads(material_stock, lut, tool_radius, read.depth_per_pass, fed)
+            .into_iter()
+            .map(|load| capped_step_factor(read.ceiling, load, None))
+            .collect();
+    }
+    let descents: Vec<bool> = fed
+        .windows(2)
+        .map(|pair| {
+            let &[from, to] = pair else { return false };
+            let into_wood = super::path::descent_feed(from, to, drape.plunge_rate)
+                .is_some_and(|held| held < drape.feed_rate)
+                && meets_wood(material_stock, from, to, tool_radius, drape.cutter);
+            stamp_along_path(material_stock, lut, tool_radius, pair);
+            into_wood
+        })
+        .collect();
+    if descents.is_empty() {
+        stamp_along_path(material_stock, lut, tool_radius, fed);
+    }
+    descents
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input that the callers supply"
@@ -977,7 +1035,11 @@ fn stamp_emitted_segment(
     shipped: &mut super::complete_level::ShippedLines,
 ) -> Option<P3> {
     match segment {
-        Adaptive3dSegment::Cut { path, descents } => {
+        Adaptive3dSegment::Cut {
+            path,
+            descents,
+            load,
+        } => {
             // G-PHANTOMSTAMP: the emitter skips a cut of fewer than two
             // points (`if path.len() < 2 { continue; }`), so its mirror
             // stamps nothing and the tool does not move.
@@ -997,23 +1059,8 @@ fn stamp_emitted_segment(
             let mut fed: Vec<P3> = Vec::with_capacity(blended.len());
             fed.extend(tool_pos.or_else(|| blended.first().copied()));
             fed.extend(blended.iter().skip(1).copied());
-            // G-DROPFEED: the emitter writes one move for each pair of `fed`.
-            // Read each fast descent before its own stamp and after the
-            // stamps of the moves before it.
-            *descents = fed
-                .windows(2)
-                .map(|pair| {
-                    let &[from, to] = pair else { return false };
-                    let into_wood = super::path::descent_feed(from, to, drape.plunge_rate)
-                        .is_some_and(|held| held < drape.feed_rate)
-                        && meets_wood(material_stock, from, to, tool_radius, drape.cutter);
-                    stamp_along_path(material_stock, lut, tool_radius, pair);
-                    into_wood
-                })
-                .collect();
-            if descents.is_empty() {
-                stamp_along_path(material_stock, lut, tool_radius, &fed);
-            }
+            *descents =
+                stamp_fed_moves(material_stock, lut, tool_radius, drape, &fed, load.as_mut());
             shipped.record(&fed);
             blended.last().copied()
         }
@@ -1154,7 +1201,7 @@ fn stamp_emitted_segment(
             );
             Some(emitted_entry_end(*entry, descent_floor))
         }
-        Adaptive3dSegment::Link(target) => {
+        Adaptive3dSegment::Link { target, descents } => {
             // Toolpath: feed from the tool position to target, draped to
             // hold the leave as the emitter drapes it. G-PHANTOMSTAMP: the
             // emitter's `from` is its tool position (`tp.moves.last()`),
@@ -1171,7 +1218,10 @@ fn stamp_emitted_segment(
                 tolerance,
                 lead,
             );
-            stamp_along_path(material_stock, lut, tool_radius, &draped);
+            let mut fed: Vec<P3> = Vec::with_capacity(draped.len());
+            fed.push(from);
+            fed.extend(draped.iter().skip(1).copied());
+            *descents = stamp_fed_moves(material_stock, lut, tool_radius, drape, &fed, None);
             draped.last().copied()
         }
         Adaptive3dSegment::Marker(_) => None,
@@ -1637,6 +1687,170 @@ pub(super) fn step_verdict(read: &StepRead) -> StepVerdict {
 pub(super) fn capped_step_factor(ceiling: f64, load: f64, outer: Option<f64>) -> f64 {
     let factor = if load > 0.0 { ceiling / load } else { 1.0 };
     factor.min(outer.unwrap_or(1.0)).min(1.0)
+}
+
+/// The travel that one load sample of [`shipped_loads`] covers, in cells. In
+/// two cells of travel each lateral strip of one cell gets a cell at each
+/// heading, so no strip reads empty in solid wood.
+const LOAD_WINDOW_CELLS: f64 = 2.0;
+
+/// One step of the open window of [`shipped_loads`].
+struct LoadStep {
+    /// The index of the move that holds the step.
+    of_move: usize,
+    travel: f64,
+    /// The lateral strip and the height that a cell of it loses.
+    lost: Vec<(i64, f64)>,
+}
+
+/// Row 27: the chip-area load of each fed move of the shipped polyline `fed`,
+/// on the stock before the cut
+/// ([`crate::tool_load::load_fraction::chip_load_fraction`]).
+///
+/// The tool goes along `fed` in steps of half a cell. Each step takes its wood
+/// out of a local copy of the columns it meets, so a move sees the cuts of the
+/// moves before it. The depth of a strip is the wood that the strip loses in
+/// one window ([`LOAD_WINDOW_CELLS`]) over the travel of the window. A window
+/// counts for the move that holds the largest part of its travel (for each of
+/// them if they are equal), and the load of a move is the highest load of its
+/// windows. So a steep descent does not slow the long move after it. A move
+/// that no window counts for takes the highest load of the windows that it
+/// lies in: no move goes without a read.
+///
+/// [`step_load`] does not serve here: it reads the cells in front of the tool
+/// after half a cell of travel, where some strips hold no cell centre, and a
+/// full slot in solid wood reads 0.2 to 0.6 there.
+fn shipped_loads(
+    stock: &TriDexelStock,
+    lut: &RadialProfileLUT,
+    tool_radius: f64,
+    depth_per_pass: f64,
+    fed: &[P3],
+) -> Vec<f64> {
+    let grid = &stock.z_grid;
+    let cs = grid.cell_size;
+    let moves = fed.len().saturating_sub(1);
+    if cs <= 0.0 {
+        return vec![0.0; moves];
+    }
+    // The highest load of the windows that count for a move, and of the
+    // windows that a move lies in.
+    let mut own: Vec<Option<f64>> = vec![None; moves];
+    let mut touched = vec![0.0_f64; moves];
+    let window = LOAD_WINDOW_CELLS * cs;
+    let r_cells = (tool_radius / cs).ceil() as isize;
+    let mut tops: std::collections::HashMap<(usize, usize), f64> = std::collections::HashMap::new();
+    let mut steps: std::collections::VecDeque<LoadStep> = std::collections::VecDeque::new();
+    let mut travel = 0.0_f64;
+    let mut close = |steps: &std::collections::VecDeque<LoadStep>, travel: f64| {
+        let mut strips: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
+        for (strip, lost) in steps.iter().flat_map(|step| &step.lost) {
+            *strips.entry(*strip).or_insert(0.0) += lost * cs / travel;
+        }
+        let load = crate::tool_load::load_fraction::chip_load_fraction(
+            depth_per_pass,
+            2.0 * tool_radius,
+            strips,
+            cs,
+        );
+        let mut parts: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+        for step in steps {
+            *parts.entry(step.of_move).or_insert(0.0) += step.travel;
+        }
+        let largest = parts.values().copied().fold(0.0, f64::max);
+        for (k, part) in parts {
+            if let Some(held) = touched.get_mut(k) {
+                *held = held.max(load);
+            }
+            if part >= largest - 1e-9
+                && let Some(held) = own.get_mut(k)
+            {
+                *held = Some(held.map_or(load, |h| h.max(load)));
+            }
+        }
+    };
+    for (k, pair) in fed.windows(2).enumerate() {
+        let &[p, q] = pair else { continue };
+        let (dx, dy, dz) = (q.x - p.x, q.y - p.y, q.z - p.z);
+        let xy = dx.hypot(dy);
+        // The feed holds along the 3D length, so the wood is per 3D travel.
+        let len = xy.hypot(dz);
+        // A move with no XY length has no heading and no chip area; its rate
+        // is the plunge. It ends the window.
+        let level = xy > 1e-9;
+        let (nx, ny) = if level {
+            (-dy / xy, dx / xy)
+        } else {
+            (0.0, 0.0)
+        };
+        if !level {
+            if travel < window - 1e-9 {
+                close(&steps, window);
+            }
+            steps.clear();
+            travel = 0.0;
+        }
+        let n = (len / (cs * 0.5)).ceil().max(1.0) as usize;
+        for i in 1..=n {
+            let t = i as f64 / n as f64;
+            let (x, y, z) = (p.x + dx * t, p.y + dy * t, p.z + dz * t);
+            let col0 = ((x - grid.origin_u) / cs).round() as isize;
+            let row0 = ((y - grid.origin_v) / cs).round() as isize;
+            let mut lost: Vec<(i64, f64)> = Vec::new();
+            for row in (row0 - r_cells)..=(row0 + r_cells) {
+                for col in (col0 - r_cells)..=(col0 + r_cells) {
+                    if row < 0 || col < 0 {
+                        continue;
+                    }
+                    let (row, col) = (row as usize, col as usize);
+                    if row >= grid.rows || col >= grid.cols {
+                        continue;
+                    }
+                    let ex = grid.origin_u + col as f64 * cs - x;
+                    let ey = grid.origin_v + row as f64 * cs - y;
+                    let Some(h) = lut.height_at_dist_sq(ex * ex + ey * ey) else {
+                        continue;
+                    };
+                    let top = tops
+                        .entry((row, col))
+                        .or_insert_with(|| super::stock_top_z_at(stock, row, col));
+                    if *top > z + h {
+                        if level {
+                            let strip = ((ex * nx + ey * ny) / cs).round() as i64;
+                            lost.push((strip, *top - (z + h)));
+                        }
+                        *top = z + h;
+                    }
+                }
+            }
+            if !level {
+                continue;
+            }
+            steps.push_back(LoadStep {
+                of_move: k,
+                travel: len / n as f64,
+                lost,
+            });
+            travel += len / n as f64;
+            while let Some(first) = steps.front()
+                && travel - first.travel >= window - 1e-9
+            {
+                travel -= first.travel;
+                steps.pop_front();
+            }
+            if travel >= window - 1e-9 {
+                close(&steps, travel);
+            }
+        }
+    }
+    // A cut shorter than one window: its wood over the whole window.
+    if travel < window - 1e-9 {
+        close(&steps, window);
+    }
+    own.into_iter()
+        .zip(touched)
+        .map(|(own, touched)| own.unwrap_or(touched))
+        .collect()
 }
 
 /// The cutter and the pass a step's load is read against: the cutter's
@@ -2108,14 +2322,14 @@ fn routed_entry(
     let last = *path.last()?;
     let mut out: Vec<Adaptive3dSegment> = Vec::with_capacity(path.len() + 2);
     if from.z < travel_z - 1e-9 {
-        out.push(Adaptive3dSegment::Link(P3::new(from.x, from.y, travel_z)));
+        out.push(Adaptive3dSegment::link(P3::new(from.x, from.y, travel_z)));
     }
     for p in &path {
-        out.push(Adaptive3dSegment::Link(P3::new(p.x, p.y, travel_z)));
+        out.push(Adaptive3dSegment::link(P3::new(p.x, p.y, travel_z)));
     }
     // The last move: to the entry point at the travel's Z (both discs free).
     if (entry.x - last.x).hypot(entry.y - last.y) > 1e-9 {
-        out.push(Adaptive3dSegment::Link(entry));
+        out.push(Adaptive3dSegment::link(entry));
     }
     Some(out)
 }
@@ -2201,7 +2415,7 @@ fn stamp_and_advance(
         Adaptive3dSegment::Rapid(entry) | Adaptive3dSegment::RapidWithFloor { entry, .. } => {
             cursor.last_pos = Some(*entry);
         }
-        Adaptive3dSegment::Link(target) => {
+        Adaptive3dSegment::Link { target, .. } => {
             cursor.last_pos = Some(*target);
         }
         Adaptive3dSegment::Marker(_) => {}
@@ -2416,7 +2630,7 @@ pub(super) fn clear_z_level_contour_parallel(
                     .last_pos
                     .is_some_and(|lp| side_link_ok(ctx, material_stock, surface_hm, lp, *first));
                 let entry_seg = if should_link {
-                    Adaptive3dSegment::Link(*first)
+                    Adaptive3dSegment::link(*first)
                 } else {
                     Adaptive3dSegment::Rapid(*first)
                 };
@@ -2574,7 +2788,7 @@ pub(super) fn clear_z_level_contour_parallel(
                     .last_pos
                     .is_some_and(|lp| side_link_ok(ctx, material_stock, surface_hm, lp, *first));
                 let entry_seg = if should_link {
-                    Adaptive3dSegment::Link(*first)
+                    Adaptive3dSegment::link(*first)
                 } else {
                     Adaptive3dSegment::Rapid(*first)
                 };
@@ -3185,7 +3399,7 @@ impl LevelSink<'_> {
         };
         // A link's clip reads the planner position, so the pending entry it
         // would commit is committed first, as `emit_clipped` would.
-        if matches!(segment, Adaptive3dSegment::Link(_)) {
+        if matches!(segment, Adaptive3dSegment::Link { .. }) {
             self.commit_pending(ctx);
         }
         for piece in clip_segment(clip, self.cursor, segment) {
@@ -3195,14 +3409,14 @@ impl LevelSink<'_> {
 
     /// [`Self::emit`] for a segment that has passed the boundary clip.
     fn emit_clipped(&mut self, ctx: &ClearZLevelContext<'_>, segment: Adaptive3dSegment) {
-        if let Adaptive3dSegment::Cut { path, .. } = &segment
+        if let Adaptive3dSegment::Cut { path, load, .. } = &segment
             && path.len() >= 2
         {
             // The entry before the cut commits first: its refusal blocks
             // the cut.
             self.commit_pending(ctx);
             if self.cursor.core_blocked {
-                self.reenter_cut(ctx, path);
+                self.reenter_cut(ctx, path, load.as_ref());
                 return;
             }
         }
@@ -3215,7 +3429,13 @@ impl LevelSink<'_> {
     /// and the cut goes out from there. The points before it stay uncut:
     /// their box, grown by the tool radius, goes to `core_skipped`. With no
     /// such point the whole cut stays uncut and the planner stays blocked.
-    fn reenter_cut(&mut self, ctx: &ClearZLevelContext<'_>, path: &[P3]) {
+    /// The rest of the cut keeps its `load` read (row 27).
+    fn reenter_cut(
+        &mut self,
+        ctx: &ClearZLevelContext<'_>,
+        path: &[P3],
+        load: Option<&PassLoadRead>,
+    ) {
         let drape = ctx.stamp_drape_with_bore(&self.bore_region);
         let found = (0..path.len().saturating_sub(1)).find(|&i| {
             path.get(i)
@@ -3234,7 +3454,10 @@ impl LevelSink<'_> {
             return;
         };
         self.push_unblocked(ctx, Adaptive3dSegment::Rapid(entry));
-        self.push_unblocked(ctx, Adaptive3dSegment::cut(rest.to_vec()));
+        self.push_unblocked(
+            ctx,
+            Adaptive3dSegment::cut_with_load(rest.to_vec(), load.cloned()),
+        );
     }
 
     /// Push one segment that has passed the boundary clip and the core
@@ -3272,7 +3495,7 @@ impl LevelSink<'_> {
             Adaptive3dSegment::Cut { ref path, .. } if path.len() < 2 => {
                 self.segments.push(segment);
             }
-            Adaptive3dSegment::Cut { .. } | Adaptive3dSegment::Link(_) => {
+            Adaptive3dSegment::Cut { .. } | Adaptive3dSegment::Link { .. } => {
                 self.commit_pending(ctx);
                 push_segment_with_stamp_unclipped(
                     self.segments,
@@ -3304,7 +3527,7 @@ impl LevelSink<'_> {
                 *entry
             }
             Adaptive3dSegment::Cut { .. }
-            | Adaptive3dSegment::Link(_)
+            | Adaptive3dSegment::Link { .. }
             | Adaptive3dSegment::Marker(_) => return,
         };
         // An entry the routed keep-down travel can replace goes out as the
@@ -4431,6 +4654,9 @@ fn clear_one_region(
     // Geodesic Adaptive (research C31): when the 2D planner gets the region grown by
     // `R - PERIMETER_INSET_MARGIN_MM` (`grown_outlines`), its own
     // plan opens this band under the 2D pass load, and no sweep is cut.
+    // Row 27: the sweep that stays opens the band at the full tool width. The
+    // stamp reads the load of each of its moves, and a move over the pass
+    // ceiling gets a lower feed (`ClearZLevelContext::pass_load_read`).
     // The grow, then the stock-box clip (research C38 item B) and the
     // centre-reach clip (C38 §13.7), with the decision on record.
     let grown = grown_outlines(
@@ -4471,7 +4697,8 @@ fn clear_one_region(
             }
             if path_3d.len() >= 2 {
                 level_metrics.perimeter_sweep_length_mm += crate::geo::polyline_length(&path_3d);
-                sink.emit(ctx, Adaptive3dSegment::cut(path_3d));
+                let read = Some(ctx.pass_load_read());
+                sink.emit(ctx, Adaptive3dSegment::cut_with_load(path_3d, read));
                 *cut_count += 1;
             }
         }
@@ -4498,7 +4725,8 @@ fn clear_one_region(
             }
             if path_3d.len() >= 2 {
                 level_metrics.perimeter_sweep_length_mm += crate::geo::polyline_length(&path_3d);
-                sink.emit(ctx, Adaptive3dSegment::cut(path_3d));
+                let read = Some(ctx.pass_load_read());
+                sink.emit(ctx, Adaptive3dSegment::cut_with_load(path_3d, read));
                 *cut_count += 1;
             }
         }
@@ -4690,7 +4918,7 @@ fn plan_and_emit_region(
                             if refused {
                                 sink.emit(ctx, Adaptive3dSegment::Rapid(end));
                             } else {
-                                sink.emit(ctx, Adaptive3dSegment::Link(end));
+                                sink.emit(ctx, Adaptive3dSegment::link(end));
                             }
                         }
                         continue;
@@ -4825,12 +5053,9 @@ fn plan_and_emit_region(
                 const PLUNGE_SLOPE_LIMIT: f64 = 0.3;
                 const Z_DROP_FLOOR_MM: f64 = 1.0;
                 let z_drop_threshold = (ctx.depth_per_pass * 1.1).max(Z_DROP_FLOOR_MM);
-                // The pass ceiling `c` (the radial fraction of
-                // `PassLoad::swept_width`) of the stock read; it reads only
-                // `ctx`, so once per cut.
-                let ceiling = crate::ops::adaptive_shared::radial_woc_fraction_from_leading_arc(
-                    crate::adaptive::pass_engagement_limit(ctx.stepover, ctx.tool_radius),
-                );
+                // The pass ceiling of the stock read; it reads only `ctx`, so
+                // once per cut.
+                let ceiling = ctx.pass_ceiling();
                 let mut sub_start = 0usize;
                 let mut sub_engaged = engaged.first().copied().unwrap_or(true);
                 for i in 1..path_3d.len() {
@@ -5712,7 +5937,7 @@ mod entry_end_tests {
         );
         let (link, after_link) = push(
             &mut stock,
-            Adaptive3dSegment::Link(P3::new(-25.0, 0.0, LEVEL)),
+            Adaptive3dSegment::link(P3::new(-25.0, 0.0, LEVEL)),
         );
         let program = emit(&[entry, link]);
 
@@ -5805,7 +6030,7 @@ mod descent_mark_tests {
     use super::{PlannerCursor, StampDrape, stamp_and_advance};
     use crate::adaptive3d::entry_ramp::RampRule;
     use crate::adaptive3d::path::tests::minimal_params;
-    use crate::adaptive3d::path::{Adaptive3dSegment, PlannerLuts, descent_feed};
+    use crate::adaptive3d::path::{Adaptive3dSegment, PassLoadRead, PlannerLuts, descent_feed};
     use crate::adaptive3d::{
         Adaptive3dParams, Adaptive3dRuntimeAnnotation, Adaptive3dRuntimeEvent, FeedCapSource,
         KeepDownRoute,
@@ -5888,6 +6113,25 @@ mod descent_mark_tests {
         mesh: &TriangleMesh,
         stock: &mut TriDexelStock,
     ) -> Adaptive3dSegment {
+        let line = vec![P3::new(-END, 0.0, 0.0), P3::new(END, 0.0, 0.0)];
+        let mut cursor = PlannerCursor::default();
+        plan_next(
+            params,
+            mesh,
+            stock,
+            &mut cursor,
+            Adaptive3dSegment::cut(line),
+        )
+    }
+
+    /// Plan `segment` from where `cursor` stands.
+    fn plan_next(
+        params: &Adaptive3dParams,
+        mesh: &TriangleMesh,
+        stock: &mut TriDexelStock,
+        cursor: &mut PlannerCursor,
+        segment: Adaptive3dSegment,
+    ) -> Adaptive3dSegment {
         let tool = FlatEndmill::new(2.0 * R, 25.0);
         let index = SpatialIndex::build(mesh, 10.0);
         let luts = PlannerLuts::of(&tool);
@@ -5913,17 +6157,17 @@ mod descent_mark_tests {
             stock,
             &luts.cut,
             R,
-            &mut PlannerCursor::default(),
-            Adaptive3dSegment::cut(vec![P3::new(-END, 0.0, 0.0), P3::new(END, 0.0, 0.0)]),
+            cursor,
+            segment,
             params.safe_z,
             params.emission_chord_tolerance(),
             params.geometry.min_cutting_radius,
             &drape,
         )
-        .unwrap_or_else(|| panic!("the planner admits the cut"))
+        .unwrap_or_else(|| panic!("the planner admits the segment"))
     }
 
-    /// A cut move: its index in the program, its start, the move, its feed.
+    /// A fed move: its index in the program, its start, the move, its feed.
     type CutMove = (usize, P3, Move, f64);
 
     /// Emit `segments`: the cut moves and the annotations.
@@ -5932,6 +6176,16 @@ mod descent_mark_tests {
         mesh: &TriangleMesh,
         segments: &[Adaptive3dSegment],
     ) -> (Vec<CutMove>, Vec<Adaptive3dRuntimeAnnotation>) {
+        emit_with_intent(params, mesh, segments, MoveIntent::ClearingCut)
+    }
+
+    /// Emit `segments`: the moves of `intent` and the annotations.
+    fn emit_with_intent(
+        params: &Adaptive3dParams,
+        mesh: &TriangleMesh,
+        segments: &[Adaptive3dSegment],
+        intent: MoveIntent,
+    ) -> (Vec<CutMove>, Vec<Adaptive3dRuntimeAnnotation>) {
         let index = SpatialIndex::build(mesh, 10.0);
         let tool = FlatEndmill::new(2.0 * R, 25.0);
         let (tp, annotations) =
@@ -5939,9 +6193,9 @@ mod descent_mark_tests {
         let mut from = P3::new(-END, 0.0, 0.0);
         let mut cuts = Vec::new();
         for (i, m) in tp.moves.iter().enumerate() {
-            if m.intent == MoveIntent::ClearingCut {
+            if m.intent == intent {
                 let MoveType::Linear { feed_rate } = m.move_type else {
-                    panic!("a cut move is linear")
+                    panic!("a fed move is linear")
                 };
                 cuts.push((i, from, m.clone(), feed_rate));
             }
@@ -5951,10 +6205,33 @@ mod descent_mark_tests {
     }
 
     fn marks(segment: &Adaptive3dSegment) -> &[bool] {
-        let Adaptive3dSegment::Cut { descents, .. } = segment else {
-            panic!("a cut")
+        let (Adaptive3dSegment::Cut { descents, .. } | Adaptive3dSegment::Link { descents, .. }) =
+            segment
+        else {
+            panic!("a cut or a link")
         };
         descents
+    }
+
+    /// The cap item that is open at the move `i`.
+    fn item_at(annotations: &[Adaptive3dRuntimeAnnotation], i: usize) -> Option<FeedCapSource> {
+        // The last item that opens or closes at or before the move.
+        annotations
+            .iter()
+            .filter(|a| a.move_index <= i)
+            .filter_map(|a| match &a.event {
+                Adaptive3dRuntimeEvent::FeedCapStart { source, .. } => Some(Some(*source)),
+                Adaptive3dRuntimeEvent::FeedCapEnd => Some(None),
+                Adaptive3dRuntimeEvent::RegionStart { .. }
+                | Adaptive3dRuntimeEvent::RegionZLevel { .. }
+                | Adaptive3dRuntimeEvent::GlobalZLevel { .. }
+                | Adaptive3dRuntimeEvent::WaterlineCleanup
+                | Adaptive3dRuntimeEvent::PassEntry { .. }
+                | Adaptive3dRuntimeEvent::PassPreflightSkip { .. }
+                | Adaptive3dRuntimeEvent::PassSummary { .. } => None,
+            })
+            .next_back()
+            .flatten()
     }
 
     /// The feed that holds a descent, when the op feed is faster.
@@ -5999,23 +6276,7 @@ mod descent_mark_tests {
                 let slow = fast.filter(|held| *held < feed);
                 assert!((f - slow.unwrap_or(feed)).abs() < 1e-9, "move {i}: F {f}");
                 assert_eq!(m.feed_cap, slow.or(open), "move {i}");
-                // The last item that opens or closes at or before the move.
-                let item = annotations
-                    .iter()
-                    .filter(|a| a.move_index <= *i)
-                    .filter_map(|a| match &a.event {
-                        Adaptive3dRuntimeEvent::FeedCapStart { source, .. } => Some(Some(*source)),
-                        Adaptive3dRuntimeEvent::FeedCapEnd => Some(None),
-                        Adaptive3dRuntimeEvent::RegionStart { .. }
-                        | Adaptive3dRuntimeEvent::RegionZLevel { .. }
-                        | Adaptive3dRuntimeEvent::GlobalZLevel { .. }
-                        | Adaptive3dRuntimeEvent::WaterlineCleanup
-                        | Adaptive3dRuntimeEvent::PassEntry { .. }
-                        | Adaptive3dRuntimeEvent::PassPreflightSkip { .. }
-                        | Adaptive3dRuntimeEvent::PassSummary { .. } => None,
-                    })
-                    .next_back()
-                    .flatten();
+                let item = item_at(&annotations, *i);
                 let named = if slow.is_some() {
                     Some(FeedCapSource::DescentRate3d)
                 } else {
@@ -6036,6 +6297,39 @@ mod descent_mark_tests {
                 "the lift gives a marked move"
             );
         }
+    }
+
+    /// Row 53: a keep-down link has one mark for each emitted move too. A link
+    /// that goes down into wood holds the plunge rate, and keeps its intent. An
+    /// open cap is the load of a cut, so each other link move goes at the op
+    /// feed.
+    #[test]
+    fn a_link_that_goes_down_into_wood_is_slowed() {
+        let mesh = ridge_and_patch();
+        let params = params();
+        let mut stock = TriDexelStock::from_stock(-30.0, -30.0, 30.0, 30.0, -1.0, 10.0, 0.5);
+        let mut cursor = PlannerCursor::default();
+        let start = P3::new(-END, 0.0, 0.0);
+        let lead = Adaptive3dSegment::cut(vec![P3::new(-END - 2.0, 0.0, 0.0), start]);
+        let lead = plan_next(&params, &mesh, &mut stock, &mut cursor, lead);
+        let link = Adaptive3dSegment::link(P3::new(END, 0.0, 0.0));
+        let link = plan_next(&params, &mesh, &mut stock, &mut cursor, link);
+        let marks = marks(&link).to_vec();
+        let end = Adaptive3dSegment::Marker(Adaptive3dRuntimeEvent::FeedCapEnd);
+        let program = [lead, cap(0.1), link, end];
+        let (moves, annotations) = emit_with_intent(&params, &mesh, &program, MoveIntent::Linking);
+        assert_eq!(marks.len(), moves.len(), "one mark for each emitted move");
+        for (mark, (i, from, m, f)) in marks.iter().zip(&moves) {
+            let slow = held(&params, *from, m.target);
+            assert_eq!(*mark, slow.is_some(), "each fast descent is in wood here");
+            assert!((f - slow.unwrap_or(params.feed_rate)).abs() < 1e-9, "F {f}");
+            assert_eq!(m.feed_cap, slow, "move {i}");
+            if slow.is_some() {
+                let item = item_at(&annotations, *i);
+                assert_eq!(item, Some(FeedCapSource::DescentRate3d), "move {i}");
+            }
+        }
+        assert!(marks.contains(&true) && marks.contains(&false));
     }
 
     /// A descent over a small post of wood gets a mark. A descent past the
@@ -6124,6 +6418,210 @@ mod descent_mark_tests {
             descents.pop();
         }
         assert_eq!(slowed(&cut), (fast, fast));
+    }
+
+    /// Row 27: a cut that asks for its load gets one factor for each emitted
+    /// move, from the stock before its own stamp. Each move holds the lower of
+    /// the load feed and the descent feed, and the trace names the one that
+    /// holds. With factors of another count, no move is faster than the
+    /// lowest factor permits.
+    #[test]
+    fn a_cut_with_a_load_read_holds_the_lower_feed_row27() {
+        let mesh = ridge_and_patch();
+        let params = params();
+        let mut stock = TriDexelStock::from_stock(-30.0, -30.0, 30.0, 30.0, -1.0, 10.0, 0.5);
+        let line = vec![P3::new(-END, 0.0, 0.0), P3::new(END, 0.0, 0.0)];
+        let ask = PassLoadRead {
+            // The wood is 10 mm deep on the floor, a load of 2.5 here. Its load
+            // feed is faster than the held feed of the ridge side.
+            ceiling: 2.0,
+            depth_per_pass: 10.0 - RIDGE,
+            factors: Vec::new(),
+        };
+        let asked = Adaptive3dSegment::cut_with_load(line, Some(ask));
+        let mut cursor = PlannerCursor::default();
+        let mut cut = plan_next(&params, &mesh, &mut stock, &mut cursor, asked);
+        let factors = |cut: &Adaptive3dSegment| {
+            let Adaptive3dSegment::Cut {
+                load: Some(read), ..
+            } = cut
+            else {
+                panic!("the cut keeps its read")
+            };
+            read.factors.clone()
+        };
+        let read = factors(&cut);
+        let (cuts, annotations) = emit(&params, &mesh, std::slice::from_ref(&cut));
+        assert_eq!(read.len(), cuts.len(), "one factor for each emitted move");
+        let mut sources = Vec::new();
+        for ((factor, mark), (i, from, m, f)) in read.iter().zip(marks(&cut)).zip(&cuts) {
+            let load_feed = factor * params.feed_rate;
+            let descent = held(&params, *from, m.target).filter(|_| *mark);
+            let feed = load_feed.min(descent.unwrap_or(f64::INFINITY));
+            assert!((f - feed).abs() < 1e-9, "move {i}: F {f} against {feed}");
+            let source = if feed < load_feed {
+                Some(FeedCapSource::DescentRate3d)
+            } else {
+                (*factor < 1.0).then_some(FeedCapSource::StockRead3d)
+            };
+            assert_eq!(m.feed_cap, source.map(|_| feed), "move {i}");
+            assert_eq!(item_at(&annotations, *i), source, "move {i}");
+            sources.push(source);
+        }
+        assert!(
+            sources.contains(&Some(FeedCapSource::DescentRate3d))
+                && sources.contains(&Some(FeedCapSource::StockRead3d)),
+            "non-vacuity: each cause holds a move"
+        );
+        if let Adaptive3dSegment::Cut {
+            load: Some(read), ..
+        } = &mut cut
+        {
+            read.factors.pop();
+        }
+        let lowest = factors(&cut).into_iter().fold(1.0, f64::min);
+        let (cuts, _) = emit(&params, &mesh, std::slice::from_ref(&cut));
+        for (i, _, _, f) in &cuts {
+            assert!(*f <= lowest * params.feed_rate + 1e-9, "move {i}: F {f}");
+        }
+    }
+}
+
+/// Row 27: the load read of the moves that ship ([`shipped_loads`]).
+#[cfg(test)]
+mod shipped_load_row27_tests {
+    use super::{LOAD_WINDOW_CELLS, shipped_loads};
+    use crate::dexel_stock::TriDexelStock;
+    use crate::geo::P3;
+    use crate::stock::radial_profile::RadialProfileLUT;
+    use crate::tool::{BallEndmill, FlatEndmill, MillingCutter};
+
+    const R: f64 = 3.0;
+    const D: f64 = 2.0 * R;
+    const DEPTH: f64 = 2.0;
+    const TOP: f64 = 10.0;
+
+    /// The point `along` a line at `deg` and `side` from it. The offset puts
+    /// the line between the cell centres.
+    fn at(deg: f64, along: f64, side: f64, z: f64) -> P3 {
+        let (s, c) = deg.to_radians().sin_cos();
+        P3::new(along * c - side * s + 0.13, along * s + side * c + 0.07, z)
+    }
+
+    /// The chip-area load of a cut that is `DEPTH` deep, from the profile of
+    /// the tool. `pass`: an earlier cut lies this far (mm) to one side. `None`:
+    /// a slot.
+    fn true_load(tool: &dyn MillingCutter, pass: Option<f64>) -> f64 {
+        // The height of the cut surface at `y` from the centre of a cut.
+        let surface = |y: f64| tool.height_at_radius(y.abs()).unwrap_or(DEPTH).min(DEPTH);
+        let n = 20_000;
+        let dy = D / f64::from(n);
+        (0..n)
+            .map(|k| (f64::from(k) + 0.5) * dy - R)
+            .map(|y| (pass.map_or(DEPTH, |side| surface(y - side)) - surface(y)).max(0.0) * dy)
+            .sum::<f64>()
+            / (D * DEPTH)
+    }
+
+    /// The tolerance of a read of the load `truth`, as (under, over).
+    ///
+    /// Over: in one window each strip holds a whole number of cells. The
+    /// variance of a length that is rounded to whole cells is at most 1/4
+    /// cell. The strips have independent phases, and each counts with its part
+    /// of the full depth, so their variances add to at most those of
+    /// `truth * D / cell` strips of full depth. The tolerance is three standard
+    /// deviations. Under: also one strip, which the trapezoid of
+    /// `chip_load_fraction` leaves out (half a strip at each edge).
+    fn tolerance(cell: f64, truth: f64) -> (f64, f64) {
+        let over = 3.0 * 0.5 * (truth * D / cell).sqrt() / LOAD_WINDOW_CELLS * cell / D;
+        (over + cell / D, over)
+    }
+
+    /// A slot and a pass of 1.2 mm read their true load at each heading, for a
+    /// flat and a ball tool, for moves shorter and longer than a window.
+    #[test]
+    fn a_cut_reads_its_true_load_at_each_heading() {
+        let flat = FlatEndmill::new(D, 25.0);
+        let ball = BallEndmill::new(D, 25.0);
+        let tools: [(&str, &dyn MillingCutter); 2] = [("flat", &flat), ("ball", &ball)];
+        for (name, tool) in tools {
+            let lut = RadialProfileLUT::from_cutter(tool, 256);
+            for (cell, pass) in [
+                (0.5, None),
+                (0.5, Some(1.2)),
+                (0.25, None),
+                (0.25, Some(1.2)),
+            ] {
+                let truth = true_load(tool, pass);
+                let (under, over) = tolerance(cell, truth);
+                let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
+                for deg in (0..46).map(|k| 2.0 * f64::from(k)) {
+                    for length in [0.3, 0.8, 5.0] {
+                        let mut stock =
+                            TriDexelStock::from_stock(-20.0, -20.0, 20.0, 20.0, 0.0, TOP, cell);
+                        let z = TOP - DEPTH;
+                        // The wood before the first move is open.
+                        super::stamp_along_path(
+                            &mut stock,
+                            &lut,
+                            R,
+                            &[at(deg, -12.0, 0.0, z), at(deg, 0.0, 0.0, z)],
+                        );
+                        if let Some(side) = pass {
+                            super::stamp_along_path(
+                                &mut stock,
+                                &lut,
+                                R,
+                                &[at(deg, -12.0, side, z), at(deg, 16.0, side, z)],
+                            );
+                        }
+                        let moves = (10.0 / length) as usize;
+                        let fed: Vec<P3> = (0..=moves)
+                            .map(|k| at(deg, k as f64 * length, 0.0, z))
+                            .collect();
+                        let loads = shipped_loads(&stock, &lut, R, DEPTH, &fed);
+                        assert_eq!(loads.len(), moves, "one load for each move");
+                        for load in loads {
+                            low = low.min(load);
+                            high = high.max(load);
+                        }
+                    }
+                }
+                assert!(
+                    low >= truth - under && high <= truth + over,
+                    "{name}, cell {cell}, pass {pass:?}: the load is {truth:.3}, the reads go from \
+                     {low:.3} to {high:.3}; the limits are {:.3} and {:.3}",
+                    truth - under,
+                    truth + over
+                );
+            }
+        }
+    }
+
+    /// A short descent into deep wood does not slow the long move after it.
+    /// The long move goes through air, and the descent reads its wood.
+    #[test]
+    fn a_short_descent_does_not_give_its_load_to_the_next_move() {
+        let flat = FlatEndmill::new(D, 25.0);
+        let lut = RadialProfileLUT::from_cutter(&flat, 256);
+        let cell = 0.5;
+        // Wood under the descent only.
+        let stock = TriDexelStock::from_stock(-R, -R, R, R, 0.0, TOP, cell);
+        let fed = [
+            P3::new(0.0, 0.0, TOP),
+            P3::new(0.4, 0.0, TOP - DEPTH),
+            P3::new(20.0, 0.0, TOP - DEPTH),
+        ];
+        let loads = shipped_loads(&stock, &lut, R, DEPTH, &fed);
+        let [descent, level] = loads.as_slice() else {
+            unreachable!("two moves give two loads")
+        };
+        assert!(*descent > 1.0, "the descent reads its wood: {descent}");
+        // The level move takes only the rim that the descent leaves in front.
+        assert!(level < descent, "{level} against {descent}");
+        // Each move has a read, also a cut shorter than one window.
+        let short = shipped_loads(&stock, &lut, R, DEPTH, &fed[..2]);
+        assert!(short.len() == 1 && short.iter().all(|load| *load > 0.0));
     }
 }
 

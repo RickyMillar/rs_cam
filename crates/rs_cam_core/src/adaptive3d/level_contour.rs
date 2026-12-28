@@ -224,7 +224,7 @@ impl BandEdge {
                         );
                     self.lower_along(&shipped);
                 }
-                Adaptive3dSegment::Link(p) => self.lower_along(&[*p]),
+                Adaptive3dSegment::Link { target, .. } => self.lower_along(&[*target]),
                 Adaptive3dSegment::Rapid(_)
                 | Adaptive3dSegment::RapidWithFloor { .. }
                 | Adaptive3dSegment::Marker(_) => {}
@@ -547,9 +547,7 @@ pub(super) fn run_feed_cap(
     run: &[P3],
     stats: &mut LevelContourStats,
 ) -> Option<f64> {
-    let ceiling = crate::ops::adaptive_shared::radial_woc_fraction_from_leading_arc(
-        crate::adaptive::pass_engagement_limit(ctx.stepover, ctx.tool_radius),
-    );
+    let ceiling = ctx.pass_ceiling();
     let load_cutter = StepLoadCutter {
         lut: ctx.lut,
         diameter: 2.0 * ctx.tool_radius,
@@ -734,8 +732,8 @@ pub(super) fn emit_run(
     let moves = match start {
         RunStart::Entry(entry) => [None, Some(Adaptive3dSegment::Rapid(entry))],
         RunStart::Link { climb, first } => [
-            climb.map(Adaptive3dSegment::Link),
-            Some(Adaptive3dSegment::Link(first)),
+            climb.map(Adaptive3dSegment::link),
+            Some(Adaptive3dSegment::link(first)),
         ],
     };
     for segment in moves.into_iter().flatten() {
@@ -1774,7 +1772,7 @@ impl StripTops {
                         }
                     }
                 }
-                Adaptive3dSegment::Link(_)
+                Adaptive3dSegment::Link { .. }
                 | Adaptive3dSegment::Rapid(_)
                 | Adaptive3dSegment::RapidWithFloor { .. }
                 | Adaptive3dSegment::Marker(_) => {}
@@ -2917,7 +2915,7 @@ mod tests {
             .iter()
             .filter_map(|seg| match seg {
                 super::Adaptive3dSegment::Cut { path, .. } => Some(path),
-                super::Adaptive3dSegment::Link(_)
+                super::Adaptive3dSegment::Link { .. }
                 | super::Adaptive3dSegment::Rapid(_)
                 | super::Adaptive3dSegment::RapidWithFloor { .. }
                 | super::Adaptive3dSegment::Marker(_) => None,

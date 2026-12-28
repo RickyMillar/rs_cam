@@ -349,7 +349,7 @@ pub(super) fn clip_segment(
                 Vec::new()
             }
         }
-        Adaptive3dSegment::Link(target) => {
+        Adaptive3dSegment::Link { target, .. } => {
             let linked = !cursor.clip_gap
                 && cursor
                     .last_pos
@@ -365,7 +365,8 @@ pub(super) fn clip_segment(
             }
         }
         Adaptive3dSegment::Cut { ref path, .. } if path.len() < 2 => vec![segment],
-        Adaptive3dSegment::Cut { path, .. } => {
+        // Each piece keeps the load read of the cut (row 27).
+        Adaptive3dSegment::Cut { path, load, .. } => {
             let (pieces, first_is_start, last_is_end) = clip.pieces(&path);
             if pieces.is_empty() {
                 cursor.clip_gap = true;
@@ -373,7 +374,7 @@ pub(super) fn clip_segment(
             }
             let continues = first_is_start && !cursor.clip_gap;
             if continues && last_is_end && pieces.len() == 1 {
-                return vec![Adaptive3dSegment::cut(path)];
+                return vec![Adaptive3dSegment::cut_with_load(path, load)];
             }
             let mut out: Vec<Adaptive3dSegment> = Vec::with_capacity(pieces.len() * 2);
             for (i, piece) in pieces.into_iter().enumerate() {
@@ -382,7 +383,7 @@ pub(super) fn clip_segment(
                 {
                     out.push(Adaptive3dSegment::Rapid(*first));
                 }
-                out.push(Adaptive3dSegment::cut(piece));
+                out.push(Adaptive3dSegment::cut_with_load(piece, load.clone()));
             }
             cursor.clip_gap = !last_is_end;
             out
@@ -481,5 +482,41 @@ mod tests {
         let path = vec![P3::new(20.0, 20.0, 0.0), P3::new(80.0, 80.0, 0.0)];
         let out = clip_segment(&clip, &mut cursor, Adaptive3dSegment::cut(path.clone()));
         assert!(matches!(out.as_slice(), [Adaptive3dSegment::Cut { path: p, .. }] if *p == path));
+    }
+
+    /// Row 27: each piece of a cut asks for the load that the cut asks for.
+    #[test]
+    fn each_piece_of_a_cut_keeps_the_load_read_row27() {
+        let clip = square_clip();
+        let ask = crate::adaptive3d::path::PassLoadRead {
+            ceiling: 0.25,
+            depth_per_pass: 2.0,
+            factors: Vec::new(),
+        };
+        // Wholly inside, across one edge, and out and in again.
+        for (xs, pieces) in [
+            (vec![20.0, 80.0], 1),
+            (vec![5.0, 80.0], 1),
+            (vec![20.0, 95.0, 70.0], 2),
+        ] {
+            let path: Vec<P3> = xs
+                .iter()
+                .enumerate()
+                .map(|(i, x)| P3::new(*x, 50.0 + i as f64, 0.0))
+                .collect();
+            let cut = Adaptive3dSegment::cut_with_load(path, Some(ask.clone()));
+            let out = clip_segment(&clip, &mut PlannerCursor::default(), cut);
+            let cuts: Vec<_> = out
+                .iter()
+                .filter(|s| matches!(s, Adaptive3dSegment::Cut { .. }))
+                .collect();
+            assert_eq!(cuts.len(), pieces, "{xs:?}");
+            assert!(
+                cuts.iter().all(
+                    |s| matches!(s, Adaptive3dSegment::Cut { load: Some(l), .. } if *l == ask)
+                ),
+                "{xs:?}"
+            );
+        }
     }
 }

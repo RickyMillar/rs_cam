@@ -61,3 +61,14 @@ in `c3/`: prove first that a build of the base gives the same bytes. For A and f
   `--test <name>`. No second target directory, no `cargo clean`, no `cargo fmt --all` write. A memory scope for each CLI run (`run.sh` has it).
 - No commit, no bless, no write to `~/.config/rs_cam` or to a project of the user. Large files go to `lead/cut/27/`.
 - One message at the end, or at a stop rule. Report: `fix_27_report.md` in this folder.
+
+## Lead decision after the first report (2026-12-28)
+
+- `shipped_loads` replaces `step_load` as the read of step B. The lead read both: `step_load` samples half a cell apart and
+  `chip_load_fraction` adds nothing across an empty strip, so a step on stamped stock reads low. New row 56 for the planner reads.
+- The time limit of step B is now 50 s on `riv2_geo` and 60 s on the front, if each added second is in wood. The operator accepts time that
+  cuts (2026-12-28).
+- One more change is permitted: a window counts for the move that holds the largest part of its travel. A move that no window counts for takes
+  the highest load of the windows that it lies in, so no move goes without a read. Keep the change only if `riv2_geo` stays at 160 mm or less of
+  length with area x feed over 1.5 times the ceiling. If not, keep the read of now. No other tuning.
+- A and B get one full gate and one commit.

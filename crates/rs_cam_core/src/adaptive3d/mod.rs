@@ -607,12 +607,15 @@ pub enum FeedCapSource {
     /// P22f-2a: a step that the shape rule does not flag (flat, or shallow),
     /// read on the 3D planner stock by the one load (`clearing::step_load`)
     /// over the ceiling and at most a slot, so cut at a capped feed. The 3D
-    /// stock read of every fed step of a geodesic cut.
+    /// stock read of every fed step of a geodesic cut. Row 27: also a shipped
+    /// move of the perimeter sweep over the ceiling, a full slot included
+    /// (`clearing::stamp_fed_moves`; the emitter writes the feed).
     StockRead3d,
-    /// G-DROPFEED: a cut move of any 3D Rough strategy that goes down into
-    /// wood, at the feed that holds its Z rate at the plunge rate. The planner
-    /// stamp marks the move (`clearing::stamp_emitted_segment`); the emitter
-    /// writes the feed (`path::emit_cut_moves`).
+    /// G-DROPFEED: a move of a cut or of a keep-down link, of any 3D Rough
+    /// strategy, that goes down into wood, at the feed that holds its Z rate at
+    /// the plunge rate. The planner stamp marks the move
+    /// (`clearing::stamp_emitted_segment`); the emitter writes the feed
+    /// (`path::emit_fed_moves`).
     DescentRate3d,
 }
 
