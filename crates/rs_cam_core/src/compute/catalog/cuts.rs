@@ -935,6 +935,9 @@ impl OperationConfig {
                         declare.unstated(CutKind::Cleanup(CleanupKind::ResidueMop));
                     }
                 }
+                // One source stands for every cap of the planner (module doc).
+                // A `DescentRate3d` move only lowers the feed of its cut, so
+                // it gives no higher chip load than this one.
                 declare.unstated(CutKind::CappedStep(FeedCapSource::StockRead3d));
             }
             // The finish pass of a Bore: out to the bore radius, one turn on

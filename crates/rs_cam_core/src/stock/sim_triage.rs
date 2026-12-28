@@ -1965,7 +1965,8 @@ fn link_cut_finding(
 ///
 /// The physics: a sloped fed descent is a RAMP — the flutes cut laterally at
 /// the ramp angle and the chipload gate governs it, so its Z component
-/// exceeding `plunge_rate` is not a hazard. Only a vertical-dominant descent
+/// exceeding `plunge_rate` is not graded here (a 3D Rough holds the plunge
+/// rate on each cut that goes down into wood). Only a vertical-dominant descent
 /// is a plunge (centre cutting, chip evacuation, tip load), and only that
 /// class is graded here. [`crate::machine::kinematic_utilization`] does the
 /// classification; this function only reads the verdict.

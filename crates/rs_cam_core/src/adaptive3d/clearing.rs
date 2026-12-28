@@ -721,6 +721,11 @@ pub(super) struct StampDrape<'a> {
     /// P39: the ramp rule of the op, or `None` when its entries do not
     /// ramp. `plan_entry` chooses the legs of each ramp entry with it.
     pub(super) ramp: Option<super::entry_ramp::RampRule>,
+    /// G-DROPFEED: the op cutting feed and the op plunge rate (mm/min). The
+    /// stamp of a cut reads the wood under each move that goes down faster
+    /// than the plunge rate at this feed ([`meets_wood`]).
+    pub(super) feed_rate: f64,
+    pub(super) plunge_rate: f64,
 }
 
 /// P22b (ruling Q1, option (a)): the helix bore of an op that states a helix
@@ -804,6 +809,8 @@ impl<'a> ClearZLevelContext<'a> {
             entry_lut: self.entry_lut,
             bore: None,
             ramp: self.entry_ramp,
+            feed_rate: self.feed_rate,
+            plunge_rate: self.plunge_rate,
         }
     }
 
@@ -862,7 +869,7 @@ impl PlannerCursor {
     /// because an entry before it has no core-legal descent?
     fn drops(&self, segment: &Adaptive3dSegment) -> bool {
         match segment {
-            Adaptive3dSegment::Cut(_) | Adaptive3dSegment::Link(_) => self.core_blocked,
+            Adaptive3dSegment::Cut { .. } | Adaptive3dSegment::Link(_) => self.core_blocked,
             Adaptive3dSegment::Rapid(_)
             | Adaptive3dSegment::RapidWithFloor { .. }
             | Adaptive3dSegment::Marker(_) => false,
@@ -923,6 +930,35 @@ pub(super) fn shipped_cut_path(
     )
 }
 
+/// G-DROPFEED: does the cut move from `from` to `to` meet wood? It does when a
+/// column that the tool touches past `from` stands over the cutter there (the
+/// tip plus the profile height) by more than the dexel noise
+/// ([`LINK_DESCENT_NOISE_MM`], as the rule of a link that goes down).
+///
+/// The read is the conservative column top, as the rapid floor of
+/// [`plan_entry`]: a cell-centre top shows no wood in a strip that is
+/// narrower than one planner cell. So a move beside a cut edge can read wood
+/// that it does not touch. The conservative top also keeps the highest Z of a
+/// sloped sweep, so a slope that the tool cuts a second time can read as wood.
+/// Both errors slow a move; they never hide wood over the noise.
+fn meets_wood(
+    stock: &TriDexelStock,
+    from: P3,
+    to: P3,
+    radius: f64,
+    cutter: &dyn MillingCutter,
+) -> bool {
+    let along = to - from;
+    let step = (stock.z_grid.cell_size * 0.5).max(1e-3);
+    let n = (along.xy().norm() / step).ceil().max(1.0) as usize;
+    (1..=n).any(|k| {
+        let p = from + along * (k as f64 / n as f64);
+        stock
+            .max_clearance_tip_z_for_profile(p.x, p.y, radius, cutter)
+            .is_some_and(|clear| clear > p.z + LINK_DESCENT_NOISE_MM)
+    })
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input that the callers supply"
@@ -933,7 +969,7 @@ fn stamp_emitted_segment(
     tool_radius: f64,
     tool_pos: Option<P3>,
     lead: &mut crate::tool::body::FedLead,
-    segment: &Adaptive3dSegment,
+    segment: &mut Adaptive3dSegment,
     safe_z: f64,
     tolerance: f64,
     min_cutting_radius: f64,
@@ -941,7 +977,7 @@ fn stamp_emitted_segment(
     shipped: &mut super::complete_level::ShippedLines,
 ) -> Option<P3> {
     match segment {
-        Adaptive3dSegment::Cut(path) => {
+        Adaptive3dSegment::Cut { path, descents } => {
             // G-PHANTOMSTAMP: the emitter skips a cut of fewer than two
             // points (`if path.len() < 2 { continue; }`), so its mirror
             // stamps nothing and the tool does not move.
@@ -961,7 +997,23 @@ fn stamp_emitted_segment(
             let mut fed: Vec<P3> = Vec::with_capacity(blended.len());
             fed.extend(tool_pos.or_else(|| blended.first().copied()));
             fed.extend(blended.iter().skip(1).copied());
-            stamp_along_path(material_stock, lut, tool_radius, &fed);
+            // G-DROPFEED: the emitter writes one move for each pair of `fed`.
+            // Read each fast descent before its own stamp and after the
+            // stamps of the moves before it.
+            *descents = fed
+                .windows(2)
+                .map(|pair| {
+                    let &[from, to] = pair else { return false };
+                    let into_wood = super::path::descent_feed(from, to, drape.plunge_rate)
+                        .is_some_and(|held| held < drape.feed_rate)
+                        && meets_wood(material_stock, from, to, tool_radius, drape.cutter);
+                    stamp_along_path(material_stock, lut, tool_radius, pair);
+                    into_wood
+                })
+                .collect();
+            if descents.is_empty() {
+                stamp_along_path(material_stock, lut, tool_radius, &fed);
+            }
             shipped.record(&fed);
             blended.last().copied()
         }
@@ -1500,48 +1552,91 @@ pub(super) fn step_axial_depth(stock: &TriDexelStock, p: P3, q: P3, radius: f64)
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
-/// D65: whether a draped step that the stock-read split would split is cut
-/// instead at a capped feed ([`capped_step_factor`]; the slice runs only
-/// Geodesic Adaptive): a step that is not `deep` (its axial engagement at most one
-/// Depth/Pass plus the clearance), whose chip-area load is over the ceiling
-/// (the split's own reason) and at most the full slot
-/// ([`crate::adaptive::path::FULL_SLOT_LOAD`]), inside one engaged run
-/// (`in_engaged_run`: no engagement change at the step). Every other split
-/// stays a split.
-pub(super) fn admits_capped_split(
-    deep: bool,
-    load: f64,
-    ceiling: f64,
-    in_engaged_run: bool,
-) -> bool {
-    !deep && load > ceiling && load <= crate::adaptive::path::FULL_SLOT_LOAD && in_engaged_run
+/// The answer of [`step_verdict`] for one lifted step of a slice cut.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum StepVerdict {
+    /// The step stays in the run, at the feed of the run.
+    Cut,
+    /// The step is a cut of its own, at `factor` of the cut feed.
+    Capped {
+        factor: f64,
+        source: super::FeedCapSource,
+    },
+    /// The run ends, and an entry replaces the step.
+    Split,
+}
+
+/// What [`step_verdict`] reads of one lifted step.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StepRead {
+    /// The path shape flags the step: a large Z change, or a steep slope.
+    pub(super) shape_split: bool,
+    /// The step meets stock deeper than one Depth/Pass plus the clearance
+    /// ([`step_axial_depth`]). Read only on a `shape_split` step.
+    pub(super) deep: bool,
+    /// The chip-area load ([`step_load`]). 0: no stock stands over the dexel
+    /// allowance.
+    pub(super) load: f64,
+    /// The pass ceiling `c`.
+    pub(super) ceiling: f64,
+    /// Both ends lie in one engaged run: no engagement change at the step.
+    pub(super) in_engaged_run: bool,
+    /// The answer of [`capped_step_factor`].
+    pub(super) factor: f64,
+    /// The factor of the open 2D cap.
+    pub(super) outer: Option<f64>,
+}
+
+/// The ONE rule of a lifted step of a Geodesic Adaptive slice under
+/// [`super::StepSplit::StockDepth`]: cut it, cut it at a capped feed, or
+/// replace it with an entry. The first rule that holds decides:
+///
+/// 1. Not in one engaged run: split a step that the shape flags and that is
+///    `deep` or over the ceiling (D43), else cut.
+/// 2. Split a `deep` step that the shape flags, and every step over a full
+///    slot ([`crate::adaptive::path::FULL_SLOT_LOAD`]). A flat step has no
+///    depth test: it stays at the level, and the conservative disc depth
+///    reads the columns that a wall-side disc only grazes.
+/// 3. Cut a step at or under the ceiling.
+/// 4. Cap a step over the ceiling (D65, P22f-2a). A flat step whose factor is
+///    the open 2D cap gets no second cap.
+pub(super) fn step_verdict(read: &StepRead) -> StepVerdict {
+    let over = read.load > read.ceiling;
+    if !read.in_engaged_run {
+        return if read.shape_split && (read.deep || over) {
+            StepVerdict::Split
+        } else {
+            StepVerdict::Cut
+        };
+    }
+    if (read.shape_split && read.deep) || read.load > crate::adaptive::path::FULL_SLOT_LOAD {
+        return StepVerdict::Split;
+    }
+    if !over {
+        return StepVerdict::Cut;
+    }
+    if read.shape_split {
+        StepVerdict::Capped {
+            factor: read.factor,
+            source: super::FeedCapSource::CappedSplit3d,
+        }
+    } else if read.outer.is_none_or(|outer| read.factor < outer) {
+        StepVerdict::Capped {
+            factor: read.factor,
+            source: super::FeedCapSource::StockRead3d,
+        }
+    } else {
+        StepVerdict::Cut
+    }
 }
 
 /// D65: the feed factor of a draped step admitted as a capped cut (Geodesic
 /// Adaptive): the load factor `c / L` (`geodesic::feed_caps`'s law), at
-/// most the factor that holds the step's descent rate at the plunge rate
-/// (`plunge_rate · |step| / (|dz| · F)`, so a steep step goes down no
-/// faster than the plunge it replaces), and at most the 2D cap `outer` of
-/// the cut it lies on. Never above 1.
-pub(super) fn capped_step_factor(
-    ceiling: f64,
-    load: f64,
-    prev: P3,
-    curr: P3,
-    feed_rate: f64,
-    plunge_rate: f64,
-    outer: Option<f64>,
-) -> f64 {
-    let mut factor = if load > 0.0 { ceiling / load } else { 1.0 };
-    let dz = curr.z - prev.z;
-    if dz < 0.0 && feed_rate > 0.0 {
-        let len = ((curr.x - prev.x).powi(2) + (curr.y - prev.y).powi(2) + dz * dz).sqrt();
-        factor = factor.min(plunge_rate * len / (-dz * feed_rate));
-    }
-    if let Some(outer) = outer {
-        factor = factor.min(outer);
-    }
-    factor.min(1.0)
+/// most the 2D cap `outer` of the cut it lies on. Never above 1. The descent
+/// rate has its own owner ([`stamp_emitted_segment`], G-DROPFEED).
+pub(super) fn capped_step_factor(ceiling: f64, load: f64, outer: Option<f64>) -> f64 {
+    let factor = if load > 0.0 { ceiling / load } else { 1.0 };
+    factor.min(outer.unwrap_or(1.0)).min(1.0)
 }
 
 /// The cutter and the pass a step's load is read against: the cutter's
@@ -2055,7 +2150,7 @@ fn stamp_and_advance(
         clippy::wildcard_enum_match_arm,
         reason = "pass-through: every other variant keeps its own value (named: Adaptive3dSegment::Rapid, Adaptive3dSegment::RapidWithFloor)"
     )]
-    let segment = match segment {
+    let mut segment = match segment {
         Adaptive3dSegment::Rapid(entry) | Adaptive3dSegment::RapidWithFloor { entry, .. } => {
             let Some(planned) = plan_entry(
                 material_stock,
@@ -2086,7 +2181,7 @@ fn stamp_and_advance(
         tool_radius,
         cursor.tool_pos,
         &mut cursor.lead,
-        &segment,
+        &mut segment,
         safe_z,
         tolerance,
         min_cutting_radius,
@@ -2096,7 +2191,7 @@ fn stamp_and_advance(
     // Move the cursor to the segment's terminal XYZ. G-PHANTOMSTAMP: a cut
     // the emitter skips (fewer than two points) moves neither position.
     match &segment {
-        Adaptive3dSegment::Cut(path) => {
+        Adaptive3dSegment::Cut { path, .. } => {
             if path.len() >= 2
                 && let Some(p) = path.last()
             {
@@ -2347,7 +2442,7 @@ pub(super) fn clear_z_level_contour_parallel(
                     ctx.lut,
                     ctx.tool_radius,
                     cursor,
-                    Adaptive3dSegment::Cut(path_3d),
+                    Adaptive3dSegment::cut(path_3d),
                     ctx.safe_z,
                     ctx.cut_tolerance,
                     ctx.min_cutting_radius,
@@ -2502,7 +2597,7 @@ pub(super) fn clear_z_level_contour_parallel(
                         ctx.lut,
                         ctx.tool_radius,
                         cursor,
-                        Adaptive3dSegment::Cut(path.clone()),
+                        Adaptive3dSegment::cut(path.clone()),
                         ctx.safe_z,
                         ctx.cut_tolerance,
                         ctx.min_cutting_radius,
@@ -2517,7 +2612,7 @@ pub(super) fn clear_z_level_contour_parallel(
                         ctx.lut,
                         ctx.tool_radius,
                         cursor,
-                        Adaptive3dSegment::Cut(vec![*first, end]),
+                        Adaptive3dSegment::cut(vec![*first, end]),
                         ctx.safe_z,
                         ctx.cut_tolerance,
                         ctx.min_cutting_radius,
@@ -2588,6 +2683,8 @@ pub(super) fn waterline_cleanup(
         entry_lut: ctx.entry_lut,
         bore: None,
         ramp: ctx.entry_ramp,
+        feed_rate: ctx.feed_rate,
+        plunge_rate: ctx.plunge_rate,
     };
     #[cfg(not(target_arch = "wasm32"))]
     let t_waterline = Instant::now();
@@ -2707,7 +2804,7 @@ pub(super) fn waterline_cleanup(
                 lut,
                 tool_radius,
                 cursor,
-                Adaptive3dSegment::Cut(run),
+                Adaptive3dSegment::cut(run),
                 safe_z,
                 tolerance,
                 min_cutting_radius,
@@ -3098,7 +3195,7 @@ impl LevelSink<'_> {
 
     /// [`Self::emit`] for a segment that has passed the boundary clip.
     fn emit_clipped(&mut self, ctx: &ClearZLevelContext<'_>, segment: Adaptive3dSegment) {
-        if let Adaptive3dSegment::Cut(path) = &segment
+        if let Adaptive3dSegment::Cut { path, .. } = &segment
             && path.len() >= 2
         {
             // The entry before the cut commits first: its refusal blocks
@@ -3137,7 +3234,7 @@ impl LevelSink<'_> {
             return;
         };
         self.push_unblocked(ctx, Adaptive3dSegment::Rapid(entry));
-        self.push_unblocked(ctx, Adaptive3dSegment::Cut(rest.to_vec()));
+        self.push_unblocked(ctx, Adaptive3dSegment::cut(rest.to_vec()));
     }
 
     /// Push one segment that has passed the boundary clip and the core
@@ -3172,8 +3269,10 @@ impl LevelSink<'_> {
             // The emitter emits no move for a marker or for a cut of fewer
             // than two points: they neither commit nor replace an entry.
             Adaptive3dSegment::Marker(_) => self.segments.push(segment),
-            Adaptive3dSegment::Cut(ref path) if path.len() < 2 => self.segments.push(segment),
-            Adaptive3dSegment::Cut(_) | Adaptive3dSegment::Link(_) => {
+            Adaptive3dSegment::Cut { ref path, .. } if path.len() < 2 => {
+                self.segments.push(segment);
+            }
+            Adaptive3dSegment::Cut { .. } | Adaptive3dSegment::Link(_) => {
                 self.commit_pending(ctx);
                 push_segment_with_stamp_unclipped(
                     self.segments,
@@ -3204,7 +3303,7 @@ impl LevelSink<'_> {
             Adaptive3dSegment::Rapid(entry) | Adaptive3dSegment::RapidWithFloor { entry, .. } => {
                 *entry
             }
-            Adaptive3dSegment::Cut(_)
+            Adaptive3dSegment::Cut { .. }
             | Adaptive3dSegment::Link(_)
             | Adaptive3dSegment::Marker(_) => return,
         };
@@ -4372,7 +4471,7 @@ fn clear_one_region(
             }
             if path_3d.len() >= 2 {
                 level_metrics.perimeter_sweep_length_mm += crate::geo::polyline_length(&path_3d);
-                sink.emit(ctx, Adaptive3dSegment::Cut(path_3d));
+                sink.emit(ctx, Adaptive3dSegment::cut(path_3d));
                 *cut_count += 1;
             }
         }
@@ -4399,7 +4498,7 @@ fn clear_one_region(
             }
             if path_3d.len() >= 2 {
                 level_metrics.perimeter_sweep_length_mm += crate::geo::polyline_length(&path_3d);
-                sink.emit(ctx, Adaptive3dSegment::Cut(path_3d));
+                sink.emit(ctx, Adaptive3dSegment::cut(path_3d));
                 *cut_count += 1;
             }
         }
@@ -4788,120 +4887,68 @@ fn plan_and_emit_region(
                             worst_cells: worst.cells,
                         });
                     }
-                    // StepSplit::StockDepth (D43): a step the path rule flags
-                    // is cut at feed unless the tool's swept disc meets stock
-                    // deeper than one pass (`step_axial_depth`), or its
-                    // chip-area load (`step_load`, the one load) passes the
-                    // pass ceiling c (the radial fraction of
-                    // `PassLoad::swept_width`). A thin layer reads light; a
-                    // full-depth drop into fresh stock reads near a slot.
                     let engagement_change = engaged[i] != sub_engaged;
-                    // D65: the feed factor of a load split admitted as a
-                    // capped cut, with the rule that capped it (`None`: split
-                    // as before, or no split).
-                    let mut capped_step: Option<(f64, super::FeedCapSource)> = None;
-                    // The one load of this step on the 3D planner stock
-                    // (`step_load`), read only where a rule needs it.
-                    let read_load = || {
-                        step_load(
-                            sink.material_stock,
-                            prev,
-                            curr,
-                            ctx.tool_radius,
-                            ctx.stay_down_clearance_mm,
-                            &StepLoadCutter {
-                                lut: ctx.lut,
-                                diameter: 2.0 * ctx.tool_radius,
-                                depth_per_pass: ctx.depth_per_pass,
-                            },
-                        )
-                    };
-                    let large_z = match ctx.step_split {
-                        super::StepSplit::PathShape => shape_split,
-                        super::StepSplit::StockDepth if shape_split => {
-                            let ap =
-                                step_axial_depth(sink.material_stock, prev, curr, ctx.tool_radius);
-                            let deep = ap > ctx.depth_per_pass + ctx.stay_down_clearance_mm;
-                            let load = read_load();
-                            // D65 (Geodesic Adaptive only): a load split that
-                            // is not deep and reads at most a slot is cut at
-                            // a capped feed, not split into an entry.
-                            if admits_capped_split(
+                    let in_engaged_run = !engagement_change && sub_engaged;
+                    // StepSplit::StockDepth: the one rule `step_verdict`
+                    // decides the step from its read on the 3D planner stock.
+                    // The 2D plan holds its own swept cells cut, but the lift
+                    // drapes and splits some of them, so a flat step can meet
+                    // stock that the 2D grid holds cut (C22 §11.10 H1). The
+                    // load is read only where a rule needs it.
+                    let verdict = match ctx.step_split {
+                        super::StepSplit::PathShape if shape_split => StepVerdict::Split,
+                        super::StepSplit::PathShape => StepVerdict::Cut,
+                        super::StepSplit::StockDepth => {
+                            let deep = shape_split
+                                && step_axial_depth(
+                                    sink.material_stock,
+                                    prev,
+                                    curr,
+                                    ctx.tool_radius,
+                                ) > ctx.depth_per_pass + ctx.stay_down_clearance_mm;
+                            let load = if shape_split || (in_engaged_run && xy_dist > 1e-6) {
+                                step_load(
+                                    sink.material_stock,
+                                    prev,
+                                    curr,
+                                    ctx.tool_radius,
+                                    ctx.stay_down_clearance_mm,
+                                    &StepLoadCutter {
+                                        lut: ctx.lut,
+                                        diameter: 2.0 * ctx.tool_radius,
+                                        depth_per_pass: ctx.depth_per_pass,
+                                    },
+                                )
+                            } else {
+                                0.0
+                            };
+                            step_verdict(&StepRead {
+                                shape_split,
                                 deep,
                                 load,
                                 ceiling,
-                                !engagement_change && sub_engaged,
-                            ) {
-                                capped_step = Some((
-                                    capped_step_factor(
-                                        ceiling,
-                                        load,
-                                        prev,
-                                        curr,
-                                        ctx.feed_rate,
-                                        ctx.plunge_rate,
-                                        cap,
-                                    ),
-                                    super::FeedCapSource::CappedSplit3d,
-                                ));
-                                false
-                            } else {
-                                deep || load > ceiling
-                            }
+                                in_engaged_run,
+                                factor: capped_step_factor(ceiling, load, cap),
+                                outer: cap,
+                            })
                         }
-                        // P22f-2a (`P22f-2_DESIGN.md` ruling 1): a step the
-                        // shape rule does not flag is read on the 3D planner
-                        // stock too, when it cuts (inside one engaged run).
-                        // The 2D plan holds its own swept cells cut, but the
-                        // lift drapes and splits some of them, so a flat step
-                        // can meet stock the 2D grid holds cut (C22 §11.10
-                        // H1). Over the ceiling and at most a slot: the D65
-                        // cap (`StockRead3d`); over a slot: split, as a
-                        // shape-split step is.
-                        super::StepSplit::StockDepth
-                            if !engagement_change && sub_engaged && xy_dist > 1e-6 =>
-                        {
-                            let load = read_load();
-                            if load > ceiling {
-                                // Ruling 1: cap up to a slot, split above. No
-                                // depth test: a flat step stays at the level,
-                                // and the conservative disc depth reads the
-                                // columns a wall-side disc only grazes.
-                                if admits_capped_split(false, load, ceiling, true) {
-                                    let factor = capped_step_factor(
-                                        ceiling,
-                                        load,
-                                        prev,
-                                        curr,
-                                        ctx.feed_rate,
-                                        ctx.plunge_rate,
-                                        cap,
-                                    );
-                                    // The open 2D cap already holds the step
-                                    // where it binds (the factor is its own):
-                                    // no second cap, so no two caps meet with
-                                    // the same feed (the merge would join them).
-                                    if cap.is_none_or(|outer| factor < outer) {
-                                        capped_step =
-                                            Some((factor, super::FeedCapSource::StockRead3d));
-                                        stock_read.0 += 1;
-                                    }
-                                    false
-                                } else {
-                                    stock_read.1 += 1;
-                                    true
-                                }
-                            } else {
-                                false
-                            }
-                        }
-                        super::StepSplit::StockDepth => false,
                     };
-                    if let Some((factor, step_source)) = capped_step {
+                    let large_z = verdict == StepVerdict::Split;
+                    if large_z && !shape_split {
+                        stock_read.1 += 1;
+                    }
+                    if let StepVerdict::Capped {
+                        factor,
+                        source: step_source,
+                    } = verdict
+                    {
+                        if step_source == super::FeedCapSource::StockRead3d {
+                            stock_read.0 += 1;
+                        }
                         // The run so far, then the step on its own between
                         // cap markers, then the open 2D cap again.
                         if i - sub_start >= 2 {
-                            sink.emit(ctx, Adaptive3dSegment::Cut(path_3d[sub_start..i].to_vec()));
+                            sink.emit(ctx, Adaptive3dSegment::cut(path_3d[sub_start..i].to_vec()));
                             *cut_count += 1;
                         }
                         if cap.is_some() {
@@ -4921,7 +4968,7 @@ fn plan_and_emit_region(
                                 },
                             ),
                         );
-                        sink.emit(ctx, Adaptive3dSegment::Cut(vec![prev, curr]));
+                        sink.emit(ctx, Adaptive3dSegment::cut(vec![prev, curr]));
                         *cut_count += 1;
                         sink.emit(
                             ctx,
@@ -4949,7 +4996,7 @@ fn plan_and_emit_region(
                                 if run_len >= 2 {
                                     sink.emit(
                                         ctx,
-                                        Adaptive3dSegment::Cut(path_3d[sub_start..i].to_vec()),
+                                        Adaptive3dSegment::cut(path_3d[sub_start..i].to_vec()),
                                     );
                                     *cut_count += 1;
                                 }
@@ -4982,7 +5029,7 @@ fn plan_and_emit_region(
                 if run_len >= 1 {
                     if sub_engaged {
                         if run_len >= 2 {
-                            sink.emit(ctx, Adaptive3dSegment::Cut(path_3d[sub_start..].to_vec()));
+                            sink.emit(ctx, Adaptive3dSegment::cut(path_3d[sub_start..].to_vec()));
                             *cut_count += 1;
                         }
                     } else if let Some(end_pt) = path_3d.last().copied() {
@@ -5463,6 +5510,8 @@ mod board_rapid_tests {
             entry_lut: &lut,
             bore: None,
             ramp: None,
+            feed_rate: 0.0,
+            plunge_rate: 0.0,
         };
         let entry = P3::new(x, 20.0, -6.0);
         let Some(Adaptive3dSegment::RapidWithFloor { rapid_floor, .. }) =
@@ -5602,6 +5651,8 @@ mod entry_end_tests {
                 floor_lap: true,
             }),
             ramp,
+            feed_rate: params.feed_rate,
+            plunge_rate: params.plunge_rate,
         };
         let mut stock = block();
         let mut cursor = PlannerCursor::default();
@@ -5739,6 +5790,340 @@ mod entry_end_tests {
                 entry_clearance_mm: 0.5,
             }),
         );
+    }
+}
+
+/// G-DROPFEED: the planner stamp marks the moves of a cut that go down into
+/// wood, and the emitter slows the same moves.
+#[cfg(test)]
+mod descent_mark_tests {
+    #![expect(
+        clippy::panic,
+        reason = "test code: a panic is how a test reports a failure"
+    )]
+
+    use super::{PlannerCursor, StampDrape, stamp_and_advance};
+    use crate::adaptive3d::entry_ramp::RampRule;
+    use crate::adaptive3d::path::tests::minimal_params;
+    use crate::adaptive3d::path::{Adaptive3dSegment, PlannerLuts, descent_feed};
+    use crate::adaptive3d::{
+        Adaptive3dParams, Adaptive3dRuntimeAnnotation, Adaptive3dRuntimeEvent, FeedCapSource,
+        KeepDownRoute,
+    };
+    use crate::dexel_stock::TriDexelStock;
+    use crate::geo::P3;
+    use crate::mesh::{SpatialIndex, TriangleMesh};
+    use crate::tool::{FlatEndmill, MillingCutter};
+    use crate::toolpath::{Move, MoveIntent, MoveType};
+
+    const R: f64 = 3.0;
+    /// The top of the ridge.
+    const RIDGE: f64 = 6.0;
+    /// The ends of the cut line, on the floor.
+    const END: f64 = 20.0;
+    /// Where the patch is on the cut line.
+    const PATCH_X: f64 = 15.71;
+    /// The top of the patch.
+    const PATCH_Z: f64 = 1.0;
+
+    /// [`ridge_and_patch_of`] at the heights of the constants.
+    fn ridge_and_patch() -> TriangleMesh {
+        ridge_and_patch_of(RIDGE, PATCH_Z)
+    }
+
+    /// A floor at Z 0, a ridge along Y at X 0 (sides of 31 degrees at
+    /// [`RIDGE`]), and a patch of 0.2 mm beside the line. The drape samples the line each 2.86
+    /// mm. The patch touches the tool only between two samples, so the drape
+    /// adds the points of the ridge and the chord lift adds those of the
+    /// patch.
+    fn ridge_and_patch_of(ridge: f64, patch: f64) -> TriangleMesh {
+        let (a, y) = (10.0, 40.0);
+        TriangleMesh::from_raw(
+            vec![
+                P3::new(-60.0, -60.0, 0.0),
+                P3::new(60.0, -60.0, 0.0),
+                P3::new(60.0, 60.0, 0.0),
+                P3::new(-60.0, 60.0, 0.0),
+                P3::new(-a, -y, 0.0),
+                P3::new(0.0, -y, ridge),
+                P3::new(0.0, y, ridge),
+                P3::new(-a, y, 0.0),
+                P3::new(a, -y, 0.0),
+                P3::new(a, y, 0.0),
+                P3::new(PATCH_X - 0.1, 2.8, patch),
+                P3::new(PATCH_X + 0.1, 2.8, patch),
+                P3::new(PATCH_X, 3.0, patch),
+            ],
+            vec![
+                [0, 1, 2],
+                [0, 2, 3],
+                [4, 5, 6],
+                [4, 6, 7],
+                [5, 8, 9],
+                [5, 9, 6],
+                [10, 11, 12],
+            ],
+        )
+    }
+
+    fn params() -> Adaptive3dParams {
+        let mut params = minimal_params();
+        // Fast enough that each side of the ridge and of the patch goes down
+        // over the plunge rate.
+        params.feed_rate = 2400.0;
+        params.safe_z = 20.0;
+        params.depth.stock_top_z = 10.0;
+        params.depth.stock_to_leave = 0.0;
+        params.geometry.tool_radius = R;
+        params.geometry.envelope_radius = R;
+        params.geometry.tolerance = 0.02;
+        params.geometry.gouge_probe = Some(std::sync::Arc::new(FlatEndmill::new(2.0 * R, 25.0)));
+        params
+    }
+
+    /// Plan the cut from (-END, 0, 0) to (END, 0, 0) on `stock`. The answer is
+    /// the segment that the planner ships, with its marks.
+    fn plan(
+        params: &Adaptive3dParams,
+        mesh: &TriangleMesh,
+        stock: &mut TriDexelStock,
+    ) -> Adaptive3dSegment {
+        let tool = FlatEndmill::new(2.0 * R, 25.0);
+        let index = SpatialIndex::build(mesh, 10.0);
+        let luts = PlannerLuts::of(&tool);
+        let drape = StampDrape {
+            mesh,
+            index: &index,
+            cutter: &tool,
+            probe: params.geometry.gouge_probe.as_deref(),
+            stock_to_leave: params.depth.stock_to_leave,
+            entry_floor_radius: tool.radius(),
+            fresh_top: None,
+            stay_down_mm: 0.0,
+            centre_clip: None,
+            keep_down_route: KeepDownRoute::Off,
+            stay_down_clearance_mm: 0.0,
+            entry_lut: luts.entry(),
+            bore: None,
+            ramp: None::<RampRule>,
+            feed_rate: params.feed_rate,
+            plunge_rate: params.plunge_rate,
+        };
+        stamp_and_advance(
+            stock,
+            &luts.cut,
+            R,
+            &mut PlannerCursor::default(),
+            Adaptive3dSegment::cut(vec![P3::new(-END, 0.0, 0.0), P3::new(END, 0.0, 0.0)]),
+            params.safe_z,
+            params.emission_chord_tolerance(),
+            params.geometry.min_cutting_radius,
+            &drape,
+        )
+        .unwrap_or_else(|| panic!("the planner admits the cut"))
+    }
+
+    /// A cut move: its index in the program, its start, the move, its feed.
+    type CutMove = (usize, P3, Move, f64);
+
+    /// Emit `segments`: the cut moves and the annotations.
+    fn emit(
+        params: &Adaptive3dParams,
+        mesh: &TriangleMesh,
+        segments: &[Adaptive3dSegment],
+    ) -> (Vec<CutMove>, Vec<Adaptive3dRuntimeAnnotation>) {
+        let index = SpatialIndex::build(mesh, 10.0);
+        let tool = FlatEndmill::new(2.0 * R, 25.0);
+        let (tp, annotations) =
+            crate::adaptive3d::path::segments_to_toolpath(segments, params, mesh, &index, &tool);
+        let mut from = P3::new(-END, 0.0, 0.0);
+        let mut cuts = Vec::new();
+        for (i, m) in tp.moves.iter().enumerate() {
+            if m.intent == MoveIntent::ClearingCut {
+                let MoveType::Linear { feed_rate } = m.move_type else {
+                    panic!("a cut move is linear")
+                };
+                cuts.push((i, from, m.clone(), feed_rate));
+            }
+            from = m.target;
+        }
+        (cuts, annotations)
+    }
+
+    fn marks(segment: &Adaptive3dSegment) -> &[bool] {
+        let Adaptive3dSegment::Cut { descents, .. } = segment else {
+            panic!("a cut")
+        };
+        descents
+    }
+
+    /// The feed that holds a descent, when the op feed is faster.
+    fn held(params: &Adaptive3dParams, from: P3, to: P3) -> Option<f64> {
+        descent_feed(from, to, params.plunge_rate).filter(|held| *held < params.feed_rate)
+    }
+
+    fn cap(factor: f64) -> Adaptive3dSegment {
+        Adaptive3dSegment::Marker(Adaptive3dRuntimeEvent::FeedCapStart {
+            factor,
+            source: FeedCapSource::StockRead3d,
+        })
+    }
+
+    /// One mark for each emitted move, in order, with the points that the
+    /// drape and the chord lift add. A marked move holds the plunge rate and
+    /// the open cap. Each other move keeps its feed. One item of the trace
+    /// covers each capped move, and no item covers another move.
+    #[test]
+    fn the_marked_moves_are_the_slowed_moves() {
+        let mesh = ridge_and_patch();
+        let params = params();
+        let mut stock = TriDexelStock::from_stock(-30.0, -30.0, 30.0, 30.0, -1.0, 10.0, 0.5);
+        let cut = plan(&params, &mesh, &mut stock);
+        // No cap, a cap over the held feed and a cap under it.
+        for outer in [None, Some(0.9), Some(0.1)] {
+            let mut program = vec![cut.clone()];
+            if let Some(factor) = outer {
+                program.insert(0, cap(factor));
+                program.push(Adaptive3dSegment::Marker(
+                    Adaptive3dRuntimeEvent::FeedCapEnd,
+                ));
+            }
+            let (cuts, annotations) = emit(&params, &mesh, &program);
+            let marks = marks(&cut);
+            assert_eq!(marks.len(), cuts.len(), "one mark for each emitted move");
+            let open = outer.map(|factor| factor * params.feed_rate);
+            let feed = open.unwrap_or(params.feed_rate);
+            for (mark, (i, from, m, f)) in marks.iter().zip(&cuts) {
+                let fast = held(&params, *from, m.target);
+                assert_eq!(*mark, fast.is_some(), "each fast descent is in wood here");
+                let slow = fast.filter(|held| *held < feed);
+                assert!((f - slow.unwrap_or(feed)).abs() < 1e-9, "move {i}: F {f}");
+                assert_eq!(m.feed_cap, slow.or(open), "move {i}");
+                // The last item that opens or closes at or before the move.
+                let item = annotations
+                    .iter()
+                    .filter(|a| a.move_index <= *i)
+                    .filter_map(|a| match &a.event {
+                        Adaptive3dRuntimeEvent::FeedCapStart { source, .. } => Some(Some(*source)),
+                        Adaptive3dRuntimeEvent::FeedCapEnd => Some(None),
+                        Adaptive3dRuntimeEvent::RegionStart { .. }
+                        | Adaptive3dRuntimeEvent::RegionZLevel { .. }
+                        | Adaptive3dRuntimeEvent::GlobalZLevel { .. }
+                        | Adaptive3dRuntimeEvent::WaterlineCleanup
+                        | Adaptive3dRuntimeEvent::PassEntry { .. }
+                        | Adaptive3dRuntimeEvent::PassPreflightSkip { .. }
+                        | Adaptive3dRuntimeEvent::PassSummary { .. } => None,
+                    })
+                    .next_back()
+                    .flatten();
+                let named = if slow.is_some() {
+                    Some(FeedCapSource::DescentRate3d)
+                } else {
+                    outer.map(|_| FeedCapSource::StockRead3d)
+                };
+                assert_eq!(item, named, "move {i}");
+            }
+            // Non-vacuity: marks on the ridge side and on the patch side.
+            let marked = |lo: f64, hi: f64| {
+                marks
+                    .iter()
+                    .zip(&cuts)
+                    .any(|(mark, (_, from, _, _))| *mark && from.x > lo && from.x < hi)
+            };
+            assert!(marked(0.0, 10.0), "the drape gives a marked move");
+            assert!(
+                marked(PATCH_X - R, PATCH_X + R),
+                "the lift gives a marked move"
+            );
+        }
+    }
+
+    /// A descent over a small post of wood gets a mark. A descent past the
+    /// post gets none, and no descent gets one after a level cut took the post.
+    #[test]
+    fn a_mark_needs_wood_that_still_stands() {
+        let mesh = ridge_and_patch();
+        let params = params();
+        // The post is under the ridge side that goes down. One disc covers it.
+        let mut stock = TriDexelStock::from_stock(5.0, -1.0, 7.0, 1.0, -1.0, 10.0, 0.5);
+        let first = plan(&params, &mesh, &mut stock);
+        let (cuts, _) = emit(&params, &mesh, std::slice::from_ref(&first));
+        let marked: Vec<P3> = marks(&first)
+            .iter()
+            .zip(&cuts)
+            .filter(|(mark, _)| **mark)
+            .map(|(_, (_, from, _, _))| *from)
+            .collect();
+        assert!(
+            !marked.is_empty() && marked.iter().all(|p| p.x < 7.0 + R),
+            "marks at {marked:?}"
+        );
+        assert!(
+            cuts.iter()
+                .any(|(_, from, m, _)| from.x > 7.0 + R && held(&params, *from, m.target).is_some()),
+            "non-vacuity: a fast descent past the post"
+        );
+        let luts = PlannerLuts::of(&FlatEndmill::new(2.0 * R, 25.0));
+        stock.stamp_linear_segment(
+            &luts.cut,
+            R,
+            P3::new(0.0, 0.0, -0.5),
+            P3::new(12.0, 0.0, -0.5),
+            crate::dexel_stock::StockCutDirection::FromTop,
+        );
+        let second = plan(&params, &mesh, &mut stock);
+        assert!(!marks(&second).contains(&true), "the post is gone");
+    }
+
+    /// The planner reads the wood of a move before the stamp of that move. A
+    /// descent of 0.4 mm is less than the allowance of the read
+    /// ([`super::LINK_DESCENT_NOISE_MM`]), so its own stamp takes the post
+    /// out of a later read.
+    #[test]
+    fn a_descent_reads_the_wood_before_its_own_stamp() {
+        let drop = 0.8 * super::LINK_DESCENT_NOISE_MM;
+        let mesh = ridge_and_patch_of(0.0, drop);
+        let mut params = params();
+        // The drop is shallow, so a low plunge rate makes it a fast descent.
+        params.plunge_rate = 100.0;
+        // Only the descent reaches the post: the level move on the patch ends
+        // before it, and the disc at the end of the descent covers it.
+        let mut stock = TriDexelStock::from_stock(20.5, -1.0, 21.5, 1.0, -1.0, 10.0, 0.5);
+        let cut = plan(&params, &mesh, &mut stock);
+        let (cuts, _) = emit(&params, &mesh, std::slice::from_ref(&cut));
+        let fast: Vec<bool> = cuts
+            .iter()
+            .map(|(_, from, m, _)| held(&params, *from, m.target).is_some())
+            .collect();
+        assert!(fast.contains(&true), "non-vacuity: a fast descent");
+        assert_eq!(marks(&cut), fast);
+    }
+
+    /// The emitter does not trust marks of another count: each fast descent
+    /// of the cut holds the plunge rate.
+    #[test]
+    fn a_wrong_mark_count_slows_each_descent() {
+        let mesh = ridge_and_patch();
+        let params = params();
+        // No wood, so the planner marks nothing.
+        let mut air = TriDexelStock::from_stock(-30.0, -30.0, 30.0, 30.0, -2.0, -1.0, 0.5);
+        let mut cut = plan(&params, &mesh, &mut air);
+        assert!(!marks(&cut).contains(&true), "no wood, no mark");
+        let slowed = |cut: &Adaptive3dSegment| {
+            let (cuts, _) = emit(&params, &mesh, std::slice::from_ref(cut));
+            let fast = cuts
+                .iter()
+                .filter(|(_, from, m, _)| held(&params, *from, m.target).is_some())
+                .count();
+            let slow = cuts.iter().filter(|(_, _, m, _)| m.feed_cap.is_some());
+            (fast, slow.count())
+        };
+        let (fast, slow) = slowed(&cut);
+        assert!(fast > 1 && slow == 0, "{fast} fast, {slow} slowed");
+        if let Adaptive3dSegment::Cut { descents, .. } = &mut cut {
+            descents.pop();
+        }
+        assert_eq!(slowed(&cut), (fast, fast));
     }
 }
 

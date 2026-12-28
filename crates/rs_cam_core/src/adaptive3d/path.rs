@@ -405,8 +405,14 @@ pub(super) fn emit_bore_helix(
 
 #[derive(Clone)]
 pub(super) enum Adaptive3dSegment {
-    /// 3D cutting path with variable Z
-    Cut(Vec<P3>),
+    /// 3D cutting path with variable Z.
+    ///
+    /// `descents` (G-DROPFEED): one flag for each fed move that the emitter
+    /// writes for this cut, `true` where the move goes down into wood. The
+    /// planner stamp writes it from the polyline that ships
+    /// (`clearing.rs::stamp_emitted_segment`); it is empty before the stamp
+    /// ([`Adaptive3dSegment::cut`]).
+    Cut { path: Vec<P3>, descents: Vec<bool> },
     /// Retract to safe_z, rapid XY, peck-plunge from safe_z to entry.
     Rapid(P3),
     /// Retract to safe_z, rapid XY, **rapid Z-descent through cleared
@@ -449,6 +455,25 @@ pub(super) enum Adaptive3dSegment {
     Marker(Adaptive3dRuntimeEvent),
 }
 
+impl Adaptive3dSegment {
+    /// A cut that the planner stamp has not read yet.
+    pub(super) fn cut(path: Vec<P3>) -> Self {
+        Self::Cut {
+            path,
+            descents: Vec::new(),
+        }
+    }
+}
+
+/// G-DROPFEED: the feed (mm/min) at which a move from `from` to `to` goes down
+/// at `plunge_rate`, or `None` for a move that does not go down. The planner
+/// stamp reads the wood of a cut move whose feed is higher; the emitter writes
+/// this feed on the moves that go down into wood.
+pub(super) fn descent_feed(from: P3, to: P3, plunge_rate: f64) -> Option<f64> {
+    let down = from.z - to.z;
+    (down > 0.0).then(|| plunge_rate * (to - from).norm() / down)
+}
+
 // ── Per-Z debug span ──────────────────────────────────────────────────
 
 /// Per-Z tally returned by [`tally_segments_for_z_level`].
@@ -480,7 +505,7 @@ pub(super) fn tally_segments_for_z_level(segments: &[Adaptive3dSegment]) -> ZLev
     };
     for seg in segments {
         match seg {
-            Adaptive3dSegment::Cut(path) => {
+            Adaptive3dSegment::Cut { path, .. } => {
                 tally.cut_segs += 1;
                 tally.cut_path_points += path.len() as u64;
                 for pair in path.windows(2) {
@@ -2478,6 +2503,102 @@ pub(super) fn effective_entry_style(
     }
 }
 
+/// Feed the shipped polyline `blended` of a cut ([`emitted_cut_path`]) from
+/// where the tool stands to `blended[1..]`, at the open cap or the op feed.
+///
+/// G-DROPFEED: a move that `descents` marks goes down into wood. It gets at
+/// most the feed that holds its Z rate at the plunge rate ([`descent_feed`]),
+/// as its feed and as its `feed_cap`. The cut stays one polyline: only the
+/// annotations close the open cap and name `DescentRate3d` over each run of
+/// moves that the rule slows.
+///
+/// The planner stamp reads the same polyline, so the flags and the moves have
+/// one count. If they do not, each descent of the cut holds the rate.
+fn emit_cut_moves(
+    tp: &mut Toolpath,
+    annotations: &mut Vec<Adaptive3dRuntimeAnnotation>,
+    blended: &[P3],
+    descents: &[bool],
+    open_cap: Option<(f64, super::FeedCapSource)>,
+    params: &Adaptive3dParams,
+) {
+    use Adaptive3dRuntimeEvent::{FeedCapEnd, FeedCapStart};
+    let start = |(factor, source)| FeedCapStart { factor, source };
+    let capped_feed = open_cap.map(|(factor, _)| params.feed_rate * factor);
+    let feed = capped_feed.unwrap_or(params.feed_rate);
+    let read = descents.len() == blended.len().saturating_sub(1);
+    if !read {
+        tracing::warn!(
+            flags = descents.len(),
+            moves = blended.len().saturating_sub(1),
+            "G-DROPFEED: the planner read a different cut; each descent holds the plunge rate"
+        );
+    }
+    // The open run of slowed moves: the index in `annotations` of its start.
+    let mut run: Option<usize> = None;
+    let mut from = tp
+        .moves
+        .last()
+        .map(|m| m.target)
+        .or(blended.first().copied());
+    for (k, pt) in blended.iter().skip(1).enumerate() {
+        let into_wood = !read || descents.get(k) == Some(&true);
+        let slowed = from
+            .filter(|_| into_wood)
+            .and_then(|from| descent_feed(from, *pt, params.plunge_rate))
+            .filter(|held| *held < feed);
+        let move_index = tp.moves.len();
+        let mut note = |event| {
+            annotations.push(Adaptive3dRuntimeAnnotation { move_index, event });
+            annotations.len() - 1
+        };
+        match (slowed, run) {
+            (Some(held), None) => {
+                if open_cap.is_some() {
+                    note(FeedCapEnd);
+                }
+                run = Some(note(start((
+                    held / params.feed_rate,
+                    super::FeedCapSource::DescentRate3d,
+                ))));
+            }
+            // The item states the lowest factor of its run.
+            (Some(held), Some(at)) => {
+                if let Some(FeedCapStart { factor, .. }) =
+                    annotations.get_mut(at).map(|a| &mut a.event)
+                {
+                    *factor = factor.min(held / params.feed_rate);
+                }
+            }
+            (None, Some(_)) => {
+                note(FeedCapEnd);
+                if let Some(cap) = open_cap {
+                    note(start(cap));
+                }
+                run = None;
+            }
+            (None, None) => {}
+        }
+        tp.feed_to_with_intent(
+            *pt,
+            slowed.unwrap_or(feed),
+            crate::toolpath::MoveIntent::ClearingCut,
+        );
+        if let Some(m) = tp.moves.last_mut() {
+            m.feed_cap = slowed.or(capped_feed);
+        }
+        from = Some(*pt);
+    }
+    if run.is_some() {
+        let move_index = tp.moves.len();
+        let mut note = |event| annotations.push(Adaptive3dRuntimeAnnotation { move_index, event });
+        note(FeedCapEnd);
+        if let Some(cap) = open_cap {
+            note(start(cap));
+        }
+    }
+}
+
 /// [`segments_to_toolpath`], with the first G-CENTRECUT refusal of a shared
 /// entry emitter (a non-centre-cutting tool that had to plunge straight
 /// into stock deeper than its protrusion). The run puts it in
@@ -2579,18 +2700,19 @@ pub(super) fn segments_to_toolpath_checked(
 
     // Geodesic Adaptive (design part F): the feed of the cut moves between a
     // `FeedCapStart` and a `FeedCapEnd` marker, written as the move's feed
-    // and its `Move::feed_cap`. `None` for every other cut. P22a-2: the
+    // and its `Move::feed_cap`. `None` for every other cut. A descent into
+    // wood gets a lower feed (`emit_cut_moves`, G-DROPFEED). P22a-2: the
     // pair also stays as annotations (the next arm), so the semantic trace
     // names the rule of each capped run; no move changes.
-    let mut capped_feed: Option<f64> = None;
+    let mut open_cap: Option<(f64, super::FeedCapSource)> = None;
     for segment in segments {
         match segment {
             Adaptive3dSegment::Marker(event) => {
                 match event {
-                    Adaptive3dRuntimeEvent::FeedCapStart { factor, .. } => {
-                        capped_feed = Some(params.feed_rate * factor);
+                    Adaptive3dRuntimeEvent::FeedCapStart { factor, source } => {
+                        open_cap = Some((*factor, *source));
                     }
-                    Adaptive3dRuntimeEvent::FeedCapEnd => capped_feed = None,
+                    Adaptive3dRuntimeEvent::FeedCapEnd => open_cap = None,
                     Adaptive3dRuntimeEvent::RegionStart { .. }
                     | Adaptive3dRuntimeEvent::RegionZLevel { .. }
                     | Adaptive3dRuntimeEvent::GlobalZLevel { .. }
@@ -2633,7 +2755,7 @@ pub(super) fn segments_to_toolpath_checked(
                             EntryBore::OpStyle,
                             EntryRamp::OpStyle,
                         ),
-                        Adaptive3dSegment::Cut(_)
+                        Adaptive3dSegment::Cut { .. }
                         | Adaptive3dSegment::Link(_)
                         | Adaptive3dSegment::Marker(_) => continue,
                     };
@@ -2868,7 +2990,7 @@ pub(super) fn segments_to_toolpath_checked(
                     );
                 }
             }
-            Adaptive3dSegment::Cut(path) => {
+            Adaptive3dSegment::Cut { path, descents } => {
                 // G-PHANTOMSTAMP: no move for a cut of fewer than two points;
                 // the planner mirror (`clearing.rs::stamp_emitted_segment`)
                 // stamps nothing for it and does not move its cursor.
@@ -2901,16 +3023,14 @@ pub(super) fn segments_to_toolpath_checked(
                 // G-PHANTOMSTAMP: the first feed runs from where the tool
                 // stands to `blended[1]`; the planner mirror stamps the same
                 // polyline from its `PlannerCursor::tool_pos`.
-                for pt in blended.iter().skip(1) {
-                    tp.feed_to_with_intent(
-                        *pt,
-                        capped_feed.unwrap_or(params.feed_rate),
-                        crate::toolpath::MoveIntent::ClearingCut,
-                    );
-                    if let Some(m) = tp.moves.last_mut() {
-                        m.feed_cap = capped_feed;
-                    }
-                }
+                emit_cut_moves(
+                    &mut tp,
+                    &mut annotations,
+                    &blended,
+                    descents,
+                    open_cap,
+                    params,
+                );
             }
         }
     }
@@ -3418,9 +3538,9 @@ pub(super) mod tests {
         // Rapid to a new entry point at (20, 20, -2). This is what
         // Package F emits when is_clear_path_3d rejects a would-be Link.
         let entry_raw = P3::new(20.0, 20.0, -2.0);
-        let cut1 = Adaptive3dSegment::Cut(vec![P3::new(0.0, 0.0, -3.0), cut1_end_raw]);
+        let cut1 = Adaptive3dSegment::cut(vec![P3::new(0.0, 0.0, -3.0), cut1_end_raw]);
         let rapid = Adaptive3dSegment::Rapid(entry_raw);
-        let cut2 = Adaptive3dSegment::Cut(vec![entry_raw, P3::new(25.0, 25.0, -2.0)]);
+        let cut2 = Adaptive3dSegment::cut(vec![entry_raw, P3::new(25.0, 25.0, -2.0)]);
 
         let (mesh, si) = flat_mesh_at(100.0, surface_z);
         let cutter = legacy_test_cutter();

@@ -208,7 +208,7 @@ impl BandEdge {
         let drape = ctx.stamp_drape();
         for seg in segments.get(from..).unwrap_or(&[]) {
             match seg {
-                Adaptive3dSegment::Cut(path) => {
+                Adaptive3dSegment::Cut { path, .. } => {
                     let shipped =
                         // The band reads no tool position; with a tool that
                         // does not cut at its centre the first descent of a
@@ -572,15 +572,7 @@ pub(super) fn run_feed_cap(
         );
         peak = peak.max(load);
         if load > ceiling {
-            factor = factor.min(capped_step_factor(
-                ceiling,
-                load,
-                a,
-                b,
-                ctx.feed_rate,
-                ctx.plunge_rate,
-                None,
-            ));
+            factor = factor.min(capped_step_factor(ceiling, load, None));
         }
     }
     stats.peak_load = stats.peak_load.max(peak);
@@ -775,7 +767,7 @@ pub(super) fn emit_run(
         ctx.lut,
         ctx.tool_radius,
         cursor,
-        Adaptive3dSegment::Cut(path),
+        Adaptive3dSegment::cut(path),
         ctx.safe_z,
         ctx.cut_tolerance,
         ctx.min_cutting_radius,
@@ -1767,7 +1759,7 @@ impl StripTops {
         let drape = ctx.stamp_drape();
         for seg in segments.get(from..).unwrap_or(&[]) {
             match seg {
-                Adaptive3dSegment::Cut(path) => {
+                Adaptive3dSegment::Cut { path, .. } => {
                     let shipped = shipped_cut_path(
                         path,
                         ctx.cut_tolerance,
@@ -2924,7 +2916,7 @@ mod tests {
         let lowest = segments
             .iter()
             .filter_map(|seg| match seg {
-                super::Adaptive3dSegment::Cut(path) => Some(path),
+                super::Adaptive3dSegment::Cut { path, .. } => Some(path),
                 super::Adaptive3dSegment::Link(_)
                 | super::Adaptive3dSegment::Rapid(_)
                 | super::Adaptive3dSegment::RapidWithFloor { .. }

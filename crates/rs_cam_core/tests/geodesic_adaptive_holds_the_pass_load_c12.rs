@@ -76,8 +76,8 @@ use common::meshes::height_field;
 use rs_cam_core::adaptive::pass_engagement_limit;
 use rs_cam_core::adaptive3d::{
     Adaptive3dDepth, Adaptive3dGeometry, Adaptive3dLinking, Adaptive3dOutput, Adaptive3dParams,
-    Adaptive3dRuntimeEvent, ClearingStrategy3d, EntryStyle3d, KeepDownRoute, RegionOrdering,
-    StepSplit, adaptive_3d_toolpath_output_with_cancel,
+    Adaptive3dRuntimeEvent, ClearingStrategy3d, EntryStyle3d, FeedCapSource, KeepDownRoute,
+    RegionOrdering, StepSplit, adaptive_3d_toolpath_output_with_cancel,
 };
 use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
 use rs_cam_core::geo::P3;
@@ -905,6 +905,32 @@ fn summary(label: &str, r: &Readout) -> String {
     )
 }
 
+/// The moves that a `DescentRate3d` cap covers (G-DROPFEED), from the cap
+/// items of the plan: descents into wood that hold the plunge rate.
+fn descent_capped_moves(out: &Adaptive3dOutput) -> Vec<bool> {
+    let mut held = vec![false; out.toolpath.moves.len()];
+    let mut from = None;
+    for a in &out.annotations {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "only the two cap events open or close a run"
+        )]
+        match &a.event {
+            Adaptive3dRuntimeEvent::FeedCapStart {
+                source: FeedCapSource::DescentRate3d,
+                ..
+            } => from = Some(a.move_index),
+            Adaptive3dRuntimeEvent::FeedCapEnd => {
+                if let Some(from) = from.take() {
+                    held[from..a.move_index].fill(true);
+                }
+            }
+            _ => {}
+        }
+    }
+    held
+}
+
 /// The feed rule of the capped moves (design part F): each capped move is
 /// fed at or under its cap, and its cap is under the commanded feed.
 fn cap_faults(tp: &Toolpath, feed_rate: f64) -> Vec<String> {
@@ -1021,8 +1047,10 @@ fn geodesic_adaptive_holds_the_pass_load_at_two_levels() {
 /// - At least one capped move is a turn (not a departure of a plunge) and
 ///   at least one is a departure ([`departing_moves`]), so both kinds are
 ///   tested.
-/// - Each capped move that is not a departure runs at the level: both of
-///   its ends are within the emission tolerance of the floor level. A turn
+/// - A capped move with a `DescentRate3d` item ([`descent_capped_moves`]) is
+///   not a turn: it goes down, at most at the plunge rate (G-DROPFEED).
+/// - Each other capped move that is not a departure runs at the level: both
+///   of its ends are within the emission tolerance of the floor level. A turn
 ///   that left the level would be an entry or a lift that the 2D plan does
 ///   not have.
 ///
@@ -1042,8 +1070,10 @@ fn geodesic_adaptive_feeds_its_turns_down_at_the_level() {
         faults.is_empty(),
         "the capped moves break the feed rule: {faults:#?}"
     );
-    let (mut turns, mut departures) = (0usize, 0usize);
+    let descending = descent_capped_moves(&out);
+    let (mut turns, mut departures, mut descents) = (0usize, 0usize, 0usize);
     let mut off_level = Vec::new();
+    let mut off_rate = Vec::new();
     for (m, mv) in tp.moves.iter().enumerate().skip(1) {
         if mv.feed_cap.is_none() {
             continue;
@@ -1052,15 +1082,24 @@ fn geodesic_adaptive_feeds_its_turns_down_at_the_level() {
             departures += 1;
             continue;
         }
-        turns += 1;
         let (a, b) = (tp.moves[m - 1].target, mv.target);
+        if descending[m] {
+            descents += 1;
+            let feed = mv.move_type.feed_rate().unwrap_or(f64::INFINITY);
+            let down = (a.z - b.z) / (b - a).norm() * feed;
+            if down <= 0.0 || down > p.plunge_rate * (1.0 + 1e-9) {
+                off_rate.push(format!("move {m}: Z rate {down:.1} mm/min"));
+            }
+            continue;
+        }
+        turns += 1;
         if (a.z - level).abs() > TOLERANCE || (b.z - level).abs() > TOLERANCE {
             off_level.push(format!("move {m}: Z {:.3} to {:.3}", a.z, b.z));
         }
     }
     eprintln!(
         "geodesic_adaptive one level: {} moves, {} entries, capped turn moves {turns}, capped \
-         departure moves {departures}",
+         departure moves {departures}, held descents {descents}",
         tp.moves.len(),
         entry_count(tp)
     );
@@ -1071,6 +1110,14 @@ fn geodesic_adaptive_feeds_its_turns_down_at_the_level() {
     assert!(
         departures > 0,
         "no capped departure move: the departure rule tests nothing"
+    );
+    assert!(
+        descents > 0,
+        "no held descent: the descent rule tests nothing"
+    );
+    assert!(
+        off_rate.is_empty(),
+        "held descents that do not go down at the plunge rate or less: {off_rate:#?}"
     );
     assert!(
         off_level.is_empty(),

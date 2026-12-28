@@ -364,8 +364,8 @@ pub(super) fn clip_segment(
                 Vec::new()
             }
         }
-        Adaptive3dSegment::Cut(ref path) if path.len() < 2 => vec![segment],
-        Adaptive3dSegment::Cut(path) => {
+        Adaptive3dSegment::Cut { ref path, .. } if path.len() < 2 => vec![segment],
+        Adaptive3dSegment::Cut { path, .. } => {
             let (pieces, first_is_start, last_is_end) = clip.pieces(&path);
             if pieces.is_empty() {
                 cursor.clip_gap = true;
@@ -373,7 +373,7 @@ pub(super) fn clip_segment(
             }
             let continues = first_is_start && !cursor.clip_gap;
             if continues && last_is_end && pieces.len() == 1 {
-                return vec![Adaptive3dSegment::Cut(path)];
+                return vec![Adaptive3dSegment::cut(path)];
             }
             let mut out: Vec<Adaptive3dSegment> = Vec::with_capacity(pieces.len() * 2);
             for (i, piece) in pieces.into_iter().enumerate() {
@@ -382,7 +382,7 @@ pub(super) fn clip_segment(
                 {
                     out.push(Adaptive3dSegment::Rapid(*first));
                 }
-                out.push(Adaptive3dSegment::Cut(piece));
+                out.push(Adaptive3dSegment::cut(piece));
             }
             cursor.clip_gap = !last_is_end;
             out
@@ -434,7 +434,7 @@ mod tests {
             P3::new(20.0, 50.0, 1.0),
             P3::new(30.0, 50.0, 1.0),
         ];
-        let out = clip_segment(&clip, &mut cursor, Adaptive3dSegment::Cut(path));
+        let out = clip_segment(&clip, &mut cursor, Adaptive3dSegment::cut(path));
         assert_eq!(out.len(), 2);
         let Adaptive3dSegment::Rapid(entry) = out[0] else {
             panic!("an entry first");
@@ -443,7 +443,10 @@ mod tests {
             (entry.x - (10.0 + EDGE_MARGIN_MM)).abs() < 1e-6,
             "{entry:?}"
         );
-        let Adaptive3dSegment::Cut(ref piece) = out[1] else {
+        let Adaptive3dSegment::Cut {
+            path: ref piece, ..
+        } = out[1]
+        else {
             panic!("then the cut");
         };
         assert!((piece.last().unwrap().x - 30.0).abs() < 1e-12);
@@ -464,10 +467,10 @@ mod tests {
         );
         assert!(cursor.clip_gap);
         let path = vec![P3::new(20.0, 20.0, 0.0), P3::new(30.0, 20.0, 0.0)];
-        let out = clip_segment(&clip, &mut cursor, Adaptive3dSegment::Cut(path));
+        let out = clip_segment(&clip, &mut cursor, Adaptive3dSegment::cut(path));
         assert!(matches!(
             out.as_slice(),
-            [Adaptive3dSegment::Rapid(_), Adaptive3dSegment::Cut(_)]
+            [Adaptive3dSegment::Rapid(_), Adaptive3dSegment::Cut { .. }]
         ));
     }
 
@@ -476,7 +479,7 @@ mod tests {
         let clip = square_clip();
         let mut cursor = PlannerCursor::default();
         let path = vec![P3::new(20.0, 20.0, 0.0), P3::new(80.0, 80.0, 0.0)];
-        let out = clip_segment(&clip, &mut cursor, Adaptive3dSegment::Cut(path.clone()));
-        assert!(matches!(out.as_slice(), [Adaptive3dSegment::Cut(p)] if *p == path));
+        let out = clip_segment(&clip, &mut cursor, Adaptive3dSegment::cut(path.clone()));
+        assert!(matches!(out.as_slice(), [Adaptive3dSegment::Cut { path: p, .. }] if *p == path));
     }
 }

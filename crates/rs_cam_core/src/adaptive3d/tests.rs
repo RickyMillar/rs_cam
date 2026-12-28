@@ -419,7 +419,7 @@ fn geodesic_adaptive_z_drop_diag() {
     let mut largest_path_descent_summary = String::new();
 
     for seg in &segments {
-        if let Adaptive3dSegment::Cut(path) = seg {
+        if let Adaptive3dSegment::Cut { path, .. } = seg {
             if path.len() < 2 {
                 continue;
             }
@@ -537,7 +537,7 @@ fn test_z_rate_clamp_limits_descent() {
     // Check raw Cut segments: consecutive points should not drop > depth_per_pass
     let mut checked = 0;
     for seg in &segments {
-        if let Adaptive3dSegment::Cut(path) = seg {
+        if let Adaptive3dSegment::Cut { path, .. } = seg {
             for window in path.windows(2) {
                 let z_drop = window[0].z - window[1].z;
                 if z_drop > 0.0 {
@@ -1040,7 +1040,7 @@ fn test_low_yield_bail() {
     // Count actual cutting passes
     let cut_count = segments
         .iter()
-        .filter(|s| matches!(s, Adaptive3dSegment::Cut(_)))
+        .filter(|s| matches!(s, Adaptive3dSegment::Cut { .. }))
         .count();
 
     // With thin-film material, should bail quickly (few or no passes)
@@ -2101,7 +2101,7 @@ fn geodesic_adaptive_cut_path_point_spacing_probe() {
     let mut total_path_points = 0u64;
     let mut cut_segments_seen = 0u64;
     for seg in &segments {
-        if let Adaptive3dSegment::Cut(path) = seg {
+        if let Adaptive3dSegment::Cut { path, .. } = seg {
             cut_segments_seen += 1;
             total_path_points += path.len() as u64;
             for pair in path.windows(2) {
@@ -2209,7 +2209,7 @@ fn planner_sim_dexel_parity_flat_contour_parallel() {
 fn segments_to_cut_only_toolpath(segments: &[Adaptive3dSegment]) -> Toolpath {
     let mut tp = Toolpath::new();
     for seg in segments {
-        if let Adaptive3dSegment::Cut(path) = seg
+        if let Adaptive3dSegment::Cut { path, .. } = seg
             && let Some(first) = path.first()
         {
             tp.rapid_to(*first);
@@ -2749,59 +2749,107 @@ fn the_step_reads_tell_a_full_pass_from_a_thin_layer() {
     assert_eq!(step_load(&fresh, p, p, 3.0, 0.0, &load_cutter), 0.0);
 }
 
-/// D65: the stock-read split of the slice admits a draped step as a capped
-/// cut only when it is not deep, only when its load is over the ceiling and
-/// at most the full slot, and only inside one engaged run. A deep step and
-/// a step over the slot still split. Removal step R5: the slice runs only
-/// Geodesic Adaptive, so the rule takes no strategy (Contour Parallel has
-/// no slice and never reaches it).
+/// The rules of `step_verdict`, one row or more for each rule (D65, P22f-2a).
+/// A step over the ceiling is capped only up to a full slot, never when it is
+/// deep, and only inside one engaged run.
 #[test]
-fn a_draped_step_is_capped_only_up_to_a_slot_and_never_when_deep_d65() {
-    use super::clearing::admits_capped_split;
+fn a_lifted_step_is_cut_capped_or_split_by_one_rule_d65() {
+    use super::FeedCapSource::{CappedSplit3d, StockRead3d};
+    use super::clearing::{StepRead, StepVerdict, step_verdict};
     use crate::adaptive::path::FULL_SLOT_LOAD;
     let ceiling = 0.38;
     let over = (ceiling + FULL_SLOT_LOAD) / 2.0;
-    assert!(admits_capped_split(false, over, ceiling, true));
-    assert!(admits_capped_split(false, FULL_SLOT_LOAD, ceiling, true));
-    // A deep step splits, whatever its load.
-    assert!(!admits_capped_split(true, over, ceiling, true));
-    // A step over the slot splits.
-    assert!(!admits_capped_split(
-        false,
-        2.0 * FULL_SLOT_LOAD,
+    let factor = ceiling / over;
+    let draped = StepRead {
+        shape_split: true,
+        deep: false,
+        load: over,
         ceiling,
-        true
-    ));
-    // A step at or under the ceiling is not split at all: no admission.
-    assert!(!admits_capped_split(false, ceiling, ceiling, true));
-    // An engagement change keeps the split.
-    assert!(!admits_capped_split(false, over, ceiling, false));
+        in_engaged_run: true,
+        factor,
+        outer: None,
+    };
+    let flat = StepRead {
+        shape_split: false,
+        ..draped
+    };
+    let capped = |factor, source| StepVerdict::Capped { factor, source };
+
+    // Rule 1: at an engagement change only the shape can split, and no cap.
+    let change = |read: StepRead| {
+        step_verdict(&StepRead {
+            in_engaged_run: false,
+            ..read
+        })
+    };
+    assert_eq!(change(draped), StepVerdict::Split);
+    assert_eq!(
+        change(StepRead {
+            deep: true,
+            load: 0.0,
+            ..draped
+        }),
+        StepVerdict::Split
+    );
+    assert_eq!(
+        change(StepRead {
+            load: ceiling,
+            ..draped
+        }),
+        StepVerdict::Cut
+    );
+    assert_eq!(change(flat), StepVerdict::Cut);
+
+    // Rule 2: a deep draped step and a step over the full slot split.
+    assert_eq!(
+        step_verdict(&StepRead {
+            deep: true,
+            ..draped
+        }),
+        StepVerdict::Split
+    );
+    for read in [draped, flat] {
+        let load = 2.0 * FULL_SLOT_LOAD;
+        assert_eq!(step_verdict(&StepRead { load, ..read }), StepVerdict::Split);
+    }
+
+    // Rule 3: a step at or under the ceiling keeps the feed.
+    for read in [draped, flat] {
+        for load in [0.0, ceiling] {
+            assert_eq!(step_verdict(&StepRead { load, ..read }), StepVerdict::Cut);
+        }
+    }
+
+    // Rule 4: the cap, up to the full slot, and its source.
+    assert_eq!(step_verdict(&draped), capped(factor, CappedSplit3d));
+    assert_eq!(step_verdict(&flat), capped(factor, StockRead3d));
+    assert_eq!(
+        step_verdict(&StepRead {
+            load: FULL_SLOT_LOAD,
+            ..draped
+        }),
+        capped(factor, CappedSplit3d)
+    );
+    // A flat step whose factor is the open 2D cap gets no second cap. A draped
+    // step always gets its own.
+    let outer = Some(factor);
+    assert_eq!(step_verdict(&StepRead { outer, ..flat }), StepVerdict::Cut);
+    assert_eq!(
+        step_verdict(&StepRead { outer, ..draped }),
+        capped(factor, CappedSplit3d)
+    );
 }
 
-/// D65: the factor of a capped draped step is `c / L`, at most the factor
-/// that holds its descent at the plunge rate, at most the open 2D cap, and
+/// D65: the factor of a capped step is `c / L`, at most the open 2D cap, and
 /// never above 1.
 #[test]
-fn a_capped_draped_step_descends_no_faster_than_the_plunge_d65() {
+fn a_capped_step_factor_is_the_load_law_under_the_open_cap_d65() {
     use super::clearing::capped_step_factor;
-    let (feed, plunge) = (1000.0, 500.0);
     let (ceiling, load) = (0.38, 0.5);
-    // A shallow step: the load factor binds.
-    let (a, b) = (P3::new(0.0, 0.0, 5.0), P3::new(10.0, 0.0, 4.5));
-    let f = capped_step_factor(ceiling, load, a, b, feed, plunge, None);
-    assert!((f - ceiling / load).abs() < 1e-12, "shallow: {f}");
-    // A steep step: its descent rate F·f·|dz|/|step| is at most the plunge.
-    let (a, b) = (P3::new(0.0, 0.0, 10.0), P3::new(1.0, 0.0, 4.0));
-    let f = capped_step_factor(ceiling, load, a, b, feed, plunge, None);
-    let len = (1.0_f64 + 36.0).sqrt();
-    assert!(feed * f * 6.0 / len <= plunge + 1e-9, "steep: {f}");
-    assert!(f < ceiling / load);
-    // An open 2D cap lower than both binds.
-    let f = capped_step_factor(ceiling, load, a, b, feed, plunge, Some(0.1));
-    assert!((f - 0.1).abs() < 1e-12);
-    // A climbing step has no descent term.
-    let f = capped_step_factor(ceiling, load, b, a, feed, plunge, None);
-    assert!((f - ceiling / load).abs() < 1e-12, "climb: {f}");
+    assert!((capped_step_factor(ceiling, load, None) - ceiling / load).abs() < 1e-12);
+    assert!((capped_step_factor(ceiling, load, Some(0.1)) - 0.1).abs() < 1e-12);
+    let light = ceiling / 2.0;
+    assert!((capped_step_factor(ceiling, light, None) - 1.0).abs() < 1e-12);
 }
 
 /// G-DRAPEGAP (2026-11-02): a raised patch beside a straight cut, within one
@@ -2956,7 +3004,7 @@ fn rest_cut_points(filter: Option<RestRegionFilter>) -> (usize, usize) {
     let mut west = 0;
     let mut east = 0;
     for seg in &result.segments {
-        if let Adaptive3dSegment::Cut(path) = seg {
+        if let Adaptive3dSegment::Cut { path, .. } = seg {
             for pt in path {
                 if pt.x < 9.0 {
                     west += 1;

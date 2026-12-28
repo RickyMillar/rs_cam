@@ -599,7 +599,7 @@ pub enum FeedCapSource {
     /// A plan window out of a modelled straight plunge (`PassLoad::departing`).
     DepartureWindow,
     /// D65 in the 3D lift: a draped step that the stock-read split admits at
-    /// a capped feed (`clearing::admits_capped_split`).
+    /// a capped feed (`clearing::step_verdict`).
     CappedSplit3d,
     /// C4 "Contour each level" (`linking.level_contour`, off by default): a
     /// contour run whose load passes the ceiling (`level_contour_pass`).
@@ -609,17 +609,23 @@ pub enum FeedCapSource {
     /// over the ceiling and at most a slot, so cut at a capped feed. The 3D
     /// stock read of every fed step of a geodesic cut.
     StockRead3d,
+    /// G-DROPFEED: a cut move of any 3D Rough strategy that goes down into
+    /// wood, at the feed that holds its Z rate at the plunge rate. The planner
+    /// stamp marks the move (`clearing::stamp_emitted_segment`); the emitter
+    /// writes the feed (`path::emit_cut_moves`).
+    DescentRate3d,
 }
 
 impl FeedCapSource {
     /// Every variant, in declaration order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::PlannedTurn,
         Self::Capped2d,
         Self::DepartureWindow,
         Self::CappedSplit3d,
         Self::LevelContour,
         Self::StockRead3d,
+        Self::DescentRate3d,
     ];
 
     /// The stable snake_case key the semantic trace records.
@@ -632,6 +638,7 @@ impl FeedCapSource {
             Self::CappedSplit3d => "capped_split_3d",
             Self::LevelContour => "level_contour",
             Self::StockRead3d => "stock_read_3d",
+            Self::DescentRate3d => "descent_rate_3d",
         }
     }
 

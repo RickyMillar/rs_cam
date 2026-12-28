@@ -28,7 +28,7 @@ The research's candidate (a), preset C35 plan A only (Q8, D52). Design:
 - The plan holds the 2D pass load through the shared cleanup (`../path.rs`).
   Exempt: a planned turn <= `turn_bound` (`admits_turn`); D65, 3D slice door
   only (`cleaned(.., capped)`), a step <= `FULL_SLOT_LOAD` (`admits_capped`,
-  capped at `c / L` by `fed_runs`; the 3D twin is `admits_capped_split`).
+  capped at `c / L` by `fed_runs`; the 3D twin is `step_verdict`).
 - No typed constant (module doc). The plan equals the research move by move
   but for D65's capped steps (feeds aside); any other moved pin is a defect.
 

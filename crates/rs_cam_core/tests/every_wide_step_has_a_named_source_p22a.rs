@@ -100,6 +100,9 @@ enum Source {
     /// EXACT: a step the shape rule does not flag, capped by the 3D stock
     /// read (`FeedCapSource::StockRead3d`, P22f-2a).
     CapStockRead,
+    /// EXACT: a descent into wood that holds the plunge rate
+    /// (`FeedCapSource::DescentRate3d`, G-DROPFEED).
+    CapDescentRate,
     /// A capped move that no `FeedCap` item covers: a defect of the door.
     CapUnnamed,
     /// INFERRED departure window (`geodesic::slice::fed_runs`): a capped
@@ -108,7 +111,7 @@ enum Source {
     /// R of the plunge point).
     InferredDeparture,
     /// INFERRED D65 3D stock-read split (`adaptive3d/clearing.rs`,
-    /// `admits_capped_split`): a capped run that is not a departure and
+    /// `step_verdict`): a capped run that is not a departure and
     /// whose net step meets the shape-split rule (`|dz| >
     /// max(k dpp, Z_DROP_FLOOR_MM)` or `|dz| / xy > PLUNGE_SLOPE_LIMIT`).
     /// Only a shape-split step can be a capped split step.
@@ -159,6 +162,7 @@ impl Source {
             Self::CapSplit3d => "D65 3D split (exact)",
             Self::CapLevelContour => "C4 level contour (exact)",
             Self::CapStockRead => "3D stock read (exact)",
+            Self::CapDescentRate => "descent rate (exact)",
             Self::CapUnnamed => "OTHER: capped move with no FeedCap item",
             Self::InferredDeparture => "departure window (inferred)",
             Self::InferredSplit3d => "D65 3D split (inferred)",
@@ -181,6 +185,7 @@ impl Source {
             FeedCapSource::CappedSplit3d => Self::CapSplit3d,
             FeedCapSource::LevelContour => Self::CapLevelContour,
             FeedCapSource::StockRead3d => Self::CapStockRead,
+            FeedCapSource::DescentRate3d => Self::CapDescentRate,
         }
     }
 
@@ -197,6 +202,7 @@ impl Source {
             | Self::CapSplit3d
             | Self::CapLevelContour
             | Self::CapStockRead
+            | Self::CapDescentRate
             | Self::InferredDeparture
             | Self::InferredSplit3d
             | Self::InferredCap2dShort

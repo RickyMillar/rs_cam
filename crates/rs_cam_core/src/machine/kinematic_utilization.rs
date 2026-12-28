@@ -95,7 +95,10 @@ pub const LATERAL_MAX_DESCENT_ANGLE_DEG: f64 = 2.0;
 ///
 /// The physics correction of 2026-09-07: a sloped fed descent is a
 /// RAMP. Its flutes cut laterally and the chipload gate already governs
-/// it, so its Z component above the plunge rate is not a hazard. Only a
+/// it. Its Z component above the plunge rate is not a hazard only on an
+/// entry ramp that `feeds/ramp.rs` resolves. The class names a move for the
+/// reports; it is no limit. A 3D Rough holds the plunge rate on each cut move
+/// that goes down into wood (`adaptive3d::path::emit_cut_moves`). Only a
 /// vertical-dominant fed descent is a plunge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

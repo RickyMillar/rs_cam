@@ -462,7 +462,7 @@ fn a_shelf_sample_states_its_cut_kind() {
         CutKind::EntryApproach,
         CutKind::Link,
     ];
-    // The five sources that this fixture caps (`LevelContour` is off by
+    // The sources that this fixture caps (`LevelContour` is off by
     // default).
     kinds.extend(
         FeedCapSource::ALL
