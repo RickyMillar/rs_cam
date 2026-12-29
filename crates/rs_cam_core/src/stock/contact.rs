@@ -161,6 +161,105 @@ impl MoveSweep {
                 .unwrap_or(h_inner_mm),
         }
     }
+
+    /// The top of the column at `(x, y)` when the core of radius
+    /// `outer_mm` meets it at the parameter `s` of the move `at`: the lower
+    /// of `top` (before the move) and the lowest cut of this move's ring
+    /// before `s`.
+    ///
+    /// - `|q - p(0)| < outer`: no blade passed over `q` in this move; the
+    ///   top stands.
+    /// - else: the distance `|q - p(s)|` is convex in `s`, so it falls
+    ///   through `outer` once, at `s1`. The ring cut `q` from `s_in` (where
+    ///   `q` came inside the cutter radius, or the move start) to `s1`. The
+    ///   tip Z is linear in `s`, so the lowest cut is at one end.
+    fn cut_top(&self, top: f64, track: &ColumnTrack, at: &MoveAt, s: f64) -> f64 {
+        if track.d0_sq < track.outer_sq {
+            return top;
+        }
+        let radius_sq = self.radius_mm * self.radius_mm;
+        let s1 = track.t_in.clamp(0.0, s);
+        let s_in =
+            (track.t0 - ((radius_sq - track.perp_sq).max(0.0) / at.len_sq).sqrt()).clamp(0.0, s1);
+        let ring = (at.z(s1) + self.h_inner_mm).min(at.z(s_in) + self.h_edge_mm);
+        top.min(ring)
+    }
+}
+
+/// A move with XY length, as the core probe reads it.
+#[derive(Debug, Clone, Copy)]
+struct MoveAt {
+    start: P3,
+    /// The delta of the move (mm).
+    d: (f64, f64, f64),
+    /// The square of the XY length (mm^2), above [`MIN_XY_LEN_SQ`].
+    len_sq: f64,
+}
+
+/// The square of the XY length (mm^2) under which a move is a plunge for the
+/// in-move rules: their closed forms divide by it.
+const MIN_XY_LEN_SQ: f64 = 1e-18;
+
+impl MoveAt {
+    /// The move `start -> start + d`, or `None` when it has no XY length.
+    fn of(start: P3, d: (f64, f64, f64)) -> Option<Self> {
+        let len_sq = d.0 * d.0 + d.1 * d.1;
+        (len_sq >= MIN_XY_LEN_SQ).then_some(Self { start, d, len_sq })
+    }
+
+    /// The tip Z at the parameter `s`.
+    fn z(&self, s: f64) -> f64 {
+        self.start.z + self.d.2 * s
+    }
+
+    /// The tip at the parameter `s`.
+    fn tip(&self, s: f64) -> P3 {
+        P3::new(
+            self.start.x + self.d.0 * s,
+            self.start.y + self.d.1 * s,
+            self.z(s),
+        )
+    }
+}
+
+/// The time of one column under a disc that moves along a [`MoveAt`].
+#[derive(Debug, Clone, Copy)]
+struct ColumnTrack {
+    /// The square of the disc radius (mm^2).
+    outer_sq: f64,
+    /// The square of the distance from the column to the move start (mm^2).
+    d0_sq: f64,
+    /// The square of the distance from the column to the line (mm^2).
+    perp_sq: f64,
+    /// The parameter of the point of the line nearest to the column.
+    t0: f64,
+    /// The parameters where the disc rim meets the column (not clamped).
+    t_in: f64,
+    t_out: f64,
+}
+
+impl ColumnTrack {
+    /// The track of the column at `(x, y)` under the disc of `outer_mm`, or
+    /// `None` when the disc never covers it.
+    fn of(at: &MoveAt, x: f64, y: f64, outer_mm: f64) -> Option<Self> {
+        let outer_sq = outer_mm * outer_mm;
+        let (qu, qv) = (x - at.start.x, y - at.start.y);
+        let d0_sq = qu * qu + qv * qv;
+        let t0 = (qu * at.d.0 + qv * at.d.1) / at.len_sq;
+        let perp_sq = (d0_sq - t0 * t0 * at.len_sq).max(0.0);
+        if perp_sq > outer_sq {
+            return None;
+        }
+        let half = ((outer_sq - perp_sq) / at.len_sq).sqrt();
+        Some(Self {
+            outer_sq,
+            d0_sq,
+            perp_sq,
+            t0,
+            t_in: t0 - half,
+            t_out: t0 + half,
+        })
+    }
 }
 
 /// Which stock a contact zone at or above the flute top reads on a fed
@@ -273,7 +372,7 @@ impl DiscSweep {
         let c_sq = self.core_mm * self.core_mm;
         // The interval of [0, t] in which the column is within R. A move
         // with no XY keeps the column at its start distance.
-        let (e1, e2, t0, perp_sq) = if len_sq < 1e-18 {
+        let (e1, e2, t0, perp_sq) = if len_sq < MIN_XY_LEN_SQ {
             if d0_sq > r_sq {
                 return top;
             }
@@ -463,8 +562,13 @@ impl ZoneProbe {
 /// when the zone meets nothing.
 ///
 /// The samples are at most 1 mm apart, no closer than one column (and no
-/// farther than half the zone radius), the end included. At each sample
-/// [`zone_sample`] tests the zone, with the move for the in-move rule.
+/// farther than half the zone radius), the end included.
+///
+/// - The core on a move with XY length: [`core_interval`] reads the peak
+///   of each column between the sample before and this sample (cut safety
+///   row 37). The tip that it gives back is the tip at that peak.
+/// - Each other zone: [`zone_sample`] tests the zone at the sample, with
+///   the move for the in-move rule.
 #[must_use]
 pub fn zone_contact(
     probe: &ZoneProbe,
@@ -479,6 +583,13 @@ pub fn zone_contact(
     let dxy = (dx * dx + dy * dy).sqrt();
     let step = (outer / 2.0).min(1.0).max(solid.column_mm());
     let n = crate::util::steps::steps(dxy, step).unwrap_or(0).max(1);
+    if let (Some(ZoneSweep::Core(sweep)), Some(at)) = (probe.sweep, MoveAt::of(start, (dx, dy, dz)))
+    {
+        return (1..=n).find_map(|k| {
+            let span = ((k - 1) as f64 / n as f64, k as f64 / n as f64);
+            core_interval(probe, &sweep, solid, &at, span)
+        });
+    }
     for k in 1..=n {
         let t = k as f64 / n as f64;
         let tip = P3::new(start.x + dx * t, start.y + dy * t, start.z + dz * t);
@@ -512,17 +623,74 @@ struct SampleAt {
     t: f64,
 }
 
+/// The test of the core over one interval `(t_prev, t_k)` of the move `at`:
+/// the highest material over the tip while the core goes from the one
+/// sample to the next, as `(over, tip)`; `None` when the core meets nothing.
+///
+/// The top of a column does not change while the column stays under the
+/// core ([`MoveSweep::cut_top`]) and the tip Z is linear, so the peak of the
+/// column is at one end of its time under the core in the interval: the last
+/// end for a descent or a level move, the first end for a rising move. The
+/// answer is exact for the column centres.
+fn core_interval(
+    probe: &ZoneProbe,
+    sweep: &MoveSweep,
+    solid: &impl ContactSolid,
+    at: &MoveAt,
+    (t_prev, t_k): (f64, f64),
+) -> Option<(f64, P3)> {
+    let limit = probe.bottom_mm + probe.tol_mm;
+    let inner_sq = probe.inner_mm * probe.inner_mm;
+    let rises = at.d.2 > 0.0;
+    let lowest_z = at.z(t_prev).min(at.z(t_k));
+    if lowest_z + probe.bottom_mm >= solid.ceiling_z() {
+        return None;
+    }
+    // Each column that was under the core in the interval is no farther
+    // from its middle than the core radius plus half the travel. The slack
+    // keeps a column that is on the rim at one end of the interval.
+    let middle = at.tip(0.5 * (t_prev + t_k));
+    let half_travel = 0.5 * at.len_sq.sqrt() * (t_k - t_prev);
+    let reach = probe.outer_mm + half_travel + MIN_XY_LEN_SQ.sqrt();
+    let mut best: Option<(f64, P3)> = None;
+    solid.for_each_top_in_disc(middle.x, middle.y, reach, |x, y, top| {
+        // Cheap reject: this column cannot meet the zone at its top.
+        if top - lowest_z <= limit {
+            return;
+        }
+        let Some(track) = ColumnTrack::of(at, x, y, probe.outer_mm) else {
+            return;
+        };
+        if track.t_in > t_k || track.t_out < t_prev {
+            return;
+        }
+        let s = if rises {
+            track.t_in.max(t_prev)
+        } else {
+            track.t_out.min(t_k)
+        };
+        let tip = at.tip(s);
+        let (tu, tv) = (x - tip.x, y - tip.y);
+        if tu * tu + tv * tv < inner_sq {
+            return;
+        }
+        let cut_top = sweep.cut_top(top, &track, at, s);
+        let over = cut_top - tip.z;
+        if over > limit + solid.float_slack_mm(cut_top)
+            && best.is_none_or(|(best_over, _)| over > best_over)
+        {
+            best = Some((over, tip));
+        }
+    });
+    best
+}
+
 /// The test of one zone at one tip. A column under the ring
 /// (`inner <= |q - tip| <= outer`, by column centre) has the top the solid
-/// holds, or, with a sweep and a move (`at`), the lower of that and the
-/// lowest cut of this move's ring before the sample:
-///
-/// - `|q - p(0)| < outer`: no blade passed over `q` in this move; the top
-///   stands.
-/// - else: the distance `|q - p(s)|` is convex in `s`, so it falls through
-///   `outer` once in `[0, t]`, at `s1`. The ring cut `q` from `s_in` (where
-///   `q` came inside the cutter radius, or the move start) to `s1`. The tip
-///   Z is linear in `s`, so the lowest cut is at one end.
+/// holds, or, with [`ZoneSweep::Disc`] and a move (`at`), the lower of that
+/// and the lowest cut of this move before the sample. The core comes here
+/// only on a move with no XY length: no blade passes over a column under it,
+/// so the top stands. On each other move [`core_interval`] reads it.
 ///
 /// The zone meets the solid where such a top stands over the tip by more
 /// than the zone bottom, the stated slack and the float slack of the
@@ -535,7 +703,6 @@ fn zone_sample(
     at: Option<SampleAt>,
 ) -> Option<(f64, f64)> {
     let outer = probe.outer_mm;
-    let outer_sq = outer * outer;
     let inner_sq = probe.inner_mm * probe.inner_mm;
     let bottom = probe.bottom_mm;
     let tol = probe.tol_mm;
@@ -553,29 +720,9 @@ fn zone_sample(
             return;
         }
         let cut_top = match (probe.sweep, at) {
-            (None, _) | (Some(_), None) => top,
+            (None | Some(ZoneSweep::Core(_)), _) | (Some(ZoneSweep::Disc(_)), None) => top,
             (Some(ZoneSweep::Disc(disc)), Some(at)) => {
                 disc.cut_top(top, x, y, at.start, at.d, at.t)
-            }
-            (Some(ZoneSweep::Core(sweep)), Some(at)) => {
-                let SampleAt { start, d, t } = at;
-                let (dx, dy, dz) = d;
-                let len_sq = dx * dx + dy * dy;
-                let z_at = |s: f64| start.z + dz * s;
-                let (qu, qv) = (x - start.x, y - start.y);
-                let d0_sq = qu * qu + qv * qv;
-                if d0_sq < outer_sq || len_sq < 1e-18 {
-                    top
-                } else {
-                    let radius_sq = sweep.radius_mm * sweep.radius_mm;
-                    let t0 = (qu * dx + qv * dy) / len_sq;
-                    let perp_sq = (d0_sq - t0 * t0 * len_sq).max(0.0);
-                    let s1 = (t0 - ((outer_sq - perp_sq).max(0.0) / len_sq).sqrt()).clamp(0.0, t);
-                    let s_in =
-                        (t0 - ((radius_sq - perp_sq).max(0.0) / len_sq).sqrt()).clamp(0.0, s1);
-                    let ring = (z_at(s1) + sweep.h_inner_mm).min(z_at(s_in) + sweep.h_edge_mm);
-                    top.min(ring)
-                }
             }
         };
         let over = cut_top - tip.z;

@@ -11,6 +11,15 @@
 //! walk that the cutter scan (`for_each_covered_cell`, STK-01) also uses.
 //! Each cell is sampled at its node, as a stamp samples it: the cell centre
 //! of a dexel column is the node `origin + k * cell`.
+//!
+//! Row 51 (`planning/cut_safety_review_2026-12-23/`): an outline edge can lie
+//! ON a node. [`OutlineEdge`] owns the answer: added material takes the node,
+//! removed material keeps the half-open rule. Limits that stay:
+//!
+//! - an outline edge between two nodes has an error of up to half a cell;
+//! - a MODEL that is added ([`mesh_cast_edits`]) keeps the half-open rule,
+//!   because its hit count must be even. A model that ends on a node loses
+//!   the nodes of its far edges.
 
 use smallvec::SmallVec;
 
@@ -18,6 +27,7 @@ use super::stamping::{CellBox, clamped_cell_bbox, walk_cell_box};
 use crate::geo::{P2, P3};
 use crate::mesh::{QueryScratch, SpatialIndex, TriangleMesh};
 use crate::polygon::Polygon2;
+use crate::stock::collision::low_channel_epsilon_mm;
 use crate::stock::dexel::{DexelGrid, ray_material_length, ray_top};
 use crate::stock::material_slot::MaterialSlot;
 
@@ -115,10 +125,43 @@ fn cell_box_over(
     })
 }
 
+/// Which grid nodes an outline takes when a node lies ON its edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutlineEdge {
+    /// Added material: each node on an edge is in, the edge of a hole
+    /// included. A node that is left out hides wood.
+    Taken,
+    /// Removed material: the half-open rule of
+    /// [`Polygon2::contains_point`]. A node that is taken too many hides
+    /// wood.
+    HalfOpen,
+}
+
+impl OutlineEdge {
+    /// Does `polygon` take the node `p`?
+    ///
+    /// The slack of `Taken` is the float slack of a coordinate
+    /// ([`low_channel_epsilon_mm`]), not a distance: a node is
+    /// `origin + k * cell`, so it can miss an edge by the rounding only.
+    fn takes(self, polygon: &Polygon2, p: &P2) -> bool {
+        match self {
+            Self::Taken => {
+                polygon.contains_point_eps(p, low_channel_epsilon_mm(p.x.abs().max(p.y.abs())))
+            }
+            Self::HalfOpen => polygon.contains_point(p),
+        }
+    }
+}
+
 /// The flat index of every cell of `grid` whose node is inside one of
-/// `outlines`, in row-major order. The outlines are in the grid's XY frame.
+/// `outlines`, in row-major order; `edge` decides a node on an edge. The
+/// outlines are in the grid's XY frame.
 #[must_use]
-pub fn outline_cell_indices(grid: &DexelGrid, outlines: &[Polygon2]) -> Vec<usize> {
+pub fn outline_cell_indices(
+    grid: &DexelGrid,
+    outlines: &[Polygon2],
+    edge: OutlineEdge,
+) -> Vec<usize> {
     let mut bounds = [
         f64::INFINITY,
         f64::INFINITY,
@@ -141,7 +184,7 @@ pub fn outline_cell_indices(grid: &DexelGrid, outlines: &[Polygon2]) -> Vec<usiz
     let mut inside = Vec::new();
     walk_cell_box(&cells, |row, col, u, v| {
         let p = P2::new(u, v);
-        if outlines.iter().any(|polygon| polygon.contains_point(&p)) {
+        if outlines.iter().any(|polygon| edge.takes(polygon, &p)) {
             inside.push(row * cols + col);
         }
     });
@@ -155,7 +198,8 @@ pub fn outline_cell_indices(grid: &DexelGrid, outlines: &[Polygon2]) -> Vec<usiz
 /// highest segment, or `floor_z` (the stock bottom) for an empty ray. When
 /// `t < level_z`, the edit is `[t, level_z]`. A gap under material gets no
 /// fill: the scan never looks below `t`. `level_z` may be above the stock
-/// top: the top then rises.
+/// top: the top then rises. A fill only adds, so a node on an edge is in
+/// ([`OutlineEdge::Taken`]).
 #[must_use]
 pub fn outline_fill_edits(
     grid: &DexelGrid,
@@ -163,7 +207,7 @@ pub fn outline_fill_edits(
     level_z: f32,
     floor_z: f32,
 ) -> Vec<ColumnEdit> {
-    outline_cell_indices(grid, outlines)
+    outline_cell_indices(grid, outlines, OutlineEdge::Taken)
         .into_iter()
         .filter_map(|idx| {
             let t = grid.ray_at(idx).and_then(ray_top).unwrap_or(floor_z);
@@ -176,18 +220,20 @@ pub fn outline_fill_edits(
 }
 
 /// The edits of an outline prism: `[z_bottom, z_top]` in every cell whose
-/// node is inside the outlines.
+/// node is inside the outlines. `edge` states what the edits do: `Taken` for
+/// an add, `HalfOpen` for a remove.
 #[must_use]
 pub fn outline_extrude_edits(
     grid: &DexelGrid,
     outlines: &[Polygon2],
     z_bottom: f32,
     z_top: f32,
+    edge: OutlineEdge,
 ) -> Vec<ColumnEdit> {
     if z_bottom.is_nan() || z_top.is_nan() || z_bottom >= z_top {
         return Vec::new();
     }
-    outline_cell_indices(grid, outlines)
+    outline_cell_indices(grid, outlines, edge)
         .into_iter()
         .map(|idx| ColumnEdit {
             idx,
@@ -403,8 +449,66 @@ mod tests {
     fn the_outline_scan_finds_the_nodes_inside() {
         let g = grid();
         // x 4.75..8.25 holds nodes 5.0..8.0 (7); y 2.75..4.25 holds 3.0..4.0 (3).
-        let cells = outline_cell_indices(&g, &[rect(4.75, 2.75, 8.25, 4.25)]);
-        assert_eq!(cells.len(), 21);
+        for edge in [OutlineEdge::Taken, OutlineEdge::HalfOpen] {
+            let cells = outline_cell_indices(&g, &[rect(4.75, 2.75, 8.25, 4.25)], edge);
+            assert_eq!(cells.len(), 21, "{edge:?}");
+        }
+    }
+
+    /// The indices of the nodes with a column in `cols` and a row in `rows`.
+    fn block_of(
+        g: &DexelGrid,
+        cols: std::ops::RangeInclusive<usize>,
+        rows: std::ops::RangeInclusive<usize>,
+    ) -> Vec<usize> {
+        rows.flat_map(|row| cols.clone().map(move |col| (row, col)))
+            .map(|(row, col)| row * g.cols + col)
+            .collect()
+    }
+
+    /// Row 51. The first outline has its four edges on nodes. The second one
+    /// ends at 3.4 mm on a 0.2 mm cell: the node is `17 * 0.2 =
+    /// 3.4000000000000004`, so an exact test misses it.
+    #[test]
+    fn added_material_takes_the_nodes_on_its_outline() {
+        let g = grid();
+        let on_nodes = [rect(4.0, 3.0, 8.0, 5.0)];
+        let taken = block_of(&g, 8..=16, 6..=10);
+        assert_eq!(
+            outline_cell_indices(&g, &on_nodes, OutlineEdge::Taken),
+            taken
+        );
+        assert_eq!(
+            outline_cell_indices(&g, &on_nodes, OutlineEdge::HalfOpen),
+            block_of(&g, 8..=15, 6..=9)
+        );
+        let filled = outline_fill_edits(&g, &on_nodes, 12.0, 0.0);
+        assert_eq!(filled.iter().map(|e| e.idx).collect::<Vec<_>>(), taken);
+
+        let fine = DexelGrid::z_grid_from_bounds(
+            &BoundingBox3 {
+                min: P3::origin(),
+                max: P3::new(6.0, 6.0, 10.0),
+            },
+            0.2,
+        );
+        let end = 3.4;
+        assert!(17.0 * fine.cell_size > end, "the node is past the edge");
+        assert_eq!(
+            outline_cell_indices(&fine, &[rect(1.1, 1.1, end, end)], OutlineEdge::Taken),
+            block_of(&fine, 6..=17, 6..=17)
+        );
+    }
+
+    /// Row 51: the edge of a hole in added material is added too.
+    #[test]
+    fn added_material_takes_the_nodes_on_the_edge_of_its_hole() {
+        let g = grid();
+        let mut ring = rect(2.25, 2.25, 9.75, 9.75);
+        ring.holes = vec![rect(4.0, 4.0, 8.0, 8.0).exterior];
+        let cells = outline_cell_indices(&g, &[ring], OutlineEdge::Taken);
+        // 15 x 15 nodes, less the 7 x 7 nodes strictly inside the hole.
+        assert_eq!(cells.len(), 15 * 15 - 7 * 7);
     }
 
     #[test]

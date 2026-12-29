@@ -7,9 +7,9 @@
 //! the playback stock. Each test fails on a stub that applies nothing.
 //!
 //! The stock is 40 x 30 x 20 mm at 0.5 mm cells: nodes at 0, 0.5, ...
-//! Each outline rectangle has its edges at half-cell offsets, so the node
-//! test is exact and a volume is a whole number of columns: within one cell
-//! of the analytic value by construction.
+//! Each outline rectangle (but the one of row 51) has its edges at half-cell
+//! offsets, so the node test is exact and a volume is a whole number of
+//! columns: within one cell of the analytic value by construction.
 
 #![expect(
     clippy::unwrap_used,
@@ -506,6 +506,50 @@ fn an_extrude_adds_its_prism_and_only_the_empty_part_of_it() {
         ray_at(start, IN_X, IN_Y),
         vec![(0.0, 20.0, 0), (20.0, 25.0, 1)]
     );
+}
+
+/// Row 51: the edges of this outline are ON nodes, x 10..20 and y 5..15. An
+/// `Add` takes the nodes on all four edges (21 x 21). A `Remove` takes the
+/// nodes on the two low edges only (20 x 20), so it takes no wood outside
+/// the outline.
+#[test]
+fn an_add_takes_the_nodes_on_its_outline_and_a_remove_does_not() {
+    for (op, nodes, far_edge) in [
+        (StockChangeOp::Add, 21.0 * 21.0, true),
+        (StockChangeOp::Remove, 20.0 * 20.0, false),
+    ] {
+        // 18..22 on a 20 mm stock: an add fills 20..22, a remove takes 18..20.
+        let on_nodes = outline_change(
+            1,
+            op,
+            StockGeometry::OutlineExtrude {
+                model_ids: vec![ModelId::from_raw(1)],
+                z_bottom: 18.0,
+                z_top: 22.0,
+            },
+            rect(10.0, 5.0, 20.0, 15.0),
+        );
+        let result = run(&request(vec![top_group(vec![spot(2)], vec![on_nodes])]));
+        let volume = &result.stock_change_volumes[0];
+        let changed = volume.added_mm3 + volume.removed_mm3;
+        let expected = nodes * CELL * CELL * 2.0;
+        assert!(
+            (changed - expected).abs() < 0.01,
+            "{op:?}: got {changed} mm³, expected {expected} mm³"
+        );
+        let start = &result.prior_stocks[&ToolpathId::from_raw(2)];
+        let is_changed = |x: f64, y: f64| ray_at(start, x, y) != vec![(0.0, 20.0, 0)];
+        for (x, y, expected) in [
+            (10.0, 8.0, true),
+            (15.0, 5.0, true),
+            (20.0, 8.0, far_edge),
+            (15.0, 15.0, far_edge),
+            (20.5, 8.0, false),
+            (15.0, 15.5, false),
+        ] {
+            assert_eq!(is_changed(x, y), expected, "{op:?} at ({x}, {y})");
+        }
+    }
 }
 
 // ── Model (mesh) ────────────────────────────────────────────────────────

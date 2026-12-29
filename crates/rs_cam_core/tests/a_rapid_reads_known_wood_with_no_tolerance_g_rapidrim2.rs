@@ -26,6 +26,7 @@
 //! 7. a rapid 0.05 mm beside the block: no strike. The edge cells reach past
 //!    the block, also when a cut took the edge away. A rapid inside the block
 //!    edge is never clear, and added material past the edge is never clear.
+//!    The same holds for added material that ends on the block edge (row 51).
 //!
 //! `cargo test -p rs_cam_core -q --test a_rapid_reads_known_wood_with_no_tolerance_g_rapidrim2`
 
@@ -38,7 +39,7 @@ use rs_cam_core::compute::simulate::{ContactFrame, ToolpathUndecidedRapid, undec
 use rs_cam_core::compute::stock_carry::carry_stock_into_group;
 use rs_cam_core::compute::transform::{FaceUp, SetupTransformInfo, ZRotation};
 use rs_cam_core::dexel_stock::stock_edit::{
-    ColumnEditOp, apply_column_edits, outline_extrude_edits,
+    ColumnEditOp, OutlineEdge, apply_column_edits, outline_extrude_edits,
 };
 use rs_cam_core::dexel_stock::{StockCutDirection, TriDexelStock};
 use rs_cam_core::geo::{BoundingBox3, P3};
@@ -625,7 +626,13 @@ fn block_with_added(cs: f64, outline: Polygon2) -> (BoundingBox3, TriDexelStock)
         max: P3::new(30.0, 24.0, TOP_Z),
     };
     let mut stock = TriDexelStock::from_bounds(&b, cs);
-    let edits = outline_extrude_edits(&stock.z_grid, &[outline], 4.0, (TOP_Z + 2.0) as f32);
+    let edits = outline_extrude_edits(
+        &stock.z_grid,
+        &[outline],
+        4.0,
+        (TOP_Z + 2.0) as f32,
+        OutlineEdge::Taken,
+    );
     apply_column_edits(
         &mut stock.z_grid,
         &edits,
@@ -651,6 +658,32 @@ fn added_material_past_the_block_edge_is_not_clear() {
                         v == RapidVerdict::Strike || depth < 5.0 && v != RapidVerdict::Clear,
                         "cell {cs}, {name}: {at:?}, {depth} mm deep: {v:?}"
                     );
+                }
+            }
+        }
+    }
+}
+
+/// Row 51: the added material ends on the four edges of the block. Its far
+/// edges are on the last grid nodes. A rapid with its rim 0.05 mm or more
+/// inside the added material is not clear.
+#[test]
+fn added_material_that_ends_on_the_block_edge_is_not_clear() {
+    let top = TOP_Z + 2.0;
+    for cs in CELLS {
+        let (b, stock) = block_with_added(cs, Polygon2::rectangle(0.0, 0.0, 30.0, 24.0));
+        for (name, tool) in tools() {
+            let tool = tool.as_ref();
+            for depth in [0.3, 5.0] {
+                let r = contact_radius(tool, depth);
+                for inside in [0.05, 0.05 + cs / 4.0, 0.5 * cs, cs, 1.0] {
+                    for at in beside(&b, r, -inside, cs) {
+                        assert_ne!(
+                            plunge(&stock, tool, at, top - depth),
+                            RapidVerdict::Clear,
+                            "cell {cs}, {name}: {at:?}, {depth} mm deep, {inside} mm inside"
+                        );
+                    }
                 }
             }
         }

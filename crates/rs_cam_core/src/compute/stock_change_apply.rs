@@ -11,7 +11,8 @@
 //!    identity group has no transform: its frame is the world frame.
 //! 2. A cell scan (`dexel_stock::stock_edit`) makes the column edits on the
 //!    group stock. The outline fill reads the group stock as it is after
-//!    the changes before it.
+//!    the changes before it. A node on an outline edge is in for an `Add`
+//!    and follows the half-open rule for a `Remove` (row 51, `OutlineEdge`).
 //! 3. The edits go to the group stock: `Add` unions them as the change's
 //!    material (a slot from `MaterialSlotTable::slot_for`), `Remove`
 //!    subtracts them from every material.
@@ -30,8 +31,8 @@ use crate::compute::stock_change::{
 };
 use crate::dexel_stock::TriDexelStock;
 use crate::dexel_stock::stock_edit::{
-    ColumnEdit, ColumnEditOp, MESH_ODD_CELL_SHARE_LIMIT, apply_column_edits, mesh_cast_edits,
-    outline_extrude_edits, outline_fill_edits,
+    ColumnEdit, ColumnEditOp, MESH_ODD_CELL_SHARE_LIMIT, OutlineEdge, apply_column_edits,
+    mesh_cast_edits, outline_extrude_edits, outline_fill_edits,
 };
 use crate::ids::StockChangeId;
 use crate::polygon::Polygon2;
@@ -174,12 +175,17 @@ fn change_edits(
         StockGeometry::OutlineExtrude {
             z_bottom, z_top, ..
         } => {
+            let edge = match resolved.change.op {
+                StockChangeOp::Add => OutlineEdge::Taken,
+                StockChangeOp::Remove => OutlineEdge::HalfOpen,
+            };
             let outlines = setup_outlines(resolved, group)?;
             Ok(outline_extrude_edits(
                 grid,
                 &outlines,
                 *z_bottom as f32,
                 *z_top as f32,
+                edge,
             ))
         }
         StockGeometry::Model { model_id } => {
