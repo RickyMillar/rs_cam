@@ -1346,7 +1346,21 @@ struct BudgetModel {
     solved: SolvedColumns,
 }
 
-/// P19: the role of an exact ceiling at one width.
+/// Row 66: where the point comes from that a ceiling judges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PointOrigin {
+    /// A point that a person or the proposal states: the stated cut, the
+    /// proposal, a click on the plot. It reads the exact ceilings
+    /// ([`ExactCeiling`]) at the widths that hold them.
+    Declared,
+    /// A sample of the simulation. It reads the drawn edge at every width.
+    /// The pick depth holds for a cut at the chip that a pick writes, and
+    /// the sample did not cut at that chip.
+    Measured,
+}
+
+/// P19: the role of an exact ceiling at one width. Only a declared point
+/// reads it ([`PointOrigin::Declared`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExactRole {
     /// The ceiling at the chip of the drawn edge. It takes the place of the
@@ -2304,14 +2318,14 @@ impl SafeEnvelope {
     }
 
     /// P19: the `ap` ceiling of the limit of `kind` at the width `ae_mm`
-    /// that [`Self::placement_of`] judges a point against. At the stated
+    /// that [`Self::placement_of`] judges a declared point against. At the stated
     /// width it is the exact value, and at the proposal width the force
     /// budget at the pick chip where that is lower; elsewhere it is the
     /// drawn edge ([`Limit::ap_ceiling_at`]). The drawn edge holds no
     /// sample at those widths, so it does not move with the stated cut.
     #[must_use]
     pub fn judged_ap_ceiling(&self, kind: LimitKind, ae_mm: f64) -> Option<f64> {
-        self.judged_ceiling(self.limit(kind)?, ae_mm)
+        self.judged_ceiling(self.limit(kind)?, ae_mm, PointOrigin::Declared)
     }
 
     /// K7 (feeds contract P9): the value of the measured point `p` that the
@@ -2340,7 +2354,7 @@ impl SafeEnvelope {
         let l = self.limit(kind)?;
         let edge = Self::measured_edge(l, tool);
         let judged = Limit { edge, ..l.clone() };
-        let (axis, measured_mm, limit_mm) = self.axis_reading(&judged, p)?;
+        let (axis, measured_mm, limit_mm) = self.axis_reading(&judged, p, PointOrigin::Measured)?;
         Some(JudgedValue {
             axis,
             measured: measured_mm,
@@ -2352,12 +2366,20 @@ impl SafeEnvelope {
 
     /// The axis, the value and the bound (mm) of `p` on the edge of
     /// `judged`: the depth against an `ap` edge, the width against an `ae`
-    /// edge. `None` for an edge that judges no point.
-    fn axis_reading(&self, judged: &Limit, p: CutPoint) -> Option<(&'static str, f64, f64)> {
+    /// edge. `None` for an edge that judges no point. `origin` states
+    /// where `p` comes from.
+    fn axis_reading(
+        &self,
+        judged: &Limit,
+        p: CutPoint,
+        origin: PointOrigin,
+    ) -> Option<(&'static str, f64, f64)> {
         Some(match judged.edge {
-            Edge::ApCeiling { .. } | Edge::ApCurve { .. } => {
-                ("depth", p.ap_mm, self.judged_ceiling(judged, p.ae_mm)?)
-            }
+            Edge::ApCeiling { .. } | Edge::ApCurve { .. } => (
+                "depth",
+                p.ap_mm,
+                self.judged_ceiling(judged, p.ae_mm, origin)?,
+            ),
             Edge::ApFloor { mm } => ("depth", p.ap_mm, mm),
             Edge::AeCeiling { mm } | Edge::AeFloor { mm } => ("width", p.ae_mm, mm),
             Edge::AeCurve { .. } => (
@@ -2389,6 +2411,8 @@ impl SafeEnvelope {
     /// K7 (feeds contract P9): where a MEASURED point sits against the
     /// ceilings of the boundary.
     ///
+    /// - Row 66: a depth ceiling is the drawn edge at the width of the
+    ///   sample ([`PointOrigin::Measured`]).
     /// - P20i: power is judged by the gate's figure of the sample
     ///   (`tool.power`: the sample engagement at the feed the gate reads,
     ///   against the rated power at the sample RPM), not by the drawn Power
@@ -2451,6 +2475,10 @@ impl SafeEnvelope {
         measured: Option<MeasuredTool>,
         mut each: impl FnMut(f64, LimitKind, Option<usize>),
     ) {
+        let origin = match measured {
+            None => PointOrigin::Declared,
+            Some(_) => PointOrigin::Measured,
+        };
         for (index, l) in self.boundary.iter().enumerate() {
             let judged;
             let l = match measured {
@@ -2491,7 +2519,7 @@ impl SafeEnvelope {
             if l.kind == LimitKind::Runtime && self.move_budget.is_some() {
                 continue;
             }
-            let Some(m) = self.judged_margin(l, p) else {
+            let Some(m) = self.judged_margin(l, p, origin) else {
                 continue;
             };
             each(m, l.kind, Some(index));
@@ -2595,7 +2623,7 @@ impl SafeEnvelope {
             }
             Edge::Unmodelled { .. } => return StatedValue::no_number(NoNumberReason::NotModelled),
         };
-        let Some((_, value, bound)) = self.axis_reading(l, q) else {
+        let Some((_, value, bound)) = self.axis_reading(l, q, PointOrigin::Declared) else {
             return StatedValue::no_number(NoNumberReason::NotModelled);
         };
         StatedValue::judged(value, bound, "mm", side, lower)
@@ -2702,7 +2730,7 @@ impl SafeEnvelope {
     /// measured tool): `(value, bound)` in mm.
     #[must_use]
     pub(crate) fn planned_reading(&self, l: &Limit, p: CutPoint) -> Option<(f64, f64)> {
-        self.axis_reading(l, p)
+        self.axis_reading(l, p, PointOrigin::Declared)
             .map(|(_, value, bound)| (value, bound))
     }
 
@@ -2872,7 +2900,10 @@ impl SafeEnvelope {
                 let cap = self
                     .boundary
                     .iter()
-                    .filter_map(|l| self.judged_ceiling(l, ae_mm).map(|c| (c, l)))
+                    .filter_map(|l| {
+                        self.judged_ceiling(l, ae_mm, PointOrigin::Declared)
+                            .map(|c| (c, l))
+                    })
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 match cap {
                     Some((c, l)) if c < s.get() => {
@@ -3131,11 +3162,15 @@ impl SafeEnvelope {
     }
 
     /// P19: the `ap` ceiling of `l` at the width `ae_mm` that a point is
-    /// judged against: the drawn value, or the exact value at the stated
-    /// and the proposal width, and the lower of that and the pick depth at
-    /// the proposal width.
-    fn judged_ceiling(&self, l: &Limit, ae_mm: f64) -> Option<f64> {
+    /// judged against. A measured point: the drawn value at every width. A
+    /// declared point: the drawn value, or at the stated and the proposal
+    /// width the lower of the exact value and the pick depth.
+    fn judged_ceiling(&self, l: &Limit, ae_mm: f64, origin: PointOrigin) -> Option<f64> {
         let drawn = l.ap_ceiling_at(ae_mm)?;
+        match origin {
+            PointOrigin::Measured => return Some(drawn),
+            PointOrigin::Declared => {}
+        }
         let at = |role: ExactRole| {
             self.exact
                 .iter()
@@ -3148,10 +3183,10 @@ impl SafeEnvelope {
 
     /// P19: the signed margin of `p` against `l` (as [`Limit::margin`]),
     /// with an `ap` ceiling read by [`Self::judged_ceiling`].
-    fn judged_margin(&self, l: &Limit, p: CutPoint) -> Option<f64> {
+    fn judged_margin(&self, l: &Limit, p: CutPoint, origin: PointOrigin) -> Option<f64> {
         match l.edge {
             Edge::ApCeiling { .. } | Edge::ApCurve { .. } => self
-                .judged_ceiling(l, p.ae_mm)
+                .judged_ceiling(l, p.ae_mm, origin)
                 .and_then(|cap| (cap > 0.0).then(|| (cap - p.ap_mm) / cap)),
             Edge::ApFloor { .. }
             | Edge::AeCeiling { .. }
@@ -6084,15 +6119,27 @@ mod tests {
     /// `the_pocket_proposal_is_the_removal_rate_maximum_p13c` (the FM1 tool,
     /// the Freud chip): free width and depth, no stated speeds.
     fn hardwood_3175_pocket() -> SafeEnvelope {
+        hardwood_3175_pocket_with(None, None)
+    }
+
+    /// [`hardwood_3175_pocket`] with a stated stepover (mm) and stated
+    /// speeds (feed in mm/min, rpm).
+    fn hardwood_3175_pocket_with(
+        stepover_mm: Option<f64>,
+        feed_rpm: Option<(f64, u32)>,
+    ) -> SafeEnvelope {
         use crate::compute::geometry_default::slot_mut;
         use crate::compute::tool_config::ToolFact;
         let mut op = OperationConfig::new_default(OperationType::Pocket);
-        for field in ["stepover", "depth_per_pass"] {
+        for (field, value) in [("stepover", stepover_mm), ("depth_per_pass", None)] {
             if let Some(slot) = slot_mut(&mut op, field) {
-                *slot = None;
+                *slot = value;
             }
         }
-        op.set_spindle_rpm(None);
+        op.set_spindle_rpm(feed_rpm.map(|(_, rpm)| rpm));
+        if let Some((feed, _)) = feed_rpm {
+            op.set_feed_rate(feed);
+        }
         let mut tool = ToolConfig::test_default(ToolId::from_raw(1), ToolType::EndMill);
         tool.diameter = 3.175;
         tool.set_flute_count(ToolFact::Stated(2));
@@ -6154,6 +6201,83 @@ mod tests {
             "the drawn edge stands {} mm above the solved depth at ae {}",
             worst.1 - worst.2,
             worst.0
+        );
+    }
+
+    /// Row 66: a measured sample reads the drawn edge, never the pick depth.
+    /// The force budget holds a second, lower depth at exactly the stated
+    /// and the proposal width: the depth at the chip that a pick writes. A
+    /// sample of the simulation with exactly that width took it (2.38 mm at
+    /// 6.000 mm, 5.89 mm at 5.999 mm and at 6.001 mm), so its warning named
+    /// a limit that no other sample met. The declared point keeps it.
+    #[test]
+    fn a_measured_point_reads_the_edge_and_a_declared_point_the_pick_depth() {
+        // A stated chip of 0.01 mm per tooth, below the suggested chip.
+        let low_chip = Some((360.0, 18_000));
+        let mut widths = Vec::new();
+        for (name, stated_ae) in [("stated", Some(1.2)), ("proposal", None)] {
+            let env = hardwood_3175_pocket_with(stated_ae, low_chip);
+            let ae = stated_ae.unwrap_or(env.proposal_point.ae_mm);
+            widths.push(ae);
+            let tool = MeasuredTool {
+                d_eng_mm: 3.175,
+                power: None,
+            };
+            let ap_mm = 1.0;
+            let measured = |kind: LimitKind, ae_mm: f64| {
+                env.judged_value(kind, CutPoint { ap_mm, ae_mm }, tool)
+                    .map(|v| v.limit)
+            };
+            for kind in [LimitKind::Rigidity, LimitKind::VendorDepthTable] {
+                let Some(at) = measured(kind, ae) else {
+                    assert_ne!(kind, LimitKind::Rigidity, "{name}: the budget has an edge");
+                    continue;
+                };
+                let below = measured(kind, ae - 0.001).unwrap();
+                let above = measured(kind, ae + 0.001).unwrap();
+                let exact: Vec<_> = env.exact.iter().filter(|e| e.kind == kind).collect();
+                println!("{name} {kind:?} ae {ae}: {below} {at} {above}, exact {exact:?}");
+                // The drawn edge stands within 0.5 % of the solved depth.
+                assert!(
+                    at >= below.min(above) * 0.995 && at <= below.max(above) * 1.005,
+                    "{name} {kind:?}: {at} mm at {ae} mm, {below} and {above} mm beside it"
+                );
+            }
+
+            // The declared point reads the pick depth, which is lower here.
+            let pick = env
+                .budget_depth_at(ae, BudgetChip::Pick)
+                .and_then(|(d, _)| d.ceiling_mm())
+                .unwrap();
+            let declared = env.judged_ap_ceiling(LimitKind::Rigidity, ae).unwrap();
+            let edge = measured(LimitKind::Rigidity, ae).unwrap();
+            assert!((declared - pick).abs() < 1e-9, "{name}: {declared} {pick}");
+            assert!(pick < edge * 0.9, "{name} non-vacuity: {pick} {edge}");
+
+            // The placement and the text read one value: between the two
+            // depths only the declared point crosses the force budget.
+            let between = CutPoint {
+                ap_mm: 0.5 * (pick + edge),
+                ae_mm: ae,
+            };
+            let crosses = |placed: Placement| {
+                matches!(
+                    placed,
+                    Placement::Outside {
+                        binding: LimitKind::Rigidity,
+                        ..
+                    }
+                )
+            };
+            assert!(crosses(env.placement_of(between)), "{name}: declared");
+            assert!(
+                !crosses(env.placement_of_measured(between, tool)),
+                "{name}: measured"
+            );
+        }
+        assert!(
+            matches!(widths.as_slice(), [a, b] if (a - b).abs() > 0.01),
+            "two widths: {widths:?}"
         );
     }
 }

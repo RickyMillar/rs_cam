@@ -171,20 +171,24 @@ impl RsCamApp {
         // Every GUI run captures the cut trace and the arc engagement
         // (operator ruling 2026-10-02, "always capture"), so MCP sets no
         // capture option before the run.
-        // Push the simulation event
-        self.controller
-            .events_mut()
-            .push(crate::ui::AppEvent::RunSimulation);
-
-        // Store the oneshot sender
-        if let Some(ref mut pending) = self.controller.pending_mcp {
-            pending.simulation = Some(response_tx);
-            pending.simulation_set_resolution = set_resolution;
-        } else {
+        //
+        // Store the oneshot sender BEFORE the run starts: a job with no
+        // computed toolpath is refused inside the call below, and that
+        // refusal answers this sender.
+        let Some(pending) = self.controller.pending_mcp.as_mut() else {
             let _ = response_tx.send(McpResponse {
                 result: Err("MCP compute tracking not initialized".to_owned()),
             });
-        }
+            return;
+        };
+        pending.simulation = Some(response_tx);
+        pending.simulation_set_resolution = set_resolution;
+
+        // Row 63: the run starts by DIRECT CALL, not through the event
+        // queue. Only a painted frame reads the queue, so on a locked screen
+        // the call waited without end.
+        self.controller
+            .handle_internal_event(AppEvent::RunSimulation);
     }
 
     /// MCP `compare_rest_with_fresh`: the controller's one door, then both
@@ -338,6 +342,18 @@ impl RsCamApp {
         }
     }
 
+    /// Row 63: move the playhead in this call, with no painted frame. After
+    /// a move back, the next painted frame loads the stock of the checkpoint
+    /// (`pending_checkpoint_load`), as after a jump in the panel.
+    fn mcp_move_playhead(&mut self, jump: UiCommand) {
+        let previous = self.controller.state().simulation.playback.current_move;
+        self.controller.handle_internal_event(AppEvent::Ui(jump));
+        let playback = &self.controller.state().simulation.playback;
+        if !playback.scrub_drag_active && playback.current_move < previous {
+            self.pending_checkpoint_load = true;
+        }
+    }
+
     pub(super) fn mcp_sim_jump_to_move(&mut self, move_index: usize) -> String {
         let sim = &self.controller.state().simulation;
         if !sim.has_results() {
@@ -345,11 +361,7 @@ impl RsCamApp {
                 serde_json::json!({"error": "No simulation result. Run run_simulation first."}),
             );
         }
-        self.controller
-            .events_mut()
-            .push(AppEvent::Ui(UiCommand::SimJumpToMove(SimJumpToMoveArgs {
-                move_index,
-            })));
+        self.mcp_move_playhead(UiCommand::SimJumpToMove(SimJumpToMoveArgs { move_index }));
         self.mcp_sim_playback_state(move_index)
     }
 
@@ -360,9 +372,7 @@ impl RsCamApp {
                 serde_json::json!({"error": "No simulation result. Run run_simulation first."}),
             );
         }
-        self.controller
-            .events_mut()
-            .push(AppEvent::Ui(UiCommand::SimJumpToStart(NoArgs)));
+        self.mcp_move_playhead(UiCommand::SimJumpToStart(NoArgs));
         self.mcp_sim_playback_state(0)
     }
 
@@ -374,9 +384,7 @@ impl RsCamApp {
             );
         }
         let total = sim.total_moves();
-        self.controller
-            .events_mut()
-            .push(AppEvent::Ui(UiCommand::SimJumpToEnd(NoArgs)));
+        self.mcp_move_playhead(UiCommand::SimJumpToEnd(NoArgs));
         self.mcp_sim_playback_state(total)
     }
 
@@ -405,11 +413,7 @@ impl RsCamApp {
         let tp_name = boundary.name.clone();
         let total_moves_in_toolpath = range;
 
-        self.controller
-            .events_mut()
-            .push(AppEvent::Ui(UiCommand::SimJumpToMove(SimJumpToMoveArgs {
-                move_index,
-            })));
+        self.mcp_move_playhead(UiCommand::SimJumpToMove(SimJumpToMoveArgs { move_index }));
 
         Ok(json_str(serde_json::json!({
             "move_index": move_index,

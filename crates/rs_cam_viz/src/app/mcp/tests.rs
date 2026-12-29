@@ -1420,3 +1420,114 @@ fn a_sim_jump_finds_the_toolpath_by_id_not_by_position() {
         "the disabled toolpath is not in the simulation; position 0 is another op"
     );
 }
+
+/// Row 63: the simulation calls of the MCP door on a window that does not
+/// paint (a locked screen, a hidden window). `run_simulation` put its run in
+/// the event queue, and only a painted frame reads that queue, so the call
+/// waited without end. The jump calls answered, and the playhead stayed.
+///
+/// The test sends each request through the door and calls only
+/// `off_frame_pump`, never `handle_events`.
+#[test]
+fn the_simulation_calls_answer_with_no_painted_frame() {
+    use crate::app::RsCamApp;
+    use crate::mcp_bridge::{McpRequest, McpRequestKind, RequestAuthor};
+    use crate::ui_command::{NoArgs, SimJumpToMoveArgs, SimJumpToToolpathEndArgs, UiCommand};
+    use std::time::{Duration, Instant};
+
+    // No settings file: the test writes nothing for the operator.
+    let settings = crate::io::app_settings::LoadedSettings::default();
+    let ctx = egui::Context::default();
+    let mut app = RsCamApp::build(&ctx, false, settings, None);
+    let (door, requests) = crate::app::open_mcp_door(&mut app.controller, &ctx, &app.mcp_reads);
+    app.mcp_receiver = Some(requests);
+
+    let call = |app: &mut RsCamApp, name: &str, kind: McpRequestKind| -> serde_json::Value {
+        let (response_tx, mut response_rx) = tokio::sync::oneshot::channel();
+        door.tx
+            .send(McpRequest {
+                kind,
+                response_tx,
+                progress_tx: None,
+                author: RequestAuthor::default(),
+            })
+            .expect("the door is open");
+        let start = Instant::now();
+        loop {
+            app.off_frame_pump();
+            match response_rx.try_recv() {
+                Ok(response) => {
+                    return match response.result {
+                        Ok(text) => serde_json::from_str(&text).expect("a JSON answer"),
+                        Err(error) => serde_json::json!({ "refused": error }),
+                    };
+                }
+                Err(error) => assert_eq!(
+                    error,
+                    tokio::sync::oneshot::error::TryRecvError::Empty,
+                    "{name}: the call lost its answer"
+                ),
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "{name}: no answer without a painted frame"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let run = || McpRequestKind::RunSimulation {
+        resolution: Some(0.5),
+        feed_modulation: None,
+    };
+
+    // A job with no toolpath: the refusal answers the call.
+    let refused = call(&mut app, "run_simulation on an empty job", run());
+    let text = "No computed toolpaths to simulate";
+    assert!(refused.to_string().contains(text), "{refused}");
+
+    // A job with toolpaths: the run starts and its result answers the call.
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rs_cam_core/tests/fixtures/stock_change_cut_as_s6/project.toml");
+    app.controller
+        .open_job_from_path(&fixture)
+        .expect("the fixture loads");
+    let generated = call(
+        &mut app,
+        "generate_all",
+        McpRequestKind::GenerateAll {
+            fixpoint: None,
+            simulation_resolution_mm: Some(0.5),
+        },
+    );
+    assert_eq!(generated["ok"], true, "{generated}");
+    let answer = call(&mut app, "run_simulation", run());
+    assert!(answer.get("refused").is_none(), "{answer}");
+    assert!(answer.get("error").is_none(), "{answer}");
+    let total = app.controller.state().simulation.total_moves();
+    assert!(total > 2, "non-vacuity: the run holds moves: {answer}");
+
+    // A jump moves the playhead in the same call. A jump back asks the next
+    // painted frame for the stock there.
+    let playhead = |app: &RsCamApp| app.controller.state().simulation.playback.current_move;
+    let end = UiCommand::SimJumpToEnd(NoArgs);
+    call(&mut app, "sim_jump_to_end", McpRequestKind::Ui(end));
+    assert_eq!(playhead(&app), total);
+    app.pending_checkpoint_load = false;
+    let back = UiCommand::SimJumpToMove(SimJumpToMoveArgs { move_index: 1 });
+    call(&mut app, "sim_jump_to_move", McpRequestKind::Ui(back));
+    assert_eq!(playhead(&app), 1);
+    assert!(app.pending_checkpoint_load, "a jump back loads the stock");
+    let start = UiCommand::SimJumpToStart(NoArgs);
+    call(&mut app, "sim_jump_to_start", McpRequestKind::Ui(start));
+    assert_eq!(playhead(&app), 0);
+    app.pending_checkpoint_load = false;
+    let of_toolpath = UiCommand::SimJumpToToolpathEnd(SimJumpToToolpathEndArgs { index: 0 });
+    let jumped = call(
+        &mut app,
+        "sim_jump_to_toolpath_end",
+        McpRequestKind::Ui(of_toolpath),
+    );
+    assert!(playhead(&app) > 0, "{jumped}");
+    assert_eq!(serde_json::json!(playhead(&app)), jumped["move_index"]);
+    assert!(!app.pending_checkpoint_load, "a jump forward loads nothing");
+}
