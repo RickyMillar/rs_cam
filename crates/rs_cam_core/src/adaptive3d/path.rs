@@ -294,9 +294,22 @@ pub(super) enum EntryBore {
     },
 }
 
+impl EntryBore {
+    /// The style of the entry: the style of the op, or the ramp of a
+    /// fallback (ruling Q1).
+    pub(super) fn style(self, op: EntryStyle3d) -> EntryStyle3d {
+        match self {
+            Self::OpStyle | Self::Helix { .. } => op,
+            Self::Fallback { ramp_angle_deg, .. } => EntryStyle3d::Ramp {
+                max_angle_deg: ramp_angle_deg,
+            },
+        }
+    }
+}
+
 /// The fixed inputs of a 3D entry's safety (`dressup::EntrySafety`): the
-/// emitter and the planner's bore stamp build the safety from here, so the
-/// helix the planner stamps is the helix the emitter cuts.
+/// emitter and the planner stamp build the safety from here, so the entry
+/// that the planner stamps is the entry that the emitter cuts.
 pub(super) struct EntryFrame<'a> {
     pub(super) mesh: &'a crate::mesh::TriangleMesh,
     pub(super) index: &'a crate::mesh::SpatialIndex,
@@ -325,28 +338,20 @@ impl<'a> EntryFrame<'a> {
         })
     }
 
-    /// The safety of one entry: the material top and whether the planner
-    /// measured it, the cell-centre contact top, the stock top under the
-    /// core, and whether a helix ends with the floor lap.
-    pub(super) fn safety(
-        &self,
-        stock_top: f64,
-        stock_top_measured: bool,
-        contact_top: Option<f64>,
-        core_top: Option<f64>,
-        helix_floor_lap: bool,
-    ) -> crate::dressup::EntrySafety<'a> {
+    /// The safety of one entry: its stock tops, and whether a helix ends
+    /// with the floor lap.
+    fn safety(&self, tops: EntryTops, helix_floor_lap: bool) -> crate::dressup::EntrySafety<'a> {
         crate::dressup::EntrySafety {
-            stock_top,
-            stock_top_measured,
+            stock_top: tops.material,
+            stock_top_measured: tops.measured,
             // G-BOARDRAPID: the planner's rapid floor holds the limit
             // (`clearing::plan_entry`).
             rapid_limit_z: f64::NEG_INFINITY,
             contact_clearance: self.entry_clearance_mm,
-            contact_top,
+            contact_top: tops.contact,
             // Row 16i: a core tool starts at the planner floor (`stock_top`).
             core_contact_top: None,
-            core_top,
+            core_top: tops.core,
             surface: Some(crate::dressup::EntrySurfaceProbe {
                 mesh: self.mesh,
                 index: self.index,
@@ -373,35 +378,95 @@ impl<'a> EntryFrame<'a> {
     }
 }
 
-/// P22b: the helix bore of one entry, from `(entry.xy, descent_floor)` down
-/// to the draped `entry`, with or without the floor lap. The emitter cuts it and
-/// the planner stamps the moves it writes (`clearing.rs`), so plan equals
-/// cut (G-PLANSIMGAP, G-SIMCORE).
+/// The stock tops of one entry, the reads of [`EntryFrame::safety`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct EntryTops {
+    /// The rapid floor of the entry, or the stock top of the op for an entry
+    /// with no stock read.
+    pub(super) material: f64,
+    /// The planner measured `material` on its stock.
+    pub(super) measured: bool,
+    /// `Adaptive3dSegment::RapidWithFloor::contact_z`.
+    pub(super) contact: Option<f64>,
+    /// `Adaptive3dSegment::RapidWithFloor::core_top_z`.
+    pub(super) core: Option<f64>,
+}
+
+/// Row 42: the ONE writer of a helix or ramp entry of a 3D Rough, from
+/// `(entry.xy, descent_floor)` down to the draped `entry`. The emitter ships
+/// its moves, the planner stamps its moves and stands at the last of them
+/// (`clearing.rs::stamp_emitted_segment`), and the core test reads its answer
+/// (`clearing.rs::core_entry_refused`). So plan equals cut for each style.
+///
+/// `style` is the effective style of the op ([`effective_entry_style`]).
+/// `None`: the writer writes no move, because the column is open
+/// (`descent_floor` is at the entry) or the entry is a peck ladder
+/// ([`emit_peck_plunge`]). `Some(refused)`: the moves are in `tp`, and
+/// `refused` is the answer of the core rule.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the entry, its descent floor, the entry reads, the bore and the feed are each one input"
+    reason = "the entry, its descent floor, the entry reads, the shape and the feed are each one input"
 )]
-pub(super) fn emit_bore_helix(
+pub(super) fn write_style_entry(
     tp: &mut Toolpath,
     frame: &EntryFrame<'_>,
+    style: EntryStyle3d,
     entry: &P3,
     descent_floor: f64,
-    (material_top, measured, contact_top, core_top): (f64, bool, Option<f64>, Option<f64>),
-    radius: f64,
-    pitch: f64,
-    floor_lap: bool,
+    tops: EntryTops,
+    bore: EntryBore,
+    ramp: EntryRamp,
     feed_rate: f64,
-) -> Option<crate::compute::tool_config::NonCentreCuttingRefusal> {
+) -> Option<Option<crate::compute::tool_config::NonCentreCuttingRefusal>> {
+    if descent_floor <= entry.z + 1e-6 {
+        return None;
+    }
     let start = P3::new(entry.x, entry.y, descent_floor);
-    crate::dressup::emit_helix(
-        tp,
-        &start,
-        entry,
+    // P22b: a bore ends with its floor lap, a helix of the op style does not.
+    let helix = |tp: &mut Toolpath, radius, pitch, floor_lap| {
+        crate::dressup::emit_helix(
+            tp,
+            &start,
+            entry,
+            radius,
+            pitch,
+            feed_rate,
+            &frame.safety(tops, floor_lap),
+        )
+    };
+    if let EntryBore::Helix {
         radius,
         pitch,
-        feed_rate,
-        &frame.safety(material_top, measured, contact_top, core_top, floor_lap),
-    )
+        floor_lap,
+    } = bore
+    {
+        return Some(helix(tp, radius, pitch, floor_lap));
+    }
+    match bore.style(style) {
+        EntryStyle3d::Plunge => None,
+        EntryStyle3d::Helix { radius, pitch, .. } => Some(helix(tp, radius, pitch, false)),
+        EntryStyle3d::Ramp { max_angle_deg } => {
+            // P39: the legs are the planner's (`entry_ramp::plan`). `OpStyle`
+            // (no stock read, or a tool that cannot plunge and has no free
+            // run): along +X, as before P39.
+            let (legs, angle_deg) = match ramp {
+                EntryRamp::Legs { legs, angle_deg } => (legs, angle_deg),
+                EntryRamp::OpStyle => (crate::dressup::RampLegs::along((1.0, 0.0)), max_angle_deg),
+                EntryRamp::Peck => return None,
+            };
+            Some(crate::dressup::emit_ramp(
+                tp,
+                &start,
+                entry,
+                legs,
+                angle_deg,
+                feed_rate,
+                &frame.safety(tops, false),
+                // G-RAMPCONTAIN: no fold. The legs are the planner's.
+                None,
+            ))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1606,7 +1671,9 @@ pub(super) fn adaptive_3d_segments_probed(
             .is_none()
             .then_some(params.depth.stock_top_z),
         entry_bore: entry_bore_rule(params, cutter),
-        entry_ramp: entry_ramp_rule(params, cutter),
+        entry_style: effective_entry_style(params.entry_style, cutter),
+        entry_clearance_mm: params.entry_clearance_mm,
+        stock_top_z: params.depth.stock_top_z,
         stay_down_mm: resolved_stay_down_mm(params, cutter.radius()),
         centre_clip: centre_clip.as_ref(),
         stay_down_clearance_mm: params.linking.stay_down_clearance_mm.max(0.0),
@@ -1903,6 +1970,15 @@ pub(super) fn adaptive_3d_segments_probed(
         &ctx.unplanned.take(),
         ctx.dropped_cut_groups.get(),
         &ctx.one_pass,
+        // Row 42: read here, after the last cut of the plan. A lower level
+        // can cut a wedge.
+        super::left_stock::start_wedges(
+            &cursor.raised_starts,
+            &material_stock,
+            cutter,
+            tool_radius,
+            params.geometry.tolerance,
+        ),
         &material_stock,
         &surface_hm,
         params.depth.stock_to_leave,
@@ -2021,19 +2097,16 @@ pub(super) fn resolved_stay_down_mm(params: &Adaptive3dParams, tool_radius: f64)
 
 /// G-SIMCORE (P22-0b): the two tables of the planner stock.
 ///
-/// - `cut`: the table of the cut and link stamps, the simulation's own
-///   (`RadialProfileLUT::for_stock_stamp`): a non-centre-cutting tool cuts
-///   with its blade ring only, so the planner stock keeps the wood that the
-///   simulation keeps.
-/// - `entry`: the table of the entry stamps (`Rapid`, `RapidWithFloor` in
-///   `clearing.rs::stamp_emitted_segment`). The planner models an entry as a
-///   vertical descent, but the emitter ships the ramp at the limit angle or
-///   a helix with `r_h >= d_core / 2` for such a tool, and both cut the core
-///   column. A ring stamp of the vertical model would leave a post that the
-///   shipped entry does not leave, so the entry keeps the envelope
-///   (`RadialProfileLUT::from_cutter`).
+/// - `cut`: the table of the stamps of each cut, link, helix and ramp, the
+///   simulation's own (`RadialProfileLUT::for_stock_stamp`): a
+///   non-centre-cutting tool cuts with its blade ring only, so the planner
+///   stock keeps the wood that the simulation keeps.
+/// - `entry`: the table of the one entry that the planner stamps as a
+///   vertical descent, the peck ladder (`clearing.rs::stamp_emitted_segment`,
+///   row 42): the envelope (`RadialProfileLUT::from_cutter`).
 ///
-/// A centre-cutting tool has one table: the two are the same object.
+/// A centre-cutting tool has one table: the two are the same object. Only
+/// such a tool takes the peck ladder ([`effective_entry_style`]).
 pub(super) struct PlannerLuts {
     pub(super) cut: RadialProfileLUT,
     envelope: Option<RadialProfileLUT>,
@@ -2050,7 +2123,7 @@ impl PlannerLuts {
         Self { cut, envelope }
     }
 
-    /// The table of the entry stamps.
+    /// The table of the peck ladder stamp.
     pub(super) fn entry(&self) -> &RadialProfileLUT {
         self.envelope.as_ref().unwrap_or(&self.cut)
     }
@@ -2084,25 +2157,9 @@ fn entry_bore_rule(
             helix_radius: radius,
             pitch,
             core_floor_mm: crate::dressup::helix_core_floor_mm(core),
-            entry_clearance_mm: params.entry_clearance_mm,
             fallback_ramp_angle_deg,
         }),
         EntryStyle3d::Ramp { .. } | EntryStyle3d::Plunge => None,
-    }
-}
-
-/// P39: the ramp rule of the op, when its entries ramp (a stated ramp, or
-/// the G-CENTRECUT ramp of a plunge op); else `None`.
-fn entry_ramp_rule(
-    params: &Adaptive3dParams,
-    cutter: &dyn crate::tool::MillingCutter,
-) -> Option<super::entry_ramp::RampRule> {
-    match effective_entry_style(params.entry_style, cutter) {
-        EntryStyle3d::Ramp { max_angle_deg } => Some(super::entry_ramp::RampRule {
-            angle_deg: max_angle_deg,
-            entry_clearance_mm: params.entry_clearance_mm,
-        }),
-        EntryStyle3d::Plunge | EntryStyle3d::Helix { .. } => None,
     }
 }
 
@@ -2763,14 +2820,6 @@ pub(super) fn segments_to_toolpath_checked(
         core,
         chord_lift: EntryFrame::chord_lift(probe, params.emission_chord_tolerance()),
     };
-    // Byte parity: the op-style adaptive3d helix keeps its historical end
-    // (no floor lap); a P22b bore ends with the lap.
-    let entry_safety = |stock_top: f64,
-                        stock_top_measured: bool,
-                        contact_top: Option<f64>,
-                        core_top: Option<f64>| {
-        frame.safety(stock_top, stock_top_measured, contact_top, core_top, false)
-    };
     // P22b: each helix entry that fell back for want of room for the core
     // floor (`EntryBore::Fallback` on a non-centre-cutting tool).
     let mut helix_core_fallbacks = Vec::new();
@@ -2895,118 +2944,38 @@ pub(super) fn segments_to_toolpath_checked(
                 }
                 let descent_floor = if stay_down_used { link_end } else { rapid_end };
                 // The tool now stands at (entry.xy, descent_floor). The style
-                // emitter takes the material below. Its material top is the
+                // writer takes the material below. Its material top is the
                 // planner floor, or the op's stock top for an entry off the
                 // planner grid (operator ruling 2026-09-24: the helix and the
                 // ramp take the full material depth from there). When the
                 // floor is at the entry, the column is open: no entry.
-                let material_top = rapid_floor.map_or(params.depth.stock_top_z, |f| f.z);
-                let measured = rapid_floor.is_some_and(|f| f.measured);
-                // P22b: a helix entry with a bore rule cuts the bore the
-                // planner stamped, or its ramp fallback (ruling Q1).
-                // The fallback of a non-centre-cutting tool is a finding
-                // (`HelixCoreFallback`), written once the ramp is cut: a ramp
-                // that had to plunge records `Plunge`.
-                let mut fallback = None;
-                let entry_style = match bore {
-                    EntryBore::OpStyle | EntryBore::Helix { .. } => entry_style,
-                    EntryBore::Fallback {
+                let tops = EntryTops {
+                    material: rapid_floor.map_or(params.depth.stock_top_z, |f| f.z),
+                    measured: rapid_floor.is_some_and(|f| f.measured),
+                    contact: contact_z,
+                    core: core_top_z,
+                };
+                if let Some(refused) = write_style_entry(
+                    &mut tp,
+                    &frame,
+                    entry_style,
+                    entry,
+                    descent_floor,
+                    tops,
+                    bore,
+                    ramp,
+                    params.plunge_rate,
+                ) {
+                    refusal = refusal.or(refused);
+                    // P22b: the fallback of a non-centre-cutting tool is a
+                    // finding: a ramp that had to plunge records `Plunge`.
+                    if let EntryBore::Fallback {
                         fit_mm,
                         core_floor_mm,
-                        ramp_angle_deg,
-                    } => {
-                        if core.is_some() {
-                            fallback = Some((fit_mm, core_floor_mm));
-                        }
-                        EntryStyle3d::Ramp {
-                            max_angle_deg: ramp_angle_deg,
-                        }
-                    }
-                };
-                if descent_floor > entry.z + 1e-6
-                    && let EntryBore::Helix {
-                        radius,
-                        pitch,
-                        floor_lap,
+                        ..
                     } = bore
-                {
-                    let refused = emit_bore_helix(
-                        &mut tp,
-                        &frame,
-                        entry,
-                        descent_floor,
-                        (material_top, measured, contact_z, core_top_z),
-                        radius,
-                        pitch,
-                        floor_lap,
-                        params.plunge_rate,
-                    );
-                    refusal = refusal.or(refused);
-                } else if descent_floor > entry.z + 1e-6 {
-                    let start = P3::new(entry.x, entry.y, descent_floor);
-                    let refused = match entry_style {
-                        EntryStyle3d::Plunge => {
-                            emit_peck_plunge(
-                                &mut tp,
-                                entry,
-                                descent_floor,
-                                contact_z,
-                                rapid_floor,
-                                params,
-                            );
-                            None
-                        }
-                        EntryStyle3d::Helix { radius, pitch, .. } => crate::dressup::emit_helix(
-                            &mut tp,
-                            &start,
-                            entry,
-                            radius,
-                            pitch,
-                            params.plunge_rate,
-                            &entry_safety(material_top, measured, contact_z, core_top_z),
-                        ),
-                        EntryStyle3d::Ramp { max_angle_deg } => {
-                            // P39: the legs are the planner's
-                            // (`entry_ramp::plan`); it read the stock under
-                            // them and stamped the moves that this call
-                            // writes. With no free run the entry is the peck
-                            // ladder. `OpStyle` (no stock read, or a tool
-                            // that cannot plunge): along +X, as before P39.
-                            let (legs, angle_deg) = match ramp {
-                                EntryRamp::Legs { legs, rule } => (Some(legs), rule.angle_deg),
-                                EntryRamp::OpStyle => (
-                                    Some(crate::dressup::RampLegs::along((1.0, 0.0))),
-                                    max_angle_deg,
-                                ),
-                                EntryRamp::Peck => (None, max_angle_deg),
-                            };
-                            match legs {
-                                Some(legs) => super::entry_ramp::emit(
-                                    &mut tp,
-                                    &frame,
-                                    entry,
-                                    descent_floor,
-                                    (material_top, measured, contact_z, core_top_z),
-                                    legs,
-                                    angle_deg,
-                                    params.plunge_rate,
-                                ),
-                                None => {
-                                    emit_peck_plunge(
-                                        &mut tp,
-                                        entry,
-                                        descent_floor,
-                                        contact_z,
-                                        rapid_floor,
-                                        params,
-                                    );
-                                    None
-                                }
-                            }
-                        }
-                    };
-                    refusal = refusal.or(refused);
-                    if let Some((fit_mm, core_floor_mm)) = fallback {
+                        && core.is_some()
+                    {
                         helix_core_fallbacks.push(crate::compute::tool_config::HelixCoreFallback {
                             at: *entry,
                             fit_mm,
@@ -3018,6 +2987,16 @@ pub(super) fn segments_to_toolpath_checked(
                             },
                         });
                     }
+                } else if descent_floor > entry.z + 1e-6 {
+                    // The style is the peck ladder.
+                    emit_peck_plunge(
+                        &mut tp,
+                        entry,
+                        descent_floor,
+                        contact_z,
+                        rapid_floor,
+                        params,
+                    );
                 }
                 let entry_end = tp.moves.len();
                 if entry_end > entry_start {
@@ -3035,7 +3014,7 @@ pub(super) fn segments_to_toolpath_checked(
                                 // P39: the entry that shipped is the ladder.
                                 entry_style_label(EntryStyle3d::Plunge)
                             } else {
-                                entry_style_label(entry_style)
+                                entry_style_label(bore.style(entry_style))
                             },
                         },
                     });

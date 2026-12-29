@@ -1378,6 +1378,7 @@ mod tests {
                     held_off_area_mm2: 0.0,
                     held_off_tallest_mm: 0.0,
                     held_off_at: [0.0; 3],
+                    start_wedges: Vec::new(),
                 },
                 regions_published,
             }),

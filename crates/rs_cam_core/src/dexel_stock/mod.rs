@@ -56,7 +56,7 @@ pub use simulation::{
 /// the (private) stamping kernel because [`crate::stock::sim_measurability`] and its
 /// consumers need to cite the numbers they abstain on.
 pub use stamping::FRESH_MATERIAL_THRESHOLD_MM;
-pub(crate) use stamping::sub_sample_pitch_mm;
+pub(crate) use stamping::{SUBSAMPLE_OFFSETS_FRAC, sub_sample_pitch_mm};
 pub use whole_path::{StampDispatch, StampDispatchStats};
 
 use stamping::{stamp_point_on_grid, stamp_segment_on_grid};

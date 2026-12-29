@@ -24,14 +24,25 @@
 //! are one count and one area (`LeftStock::unrecorded_places`): they do not
 //! raise the finding alone (lead ruling 2026-11-21, [`LeftStock::stands`]).
 //!
+//! Row 42: the descent limit of a tool with a core can hold the end of an
+//! entry, of a link or of a cut above the planned start of the next cut. The
+//! first moves of that cut then go down along it, and a wedge of wood stays
+//! under them. The stamp of the cut records the planned line of those moves
+//! ([`RaisedStart`]). [`start_wedges`] reads each one at the end of the plan
+//! on the sub-sample record of the planner stock, over the full tool disc.
+//! [`material_above_floor`] cannot see that wood: beside a wall the floor of
+//! a tool centre is as high as the wall.
+//!
 //! The record is evidence only. It does not feed `Produced::rest_regions`
 //! or the wall-contour skip (`ClearZLevelContext::left_pieces`), so it
 //! moves no tool.
 
-use crate::dexel_stock::TriDexelStock;
-use crate::geo::P2;
+use crate::dexel_stock::{SUBSAMPLE_OFFSETS_FRAC, TriDexelStock};
+use crate::geo::{P2, P3};
 use crate::polygon::Polygon2;
+use crate::stock::dexel::SubSampleTop;
 use crate::surface::slope::SurfaceHeightmap;
+use crate::tool::MillingCutter;
 
 use super::intended_floor::level_floor_z;
 use super::stock_top_z_at;
@@ -143,6 +154,193 @@ pub(super) struct Unplanned {
     pub why: LeftWhy,
 }
 
+/// Row 42: the planned chords of the first moves of a cut that the tool
+/// started above its planned start. A run of cuts can go down through more
+/// than one cut segment: that is one start.
+#[derive(Debug, Clone)]
+pub(super) struct RaisedStart {
+    chords: Vec<[P3; 2]>,
+}
+
+impl RaisedStart {
+    /// `fed` is the polyline that ships, from where the tool stands.
+    /// `planned` is the same cut from its planned start: the same points in
+    /// XY after the first one. Keeps each chord with an end that ships more
+    /// than `tolerance` above the plan, in the last start of `starts` when
+    /// that one ends where this cut begins, else in a new one.
+    pub(super) fn record(starts: &mut Vec<Self>, fed: &[P3], planned: &[P3], tolerance: f64) {
+        let raised = |a: &P3, b: &P3| a.z > b.z + tolerance;
+        let chords: Vec<[P3; 2]> = fed
+            .windows(2)
+            .zip(planned.windows(2))
+            .filter_map(|(ships, plan)| {
+                let (&[a, b], &[c, d]) = (ships, plan) else {
+                    return None;
+                };
+                (raised(&a, &c) || raised(&b, &d)).then_some([c, d])
+            })
+            .collect();
+        let Some([first, _]) = chords.first() else {
+            return;
+        };
+        match starts.last_mut() {
+            Some(open)
+                if open.chords.last().is_some_and(|[_, end]| {
+                    (end - first).norm() <= super::complete_level::SAME_PLACE_MM
+                }) =>
+            {
+                open.chords.extend(chords);
+            }
+            _ => starts.push(Self { chords }),
+        }
+    }
+}
+
+/// Row 42: the wood that stands at the end of the plan under the first moves
+/// of a cut, because the tool started above the planned start. Positions are
+/// in the emission frame (mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StartWedge {
+    /// The highest point of the wedge: X, Y and the stock top there.
+    pub at: [f64; 3],
+    /// The wood above the planned cut at that point (mm).
+    pub height_mm: f64,
+    /// The length of the planned line over which the wedge stands (mm).
+    pub length_mm: f64,
+    /// The wood above the planned cut (mm³). An estimate: the sub-samples
+    /// are a quarter of a planner cell apart.
+    pub volume_mm3: f64,
+}
+
+/// Row 42: read each recorded start on the sub-sample record of the planner
+/// stock, the largest wedge first. Call it after the last cut of the plan and
+/// before `end_planned_cut`.
+///
+/// A sub-sample inside the tool disc of a planned chord is wedge wood when
+/// its top stands more than `tolerance` above the cutter there.
+/// [`SubSampleTop::Unknown`] is not a height, so it does not count.
+///
+/// - The cutter is read at the point of the chord that is nearest to the
+///   sub-sample, so on a chord that goes down it is not too low.
+/// - A stamp takes the tool height at the cell centre, so the read takes the
+///   higher of the two heights, as `TriDexelStock::wood_in_footprint`.
+/// - A sub-sample counts for one start only, the last one of the plan: the
+///   starts of two levels can lie one above the other.
+/// - The space under the block is not wood of the block.
+pub(super) fn start_wedges(
+    starts: &[RaisedStart],
+    stock: &TriDexelStock,
+    cutter: &dyn MillingCutter,
+    tool_radius: f64,
+    tolerance: f64,
+) -> Vec<StartWedge> {
+    let grid = &stock.z_grid;
+    let cell = grid.cell_size;
+    if starts.is_empty() || cell <= 0.0 {
+        return Vec::new();
+    }
+    let pitch = cell / SUBSAMPLE_OFFSETS_FRAC.len() as f64;
+    // A sub-sample on the edge of the disc is in or out by the last bit.
+    let reach = tool_radius - super::complete_level::SAME_PLACE_MM;
+    let mut seen = vec![0_u16; grid.rows * grid.cols];
+    let mut wedges = Vec::new();
+    for start in starts.iter().rev() {
+        let mut wedge = StartWedge {
+            at: [0.0; 3],
+            height_mm: 0.0,
+            length_mm: 0.0,
+            volume_mm3: 0.0,
+        };
+        let (mut from, mut to) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut before = 0.0;
+        for &[a, b] in &start.chords {
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let len = dx.hypot(dy);
+            // The part of the chord nearest to a point, and the distance.
+            let nearest = |x: f64, y: f64| {
+                let t = if len > 0.0 {
+                    (((x - a.x) * dx + (y - a.y) * dy) / (len * len)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (t, (x - a.x - t * dx).hypot(y - a.y - t * dy))
+            };
+            // The cells whose sub-samples the disc can hold.
+            let grown = tool_radius + cell;
+            let Some((rows, cols)) = cell_range(
+                P2::new(a.x.min(b.x) - grown, a.y.min(b.y) - grown),
+                P2::new(a.x.max(b.x) + grown, a.y.max(b.y) + grown),
+                grid.origin_u,
+                grid.origin_v,
+                cell,
+            ) else {
+                before += len;
+                continue;
+            };
+            let lowest = a.z.min(b.z);
+            for row in rows.0..=rows.1.min(grid.rows.saturating_sub(1)) {
+                for col in cols.0..=cols.1.min(grid.cols.saturating_sub(1)) {
+                    let bound = f64::from(grid.conservative_top_at(row, col));
+                    if grid.ray(row, col).is_empty() || bound <= lowest + tolerance {
+                        continue;
+                    }
+                    let (cx, cy) = grid.cell_to_world(row, col);
+                    if nearest(cx, cy).1 > grown {
+                        continue;
+                    }
+                    let points = SUBSAMPLE_OFFSETS_FRAC.iter().flat_map(|&v| {
+                        SUBSAMPLE_OFFSETS_FRAC
+                            .iter()
+                            .map(move |&u| (cx + u * cell, cy + v * cell))
+                    });
+                    for (k, ((x, y), top)) in points.zip(grid.sub_sample_tops(row, col)).enumerate()
+                    {
+                        let top = match top {
+                            SubSampleTop::Cut(z) => f64::from(z),
+                            SubSampleTop::Uncut => bound,
+                            SubSampleTop::Unknown => continue,
+                        };
+                        let (t, d) = nearest(x, y);
+                        if d > reach {
+                            continue;
+                        }
+                        let Some(own) = cutter.height_at_radius(d) else {
+                            continue;
+                        };
+                        let tool = P2::new(a.x + t * dx, a.y + t * dy);
+                        let at_centre = cutter
+                            .height_at_radius((cx - tool.x).hypot(cy - tool.y).min(tool_radius))
+                            .map_or(own, |h| h.max(own));
+                        let plan = (a.z + t * (b.z - a.z) + at_centre).max(stock.block_bottom_z);
+                        let height = top - plan;
+                        let Some(cell_seen) = seen.get_mut(row * grid.cols + col) else {
+                            continue;
+                        };
+                        if height <= tolerance || *cell_seen & (1 << k) != 0 {
+                            continue;
+                        }
+                        *cell_seen |= 1 << k;
+                        wedge.volume_mm3 += height * pitch * pitch;
+                        from = from.min(before + t * len);
+                        to = to.max(before + t * len);
+                        if height > wedge.height_mm {
+                            wedge.height_mm = height;
+                            wedge.at = [x, y, top];
+                        }
+                    }
+                }
+            }
+            before += len;
+        }
+        if wedge.volume_mm3 > 0.0 {
+            wedge.length_mm = to - from;
+            wedges.push(wedge);
+        }
+    }
+    wedges.sort_by(|a, b| b.volume_mm3.total_cmp(&a.volume_mm3));
+    wedges
+}
+
 /// What a 3D Rough held as material and did not plan, read on the planner
 /// stock at the end of the plan. Positions are in the emission frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -192,26 +390,34 @@ pub struct LeftStock {
     /// cell centre and the stock top there.
     pub held_off_tallest_mm: f64,
     pub held_off_at: [f64; 3],
+    /// Row 42: the wood under the first moves of a cut that the tool started
+    /// above its planned start ([`start_wedges`]), the largest first.
+    pub start_wedges: Vec<StartWedge>,
 }
 
 impl LeftStock {
     /// True when the operation must state this record: a dropped piece
     /// still holds stock, the one-pass rule held the tool off stock that
-    /// still stands, or (P44) a place with a drop record stands. The places
+    /// still stands, (P44) a place with a drop record stands, or (row 42) a
+    /// wedge stands under the start of a cut. The places
     /// with no record do not raise the finding alone (lead ruling
     /// 2026-11-21): the margin of each plan at a wall would raise it on
     /// every rough. The ONE rule of the finding and of the export gate.
     #[must_use]
     pub fn stands(&self) -> bool {
-        self.standing_pieces > 0 || self.held_off_area_mm2 > 0.0 || self.places_total > 0
+        self.standing_pieces > 0
+            || self.held_off_area_mm2 > 0.0
+            || self.places_total > 0
+            || !self.start_wedges.is_empty()
     }
 }
 
 /// Read the recorded outlines on the planner stock at the end of the plan.
-/// `None`: the plan recorded nothing, dropped no cut group and held no
-/// centre off. `standing` makes the read of the stock that stands where the
-/// tool fits (`standing::standing_cells`, [`StandingRead`]); it is called
-/// only when the plan has a record.
+/// `None`: the plan recorded nothing, dropped no cut group, held no centre
+/// off and left no wedge (`start_wedges`, the read of [`start_wedges`]).
+/// `standing` makes the read of the stock that stands where the tool fits
+/// (`standing::standing_cells`, [`StandingRead`]); it is called only when the
+/// plan has a record. A wedge is not such a record: it is read already.
 #[expect(
     clippy::too_many_arguments,
     reason = "each parameter is a separate input of the read"
@@ -220,6 +426,7 @@ pub(super) fn left_stock(
     unplanned: &[Unplanned],
     dropped_cut_groups: usize,
     one_pass: &super::one_pass::OnePass,
+    start_wedges: Vec<StartWedge>,
     stock: &TriDexelStock,
     surface_hm: &SurfaceHeightmap,
     stock_to_leave: f64,
@@ -227,10 +434,11 @@ pub(super) fn left_stock(
     tool_radius: f64,
 ) -> Option<LeftStock> {
     let held = one_pass.held.borrow();
-    if unplanned.is_empty() && dropped_cut_groups == 0 && held.centres == 0 {
+    let recorded = !unplanned.is_empty() || dropped_cut_groups > 0 || held.centres > 0;
+    if !recorded && start_wedges.is_empty() {
         return None;
     }
-    let standing_read = standing();
+    let standing_read = if recorded { standing() } else { None };
     let standing = standing_read.as_ref().map(|read| &read.standing);
     let count = |why: LeftWhy| unplanned.iter().filter(|u| u.why == why).count();
     let grid = &stock.z_grid;
@@ -272,6 +480,7 @@ pub(super) fn left_stock(
         held_off_area_mm2: 0.0,
         held_off_tallest_mm: 0.0,
         held_off_at: [0.0; 3],
+        start_wedges,
     };
     let mut standing_cells = 0usize;
     for piece in unplanned {
@@ -644,6 +853,18 @@ fn cell_box(
         lo = P2::new(lo.x.min(p.x), lo.y.min(p.y));
         hi = P2::new(hi.x.max(p.x), hi.y.max(p.y));
     }
+    cell_range(lo, hi, origin_u, origin_v, cell)
+}
+
+/// The rows and the columns (first and last) of the cells in the box from
+/// `lo` to `hi`. `None`: the box is empty or before the grid.
+fn cell_range(
+    lo: P2,
+    hi: P2,
+    origin_u: f64,
+    origin_v: f64,
+    cell: f64,
+) -> Option<((usize, usize), (usize, usize))> {
     if !(lo.x.is_finite() && lo.y.is_finite() && hi.x.is_finite() && hi.y.is_finite()) {
         return None;
     }

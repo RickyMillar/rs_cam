@@ -21,9 +21,9 @@
 //! - A leg that the clip lifts ships its whole clipped profile
 //!   (`clip_polyline_to_floor`, `whole_profile`). So each lap lowers a
 //!   column by one lap or less, lifted or not.
-//! - [`emit`] is the one writer of the moves. The emitter calls it, and the
-//!   planner stamps the moves that it writes (`clearing.rs`,
-//!   `stamp_emitted_segment`), as the P22b bore does.
+//! - `path::write_style_entry` is the one writer of the moves. The emitter
+//!   calls it, and the planner stamps the moves that it writes
+//!   (`clearing.rs`, `stamp_emitted_segment`).
 //!
 //! With no run at all (a centre boundary narrower than the shortest leg) a
 //! tool that cuts at its centre takes the peck ladder of the op. A tool that does not cut at its centre keeps the ramp of the
@@ -33,18 +33,8 @@
 use crate::dexel_stock::TriDexelStock;
 use crate::dressup::RampLegs;
 use crate::geo::P3;
-use crate::toolpath::Toolpath;
 
 use super::clearing::StampDrape;
-use super::path::EntryFrame;
-
-/// The ramp of the op: the angle that its entries ramp at and the
-/// clearance above the contact top where a ramp starts.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct RampRule {
-    pub(super) angle_deg: f64,
-    pub(super) entry_clearance_mm: f64,
-}
 
 /// The ramp of one entry, as the planner chose it ([`plan`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,11 +42,12 @@ pub(super) enum EntryRamp {
     /// The planner chose no shape: the op states a plunge or a helix, the
     /// entry has no stock read, or the tool does not cut at its centre and
     /// no direction has a free run. A ramp then goes along +X with the cap
-    /// of the angle, and the planner stamps the entry column.
+    /// of the angle. The planner did not read the stock under it, and it
+    /// stamps the moves that ship.
     OpStyle,
-    /// The zigzag that ships. The planner read the stock under it and
-    /// stamped its moves.
-    Legs { legs: RampLegs, rule: RampRule },
+    /// The zigzag that ships, at the angle of the entry. The planner read
+    /// the stock under it and stamped its moves.
+    Legs { legs: RampLegs, angle_deg: f64 },
     /// No direction has a free run: the peck ladder of the op at the entry
     /// XY (`path.rs::emit_peck_plunge`). The read disc is its footprint and
     /// the entry column is its stamp.
@@ -93,13 +84,13 @@ const DIRECTIONS: [(f64, f64); 8] = {
 /// model clip (`clip_polyline_to_floor` lifts a sample over `z + 1e-6`).
 const FLOOR_EPS_MM: f64 = 1e-6;
 
-/// Choose the legs of the ramp into `entry` (the draped entry) and read the
-/// stock under them.
+/// Choose the legs of the ramp at `angle_deg` into `entry` (the draped entry)
+/// and read the stock under them.
 pub(super) fn plan(
     stock: &TriDexelStock,
     tool_radius: f64,
     entry: P3,
-    rule: RampRule,
+    angle_deg: f64,
     drape: &StampDrape<'_>,
 ) -> PlannedRamp {
     let none = |ramp| PlannedRamp {
@@ -107,7 +98,7 @@ pub(super) fn plan(
         footprint_tops: None,
     };
     let core = crate::tool::body::core_of(drape.cutter);
-    let Some(leg_cap) = crate::dressup::ramp_leg_cap_mm(rule.angle_deg, core) else {
+    let Some(leg_cap) = crate::dressup::ramp_leg_cap_mm(angle_deg, core) else {
         // `emit_ramp` plunges at an angle that is no ramp angle.
         return none(EntryRamp::OpStyle);
     };
@@ -208,7 +199,7 @@ pub(super) fn plan(
                 dir,
                 max_leg_mm: Some(run),
             },
-            rule,
+            angle_deg,
         },
         footprint_tops: Some((floor, contact)),
     }
@@ -234,35 +225,4 @@ fn contact_top(stock: &TriDexelStock, from: P3, to: P3, radius: f64) -> f64 {
             stock.max_top_z_in_disc(from.x + dx * t, from.y + dy * t, reach)
         })
         .fold(f64::NEG_INFINITY, f64::max)
-}
-
-/// The ramp of one entry, from `(entry.xy, descent_floor)` down to the
-/// draped `entry`. The emitter cuts it and the planner stamps the moves it
-/// writes, so plan equals cut (G-SIMCORE).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the entry, its descent floor, the entry reads, the legs, the angle and the feed are each one input"
-)]
-pub(super) fn emit(
-    tp: &mut Toolpath,
-    frame: &EntryFrame<'_>,
-    entry: &P3,
-    descent_floor: f64,
-    (material_top, measured, contact_top, core_top): (f64, bool, Option<f64>, Option<f64>),
-    legs: RampLegs,
-    angle_deg: f64,
-    feed_rate: f64,
-) -> Option<crate::compute::tool_config::NonCentreCuttingRefusal> {
-    let start = P3::new(entry.x, entry.y, descent_floor);
-    crate::dressup::emit_ramp(
-        tp,
-        &start,
-        entry,
-        legs,
-        angle_deg,
-        feed_rate,
-        &frame.safety(material_top, measured, contact_top, core_top, false),
-        // G-RAMPCONTAIN: no fold. The legs are the planner's.
-        None,
-    )
 }

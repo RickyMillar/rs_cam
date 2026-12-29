@@ -46,7 +46,7 @@ pub(super) const SUBSAMPLE_HALF_EXTENT: f64 = 3.0 / 8.0;
 
 /// Sub-sample axis offsets as fractions of `cs`. Hoisted out of the kernel
 /// inner loops so the arithmetic `start + i·step` doesn't run per cell.
-pub(super) const SUBSAMPLE_OFFSETS_FRAC: [f64; 4] = [-3.0 / 8.0, -1.0 / 8.0, 1.0 / 8.0, 3.0 / 8.0];
+pub(crate) const SUBSAMPLE_OFFSETS_FRAC: [f64; 4] = [-3.0 / 8.0, -1.0 / 8.0, 1.0 / 8.0, 3.0 / 8.0];
 
 /// The axis offset of the four sub-samples nearest the cell centre, as a
 /// fraction of `cs` (the two middle values of [`SUBSAMPLE_OFFSETS_FRAC`]).

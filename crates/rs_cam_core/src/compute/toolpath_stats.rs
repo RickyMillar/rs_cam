@@ -901,6 +901,38 @@ impl std::fmt::Display for RoughLeftStockFinding {
                 l.held_off_area_mm2, l.held_off_tallest_mm,
             )?;
         }
+        // Row 42: the wood under the first moves of a cut.
+        if !l.start_wedges.is_empty() {
+            let n = l.start_wedges.len();
+            write!(
+                f,
+                " At {n} {} a cut starts above its planned start, and {:.1} mm³ of wood stays \
+                 under its first moves",
+                if n == 1 { "place" } else { "places" },
+                l.start_wedges.iter().map(|w| w.volume_mm3).sum::<f64>(),
+            )?;
+            if n > crate::adaptive3d::PLACES_LISTED {
+                write!(f, " (the {} largest)", crate::adaptive3d::PLACES_LISTED)?;
+            }
+            for (k, w) in l
+                .start_wedges
+                .iter()
+                .take(crate::adaptive3d::PLACES_LISTED)
+                .enumerate()
+            {
+                let [x, y, z] = w.at;
+                write!(
+                    f,
+                    "{} {:.2} mm³, {:.2} mm high and {:.1} mm long at X{x:.2} Y{y:.2} (stock top \
+                     Z {z:.3})",
+                    if k == 0 { ":" } else { ";" },
+                    w.volume_mm3,
+                    w.height_mm,
+                    w.length_mm,
+                )?;
+            }
+            f.write_str(".")?;
+        }
         if l.dropped_cut_groups > 0 {
             write!(
                 f,

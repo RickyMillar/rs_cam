@@ -340,6 +340,12 @@ fn every_finding_recorded() -> GenerationFindings {
                 held_off_area_mm2: 0.0,
                 held_off_tallest_mm: 0.0,
                 held_off_at: [0.0; 3],
+                start_wedges: vec![rs_cam_core::adaptive3d::StartWedge {
+                    at: [70.25, 40.5, 24.75],
+                    height_mm: 2.25,
+                    length_mm: 18.5,
+                    volume_mm3: 64.75,
+                }],
             },
             regions_published: false,
         }),

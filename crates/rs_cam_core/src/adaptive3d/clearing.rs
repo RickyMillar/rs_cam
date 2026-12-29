@@ -24,8 +24,8 @@ use super::path::{
 };
 use super::search::is_clear_path_3d;
 use super::{
-    Adaptive3dRuntimeEvent, ClearingStrategy3d, ZLevelPlanMetrics, stock_has_material_above,
-    stock_top_z_at,
+    Adaptive3dRuntimeEvent, ClearingStrategy3d, EntryStyle3d, ZLevelPlanMetrics,
+    stock_has_material_above, stock_top_z_at,
 };
 
 // ── Constants ─────────────────────────────────────────────────────────
@@ -354,7 +354,7 @@ pub(super) struct ClearZLevelContext<'a> {
     pub(super) probe: Option<&'a dyn MillingCutter>,
     /// The table of the cut and link stamps (`PlannerLuts::cut`, G-SIMCORE).
     pub(super) lut: &'a RadialProfileLUT,
-    /// The table of the entry stamps (`PlannerLuts::entry`, G-SIMCORE).
+    /// The table of the peck ladder stamp (`PlannerLuts::entry`, G-SIMCORE).
     pub(super) entry_lut: &'a RadialProfileLUT,
     pub(super) debug: Option<ToolpathDebugContext>,
     pub(super) tool_radius: f64,
@@ -407,9 +407,12 @@ pub(super) struct ClearZLevelContext<'a> {
     /// P22b (ruling Q1, option (a)): the helix bore rule of the op
     /// (`path.rs::entry_bore_rule`), or `None`.
     pub(super) entry_bore: Option<EntryBoreRule>,
-    /// P39: the ramp rule of the op (`path.rs::entry_ramp_rule`), or `None`
-    /// when its entries do not ramp.
-    pub(super) entry_ramp: Option<super::entry_ramp::RampRule>,
+    /// Row 42: the entry style that ships (`path.rs::effective_entry_style`),
+    /// the clearance above the contact top where an entry starts, and the
+    /// stock top of the op: the inputs of `path::write_style_entry`.
+    pub(super) entry_style: EntryStyle3d,
+    pub(super) entry_clearance_mm: f64,
+    pub(super) stock_top_z: f64,
     /// The resolved stay-down distance (`path.rs::resolved_stay_down_mm`).
     /// The planner writes a keep-down stock proof only inside it.
     pub(super) stay_down_mm: f64,
@@ -697,18 +700,22 @@ pub(super) struct StampDrape<'a> {
     /// stay-down clearance it reads. `Off` for the waterline.
     pub(super) keep_down_route: super::KeepDownRoute,
     pub(super) stay_down_clearance_mm: f64,
-    /// The table of the entry stamps (`Rapid`, `RapidWithFloor`): the
-    /// envelope, because the shipped entry of a non-centre-cutting tool cuts
-    /// the core column (`PlannerLuts::entry`, G-SIMCORE).
+    /// The table of the stamp of a peck ladder, the one entry that the
+    /// planner stamps as a vertical descent (`PlannerLuts::entry`).
     pub(super) entry_lut: &'a RadialProfileLUT,
     /// P22b: the bore rule and the tool-centre region that a bore must stay
     /// inside at this level, or `None` (no bore: an op with no rule, and
     /// every door outside the Geodesic level sink and the Contour Parallel
     /// level).
     pub(super) bore: Option<BoreAt<'a>>,
-    /// P39: the ramp rule of the op, or `None` when its entries do not
-    /// ramp. `plan_entry` chooses the legs of each ramp entry with it.
-    pub(super) ramp: Option<super::entry_ramp::RampRule>,
+    /// Row 42: as `ClearZLevelContext::entry_style` and the two fields after
+    /// it. `plan_entry` chooses the legs of each ramp entry with the style.
+    pub(super) entry_style: EntryStyle3d,
+    pub(super) entry_clearance_mm: f64,
+    pub(super) stock_top_z: f64,
+    /// The tolerance of the op: a cut that starts higher than this over its
+    /// planned start is recorded ([`PlannerCursor::raised_starts`]).
+    pub(super) tolerance: f64,
     /// G-DROPFEED: the op cutting feed and the op plunge rate (mm/min). The
     /// stamp of a cut or of a link reads the wood under each move that goes down faster
     /// than the plunge rate at this feed ([`meets_wood`]).
@@ -731,8 +738,6 @@ pub(super) struct EntryBoreRule {
     /// The core floor of the tool (mm), 0 for a tool that cuts at its
     /// centre.
     pub(super) core_floor_mm: f64,
-    /// The entry clearance (mm) above the contact top, as the emitter's.
-    pub(super) entry_clearance_mm: f64,
     /// The angle (degrees) of the ramp where no helix fits: the op's own
     /// ramp angle (P29-8, `feeds::entry_rule::ResolvedEntry`).
     pub(super) fallback_ramp_angle_deg: f64,
@@ -815,7 +820,10 @@ impl<'a> ClearZLevelContext<'a> {
             stay_down_clearance_mm: self.stay_down_clearance_mm,
             entry_lut: self.entry_lut,
             bore: None,
-            ramp: self.entry_ramp,
+            entry_style: self.entry_style,
+            entry_clearance_mm: self.entry_clearance_mm,
+            stock_top_z: self.stock_top_z,
+            tolerance: self.tolerance,
             feed_rate: self.feed_rate,
             plunge_rate: self.plunge_rate,
         }
@@ -869,6 +877,9 @@ pub(super) struct PlannerCursor {
     /// Repair 5: the chords that the cuts of `complete_level` fed, as the
     /// stamp of each cut records them.
     pub(super) shipped: super::complete_level::ShippedLines,
+    /// Row 42: the cuts whose first moves went down from above the planned
+    /// start, for the read at the end of the plan (`left_stock::start_wedges`).
+    pub(super) raised_starts: Vec<super::left_stock::RaisedStart>,
 }
 
 impl PlannerCursor {
@@ -1021,6 +1032,7 @@ fn stamp_emitted_segment(
     min_cutting_radius: f64,
     drape: &StampDrape<'_>,
     shipped: &mut super::complete_level::ShippedLines,
+    raised_starts: &mut Vec<super::left_stock::RaisedStart>,
 ) -> Option<P3> {
     match segment {
         Adaptive3dSegment::Cut {
@@ -1050,31 +1062,44 @@ fn stamp_emitted_segment(
             *descents =
                 stamp_fed_moves(material_stock, lut, tool_radius, drape, &fed, load.as_mut());
             shipped.record(&fed);
+            // Row 42: the first moves go down from above the planned start.
+            // The planned line is the path that ships from a tool AT the
+            // planned start. The descent limit of a tool with a core raised
+            // `blended` after the raised start, so such a tool needs its own.
+            if let (Some(at), Some(start)) = (fed.first(), blended.first())
+                && at.z > start.z + drape.tolerance
+            {
+                let level_start = crate::tool::body::core_of(drape.cutter).map(|_| {
+                    shipped_cut_path(
+                        path,
+                        tolerance,
+                        min_cutting_radius,
+                        drape,
+                        Some(*start),
+                        &mut crate::tool::body::FedLead::default(),
+                    )
+                });
+                super::left_stock::RaisedStart::record(
+                    raised_starts,
+                    &fed,
+                    level_start.as_ref().unwrap_or(&blended),
+                    drape.tolerance,
+                );
+            }
             blended.last().copied()
         }
         Adaptive3dSegment::Rapid(entry) => {
-            // Toolpath: rapid lift to safe_z, rapid XY at safe_z,
-            // peck-plunge from safe_z down to entry.z. Only the
-            // peck-plunge feeds get stamped — and the net swept-tube
-            // of the interleaved peck/retract feeds is just the full
-            // vertical descent from safe_z to entry.
-            //
-            // The emitter shadow-rebinds `entry` through `drape_point`
-            // on this arm before it plunges, so the descent stops at the
-            // draped Z, not the raw one. Mirror that. The `RapidWithFloor`
-            // arm below gets the same rebind, as in the emitter.
-            let entry = drape_point(
+            let reads = EntryReads::none();
+            Some(stamp_entry(
+                material_stock,
+                lut,
+                tool_radius,
                 entry,
-                drape.mesh,
-                drape.index,
-                drape.cutter,
-                drape.stock_to_leave,
-            );
-            let start = P3::new(entry.x, entry.y, safe_z);
-            // G-SIMCORE: the entry model is a vertical descent; the shipped
-            // entry cuts the core column, so it stamps the envelope.
-            material_stock.stamp_planned_segment(drape.entry_lut, tool_radius, start, entry);
-            Some(emitted_entry_end(entry, safe_z))
+                &reads,
+                safe_z,
+                tolerance,
+                drape,
+            ))
         }
         Adaptive3dSegment::RapidWithFloor {
             entry,
@@ -1085,97 +1110,23 @@ fn stamp_emitted_segment(
             ramp,
             ..
         } => {
-            // Toolpath: rapid descent from safe_z (or a keep-down link) down
-            // to ~rapid_floor (cleared air, no stamp), then the style entry
-            // from there to entry. `descent_start_z` is the emitter's own
-            // descent floor, so we don't stamp BELOW entry.z
-            // (which would happen if rapid_floor < entry.z, e.g. previous
-            // pass already cut DEEPER than this entry — clearing function
-            // sampled the post-stamp top).
-            //
-            // The emitter drapes this entry as it drapes a plain `Rapid`
-            // (the `fad3a56` gouge guard); mirror that too.
-            let entry = &drape_point(
+            let reads = EntryReads {
+                rapid_floor: Some(*rapid_floor),
+                contact_z: Some(*contact_z),
+                core_top_z: *core_top_z,
+                bore: *bore,
+                ramp: *ramp,
+            };
+            Some(stamp_entry(
+                material_stock,
+                lut,
+                tool_radius,
                 entry,
-                drape.mesh,
-                drape.index,
-                drape.cutter,
-                drape.stock_to_leave,
-            );
-            let descent_floor = descent_start_z(Some(*rapid_floor), safe_z, entry.z);
-            let start = P3::new(entry.x, entry.y, descent_floor);
-            // P22b: a helix bore stamps the moves the emitter writes for it
-            // (`path::emit_bore_helix`, its floor lap included) with the cut
-            // table, as a cut: the stamp is the path that ships (G-SIMCORE).
-            if let (
-                EntryBore::Helix {
-                    radius,
-                    pitch,
-                    floor_lap,
-                },
-                Some(at),
-            ) = (bore, drape.bore.as_ref())
-                && descent_floor > entry.z + 1e-6
-            {
-                let frame = planner_entry_frame(drape, at.rule.entry_clearance_mm, tolerance);
-                let mut helix = crate::toolpath::Toolpath::new();
-                let _refusal = super::path::emit_bore_helix(
-                    &mut helix,
-                    &frame,
-                    entry,
-                    descent_floor,
-                    (
-                        rapid_floor.z,
-                        rapid_floor.measured,
-                        Some(*contact_z),
-                        *core_top_z,
-                    ),
-                    *radius,
-                    *pitch,
-                    *floor_lap,
-                    0.0,
-                );
-                let mut fed = Vec::with_capacity(helix.moves.len() + 1);
-                fed.push(start);
-                fed.extend(helix.moves.iter().map(|m| m.target));
-                stamp_along_path(material_stock, lut, tool_radius, &fed);
-                // G-ENTRYEND: the next segment feeds from the last emitted
-                // move, which the core rule can hold above `entry`.
-                return fed.last().copied();
-            }
-            // P39: a planned ramp stamps the moves the emitter writes for it
-            // (`entry_ramp::emit`), as a cut: the stamp is the path that
-            // ships. The next entry of the op then reads the slot.
-            if let super::entry_ramp::EntryRamp::Legs { legs, rule } = ramp
-                && descent_floor > entry.z + 1e-6
-            {
-                let frame = planner_entry_frame(drape, rule.entry_clearance_mm, tolerance);
-                let mut legs_tp = crate::toolpath::Toolpath::new();
-                let _refusal = super::entry_ramp::emit(
-                    &mut legs_tp,
-                    &frame,
-                    entry,
-                    descent_floor,
-                    (
-                        rapid_floor.z,
-                        rapid_floor.measured,
-                        Some(*contact_z),
-                        *core_top_z,
-                    ),
-                    *legs,
-                    rule.angle_deg,
-                    0.0,
-                );
-                let mut fed = Vec::with_capacity(legs_tp.moves.len() + 1);
-                fed.push(start);
-                fed.extend(legs_tp.moves.iter().map(|m| m.target));
-                stamp_along_path(material_stock, lut, tool_radius, &fed);
-                // G-ENTRYEND: as the bore above.
-                return fed.last().copied();
-            }
-            // G-SIMCORE: as the `Rapid` arm, the envelope.
-            material_stock.stamp_planned_segment(drape.entry_lut, tool_radius, start, *entry);
-            Some(emitted_entry_end(*entry, descent_floor))
+                &reads,
+                safe_z,
+                tolerance,
+                drape,
+            ))
         }
         Adaptive3dSegment::Link { target, descents } => {
             // Toolpath: feed from the tool position to target, draped to
@@ -1204,45 +1155,139 @@ fn stamp_emitted_segment(
     }
 }
 
-/// The [`super::path::EntryFrame`] of a planner copy of an entry emitter:
-/// the emitter's frame, with no feed (the feed does not move a point of the
-/// helix or of the ramp).
-fn planner_entry_frame<'a>(
-    drape: &StampDrape<'a>,
-    entry_clearance_mm: f64,
+/// The stock reads and the shape of one entry, as the emitter takes them
+/// from its segment (`path::segments_to_toolpath`).
+struct EntryReads {
+    rapid_floor: Option<RapidFloor>,
+    contact_z: Option<f64>,
+    core_top_z: Option<f64>,
+    bore: EntryBore,
+    ramp: super::entry_ramp::EntryRamp,
+}
+
+impl EntryReads {
+    /// The reads of a plain `Rapid`: no stock read, the style of the op.
+    fn none() -> Self {
+        Self {
+            rapid_floor: None,
+            contact_z: None,
+            core_top_z: None,
+            bore: EntryBore::OpStyle,
+            ramp: super::entry_ramp::EntryRamp::OpStyle,
+        }
+    }
+}
+
+/// Row 42: the helix or the ramp that ships for one entry.
+struct ShippedEntry {
+    /// The entry destination, draped to the leave as the emitter drapes it
+    /// (the `fad3a56` gouge guard).
+    entry: P3,
+    /// The emitter stands at `entry.xy` and this Z before its style writer.
+    descent_floor: f64,
+    /// The moves of `path::write_style_entry`, or `None`: the column is open,
+    /// or the entry is a peck ladder.
+    moves: Option<crate::toolpath::Toolpath>,
+    /// The writer refused the entry (G-CENTRECUT).
+    refused: bool,
+}
+
+/// Write the entry at `entry` (raw) with the ONE writer of the emitter,
+/// `path::write_style_entry`, so a new style or a new hold reaches the stamp
+/// and the core test. The feed is 0 and the frame has no ramp feed: a feed
+/// does not move a point of the entry.
+fn shipped_entry(
+    entry: &P3,
+    reads: &EntryReads,
+    safe_z: f64,
     tolerance: f64,
-) -> super::path::EntryFrame<'a> {
-    super::path::EntryFrame {
+    drape: &StampDrape<'_>,
+) -> ShippedEntry {
+    let entry = drape_point(
+        entry,
+        drape.mesh,
+        drape.index,
+        drape.cutter,
+        drape.stock_to_leave,
+    );
+    // The rapid (or a keep-down link) goes through air down to here.
+    let descent_floor = descent_start_z(reads.rapid_floor, safe_z, entry.z);
+    let frame = super::path::EntryFrame {
         mesh: drape.mesh,
         index: drape.index,
         cutter: drape.cutter,
         stock_to_leave: drape.stock_to_leave,
-        entry_clearance_mm,
+        entry_clearance_mm: drape.entry_clearance_mm,
         ramp_feed: None,
         core: crate::tool::body::core_of(drape.cutter),
         chord_lift: super::path::EntryFrame::chord_lift(drape.probe, tolerance),
+    };
+    let tops = super::path::EntryTops {
+        material: reads.rapid_floor.map_or(drape.stock_top_z, |f| f.z),
+        measured: reads.rapid_floor.is_some_and(|f| f.measured),
+        contact: reads.contact_z,
+        core: reads.core_top_z,
+    };
+    let mut moves = crate::toolpath::Toolpath::new();
+    let written = super::path::write_style_entry(
+        &mut moves,
+        &frame,
+        drape.entry_style,
+        &entry,
+        descent_floor,
+        tops,
+        reads.bore,
+        reads.ramp,
+        0.0,
+    );
+    ShippedEntry {
+        entry,
+        descent_floor,
+        refused: written.is_some_and(|refusal| refusal.is_some()),
+        moves: written.is_some().then_some(moves),
     }
 }
 
-/// Where `segments_to_toolpath` leaves the tool after an entry that the
-/// planner stamps as a vertical descent (`stamp_emitted_segment`, the
-/// `Rapid` arm and the envelope): at the draped `entry` when the style
-/// emitter ran (`descent_floor > entry.z + 1e-6`), else at the descent floor
-/// over the entry XY, where the rapid (or the keep-down link) stopped.
+/// Stamp the entry that ships and return where the emitter leaves the tool
+/// after it (G-ENTRYEND).
 ///
-/// The peck ladder and each plunge end at `entry`. A helix or a ramp ends
-/// there too, unless the chord lift raised one of its points and the tool
-/// has a centre core: the core rule then can hold the last move above
-/// `entry` (`dressup::entry_descent::hold_entry_chords`). So the bore and
-/// the planned ramp read the end of their own stamped path (G-ENTRYEND).
-/// This function does not see such a hold on a helix or a ramp that the
-/// planner stamps as a vertical descent.
-fn emitted_entry_end(entry: P3, descent_floor: f64) -> P3 {
-    if descent_floor > entry.z + 1e-6 {
-        entry
-    } else {
-        P3::new(entry.x, entry.y, descent_floor)
+/// - A helix or a ramp: the moves of the writer, with the cut table, as a
+///   cut. The core rule and the chord lift can hold its last move above the
+///   entry; the next segment feeds from there.
+/// - A peck ladder: its feeds sweep the column from the descent floor down to
+///   the entry, so one vertical stamp of the envelope is the ladder. It ends
+///   at the entry.
+/// - An open column: no entry and no stamp. The tool stands at the descent
+///   floor.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is a separate input that the callers supply"
+)]
+fn stamp_entry(
+    material_stock: &mut TriDexelStock,
+    lut: &RadialProfileLUT,
+    tool_radius: f64,
+    entry: &P3,
+    reads: &EntryReads,
+    safe_z: f64,
+    tolerance: f64,
+    drape: &StampDrape<'_>,
+) -> P3 {
+    let shipped = shipped_entry(entry, reads, safe_z, tolerance, drape);
+    let entry = shipped.entry;
+    let start = P3::new(entry.x, entry.y, shipped.descent_floor);
+    if let Some(moves) = shipped.moves {
+        let mut fed = Vec::with_capacity(moves.moves.len() + 1);
+        fed.push(start);
+        fed.extend(moves.moves.iter().map(|m| m.target));
+        stamp_along_path(material_stock, lut, tool_radius, &fed);
+        return fed.last().copied().unwrap_or(start);
     }
+    if shipped.descent_floor <= entry.z + 1e-6 {
+        return start;
+    }
+    material_stock.stamp_planned_segment(drape.entry_lut, tool_radius, start, entry);
+    entry
 }
 
 /// Read an entry's rapid floor and its keep-down proof from the planner
@@ -1316,17 +1361,11 @@ fn plan_entry(
     // P39: an entry that ramps gets its legs here, where the stock, the
     // model and the centre boundary are in scope, and the two reads cover
     // the swept footprint of the legs (never under the disc reads).
-    let ramp_rule = match bore {
-        EntryBore::OpStyle => drape.ramp,
-        EntryBore::Fallback { ramp_angle_deg, .. } => {
-            drape.bore.map(|at| super::entry_ramp::RampRule {
-                angle_deg: ramp_angle_deg,
-                entry_clearance_mm: at.rule.entry_clearance_mm,
-            })
-        }
-        EntryBore::Helix { .. } => None,
+    let ramp_angle_deg = match bore.style(drape.entry_style) {
+        EntryStyle3d::Ramp { max_angle_deg } => Some(max_angle_deg),
+        EntryStyle3d::Plunge | EntryStyle3d::Helix { .. } => None,
     };
-    let planned = ramp_rule.map(|rule| {
+    let planned = ramp_angle_deg.map(|angle_deg| {
         let draped = drape_point(
             &entry,
             drape.mesh,
@@ -1334,7 +1373,7 @@ fn plan_entry(
             drape.cutter,
             drape.stock_to_leave,
         );
-        super::entry_ramp::plan(material_stock, tool_radius, draped, rule, drape)
+        super::entry_ramp::plan(material_stock, tool_radius, draped, angle_deg, drape)
     });
     let ramp = planned
         .as_ref()
@@ -1358,12 +1397,11 @@ fn plan_entry(
         crate::stock::contact::core_material_top(material_stock, &core, entry.x, entry.y)
     });
     let reads = EntryReads {
-        rapid_floor,
-        contact_z,
+        rapid_floor: Some(rapid_floor),
+        contact_z: Some(contact_z),
         core_top_z,
         bore,
         ramp,
-        ramp_rule,
     };
     if core_entry_refused(&entry, &reads, safe_z, tolerance, drape) {
         return None;
@@ -1379,87 +1417,8 @@ fn plan_entry(
     })
 }
 
-/// The reads of one entry that its style emitter takes
-/// (`path::segments_to_toolpath`, the `RapidWithFloor` arm).
-struct EntryReads {
-    rapid_floor: RapidFloor,
-    contact_z: f64,
-    core_top_z: Option<f64>,
-    bore: EntryBore,
-    ramp: super::entry_ramp::EntryRamp,
-    /// The ramp rule of the entry, or `None` when it does not ramp.
-    ramp_rule: Option<super::entry_ramp::RampRule>,
-}
-
-/// The planner copy of the style emitter of an entry at `entry` (draped),
-/// as `path::segments_to_toolpath` writes it into `tp`: the bore helix
-/// (`path::emit_bore_helix`) or the ramp (`entry_ramp::emit`). Returns
-/// `None` when the emitter writes no style entry here (the column is open,
-/// or the entry is not a bore and does not ramp), else `Some` with the
-/// G-CENTRECUT refusal of the emitter.
-fn emit_style_entry(
-    tp: &mut crate::toolpath::Toolpath,
-    entry: &P3,
-    reads: &EntryReads,
-    safe_z: f64,
-    tolerance: f64,
-    drape: &StampDrape<'_>,
-) -> Option<Option<crate::compute::tool_config::NonCentreCuttingRefusal>> {
-    let descent_floor = descent_start_z(Some(reads.rapid_floor), safe_z, entry.z);
-    if descent_floor <= entry.z + 1e-6 {
-        return None;
-    }
-    let tops = (
-        reads.rapid_floor.z,
-        reads.rapid_floor.measured,
-        Some(reads.contact_z),
-        reads.core_top_z,
-    );
-    if let (
-        EntryBore::Helix {
-            radius,
-            pitch,
-            floor_lap,
-        },
-        Some(at),
-    ) = (reads.bore, drape.bore.as_ref())
-    {
-        let frame = planner_entry_frame(drape, at.rule.entry_clearance_mm, tolerance);
-        return Some(super::path::emit_bore_helix(
-            tp,
-            &frame,
-            entry,
-            descent_floor,
-            tops,
-            radius,
-            pitch,
-            floor_lap,
-            0.0,
-        ));
-    }
-    let rule = reads.ramp_rule?;
-    let legs = match reads.ramp {
-        super::entry_ramp::EntryRamp::Legs { legs, .. } => legs,
-        // The emitter's ramp along +X (`segments_to_toolpath`).
-        super::entry_ramp::EntryRamp::OpStyle => crate::dressup::RampLegs::along((1.0, 0.0)),
-        // The peck ladder of a centre-cutting tool: no refusal.
-        super::entry_ramp::EntryRamp::Peck => return None,
-    };
-    let frame = planner_entry_frame(drape, rule.entry_clearance_mm, tolerance);
-    Some(super::entry_ramp::emit(
-        tp,
-        &frame,
-        entry,
-        descent_floor,
-        tops,
-        legs,
-        rule.angle_deg,
-        0.0,
-    ))
-}
-
-/// G-CENTRECUT: does the style emitter of a tool with a core refuse the
-/// entry at `entry`, draped to the level floor?
+/// G-CENTRECUT: does the entry writer of a tool with a core refuse the entry
+/// at `entry`, draped to the level floor?
 ///
 /// The emitter refuses where no ramp or helix at the core limit gets down
 /// to the entry (`dressup::emit_ramp`: every direction of the descent
@@ -1473,21 +1432,8 @@ fn core_entry_refused(
     tolerance: f64,
     drape: &StampDrape<'_>,
 ) -> bool {
-    if crate::tool::body::core_of(drape.cutter).is_none() {
-        return false;
-    }
-    let draped = drape_point(
-        entry,
-        drape.mesh,
-        drape.index,
-        drape.cutter,
-        drape.stock_to_leave,
-    );
-    let mut scratch = crate::toolpath::Toolpath::new();
-    matches!(
-        emit_style_entry(&mut scratch, &draped, reads, safe_z, tolerance, drape),
-        Some(Some(_))
-    )
+    crate::tool::body::core_of(drape.cutter).is_some()
+        && shipped_entry(entry, reads, safe_z, tolerance, drape).refused
 }
 
 /// The planner's link gate: may the tool feed from `lp` to `first` at
@@ -2541,6 +2487,7 @@ fn stamp_and_advance(
         min_cutting_radius,
         drape,
         &mut cursor.shipped,
+        &mut cursor.raised_starts,
     );
     // Move the cursor to the segment's terminal XYZ. G-PHANTOMSTAMP: a cut
     // the emitter skips (fewer than two points) moves neither position.
@@ -3036,7 +2983,10 @@ pub(super) fn waterline_cleanup(
         stay_down_clearance_mm: 0.0,
         entry_lut: ctx.entry_lut,
         bore: None,
-        ramp: ctx.entry_ramp,
+        entry_style: ctx.entry_style,
+        entry_clearance_mm: ctx.entry_clearance_mm,
+        stock_top_z: ctx.stock_top_z,
+        tolerance: ctx.tolerance,
         feed_rate: ctx.feed_rate,
         plunge_rate: ctx.plunge_rate,
     };
@@ -5832,8 +5782,8 @@ mod board_rapid_tests {
     )]
 
     use super::{StampDrape, plan_entry};
-    use crate::adaptive3d::KeepDownRoute;
     use crate::adaptive3d::path::Adaptive3dSegment;
+    use crate::adaptive3d::{EntryStyle3d, KeepDownRoute};
     use crate::dexel_stock::{StockCutDirection, TriDexelStock};
     use crate::geo::P3;
     use crate::mesh::{SpatialIndex, make_test_flat};
@@ -5875,7 +5825,10 @@ mod board_rapid_tests {
             stay_down_clearance_mm: 0.0,
             entry_lut: &lut,
             bore: None,
-            ramp: None,
+            entry_style: EntryStyle3d::Plunge,
+            entry_clearance_mm: 0.0,
+            stock_top_z: TOP,
+            tolerance: 0.1,
             feed_rate: 0.0,
             plunge_rate: 0.0,
         };
@@ -5912,7 +5865,7 @@ mod entry_end_tests {
     )]
 
     use super::{BoreAt, EntryBoreRule, PlannerCursor, StampDrape, stamp_and_advance};
-    use crate::adaptive3d::entry_ramp::{EntryRamp, RampRule};
+    use crate::adaptive3d::entry_ramp::EntryRamp;
     use crate::adaptive3d::path::tests::minimal_params;
     use crate::adaptive3d::path::{Adaptive3dSegment, EntryBore, PlannerLuts};
     use crate::adaptive3d::{ClearingStrategy3d, EntryStyle3d, KeepDownRoute};
@@ -5980,7 +5933,7 @@ mod entry_end_tests {
     /// [`LEVEL`]. Emit both. The planner position after the entry must be
     /// the last emitted move of it, and the planner stock must not be below
     /// the stock that the emitted feeds cut.
-    fn check(entry_style: EntryStyle3d, bore: Option<EntryBoreRule>, ramp: Option<RampRule>) {
+    fn check(entry_style: EntryStyle3d, bore: Option<EntryBoreRule>) {
         let tool = core_tool();
         let radius = tool.radius();
         let luts = PlannerLuts::of(&tool);
@@ -6016,7 +5969,10 @@ mod entry_end_tests {
                 region: &region,
                 floor_lap: true,
             }),
-            ramp,
+            entry_style,
+            entry_clearance_mm: params.entry_clearance_mm,
+            stock_top_z: params.depth.stock_top_z,
+            tolerance: params.geometry.tolerance,
             feed_rate: params.feed_rate,
             plunge_rate: params.plunge_rate,
         };
@@ -6136,10 +6092,8 @@ mod entry_end_tests {
                 helix_radius: radius,
                 pitch,
                 core_floor_mm: 4.0,
-                entry_clearance_mm: 0.5,
                 fallback_ramp_angle_deg: 3.0,
             }),
-            None,
         );
     }
 
@@ -6151,10 +6105,6 @@ mod entry_end_tests {
                 max_angle_deg: angle_deg,
             },
             None,
-            Some(RampRule {
-                angle_deg,
-                entry_clearance_mm: 0.5,
-            }),
         );
     }
 }
@@ -6169,7 +6119,6 @@ mod descent_mark_tests {
     )]
 
     use super::{PlannerCursor, StampDrape, stamp_and_advance};
-    use crate::adaptive3d::entry_ramp::RampRule;
     use crate::adaptive3d::path::tests::minimal_params;
     use crate::adaptive3d::path::{Adaptive3dSegment, PassLoadRead, PlannerLuts};
     use crate::adaptive3d::{
@@ -6291,7 +6240,10 @@ mod descent_mark_tests {
             stay_down_clearance_mm: 0.0,
             entry_lut: luts.entry(),
             bore: None,
-            ramp: None::<RampRule>,
+            entry_style: params.entry_style,
+            entry_clearance_mm: params.entry_clearance_mm,
+            stock_top_z: params.depth.stock_top_z,
+            tolerance: params.geometry.tolerance,
             feed_rate: params.feed_rate,
             plunge_rate: params.plunge_rate,
         };

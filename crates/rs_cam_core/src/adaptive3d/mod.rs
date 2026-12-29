@@ -40,7 +40,7 @@ mod rest_regions;
 mod search;
 mod standing;
 pub use intended_floor::{FloorGrid, intended_floor_grid};
-pub use left_stock::{LeftPlace, LeftStock, LeftWhy, PLACES_LISTED, PlaceWhy};
+pub use left_stock::{LeftPlace, LeftStock, LeftWhy, PLACES_LISTED, PlaceWhy, StartWedge};
 use path::adaptive_3d_segments;
 #[cfg(test)]
 use path::segments_to_toolpath;
