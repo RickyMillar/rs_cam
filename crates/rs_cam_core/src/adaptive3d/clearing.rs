@@ -2,7 +2,7 @@
 //! per-level contour-parallel and curvature-adaptive clearing,
 //! stamping, and waterline cleanup.
 
-use crate::dexel_stock::{StockCutDirection, TriDexelStock};
+use crate::dexel_stock::TriDexelStock;
 use crate::geo::{P2, P3};
 use crate::geometry::contour_extract::marching_squares_bool_grid;
 use crate::interrupt::{CancelCheck, Cancelled, check_cancel};
@@ -642,11 +642,12 @@ fn cells_with_a_ring_inside(mask: &[bool], deeper: &[bool], cols: usize) -> Vec<
 /// stamps between consecutive points.
 ///
 /// Mirrors how `simulate_toolpath_with_metrics_with_cancel` replays a
-/// `Cut` — each consecutive pair becomes a `stamp_linear_segment` (a
-/// stadium-swept stamp). Earlier this function point-stamped at each
-/// path point with `stamp_tool_at`, which over-removes on sloped Cut
-/// segments where the deeper-Z cylinder dominates the cylinder union
-/// at midpoints (Bug 1 in the planner-↔-simulator parity work).
+/// `Cut` — each consecutive pair becomes a `stamp_planned_segment` (a
+/// stadium-swept stamp in the one record of the op, row 44). Earlier this
+/// function point-stamped at each path point with `stamp_tool_at`, which
+/// over-removes on sloped Cut segments where the deeper-Z cylinder dominates
+/// the cylinder union at midpoints (Bug 1 in the planner-↔-simulator parity
+/// work).
 fn stamp_along_path(
     material_stock: &mut TriDexelStock,
     lut: &RadialProfileLUT,
@@ -655,26 +656,13 @@ fn stamp_along_path(
 ) {
     if path.len() < 2 {
         if let Some(p) = path.first() {
-            material_stock.stamp_tool_at(
-                lut,
-                tool_radius,
-                p.x,
-                p.y,
-                p.z,
-                StockCutDirection::FromTop,
-            );
+            material_stock.stamp_planned_segment(lut, tool_radius, *p, *p);
         }
         return;
     }
     for pair in path.windows(2) {
         if let [a, b] = pair {
-            material_stock.stamp_linear_segment(
-                lut,
-                tool_radius,
-                *a,
-                *b,
-                StockCutDirection::FromTop,
-            );
+            material_stock.stamp_planned_segment(lut, tool_radius, *a, *b);
         }
     }
 }
@@ -1085,13 +1073,7 @@ fn stamp_emitted_segment(
             let start = P3::new(entry.x, entry.y, safe_z);
             // G-SIMCORE: the entry model is a vertical descent; the shipped
             // entry cuts the core column, so it stamps the envelope.
-            material_stock.stamp_linear_segment(
-                drape.entry_lut,
-                tool_radius,
-                start,
-                entry,
-                StockCutDirection::FromTop,
-            );
+            material_stock.stamp_planned_segment(drape.entry_lut, tool_radius, start, entry);
             Some(emitted_entry_end(entry, safe_z))
         }
         Adaptive3dSegment::RapidWithFloor {
@@ -1192,13 +1174,7 @@ fn stamp_emitted_segment(
                 return fed.last().copied();
             }
             // G-SIMCORE: as the `Rapid` arm, the envelope.
-            material_stock.stamp_linear_segment(
-                drape.entry_lut,
-                tool_radius,
-                start,
-                *entry,
-                StockCutDirection::FromTop,
-            );
+            material_stock.stamp_planned_segment(drape.entry_lut, tool_radius, start, *entry);
             Some(emitted_entry_end(*entry, descent_floor))
         }
         Adaptive3dSegment::Link { target, descents } => {
@@ -2071,7 +2047,11 @@ pub(super) struct WorstSample {
 }
 
 /// [`step_load_on`], and with `worst` the read of the window that gives the
-/// load (P22f-2c probe).
+/// load (P22f-2c probe). `clearance` drops each column whose top is at most
+/// `clearance` above the cutter: a thin layer in front of the tool, and also
+/// the wood at the floor. A descent goes down by less than `clearance` in one
+/// sample, so the wood that it cuts under the floor of the sample before gives
+/// no load here (row 65).
 #[expect(
     clippy::too_many_arguments,
     reason = "the inputs of step_load_on and one optional out-parameter"

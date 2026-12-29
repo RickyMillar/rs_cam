@@ -29,6 +29,7 @@ use super::clearing::{
 };
 use super::complete_level::SAME_PLACE_MM;
 use super::path::{Adaptive3dSegment, PriorStockTops};
+use super::standing::{centre_top_at, known_centre_top};
 use super::{Adaptive3dRuntimeEvent, stock_has_material_above, stock_top_z_at};
 
 /// The margin above a cell's floor under which the cell holds no material:
@@ -1083,8 +1084,9 @@ pub(super) fn wall_read(
                 .unwrap_or(0.0);
             // P45: the strip pass reads the bound of the stock at the cell
             // centre (`StripTops`), not the ray top: the ray top of a cell
-            // at the edge of earlier discs is a blend.
-            let top = strip.map_or_else(|| stock_top_z_at(stock, row, col), |s| s.at(row, col));
+            // at the edge of earlier discs is a blend. The other contours
+            // read the wood at the centre too (row 44).
+            let top = strip.map_or_else(|| centre_top_at(stock, row, col), |s| s.at(row, col));
             let over = top - profile;
             if over > floor {
                 over_top = over_top.max(over);
@@ -1123,7 +1125,7 @@ pub(super) fn wall_read(
                     .lut
                     .height_at_dist_sq((du * du + dv * dv).min(ctx.lut.radius_sq()))
                     .unwrap_or(0.0);
-                strip_top = strip_top.max(stock_top_z_at(stock, row, col) - profile);
+                strip_top = strip_top.max(centre_top_at(stock, row, col) - profile);
             }
         }
         // P43, the wall top: the tool-centre surface within two cells.
@@ -1602,9 +1604,10 @@ thread_local! {
 /// 6 mm per pass).
 ///
 /// The state is an upper bound of the stock at the centre of each cell:
-/// - at the start, the bound that the stamp keeps for the whole cell
-///   (`DexelGrid::conservative_top`: lowered only by a stamp that covers the
-///   cell in full), where the cell holds stock;
+/// - at the start, the wood that the record of the plan knows at the centre
+///   (`standing::known_centre_top`, row 44), else the bound that the stamp
+///   keeps for the whole cell (`DexelGrid::conservative_top`: lowered only by
+///   a stamp that covers the cell in full), where the cell holds stock;
 /// - then lowered under each cut that the strip pass ships, at each cell
 ///   whose centre the swept disc holds with room to spare
 ///   (`TriDexelStock::disc_holds_cell_core`), to the cutter surface over the
@@ -1635,6 +1638,9 @@ impl StripTops {
         let tops = (0..grid.rows * grid.cols)
             .map(|i| {
                 let (row, col) = (i / grid.cols.max(1), i % grid.cols.max(1));
+                if let Some(top) = known_centre_top(stock, row, col) {
+                    return top;
+                }
                 match crate::stock::dexel::ray_top(grid.ray(row, col)) {
                     // The bound of the whole cell; never under the ray top.
                     Some(top) => top.max(grid.conservative_top_at(row, col)),

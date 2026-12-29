@@ -5243,3 +5243,74 @@ fn a_lower_level_leaves_the_part_under_a_no_core_entry_outline() {
         "the left piece is the part under the outline"
     );
 }
+
+/// Row 44: the record of the op starts after the border clear and after the
+/// boundary clear. A clear is not a cut: a sub-sample of a cell that only a
+/// clear lowered does not read `Cut`. The heights cannot show this, because a
+/// record that starts too early gives the same tops.
+///
+/// The cells of the boundary clear show it. The border clear leaves no wood in
+/// a cell (no triangle is under it), and an empty ray never reads `Cut`.
+///
+/// The fixture: a plate at Z 0 on a block that goes down to Z -5, and 0.5 mm
+/// of stock to leave. So no move of the plan goes below Z 0.5, and each cell
+/// that stands at Z 0 is a cell that the boundary clear lowered.
+#[test]
+fn a_clear_before_the_plan_is_not_a_cut_of_the_record_row44() {
+    use crate::polygon::Polygon2;
+    use crate::stock::dexel::SubSampleTop;
+
+    let (mesh, si) = make_flat_mesh();
+    let cutter = flat_cutter();
+    let b = mesh.bbox;
+    let r = cutter.radius();
+    let mut params = default_params();
+    params.depth.stock_top_z = 5.0;
+    params.geometry.boundary = Some(Polygon2::rectangle(-15.0, -15.0, 15.0, 15.0));
+    params.initial_stock = Some(TriDexelStock::from_stock(
+        b.min.x - r,
+        b.min.y - r,
+        b.max.x + r,
+        b.max.y + r,
+        -5.0,
+        5.0,
+        0.5,
+    ));
+    let result = super::path::adaptive_3d_segments_probed(
+        &mesh,
+        &si,
+        &cutter,
+        &params,
+        None,
+        &|| false,
+        true,
+    )
+    .expect("planner should succeed");
+
+    let grid = &result.final_material_stock.z_grid;
+    let (mut cleared, mut cut) = (0usize, 0usize);
+    let mut wrong = Vec::new();
+    for (i, tops) in result.planned_sub_samples.iter().enumerate() {
+        let (row, col) = (i / grid.cols, i % grid.cols);
+        let any_cut = tops.iter().any(|t| matches!(t, SubSampleTop::Cut(_)));
+        let top = stock_top_z_at(&result.final_material_stock, row, col);
+        if top.abs() > 1e-6 {
+            cut += usize::from(any_cut);
+            continue;
+        }
+        cleared += 1;
+        if any_cut {
+            wrong.push(grid.cell_to_world(row, col));
+        }
+    }
+    assert!(
+        cleared > 100 && cut > 100,
+        "non-vacuity: {cleared} cells of the boundary clear, {cut} cells with a cut"
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} cells that only the clear lowered read as a cut, the first at {:?}",
+        wrong.len(),
+        wrong.first()
+    );
+}

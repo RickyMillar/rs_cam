@@ -316,6 +316,44 @@ impl TriDexelStock {
         self.stamp_linear_segment_with_mip(lut, radius, start, end, direction, &mut None);
     }
 
+    /// Start the sub-sample record of a planned cut on the Z grid (row 44).
+    ///
+    /// The planner of a 3D rough stamps each move that ships with
+    /// [`Self::stamp_planned_segment`]. The record joins these stamps as the
+    /// simulation joins the moves of one toolpath: a cell that the tool cuts
+    /// only in part keeps the lowest cut of each sub-sample, for any count of
+    /// moves. The record reads the tops at this call, so change the stock in
+    /// another way only before it. A clone of the stock has no record.
+    pub(crate) fn begin_planned_cut(&mut self) {
+        self.z_grid
+            .begin_toolpath(StockCutDirection::FromTop.cuts_from_high_side());
+    }
+
+    /// End the record of [`Self::begin_planned_cut`] and release its memory.
+    pub(crate) fn end_planned_cut(&mut self) {
+        self.z_grid.end_toolpath();
+    }
+
+    /// Stamp one planned move from above, and keep the record of
+    /// [`Self::begin_planned_cut`]. With `start == end` it stamps one point.
+    /// With no record it blends alone, as [`Self::stamp_linear_segment`].
+    pub(crate) fn stamp_planned_segment(
+        &mut self,
+        lut: &RadialProfileLUT,
+        radius: f64,
+        start: P3,
+        end: P3,
+    ) {
+        self.stamp_linear_segment_with_mip(
+            lut,
+            radius,
+            start,
+            end,
+            StockCutDirection::FromTop,
+            &mut None,
+        );
+    }
+
     /// [`Self::stamp_linear_segment`] with the S2 air-skip mip threaded in.
     ///
     /// Private because the mip is an optimisation artefact with a lifetime tied

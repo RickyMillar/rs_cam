@@ -1078,6 +1078,11 @@ pub(super) struct Adaptive3dSegmentsResult {
         )
     )]
     pub level_probes: Vec<super::LevelPlanProbe>,
+    /// Row 44, unit tests only: the sub-sample tops of each planner cell, read
+    /// from the live record of the op at its end (empty unless the run was a
+    /// probe run).
+    #[cfg(test)]
+    pub planned_sub_samples: Vec<[crate::stock::dexel::SubSampleTop; 16]>,
     /// Test-only: planner's internal dexel state at the end of the run.
     /// The F-029 probe and the `#[cfg(test)]` module read it.
     #[cfg_attr(
@@ -1166,7 +1171,7 @@ pub(super) fn adaptive_3d_segments(
 /// [`adaptive_3d_segments`] with the P22f-2a level probe on (`probe`): the
 /// result's `level_probes` then holds one [`super::LevelPlanProbe`] per
 /// level the slice planned. Off on every product path.
-fn adaptive_3d_segments_probed(
+pub(super) fn adaptive_3d_segments_probed(
     mesh: &TriangleMesh,
     index: &SpatialIndex,
     cutter: &dyn MillingCutter,
@@ -1457,6 +1462,11 @@ fn adaptive_3d_segments_probed(
             );
         }
     }
+
+    // Row 44: one sub-sample record for the op, as the simulation keeps one
+    // for the toolpath. It starts after both clears, because it reads the
+    // tops at its start: a clear is not a cut.
+    material_stock.begin_planned_cut();
 
     // Compute Z levels: the level top down to surface bottom +
     // stock_to_leave. A user-pinned heights `bottom_z`
@@ -1919,6 +1929,16 @@ fn adaptive_3d_segments_probed(
         },
         tool_radius,
     );
+    #[cfg(test)]
+    let planned_sub_samples = if probe {
+        let grid = &material_stock.z_grid;
+        (0..grid.rows * grid.cols)
+            .map(|i| grid.sub_sample_tops(i / grid.cols, i % grid.cols))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    material_stock.end_planned_cut();
     Ok(Adaptive3dSegmentsResult {
         segments,
         area_regions,
@@ -1942,6 +1962,8 @@ fn adaptive_3d_segments_probed(
             .as_ref()
             .map(|probe| probe.take().done)
             .unwrap_or_default(),
+        #[cfg(test)]
+        planned_sub_samples,
         final_material_stock: material_stock,
         surface_heightmap: surface_hm,
     })

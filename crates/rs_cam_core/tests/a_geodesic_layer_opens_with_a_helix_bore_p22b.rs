@@ -284,15 +284,9 @@ fn plan_cut_gap(
     let mut replay = fresh();
     assert_eq!((replay.z_grid.rows, replay.z_grid.cols), (rows, cols));
     let moves = &out.toolpath.moves;
-    for w in moves.windows(2) {
-        replay.stamp_linear_segment(
-            &lut,
-            r,
-            w[0].target,
-            w[1].target,
-            StockCutDirection::FromTop,
-        );
-    }
+    // The replay of the product: one sub-sample record for the program, as the
+    // planner keeps one for the op (row 44).
+    replay.simulate_toolpath(&out.toolpath, &cutter, StockCutDirection::FromTop);
     let plan_at = |row: usize, c: usize| {
         let plan = f64::from(plan_tops[row * cols + c]);
         if plan.is_finite() { plan } else { zmin }

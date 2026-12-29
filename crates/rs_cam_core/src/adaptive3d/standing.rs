@@ -15,16 +15,57 @@
 //!   height), so that stock is wood. A coarse planner cell cannot read a
 //!   strip, so the caller sets `strips` only on remaining stock.
 //!
+//! The strip read takes the wood of a cell at its centre
+//! ([`centre_top_at`]). A material cell keeps the read of `cell_has_material`.
+//!
 //! Two callers: the strip pass of an op on remaining stock
 //! (`level_contour::strip_pass`, P45), which cuts the strip cells, and the
 //! read of the places that stand at the end of the plan (`left_stock`).
 
 use crate::dexel_stock::TriDexelStock;
+use crate::stock::dexel::SubSampleTop;
 use crate::surface::slope::SurfaceHeightmap;
 
 use super::clearing::{ClearZLevelContext, cell_has_material};
 use super::intended_floor::level_floor_z;
 use super::stock_top_z_at;
+
+/// The wood at the centre of a cell, from the record of the running plan (row
+/// 44): the highest of the four sub-samples round the centre. This is the ONE
+/// owner of that read. Its readers are the strip read of [`standing_cells`],
+/// `level_contour::wall_read` and `level_contour::StripTops::new`.
+///
+/// The floor of a cell and the centre rule of `StripTops` are at the cell
+/// centre, so the wood is read there too. A sliver at the edge of a cell that
+/// does not reach the centre is thinner than half a planner cell. The ray top
+/// (a mean) and the conservative top (a bound) both read it as wood of the
+/// cell, and a contour then goes to it.
+///
+/// `None`: the ray is empty, or one of the four is
+/// [`SubSampleTop::Unknown`]. That is not a known height, so the caller
+/// takes its own bound.
+///
+/// NEVER use this read to keep a rapid or an entry out of wood: it does not
+/// see the sliver. Such a read takes the conservative top.
+pub(super) fn known_centre_top(stock: &TriDexelStock, row: usize, col: usize) -> Option<f32> {
+    let grid = &stock.z_grid;
+    grid.top_z_at(row, col)?;
+    // Index `4 v + u`: the two middle columns of the two middle rows.
+    let [_, _, _, _, _, a, b, _, _, c, d, ..] = grid.sub_sample_tops(row, col);
+    [a, b, c, d]
+        .into_iter()
+        .map(|top| match top {
+            SubSampleTop::Cut(z) => Some(z),
+            SubSampleTop::Uncut => Some(grid.conservative_top_at(row, col)),
+            SubSampleTop::Unknown => None,
+        })
+        .try_fold(f32::NEG_INFINITY, |high, top| Some(high.max(top?)))
+}
+
+/// [`known_centre_top`], else the ray top.
+pub(super) fn centre_top_at(stock: &TriDexelStock, row: usize, col: usize) -> f64 {
+    known_centre_top(stock, row, col).map_or_else(|| stock_top_z_at(stock, row, col), f64::from)
+}
 
 /// The cells of [`standing_cells`], as a padded grid (one cell of `false`
 /// border, the layout of `build_material_bool_grid`).
@@ -151,7 +192,7 @@ pub(super) fn standing_cells(
             .map(|i| {
                 #[expect(clippy::cast_possible_truncation, reason = "a stock height in mm")]
                 {
-                    stock_top_z_at(stock, i / cols, i % cols) as f32
+                    centre_top_at(stock, i / cols, i % cols) as f32
                 }
             })
             .collect();
@@ -273,5 +314,107 @@ mod tests {
         let mut col = [0.0_f32; 8];
         sliding_max(&values, &mut col, 1, 2, 4, 1);
         assert_eq!([col[1], col[3], col[5], col[7]], [5.0, 5.0, 0.0, 0.0]);
+    }
+
+    /// Row 44: a sliver at the edge of a cell is not wood of the cell for the
+    /// contour reads; wood at the cell centre is.
+    ///
+    /// The fixture: a block of 20 x 20 x 9 mm on 0.2 mm cells, cut to Z 0 by
+    /// a 6 mm flat tool, but for a strip along Y inside the column of cells at
+    /// X 10. The tool centre stands on the wall there (Z 9), so the column is
+    /// not a material cell and only the strip read can find it. The strip is
+    /// 0.05 mm wide at the cell edge (one of the four columns of sub-samples)
+    /// or 0.1 mm wide round the centre (the two middle columns). The ray top
+    /// of both stands more than one cell (0.2 mm) above the floor: the read of
+    /// a mean takes both.
+    #[test]
+    fn a_sliver_at_the_cell_edge_is_no_strip_row44() {
+        use super::super::level_contour::{StripTops, WallRule, wall_read};
+        use super::super::stock_top_z_at;
+        use super::{centre_top_at, standing_cells};
+        use crate::dexel_stock::TriDexelStock;
+        use crate::geo::{P2, P3};
+        use crate::surface::slope::SurfaceHeightmap;
+
+        const CELL: f64 = 0.2;
+        const TOP: f64 = 9.0;
+        let fixture = super::super::tests::ContextFixture::new();
+        let ctx = fixture.ctx();
+        let r = ctx.tool_radius;
+        // The wood that stays runs from X `lo` to X `hi`.
+        let read = |lo: f64, hi: f64| {
+            let mut stock = TriDexelStock::from_stock(0.0, 0.0, 20.0, 20.0, -5.0, TOP, CELL);
+            stock.begin_planned_cut();
+            for x in [
+                lo - r,
+                lo - 2.0 * r,
+                lo - 3.0 * r,
+                hi + r,
+                hi + 2.0 * r,
+                hi + 3.0 * r,
+            ] {
+                stock.stamp_planned_segment(
+                    ctx.lut,
+                    r,
+                    P3::new(x, -2.0 * r, 0.0),
+                    P3::new(x, 20.0 + 2.0 * r, 0.0),
+                );
+            }
+            let (rows, cols) = (stock.z_grid.rows, stock.z_grid.cols);
+            let (row, col) = (rows / 2, 50);
+            let (x, y) = stock.z_grid.cell_to_world(row, col);
+            assert!((x - 10.0).abs() < 1e-9, "the fixture: the column is at {x}");
+            let surface = SurfaceHeightmap::from_parts(
+                (0..rows * cols)
+                    .map(|i| if i % cols == col { TOP } else { 0.0 })
+                    .collect(),
+                vec![true; rows * cols],
+                rows,
+                cols,
+                stock.z_grid.origin_u,
+                stock.z_grid.origin_v,
+                CELL,
+            );
+            assert!(
+                stock_top_z_at(&stock, row, col) > 2.0 * CELL,
+                "the fixture: the mean of the cell stands"
+            );
+            let centre = P2::new(x - r / 2.0, y);
+            let wall = wall_read(
+                &ctx,
+                &stock,
+                &surface,
+                (0.0, WallRule::RemainingStock),
+                centre,
+                0.0,
+                None,
+            );
+            (
+                standing_cells(&ctx, &stock, &surface, 0.0, true).count,
+                centre_top_at(&stock, row, col),
+                wall.z,
+                StripTops::new(&stock, 0).at(row, col),
+            )
+        };
+        let (strips, top, wall_z, strip_top) = read(9.9, 9.95);
+        assert_eq!(strips, 0, "a sliver at the cell edge gives no strip cell");
+        assert!(top.abs() < 1e-6, "the centre is cut: {top}");
+        assert!(
+            wall_z.abs() < 1e-6,
+            "the sliver does not raise the cut: {wall_z}"
+        );
+        assert!(strip_top.abs() < 1e-6, "the strip state: {strip_top}");
+
+        let (strips, top, wall_z, strip_top) = read(9.95, 10.05);
+        assert!(strips > 0, "wood at the cell centre gives strip cells");
+        assert!((top - TOP).abs() < 1e-6, "the centre stands: {top}");
+        assert!(
+            (wall_z - (TOP - ctx.depth_per_pass)).abs() < 1e-6,
+            "the cut goes one Depth/Pass under the wood at the centre: {wall_z}"
+        );
+        assert!(
+            (strip_top - TOP).abs() < 1e-6,
+            "the strip state: {strip_top}"
+        );
     }
 }

@@ -535,11 +535,16 @@ fn assert_goes_down_to_the_own_cut(moves: &[Move], what: &str) {
 #[test]
 fn a_3d_rough_entry_goes_down_in_its_own_cut_only() {
     let mut red = Vec::new();
-    for entry_style in [Adaptive3dEntryStyle::Helix, Adaptive3dEntryStyle::Ramp] {
+    // Each row has an entry that goes down by rapid below the bottom. The
+    // helix op at Depth/Pass 4 has one entry only, above the bottom (row 44).
+    for (entry_style, depth_per_pass) in [
+        (Adaptive3dEntryStyle::Helix, 3.0),
+        (Adaptive3dEntryStyle::Ramp, 4.0),
+    ] {
         let moves = last_moves(vec![Op {
             op: OperationConfig::Adaptive3d(Adaptive3dConfig {
                 stepover: Some(2.0),
-                depth_per_pass: Some(4.0),
+                depth_per_pass: Some(depth_per_pass),
                 entry_style,
                 clearing_strategy: ClearingStrategy::GeodesicAdaptive,
                 ..Adaptive3dConfig::default()
